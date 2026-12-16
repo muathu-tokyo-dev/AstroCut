@@ -11,7 +11,7 @@ from . import ffmpeg_utils as fu
 from dataclasses import asdict
 
 from .model import (DEFAULT_STILL, MIN_CLIP, TIMED_KINDS, Clip, History, MediaInfo, Project, Track,
-                    media_kind_from_ext, new_id)
+                    default_tracks, media_kind_from_ext, new_id)
 
 
 class Session(QObject):
@@ -24,6 +24,7 @@ class Session(QObject):
     mediaRemoved = pyqtSignal(str)
     message = pyqtSignal(str, int)
     toolChanged = pyqtSignal(str)
+    sequencesChanged = pyqtSignal()      # a sequence was added, renamed, removed or opened
 
     def __init__(self):
         super().__init__()
@@ -38,6 +39,7 @@ class Session(QObject):
         self.linked_selection = True
         self.audio_version = 0
         self.clipboard: list[dict] = []
+        self._playheads: dict[str, float] = {}     # playhead of each sequence while another is open
         self._hist_timer = QTimer(self)
         self._hist_timer.setSingleShot(True)
         self._hist_timer.setInterval(500)
@@ -49,12 +51,14 @@ class Session(QObject):
         self.path = path
         self.selected = []
         self.playhead = 0.0
+        self._playheads = {}
         self.history.reset(project)
         self.dirty = False
         self.audio_version += 1
         self.projectReset.emit()
         self.selectionChanged.emit()
         self.playheadChanged.emit(0.0)
+        self.sequencesChanged.emit()
 
     def commit(self):
         """Ghi lịch sử sau một thao tác hoàn chỉnh."""
@@ -80,12 +84,14 @@ class Session(QObject):
         if proj is None:
             return
         proj.media = self.project.media | proj.media
+        proj.switch(self.project.seq_id)      # undo keeps the sequence that is open (if it still exists)
         self.project = proj
         self.selected = [s for s in self.selected if proj.clip(s)]
         self.dirty = True
         self.audio_version += 1
         self.projectReset.emit()
         self.selectionChanged.emit()
+        self.sequencesChanged.emit()
 
     def undo(self):
         self._hist_timer.stop()
@@ -93,6 +99,94 @@ class Session(QObject):
 
     def redo(self):
         self.restore(self.history.redo())
+
+    # ------------------------------------------------ sequences
+    def switch_sequence(self, sid: str) -> bool:
+        """Open another sequence in the Timeline / Program Monitor (not an edit: no undo step)."""
+        pr = self.project
+        if sid == pr.seq_id or sid not in pr.sequence_ids():
+            return False
+        if self._hist_timer.isActive():
+            self.commit()
+        self._playheads[pr.seq_id] = self.playhead
+        pr.switch(sid)
+        self.selected = []
+        self.playhead = self._playheads.get(sid, 0.0)
+        self.audio_version += 1
+        self.projectReset.emit()
+        self.selectionChanged.emit()
+        self.playheadChanged.emit(self.playhead)
+        self.sequencesChanged.emit()
+        return True
+
+    def _unique_seq_name(self, base: str) -> str:
+        names = {m["name"] for m in self.project.seqs}
+        n = 1
+        while f"{base} {n:02d}" in names:
+            n += 1
+        return f"{base} {n:02d}"
+
+    def new_sequence(self, name: str = "", width: int | None = None, height: int | None = None,
+                     fps: int | None = None) -> str:
+        """File > New > Sequence: an empty sequence (settings of the open one unless given), opened."""
+        pr = self.project
+        content = {"width": width or pr.width, "height": height or pr.height, "fps": fps or pr.fps,
+                   "tracks": [asdict(t) for t in default_tracks()], "clips": []}
+        sid = pr.add_sequence(name.strip() or self._unique_seq_name("Sequence"), content)
+        self.switch_sequence(sid)
+        self.commit()
+        return sid
+
+    def rename_sequence(self, sid: str, name: str) -> bool:
+        m = self.project.seq_meta(sid)
+        if m is None or not name.strip() or m["name"] == name.strip():
+            return False
+        m["name"] = name.strip()
+        self.commit()
+        self.sequencesChanged.emit()
+        return True
+
+    def delete_sequence(self, sid: str) -> bool:
+        pr = self.project
+        if len(pr.sequence_ids()) < 2:
+            self.message.emit("A project needs at least one sequence.", 4000)
+            return False
+        if sid in pr.used_sequences():
+            self.message.emit("This sequence is nested in another sequence: delete those nested clips first.", 5000)
+            return False
+        if sid == pr.seq_id:
+            ids = pr.sequence_ids()
+            self.switch_sequence(ids[ids.index(sid) - 1] if ids.index(sid) else ids[1])
+        pr.remove_sequence(sid)
+        pr.freeform.pop("seq:" + sid, None)
+        self._playheads.pop(sid, None)
+        self.commit()
+        self.sequencesChanged.emit()
+        return True
+
+    def place_sequence(self, sid: str, t: float, track_id: str | None = None, mode: str = "overwrite") -> Clip | None:
+        """Drop a sequence into the open one: a nest clip that shows it (picture and sound)."""
+        pr = self.project
+        if sid not in pr.sequence_ids():
+            return None
+        if pr.reaches(sid, pr.seq_id):
+            self.message.emit("A sequence cannot be nested inside itself.", 4000)
+            return None
+        dur = pr.seq_duration(sid)
+        if dur < MIN_CLIP:
+            self.message.emit("That sequence is empty.", 3000)
+            return None
+        t = max(0.0, t)
+        tr = pr.track(track_id) if track_id else None
+        if tr is None or tr.kind != "video" or tr.locked:
+            tr = self._pick_track("video", None, t, dur)
+        if mode == "insert":
+            self.ripple_insert_space(t, dur, [tr.id])
+        else:
+            self.clear_range(tr.id, t, t + dur)
+        c = Clip("nest", tr.id, t, dur, seq_ref=sid, label=pr.seq_meta(sid)["name"])
+        pr.clips.append(c)
+        return c
 
     def goto_history(self, i: int):
         """History panel: go back (or forward) to state i."""
@@ -729,12 +823,14 @@ class Session(QObject):
         home = max((c.track_id for c in visual), key=order.index)
         pr.clips = [c for c in pr.clips if c.id not in ids]
         tr = self._free_track("video", t0, t1 - t0, home)
-        n = sum(1 for c in pr.clips if c.kind == "nest") + 1
-        nest = Clip("nest", tr.id, t0, t1 - t0, label=name.strip() or f"Nested Sequence {n:02d}",
-                    nested={"tracks": tracks, "clips": inner})
+        name = name.strip() or self._unique_seq_name("Nested Sequence")
+        sid = pr.add_sequence(name, {"width": pr.width, "height": pr.height, "fps": pr.fps,
+                                     "tracks": tracks, "clips": inner})
+        nest = Clip("nest", tr.id, t0, t1 - t0, label=name, seq_ref=sid)
         pr.clips.append(nest)
         self.select([nest.id], linked=False)
         self.structure()
+        self.sequencesChanged.emit()
         return nest
 
     def unnest(self, nest: Clip | None = None) -> list[Clip]:

@@ -306,6 +306,7 @@ class InfoPanel(QWidget):
             if len(s.selected) > 1:
                 row("Selected", f"{len(s.selected)} clips")
         head("Sequence")
+        row("Name", _esc(pr.seq_name))
         row("Frame", f"{pr.width} × {pr.height}, {pr.fps} fps")
         row("Playhead", tc(s.playhead))
         row("Duration", tc(pr.duration()))

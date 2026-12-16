@@ -8,7 +8,7 @@ import numpy as np
 from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu, QScrollArea,
-                             QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget)
+                             QSizePolicy, QSlider, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
 from . import theme
 from .model import MIN_CLIP, TIMED_KINDS, TRANSITIONS, Clip, Track
@@ -467,8 +467,9 @@ class TimelineCanvas(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
 
     def _paint_nest(self, p: QPainter, c: Clip, area: QRectF):
-        inner = c.nested.get("clips", [])
-        order = [t["id"] for t in c.nested.get("tracks", [])]
+        src = self.pr.nest_source(c) or {}
+        inner = src.get("clips", [])
+        order = [t["id"] for t in src.get("tracks", [])]
         if not inner or not order:
             return
         rows = max(1, len(order))
@@ -525,7 +526,7 @@ class TimelineCanvas(QWidget):
                     p.drawPixmap(QRectF(x, r.y() + name_h + 1, tw, th), pm, QRectF(pm.rect()))
                 p.setOpacity(1.0)
         # nested sequence: its clips as thin bars (picture above, sound below)
-        if c.kind == "nest" and c.nested and r.height() > 24:
+        if c.kind == "nest" and r.height() > 24:
             self._paint_nest(p, c, QRectF(r.x(), r.y() + name_h + 2, r.width(), r.height() - name_h - 4))
         # dạng sóng
         if c.kind == "audio" and self.assets is not None:
@@ -1282,6 +1283,8 @@ class TimelineCanvas(QWidget):
             if md.hasFormat(MEDIA_MIME):
                 first = bytes(md.data(MEDIA_MIME)).decode("utf-8").split("\n")[0].split("|")
                 m = self.pr.media.get(first[0])
+                if first[0].startswith("seq:"):
+                    dur = max(MIN_CLIP, self.pr.seq_duration(first[0][4:]))
                 if m:
                     a = float(first[1]) if len(first) > 1 else 0.0
                     b = float(first[2]) if len(first) > 2 and float(first[2]) > a else m.duration
@@ -1346,9 +1349,13 @@ class TimelineCanvas(QWidget):
         insert = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
         made_ids = []
         for path, a, b, part in items:
-            made = self.s.place_media(path, t, tr.id if tr else None, a, b if b > a else None,
-                                      mode="insert" if insert else "overwrite",
-                                      video=part != "a", audio=part != "v")
+            if path.startswith("seq:"):     # a sequence dropped in: nest it
+                c = self.s.place_sequence(path[4:], t, tr.id if tr else None, "insert" if insert else "overwrite")
+                made = [c] if c else []
+            else:
+                made = self.s.place_media(path, t, tr.id if tr else None, a, b if b > a else None,
+                                          mode="insert" if insert else "overwrite",
+                                          video=part != "a", audio=part != "v")
             if made:
                 t = max(c.end for c in made)
                 made_ids += [c.id for c in made]
@@ -1526,6 +1533,28 @@ class TimelinePanel(QWidget):
         mv = QVBoxLayout(mid)
         mv.setContentsMargins(0, 0, 0, 0)
         mv.setSpacing(0)
+        # one tab per sequence (click = open it, double-click = rename, right-click = menu)
+        tabrow = QWidget()
+        trl = QHBoxLayout(tabrow)
+        trl.setContentsMargins(6, 2, 6, 0)
+        trl.setSpacing(2)
+        self.seq_tabs = QTabBar()
+        self.seq_tabs.setObjectName("SequenceTabs")
+        self.seq_tabs.setDocumentMode(True)
+        self.seq_tabs.setExpanding(False)
+        self.seq_tabs.setUsesScrollButtons(True)
+        self.seq_tabs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.seq_tabs.customContextMenuRequested.connect(self._tab_menu)
+        self.seq_tabs.currentChanged.connect(self._tab_changed)
+        self.seq_tabs.tabBarDoubleClicked.connect(lambda i: self.rename_sequence(self.seq_tabs.tabData(i)))
+        trl.addWidget(self.seq_tabs)
+        plus = QToolButton()
+        plus.setIcon(theme.icon("plus", 16))
+        plus.setToolTip("New Sequence")
+        plus.clicked.connect(lambda: self.s.new_sequence())
+        trl.addWidget(plus)
+        trl.addStretch(1)
+        mv.addWidget(tabrow)
         bar = QWidget()
         bar.setFixedHeight(34)
         bl = QHBoxLayout(bar)
@@ -1585,7 +1614,47 @@ class TimelinePanel(QWidget):
         self.zoom.valueChanged.connect(self._on_zoom_slider)
         session.changed.connect(self.sync_scroll)
         session.projectReset.connect(self.sync_scroll)
+        session.sequencesChanged.connect(self.refresh_tabs)
         self._zoom_lock = False
+        self.refresh_tabs()
+
+    # ------------------------------------------------ sequence tabs
+    def refresh_tabs(self):
+        pr = self.s.project
+        tb = self.seq_tabs
+        tb.blockSignals(True)
+        while tb.count():
+            tb.removeTab(0)
+        for m in pr.seqs or [pr.seq_meta(pr.seq_id)]:
+            i = tb.addTab(m["name"])
+            tb.setTabData(i, m["id"])
+            tb.setTabToolTip(i, f"{m['name']} — {fmt_tc(pr.seq_duration(m['id']), pr.fps)}")
+        ids = [tb.tabData(i) for i in range(tb.count())]
+        tb.setCurrentIndex(ids.index(pr.seq_id) if pr.seq_id in ids else 0)
+        tb.blockSignals(False)
+
+    def _tab_changed(self, i):
+        sid = self.seq_tabs.tabData(i)
+        if sid and sid != self.s.project.seq_id:
+            self.s.switch_sequence(sid)
+
+    def rename_sequence(self, sid):
+        m = self.s.project.seq_meta(sid) if sid else None
+        if m is None:
+            return
+        name, ok = QInputDialog.getText(self, "Rename Sequence", "Sequence name:", text=m["name"])
+        if ok:
+            self.s.rename_sequence(sid, name)
+
+    def _tab_menu(self, pos):
+        i = self.seq_tabs.tabAt(pos)
+        sid = self.seq_tabs.tabData(i) if i >= 0 else None
+        m = QMenu(self)
+        m.addAction("New Sequence", lambda: self.s.new_sequence())
+        if sid:
+            m.addAction("Rename…", lambda: self.rename_sequence(sid))
+            m.addAction("Delete Sequence", lambda: self.s.delete_sequence(sid))
+        m.exec(self.seq_tabs.mapToGlobal(pos))
 
     def _settings_menu(self):
         m = QMenu(self)

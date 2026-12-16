@@ -193,7 +193,8 @@ class Clip:
     enabled: bool = True       # Clip > Enable (Shift+E): a disabled clip is neither shown nor heard
     group_id: str = ""         # Clip > Group: grouped clips are selected and moved together
     # kind "nest" (Clip > Nest): the nested sequence {"tracks": [...], "clips": [...]}, times from 0
-    nested: dict | None = None
+    nested: dict | None = None     # old projects only: moved into a real sequence when loaded
+    seq_ref: str = ""              # kind "nest": id of the sequence it shows (Project.seq_data)
     # chuyển động
     pos_x: float = 0.5
     pos_y: float = 0.5
@@ -434,19 +435,132 @@ class Project:
     subclips: list = field(default_factory=list)
     # Project panel Freeform View: item key (media path or "sub:<id>") -> [x, y]
     freeform: dict = field(default_factory=dict)
+    # Sequences. The fields above from width to transcript (SEQ_FIELDS) belong to the OPEN sequence
+    # (seq_id); every other sequence is kept serialized in `packed` (id -> dict of SEQ_FIELDS).
+    # `seqs` lists all of them in order with their Project-panel data: {"id", "name", "bin"}.
+    seq_id: str = field(default_factory=new_id)
+    seqs: list = field(default_factory=list)
+    packed: dict = field(default_factory=dict)
+
+    # ------------------------------------------------ sequences
+    def _metas(self) -> list:
+        if not any(m["id"] == self.seq_id for m in self.seqs):
+            self.seqs.insert(0, {"id": self.seq_id, "name": f"Sequence {len(self.seqs) + 1:02d}", "bin": ""})
+        return self.seqs
+
+    def seq_meta(self, sid: str) -> dict | None:
+        return next((m for m in self._metas() if m["id"] == sid), None)
+
+    @property
+    def seq_name(self) -> str:
+        return self.seq_meta(self.seq_id)["name"]
+
+    def sequence_ids(self) -> list[str]:
+        return [m["id"] for m in self._metas()]
+
+    def _pack_active(self) -> dict:
+        return {"width": self.width, "height": self.height, "fps": self.fps,
+                "tracks": [asdict(t) for t in self.tracks], "clips": [asdict(c) for c in self.clips],
+                "markers": copy.deepcopy(self.markers), "in_point": self.in_point, "out_point": self.out_point,
+                "patch_video": self.patch_video, "patch_audio": self.patch_audio,
+                "transcript": copy.deepcopy(self.transcript)}
+
+    def _unpack(self, d: dict) -> None:
+        def build(klass, data):
+            names = {f.name for f in fields(klass)}
+            return klass(**{k: copy.deepcopy(v) for k, v in data.items() if k in names})
+        self.width, self.height, self.fps = d.get("width", 1920), d.get("height", 1080), d.get("fps", 30)
+        tracks = []
+        for t in d.get("tracks", []):
+            if t.get("kind") == "text":      # dự án HuyCut 1: track chữ -> track video
+                t = dict(t, kind="video")
+            tracks.append(build(Track, t))
+        self.tracks = tracks or default_tracks()
+        self.clips = [build(Clip, c) for c in d.get("clips", [])]
+        self.markers = copy.deepcopy(d.get("markers", []))
+        self.in_point = d.get("in_point", -1.0)
+        self.out_point = d.get("out_point", -1.0)
+        self.patch_video = d.get("patch_video", "")
+        self.patch_audio = d.get("patch_audio", "")
+        self.transcript = copy.deepcopy(d.get("transcript", []))
+
+    def seq_data(self, sid: str) -> dict | None:
+        """A sequence's content (SEQ_FIELDS). The open one is packed fresh; others are the stored dicts."""
+        if sid == self.seq_id:
+            return self._pack_active()
+        return self.packed.get(sid)
+
+    def seq_duration(self, sid: str) -> float:
+        d = self.seq_data(sid)
+        return max((c["start"] + c["duration"] for c in (d or {}).get("clips", [])), default=0.0)
+
+    def switch(self, sid: str) -> bool:
+        """Open another sequence: the current one is packed away, `sid` becomes the live fields."""
+        if sid == self.seq_id or sid not in self.packed:
+            return False
+        self._metas()
+        self.packed[self.seq_id] = self._pack_active()
+        self._unpack(self.packed.pop(sid))
+        self.seq_id = sid
+        return True
+
+    def add_sequence(self, name: str, content: dict | None = None) -> str:
+        sid = new_id()
+        self._metas().append({"id": sid, "name": name, "bin": ""})
+        self.packed[sid] = content if content is not None else {
+            "width": self.width, "height": self.height, "fps": self.fps,
+            "tracks": [asdict(t) for t in default_tracks()], "clips": []}
+        return sid
+
+    def remove_sequence(self, sid: str) -> bool:
+        if sid == self.seq_id or sid not in self.packed:
+            return False
+        del self.packed[sid]
+        self.seqs = [m for m in self.seqs if m["id"] != sid]
+        return True
+
+    def refs_of(self, sid: str) -> set[str]:
+        """Sequences that sequence `sid` shows through nest clips (directly)."""
+        d = self.seq_data(sid) or {}
+        return {c.get("seq_ref") for c in d.get("clips", []) if c.get("kind") == "nest" and c.get("seq_ref")}
+
+    def reaches(self, sid: str, target: str) -> bool:
+        """Does sequence `sid` show `target` (itself or through nests at any depth)? Used to refuse cycles."""
+        seen, todo = set(), [sid]
+        while todo:
+            x = todo.pop()
+            if x == target:
+                return True
+            if x in seen:
+                continue
+            seen.add(x)
+            todo += list(self.refs_of(x))
+        return False
+
+    def used_sequences(self) -> set[str]:
+        return set().union(*(self.refs_of(i) for i in self.sequence_ids()))
 
     def subclip(self, key: str) -> dict | None:
         """A subclip by id, or by its Project panel key "sub:<id>"."""
         sid = key[4:] if key.startswith("sub:") else key
         return next((x for x in self.subclips if x["id"] == sid), None)
 
+    def nest_source(self, clip: "Clip") -> dict | None:
+        """The dict a nest clip shows (stored object for a closed sequence: its identity is a cache key)."""
+        if clip.seq_ref:
+            return self.seq_data(clip.seq_ref)
+        return clip.nested
+
     def nest_project(self, clip: "Clip") -> "Project | None":
-        """The sequence inside a nest clip, sharing this project's media."""
-        if not clip.nested:
+        """The sequence inside a nest clip, sharing this project's media and sequences."""
+        d = self.nest_source(clip)
+        if d is None:
             return None
-        sub = Project.from_dict({**clip.nested, "version": 2, "width": self.width, "height": self.height,
-                                 "fps": self.fps})
+        sub = Project.from_dict({"width": self.width, "height": self.height, "fps": self.fps, **d, "version": 2})
         sub.media = self.media
+        if clip.seq_ref:    # nests inside it resolve too (shared, read only)
+            sub.seq_id = clip.seq_ref
+            sub.seqs, sub.packed = self.seqs, self.packed
         return sub
 
     def track(self, track_id: str) -> Track | None:
@@ -478,7 +592,8 @@ class Project:
 
     def max_duration(self, clip: Clip, in_point: float | None = None, speed: float | None = None) -> float:
         if clip.kind == "nest":
-            end = max((c["start"] + c["duration"] for c in (clip.nested or {}).get("clips", [])), default=0.0)
+            end = max((c["start"] + c["duration"] for c in (self.nest_source(clip) or {}).get("clips", [])),
+                      default=0.0)
             ip = clip.in_point if in_point is None else in_point
             sp = clip.speed if speed is None else speed
             return max(0.0, (end - ip) / sp)
@@ -544,16 +659,15 @@ class Project:
 
     # ------------------------------------------------ lưu / mở
     def to_dict(self) -> dict:
+        """Version 3: every sequence in "sequences" (in order), "active" = the open one."""
+        seqs = []
+        for m in self._metas():
+            content = self._pack_active() if m["id"] == self.seq_id else copy.deepcopy(self.packed[m["id"]])
+            seqs.append({**copy.deepcopy(m), **content})
         return {
-            "app": "AstroCut", "version": 2,
-            "width": self.width, "height": self.height, "fps": self.fps,
-            "tracks": [asdict(t) for t in self.tracks],
-            "clips": [asdict(c) for c in self.clips],
+            "app": "AstroCut", "version": 3, "active": self.seq_id, "sequences": seqs,
             "media": {k: asdict(v) for k, v in self.media.items()},
-            "bins": list(self.bins), "markers": copy.deepcopy(self.markers),
-            "in_point": self.in_point, "out_point": self.out_point,
-            "patch_video": self.patch_video, "patch_audio": self.patch_audio,
-            "transcript": copy.deepcopy(self.transcript), "subclips": copy.deepcopy(self.subclips),
+            "bins": list(self.bins), "subclips": copy.deepcopy(self.subclips),
             "freeform": copy.deepcopy(self.freeform),
         }
 
@@ -563,27 +677,51 @@ class Project:
             names = {f.name for f in fields(klass)}
             return klass(**{k: copy.deepcopy(v) for k, v in data.items() if k in names})
 
-        p = cls(width=d.get("width", 1920), height=d.get("height", 1080), fps=d.get("fps", 30))
-        tracks = []
-        for t in d.get("tracks", []):
-            if t.get("kind") == "text":      # dự án HuyCut 1: track chữ -> track video
-                t = dict(t, kind="video")
-            tracks.append(build(Track, t))
-        p.tracks = tracks or default_tracks()
-        p.clips = [build(Clip, c) for c in d.get("clips", [])]
+        p = cls()
+        if d.get("sequences"):
+            meta_keys = ("id", "name", "bin")
+            for sq in d["sequences"]:
+                sid = sq.get("id") or new_id()
+                p.seqs.append({"id": sid, "name": sq.get("name", "Sequence"), "bin": sq.get("bin", "")})
+                p.packed[sid] = {k: copy.deepcopy(v) for k, v in sq.items() if k not in meta_keys}
+            active = d.get("active") if d.get("active") in p.packed else p.seqs[0]["id"]
+            p.seq_id = active
+            p._unpack(p.packed.pop(active))
+        else:       # version 1 / 2 (and nest contents): one sequence at the top level
+            p._unpack(d)
+            p.seqs = [{"id": p.seq_id, "name": "Sequence 01", "bin": ""}]
         p.media = {k: build(MediaInfo, v) for k, v in d.get("media", {}).items()}
         p.bins = d.get("bins", [])
-        p.markers = d.get("markers", [])
-        p.in_point = d.get("in_point", -1.0)
-        p.out_point = d.get("out_point", -1.0)
-        p.patch_video = d.get("patch_video", "")
-        p.patch_audio = d.get("patch_audio", "")
-        p.transcript = copy.deepcopy(d.get("transcript", []))
         p.subclips = copy.deepcopy(d.get("subclips", []))
         p.freeform = copy.deepcopy(d.get("freeform", {}))
-        if d.get("version", 1) < 2:
+        if d.get("version", 1) < 2 and not d.get("sequences"):
             p._migrate_v1(d)
+        p._migrate_nests()
         return p
+
+    def _migrate_nests(self):
+        """Nest clips of version 2 carried their contents inline: give each one its own sequence."""
+        def convert(clip_dicts_or_objs):
+            for c in clip_dicts_or_objs:
+                nested = c.nested if isinstance(c, Clip) else c.get("nested")
+                ref = c.seq_ref if isinstance(c, Clip) else c.get("seq_ref")
+                if (c.kind if isinstance(c, Clip) else c.get("kind")) != "nest" or not nested or ref:
+                    continue
+                label = (c.label if isinstance(c, Clip) else c.get("label")) or "Nested Sequence"
+                content = {"width": self.width, "height": self.height, "fps": self.fps,
+                           **{k: copy.deepcopy(v) for k, v in nested.items() if k in ("tracks", "clips")}}
+                sid = self.add_sequence(label, content)
+                if isinstance(c, Clip):
+                    c.seq_ref, c.nested = sid, None
+                else:
+                    c["seq_ref"], c["nested"] = sid, None
+                todo.append(sid)
+        todo = []
+        convert(self.clips)
+        for sid in list(self.packed):
+            convert(self.packed[sid].get("clips", []))
+        while todo:     # nests inside the new sequences
+            convert(self.packed[todo.pop()].get("clips", []))
 
     def _migrate_v1(self, d: dict):
         """Dự án HuyCut 1: video có tiếng đi kèm -> tách thành clip âm thanh liên kết; mờ dần -> chuyển cảnh."""
@@ -653,10 +791,38 @@ _KIND_NAMES = {"text": "Text", "shape": "Shape", "color": "Color Matte", "adjust
                "nest": "Nested Sequence"}
 
 
+def _flat(d: dict, sq: dict) -> dict:
+    """One sequence of a version-3 state, with the project-level fields, in the old flat layout."""
+    return {**{k: v for k, v in d.items() if k != "sequences"}, **sq}
+
+
 def describe_change(prev: dict | None, cur: dict) -> str:
     """Short name for what changed between two saved project states (History panel)."""
     if prev is None:
         return "Open Project"
+    if "sequences" not in cur:
+        return _describe_flat(prev, cur)
+    ps = {q["id"]: q for q in prev.get("sequences", [])}
+    cs = {q["id"]: q for q in cur.get("sequences", [])}
+    added = [i for i in cs if i not in ps]
+    if added:
+        nested = any(c.get("seq_ref") in added for q in cs.values() for c in q.get("clips", []))
+        return "Nest" if nested else "New Sequence"
+    if any(i not in cs for i in ps):
+        return "Delete Sequence"
+    for i, q in cs.items():
+        if q != ps[i]:
+            if {k: v for k, v in q.items() if k != "name"} == {k: v for k, v in ps[i].items() if k != "name"}:
+                return "Rename Sequence"
+            if q.get("bin") != ps[i].get("bin") and {k: v for k, v in q.items() if k != "bin"} == \
+                    {k: v for k, v in ps[i].items() if k != "bin"}:
+                return "Project Item"
+            return _describe_flat(_flat(prev, ps[i]), _flat(cur, q))
+    first = next(iter(cs.values()), {})
+    return _describe_flat(_flat(prev, ps.get(first.get("id"), first)), _flat(cur, first))
+
+
+def _describe_flat(prev: dict, cur: dict) -> str:
     pc = {c["id"]: c for c in prev.get("clips", [])}
     cc = {c["id"]: c for c in cur.get("clips", [])}
     added = [cc[i] for i in cc if i not in pc]
@@ -718,6 +884,7 @@ class History:
 
     def reset(self, project: Project) -> None:
         d = project.to_dict()
+        d.pop("active", None)
         self.states = [json.dumps(d)]
         self.labels = ["Open Project"]
         self.index = 0
@@ -725,6 +892,7 @@ class History:
 
     def push(self, project: Project) -> bool:
         d = project.to_dict()
+        d.pop("active", None)       # which sequence is open is a view, not an edit
         s = json.dumps(d)
         if self.index >= 0 and self.states[self.index] == s:
             return False

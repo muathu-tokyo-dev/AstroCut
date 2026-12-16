@@ -176,7 +176,7 @@ check(pp._scrubbing is None, "a rebuild while scrubbing is safe")
 pp.stack.setCurrentIndex(VIEW_FREE)
 pump()
 fv = pp.free
-check(fv.count() == 2 and fv.movement() == fv.Movement.Free, "Freeform View lists the items, free movement")
+check(fv.count() == 3 and fv.movement() == fv.Movement.Free, "Freeform View lists the items (media, subclip, sequence), free movement")
 fg = grid_item(fv, key)
 fv.place(fg, 420, 260)
 pp.save_freeform()

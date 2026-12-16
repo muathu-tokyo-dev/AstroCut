@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 
 from PyQt6.QtCore import QMimeData, QObject, QPoint, QSize, Qt, QTimer, QUrl, pyqtSignal
@@ -388,6 +389,7 @@ class ProjectPanel(QWidget):
 
         session.mediaAdded.connect(lambda m: (self.assets.request(m), self.rebuild()))
         session.projectReset.connect(self._on_reset)
+        session.sequencesChanged.connect(self.rebuild)
         assets.updated.connect(self._refresh_icon)
         assets.scrubReady.connect(self._on_scrub_ready)
 
@@ -406,12 +408,23 @@ class ProjectPanel(QWidget):
         pm = self.assets.thumbs.get(m.path)
         if pm is not None:
             return QIcon(pm)
-        return theme.icon({"video": "camera", "audio": "audio", "image": "grid"}.get(m.kind, "new"), 32)
+        return theme.icon({"video": "camera", "audio": "audio", "image": "grid",
+                           "sequence": "filmstrip"}.get(m.kind, "new"), 32)
 
     def _entries(self):
         """Everything the panel lists: (key, MediaInfo, name, type, duration text, tooltip, fields, bin)."""
         pr = self.s.project
         out = []
+        blank = {k: "" for k in ("scene", "shot", "description", "log_note")}
+        for meta in pr.seqs or [pr.seq_meta(pr.seq_id)]:
+            d = pr.seq_data(meta["id"]) or {}
+            key = "seq:" + meta["id"]
+            dur = pr.seq_duration(meta["id"])
+            m = SimpleNamespace(kind="sequence", path=key, name=meta["name"], width=d.get("width", pr.width),
+                                height=d.get("height", pr.height), fps=float(d.get("fps", pr.fps)), duration=dur)
+            tip = f"Sequence {meta['name']}" + (" (open)" if meta["id"] == pr.seq_id else "") + \
+                " — double-click to open, drag into the timeline to nest it"
+            out.append((key, m, meta["name"], "Sequence", fmt_tc(dur, pr.fps), tip, dict(blank), meta.get("bin", "")))
         for m in sorted(pr.media.values(), key=lambda m: m.display.lower()):
             dur = "" if m.kind == "image" else fmt_tc(m.duration, pr.fps)
             kind = {"video": "Video", "audio": "Audio", "image": "Image"}[m.kind] + (" (proxy)" if m.proxy else "")
@@ -452,7 +465,7 @@ class ProjectPanel(QWidget):
                 continue
             n += 1
             res = f"{m.width}×{m.height}" if m.width else ""
-            fps = f"{m.fps:.2f}" if m.kind == "video" else ""
+            fps = f"{m.fps:.2f}" if m.kind in ("video", "sequence") else ""
             it = QTreeWidgetItem([name, kind, dur, res, fps, fields["scene"], fields["shot"],
                                   fields["description"], fields["log_note"]])
             it.setData(0, ROLE_PATH, key)
@@ -518,6 +531,10 @@ class ProjectPanel(QWidget):
             return
         text = it.text(col).strip()
         pr = self.s.project
+        if key.startswith("seq:"):
+            if col != 0 or not self.s.rename_sequence(key[4:], text):
+                QTimer.singleShot(0, self.rebuild)     # sequences keep no metadata; undo a bad edit
+            return
         sc = pr.subclip(key) if key.startswith("sub:") else None
         if sc is not None:
             if col == 0:
@@ -661,7 +678,8 @@ class ProjectPanel(QWidget):
         paths = self.selected_paths()
         m = QMenu(self)
         if paths:
-            m.addAction("Open in Source Monitor", lambda: self.openInSource.emit(paths[0]))
+            m.addAction("Open Sequence" if paths[0].startswith("seq:") else "Open in Source Monitor",
+                        lambda: self.openInSource.emit(paths[0]))
             m.addAction("Overwrite at Playhead", lambda: self.window().insert_paths(paths, "overwrite"))
             mv = m.addMenu("Move to Bin")
             for b in [""] + self.s.project.bins:
@@ -687,7 +705,9 @@ class ProjectPanel(QWidget):
     def _move_to_bin(self, paths, b):
         for p in paths:
             sc = self.s.project.subclip(p) if p.startswith("sub:") else None
-            if sc is not None:
+            if p.startswith("seq:") and self.s.project.seq_meta(p[4:]):
+                self.s.project.seq_meta(p[4:])["bin"] = b
+            elif sc is not None:
                 sc["bin"] = b
             elif p in self.s.project.media:
                 self.s.project.media[p].bin = b
@@ -707,12 +727,17 @@ class ProjectPanel(QWidget):
 
     def remove_selected(self):
         paths = self.selected_paths()
+        for p in [p for p in paths if p.startswith("seq:")]:
+            self.s.delete_sequence(p[4:])
+        paths = [p for p in paths if not p.startswith("seq:")]
         subs = {p[4:] for p in paths if p.startswith("sub:")}
         if subs:    # a subclip is only a saved range: removing it never touches the timeline
             self.s.project.subclips = [x for x in self.s.project.subclips if x["id"] not in subs]
             self.s.commit()
             paths = [p for p in paths if not p.startswith("sub:")]
-        used = {c.path for c in self.s.project.clips} | {x["path"] for x in self.s.project.subclips}
+        pr = self.s.project
+        used = {c.get("path") for sid in pr.sequence_ids() for c in (pr.seq_data(sid) or {}).get("clips", [])}
+        used |= {x["path"] for x in pr.subclips}
         busy = [p for p in paths if p in used]
         if busy:
             QMessageBox.information(self, "Project", "Cannot remove media that is used in the timeline:\n" +

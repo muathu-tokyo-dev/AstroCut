@@ -182,6 +182,8 @@ def project_meta(path: str) -> dict:
     """Read duration / size / fps straight from a .hcproj without building the whole project."""
     with open(path, "r", encoding="utf-8") as f:
         d = json.load(f)
+    if d.get("sequences"):      # version 3: the sequence that was open
+        d = next((q for q in d["sequences"] if q.get("id") == d.get("active")), d["sequences"][0])
     end = 0.0
     for c in d.get("clips", []) or []:
         try:

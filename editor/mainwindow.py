@@ -434,6 +434,10 @@ class MainWindow(QMainWindow):
         act(m, "Un-nest", lambda: s.unnest())
 
         m = mb.addMenu("&Sequence")
+        act(m, "New Sequence", lambda: s.new_sequence(), "Ctrl+N")
+        act(m, "Rename Sequence…", lambda: self.timeline_panel.rename_sequence(s.project.seq_id))
+        act(m, "Delete Sequence", lambda: s.delete_sequence(s.project.seq_id))
+        m.addSeparator()
         act(m, "Add Edit", lambda: s.razor(s.playhead), "Ctrl+K")
         act(m, "Add Edit to All Tracks", lambda: s.razor(s.playhead, all_tracks=True), "Ctrl+Shift+K")
         act(m, "Ripple Trim Previous Edit to Playhead", lambda: s.ripple_trim("prev"), "Q")
@@ -563,6 +567,7 @@ class MainWindow(QMainWindow):
         s = self.s
         s.changed.connect(self._on_changed)
         s.projectReset.connect(self._on_reset)
+        s.sequencesChanged.connect(self._update_title)
         s.playheadChanged.connect(self._on_playhead)
         s.selectionChanged.connect(self.request_render)
         s.selectionChanged.connect(lambda: self.show_effect_controls() if self.s.primary() is not None else None)
@@ -633,7 +638,7 @@ class MainWindow(QMainWindow):
     def _update_title(self):
         name = os.path.basename(self.s.path) if self.s.path else "Untitled"
         self.setWindowTitle(f"{'*' if self.s.dirty else ''}{name} — AstroCut")
-        self.project_label.setText(f"{name}{' — Edited' if self.s.dirty else ''}")
+        self.project_label.setText(f"{name}{' — Edited' if self.s.dirty else ''}  ›  {self.s.project.seq_name}")
 
     # ================================================================ dự án
     def _confirm_discard(self) -> bool:
@@ -814,7 +819,10 @@ class MainWindow(QMainWindow):
         ids = []
         for p in paths:
             sc = self.s.project.subclip(p) if p.startswith("sub:") else None
-            if sc is not None:
+            if p.startswith("seq:"):
+                c = self.s.place_sequence(p[4:], t, None, mode)
+                made = [c] if c else []
+            elif sc is not None:
                 made = self.s.place_media(sc["path"], t, None, sc["in"], sc["out"], mode=mode)
             else:
                 made = self.s.place_media(p, t, None, mode=mode)
@@ -882,6 +890,9 @@ class MainWindow(QMainWindow):
         return self.s.nest_selected(name)
 
     def open_in_source(self, path, in_pt=-1.0, out_pt=-1.0, at=None):
+        if path.startswith("seq:"):         # a sequence opens in the Timeline, not the Source Monitor
+            self.s.switch_sequence(path[4:])
+            return
         sc = self.s.project.subclip(path) if path.startswith("sub:") else None
         if sc is not None:
             path, in_pt, out_pt, at = sc["path"], sc["in"], sc["out"], sc["in"]
@@ -901,7 +912,8 @@ class MainWindow(QMainWindow):
         elif c.kind in ("text", "shape"):
             self.show_panel("graphics")
         elif c.kind == "nest":
-            self.s.message.emit("AstroCut has one sequence: use Clip > Un-nest to edit the clips inside.", 5000)
+            if not (c.seq_ref and self.s.switch_sequence(c.seq_ref)):
+                self.s.message.emit("This nested clip's sequence no longer exists.", 4000)
 
     def _source_insert(self, path, a, b, mode):
         pr = self.s.project

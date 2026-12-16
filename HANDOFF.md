@@ -60,24 +60,25 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | l3_test.py | Essential Sound: preset theo loại âm thanh, DeHum (đo FFT: 50 Hz và hài giảm > 15 dB, 1 kHz không đổi), DeEss (đo ở 7 kHz), Reverb (đuôi vang, mức gần như giữ nguyên), panel (Custom, undo, lưu/mở, Paste Attributes, tự làm mới) |
 | l4_test.py | Audio Track Mixer: rack hiệu ứng track (thêm, giới hạn 5 ô, bypass, đổi thứ tự, xóa, undo; đo High Cut, Compressor), automation (đo mix theo keyframe âm lượng / pan, Off bỏ qua; ghi bằng Write, Touch, Latch khi phát giả lập; Read cho fader chạy theo; tỉa điểm; lưu/mở; xóa automation) |
 | l5_test.py | Project panel: cột metadata sửa được (Name, Scene, Shot, Description, Log Note; cột khác không sửa được), tìm theo metadata, sắp xếp, ẩn cột, undo, lưu/mở; hover scrub (dải khung hình nền, khung khớp video thật, subclip, di chuột thật, rebuild an toàn); Freeform View (đặt vị trí, giữ qua rebuild/resize, lưu/mở, reset, undo) |
+| s1_test.py | Nhiều sequence: mở file v2 (chuyển sang v3, nest cũ thành sequence), tab sequence, đổi sequence (không thành bước undo, giữ playhead riêng), đặt sequence vào sequence khác (hình và tiếng giống hệt), chặn vòng lặp, sửa trong sequence con thì nest cập nhật, undo giữ sequence đang mở, double-click nest mở sequence con, Nest tạo sequence mới, đổi tên (tab, Project panel), Overwrite bằng sequence, quy tắc xóa và undo, lưu/mở, `recent.project_meta`, nhãn History |
 | shot.py | Chụp ảnh UI theo workspace |
 
 Chạy với `PYTHONIOENCODING=utf-8` (ui4 và e2e in ký tự ngoài cp1252).
 
-Chạy toàn bộ (24 script, khoảng 6–8 phút) và so registry, trong Git Bash ở thư mục gốc repo, với `SCRW` là đường dẫn Windows của `<SCR>`:
+Chạy toàn bộ (25 script, khoảng 6–8 phút) và so registry, trong Git Bash ở thư mục gốc repo, với `SCRW` là đường dẫn Windows của `<SCR>`:
 
 ```
 reg query 'HKCU\Software\AstroCut' /s > "$SCR/reg_before.txt" 2>&1
 export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTINGS="$SCRW/out/t.ini"
 for f in e2e interact home_test h1_test h2_test h3_test h4_test m1_test m2_test m3_test m4_test m5_test m6_test \
-         l1_test l2_test l3_test l4_test l5_test p2_test p3_test p4_test ui2_test ui3_test ui4_test; do
+         l1_test l2_test l3_test l4_test l5_test p2_test p3_test p4_test ui2_test ui3_test ui4_test s1_test; do
   .venv/Scripts/python.exe -u tests/manual/$f.py "$(pwd -W)" "$SCRW" > "$SCR/out/run_$f.log" 2>&1
   echo "$f rc=$? $(grep -E 'FAILS|^OK' "$SCR/out/run_$f.log" | tail -1)"
 done
 reg query 'HKCU\Software\AstroCut' /s > "$SCR/reg_after.txt" 2>&1; diff "$SCR/reg_before.txt" "$SCR/reg_after.txt" && echo REG_SAME
 ```
 
-`e2e.py` không in dòng `FAILS`/`OK` (in thông tin file xuất), chỉ xem mã thoát. Các test `l*` tự tạo file âm thanh thử bằng `aevalsrc` trong `<SCR>/out/l3`, `l4`, `l5`. Lần chạy cuối (16/12/2026, commit `fb929cb`): cả 24 script mã thoát 0, in `FAILS: 0`/`OK`, registry không đổi.
+`e2e.py` không in dòng `FAILS`/`OK` (in thông tin file xuất), chỉ xem mã thoát. Các test `l*` tự tạo file âm thanh thử bằng `aevalsrc` trong `<SCR>/out/l3`, `l4`, `l5`. Lần chạy cuối (16/12/2026, phần Nhiều sequence): cả 25 script mã thoát 0, in `FAILS: 0`/`OK`, registry không đổi.
 
 ## 3. Tiến độ theo PDF (đã xong toàn bộ bảng gap)
 
@@ -126,9 +127,9 @@ Mọi mục dưới đây đã làm. Phần "Giới hạn" / "Chưa có" trong t
 2. ~~Menu Clip: Group, Make Subclip, Nest~~ (xong):
    - Group (Ctrl+G) / Ungroup (Ctrl+Shift+G): `Clip.group_id`. `Session.select(..., grouped=True)` thêm cả nhóm; Alt+click chọn một clip. Dán tạo nhóm mới. Timeline hiện huy hiệu `[group]`.
    - Make Subclip (Ctrl+U): `Project.subclips` = `{"id", "name", "path", "in", "out", "bin"}`. `MainWindow.subclip_range()` lấy In/Out của Source Monitor (khi timeline không giữ focus), nếu không thì đoạn nguồn của clip đang chọn. Project panel hiện subclip với khóa `sub:<id>`; kéo thả mang theo `path|in|out`; mở trong Source thì đặt In/Out.
-   - Nest: clip `kind="nest"`, `Clip.nested` = `{"tracks", "clips"}` (thời gian tính từ 0). `Project.nest_project(c)` dựng lại sequence bên trong (dùng chung media). Render: `Renderer.render(..., transparent=True)` cho sequence con rồi vẽ như một layer (Motion, Opacity, mask, hiệu ứng, Time Remapping đều dùng được). Tiếng: `ffmpeg_utils._nest_audio` chuyển các clip tiếng bên trong ra thời gian ngoài (cắt theo in/out, nhân tốc độ nest); âm lượng/pan của track bên trong nằm ở `clip._tr`. `TIMED_KINDS` = video, audio, nest (có in point, cắt/slip được).
+   - Nest: clip `kind="nest"` trỏ tới một sequence qua `Clip.seq_ref` (trước đây là `Clip.nested` nội tuyến; file cũ được chuyển khi mở, xem mục Nhiều sequence bên dưới). `Project.nest_project(c)` dựng lại sequence bên trong (dùng chung media). Render: `Renderer.render(..., transparent=True)` cho sequence con rồi vẽ như một layer (Motion, Opacity, mask, hiệu ứng, Time Remapping đều dùng được). Tiếng: `ffmpeg_utils._nest_audio` chuyển các clip tiếng bên trong ra thời gian ngoài (cắt theo in/out, nhân tốc độ nest); âm lượng/pan của track bên trong nằm ở `clip._tr`. `TIMED_KINDS` = video, audio, nest (có in point, cắt/slip được).
    - Un-nest (thêm, Premiere không có): trả các clip về timeline, chỉ phần nest đang hiện; hiệu ứng của chính clip nest bị bỏ. Không cho un-nest khi nest đổi tốc độ hoặc có Time Remapping.
-   - Giới hạn: AstroCut chỉ có một sequence nên không "mở" nest để sửa tại chỗ (double-click chỉ nhắc dùng Un-nest). Nest không có clip tiếng riêng trên track audio; tiếng bên trong không hiện trên Audio Track Mixer và không có dạng sóng. Time Remapping trên nest chỉ tác động lên hình.
+   - Giới hạn: Nest không có clip tiếng riêng trên track audio; tiếng bên trong không hiện trên Audio Track Mixer và không có dạng sóng. Time Remapping trên nest chỉ tác động lên hình.
 3. ~~Essential Sound: preset, DeHum, DeEss, Reverb~~ (xong, `editor/sound.py`):
    - Trường mới của `Clip`: `dehum` ("" | "50" | "60"), `deess` (0..1), `reverb` (0..1), `reverb_type` (room | hall | outdoor).
    - `sound.clip_filters(c)` dựng chuỗi filter FFmpeg và được `build_audio_mix_command` gọi (xem trước và xuất đều dùng). Với Dialogue: highpass → DeHum (`bandreject` ở tần số điện và 3 hài) → Reduce Noise → Clarity → DeEss (`deesser`). Với mọi loại có Audio Type: Reverb (`aecho` nhiều tap, hạ mức đầu ra để âm lượng gần như giữ nguyên).
@@ -146,6 +147,16 @@ Mọi mục dưới đây đã làm. Phần "Giới hạn" / "Chưa có" trong t
    - Hover scrub (Icon View và Freeform View): `Assets.request_scrub` chạy một lệnh FFmpeg (`fu.scrub_sprite`: `fps`, `scale`, `tile`) ở luồng nền, tạo `SCRUB_FRAMES` = 20 khung nằm cạnh nhau. `_Grid.mouseMoveEvent` → `ProjectPanel._scrub` cắt khung theo vị trí chuột (subclip thì trong khoảng in/out), vẽ thanh vị trí, tooltip hiện timecode; rời chuột thì trả ảnh cũ. `scrub_time()` cho biết thời điểm đang xem.
    - Freeform View (nút thứ ba ở thanh dưới): `_Free`, QListWidget `Movement.Free` + `ResizeMode.Fixed`. Kéo thẻ trong view thì đổi chỗ (thả từ view khác hoặc từ Explorer vẫn như cũ); vị trí lưu ở `Project.freeform` (`key → [x, y]`, một bước undo "Freeform Layout"). Mục mới xếp thành hàng bên dưới các thẻ đã đặt. Menu chuột phải có "Reset Freeform Layout".
    - Giới hạn: chưa có thanh trượt cỡ thumbnail, chưa có nhóm/stack trong Freeform, chưa đặt poster frame. Kéo thả thật trong Freeform chưa được test tự động (QDrag cần chuột thật); test kiểm phần đặt vị trí, lưu và đọc lại.
+
+### Nhiều sequence (gợi ý 1 của phiên trước, xong)
+
+- Model: các trường sống của `Project` (`SEQ_FIELDS`: width, height, fps, tracks, clips, markers, in/out, patch, transcript) là của sequence đang mở `Project.seq_id`. Các sequence khác nằm đóng gói trong `Project.packed[id]` (dict như khi lưu). `Project.seqs` = `[{"id", "name", "bin"}]` theo thứ tự. Hàm: `switch(sid)`, `add_sequence`, `remove_sequence`, `seq_data(sid)` (sequence đang mở thì đóng gói mới), `seq_duration`, `refs_of`, `reaches` (phát hiện vòng lặp), `used_sequences`, `nest_source(clip)`.
+- File phiên bản 3: `{"app", "version": 3, "active", "sequences": [{id, name, bin, ...SEQ_FIELDS}], "media", "bins", "subclips", "freeform"}`. File v1/v2 (phẳng) vẫn mở được và thành "Sequence 01"; nest nội tuyến cũ được `_migrate_nests` tách thành sequence riêng ("Nested Sequence NN").
+- Undo: trạng thái History là toàn bộ dự án (mọi sequence) nhưng bỏ khóa `active`, nên đổi sequence không thành bước undo; undo/redo giữ nguyên sequence đang mở (`Session.restore` gọi `switch` lại). `describe_change` cho nhãn New Sequence / Delete Sequence / Rename Sequence / Nest.
+- `Session`: signal `sequencesChanged`; `switch_sequence` (chốt thao tác đang dở, nhớ playhead riêng từng sequence trong `_playheads`), `new_sequence`, `rename_sequence`, `delete_sequence` (không xóa sequence cuối cùng hoặc sequence đang được nest), `place_sequence` (đặt sequence thành clip nest; từ chối vòng lặp và sequence rỗng). `nest_selected` tạo sequence mới.
+- UI: thanh tab sequence trên timeline (`SequenceTabs`) có nút "+" và menu chuột phải New / Rename / Delete; menu Sequence có New Sequence (Ctrl+N), Rename Sequence…, Delete Sequence. Project panel liệt kê sequence (khóa `seq:<id>`) ở đầu: nhấp đúp mở, đổi tên ở cột Name, chuyển bin, xóa, kéo vào timeline hoặc Insert/Overwrite. Double-click clip nest mở sequence con. Tiêu đề hiện `Project › Sequence`. Info panel có tên sequence.
+- Sửa sequence con thì mọi nest dùng nó cập nhật (cache render khóa theo `nest_source`). Un-nest vẫn giữ.
+- Giới hạn: sequence con có cỡ khung khác thì bị kéo giãn theo khung sequence cha. Mọi sequence luôn hiện thành tab, chưa có mở/đóng tab. Tiếng trong nest vẫn không nằm trên track audio. Chưa có Sequence Settings để đổi cỡ/fps sau khi tạo (New Sequence lấy theo sequence đang mở).
 
 ### Phần cao đã làm nhưng còn giới hạn
 
@@ -188,8 +199,8 @@ Mọi mục dưới đây đã làm. Phần "Giới hạn" / "Chưa có" trong t
 - `editor/transcript.py` + `editor/panels/transcript_panel.py`: Text-Based Editing.
 - `editor/panels/info_panels.py`: `MarkersPanel`, `HistoryPanel`, `InfoPanel`, `parse_tc`.
 - `editor/panels/audio_panels.py`: `EssentialSound` (tự làm mới qua `_on_changed`/`showEvent`, sửa của chính nó bọc trong `_edit`), `AudioMixer` (strip dựng lại toàn bộ bằng `build()`; tham chiếu widget trong `self._w[track_id]`).
-- `editor/panels/project_panel.py`: `Assets` (thumbnail, dạng sóng, proxy, dải hover scrub), `_Tree`/`_Grid`/`_Free` (List, Icon, Freeform), khóa mục là đường dẫn media hoặc `sub:<id>`.
-- `editor/model.py` (thêm sau phần trên): `TIMED_KINDS`; `Clip.group_id`, `nested`, `enabled`, `effects`, `dehum`/`deess`/`reverb`/`reverb_type`; `Track.effects`, `automation`, `auto_mode`; `Project.subclips`, `freeform`, `transcript`, `subclip()`, `nest_project()`; `MediaInfo.label`/`scene`/`shot`/`description`/`log_note`; `describe_change` (nhãn History).
+- `editor/panels/project_panel.py`: `Assets` (thumbnail, dạng sóng, proxy, dải hover scrub), `_Tree`/`_Grid`/`_Free` (List, Icon, Freeform), khóa mục là đường dẫn media, `sub:<id>` hoặc `seq:<id>`.
+- `editor/model.py` (thêm sau phần trên): `TIMED_KINDS`; `Clip.group_id`, `nested`, `enabled`, `effects`, `dehum`/`deess`/`reverb`/`reverb_type`; `Track.effects`, `automation`, `auto_mode`; `Project.subclips`, `freeform`, `transcript`, `subclip()`, `nest_project()`, sequence (`seq_id`, `seqs`, `packed`, xem mục Nhiều sequence); `MediaInfo.label`/`scene`/`shot`/`description`/`log_note`; `describe_change` (nhãn History).
 - `editor/ffmpeg_utils.py`: `audible_clips` (bỏ clip tắt, mở rộng tiếng trong nest qua `_nest_audio`), `build_audio_mix_command` (chuỗi lọc từng clip; track có hiệu ứng/automation thì thêm xử lý track sau `adelay`), `scrub_sprite`.
 
 ### Bẫy đã gặp (đọc trước khi sửa)
@@ -206,7 +217,7 @@ Mọi mục dưới đây đã làm. Phần "Giới hạn" / "Chưa có" trong t
 
 Bảng gap trong PDF đã hết. Hỏi người dùng muốn làm gì tiếp; các hướng hợp lý (gom từ các mục "Giới hạn"/"Chưa có"):
 
-1. **Nhiều sequence**: hiện chỉ có một sequence. Có nhiều sequence thì nest mở được để sửa tại chỗ (double-click), Project panel hiện sequence như một mục, bỏ được lệnh Un-nest tự chế.
+1. ~~**Nhiều sequence**~~ (xong, xem mục 3). Còn có thể thêm: Sequence Settings (đổi cỡ/fps), mở/đóng tab, nest có cỡ khung khác thì giữ tỉ lệ thay vì kéo giãn.
 2. **Trộn tiếng trực tiếp khi phát** (thay file WAV trộn sẵn): cho nghe ngay khi kéo fader/ghi automation, và cho hiệu ứng track chạy trên bus thật.
 3. **Automation trên timeline**: vẽ và sửa keyframe automation của track ngay trên track audio; automation cho tham số hiệu ứng.
 4. **Mask nâng cao**: keyframe cho mask, kéo khung elip/chữ nhật trên Program Monitor, đường cong Bezier cho Pen, tracking.
