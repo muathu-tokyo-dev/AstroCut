@@ -26,6 +26,90 @@ PRESETS = {
 }
 
 
+# Curves: list of [x, y] points (0..1) per channel; Color Wheels: [dx, dy, lum] (unit disc, lum -1..1)
+CURVE_KEYS = ("curve_master", "curve_red", "curve_green", "curve_blue")
+WHEEL_KEYS = ("wheel_shadows", "wheel_midtones", "wheel_highlights")
+GRADE_KEYS = CURVE_KEYS + WHEEL_KEYS
+_WHEEL_GAIN = 0.35
+
+
+def curve_is_identity(pts) -> bool:
+    return not pts or all(abs(x - y) < 1e-4 for x, y in pts) and len(pts) <= 2
+
+
+def wheel_is_identity(w) -> bool:
+    return not w or all(abs(float(v)) < 1e-4 for v in w)
+
+
+def curve_values(pts, n: int = 256) -> np.ndarray:
+    """Monotone cubic (Fritsch–Carlson) through the points, sampled at n steps of 0..1."""
+    x = np.linspace(0.0, 1.0, n)
+    if curve_is_identity(pts):
+        return x
+    pts = sorted((float(a), float(b)) for a, b in pts)
+    if pts[0][0] > 0:
+        pts.insert(0, (0.0, pts[0][1]))
+    if pts[-1][0] < 1:
+        pts.append((1.0, pts[-1][1]))
+    xs = np.array([p[0] for p in pts])
+    ys = np.array([p[1] for p in pts])
+    keep = np.concatenate([[True], np.diff(xs) > 1e-6])
+    xs, ys = xs[keep], ys[keep]
+    if len(xs) < 2:
+        return np.full(n, ys[0] if len(ys) else 0.0)
+    h = np.diff(xs)
+    delta = np.diff(ys) / h
+    m = np.empty(len(xs))
+    m[0], m[-1] = delta[0], delta[-1]
+    for i in range(1, len(xs) - 1):
+        if delta[i - 1] * delta[i] <= 0:
+            m[i] = 0.0
+        else:
+            w1, w2 = 2 * h[i] + h[i - 1], h[i] + 2 * h[i - 1]
+            m[i] = (w1 + w2) / (w1 / delta[i - 1] + w2 / delta[i])
+    i = np.clip(np.searchsorted(xs, x, side="right") - 1, 0, len(xs) - 2)
+    t = (x - xs[i]) / h[i]
+    t2, t3 = t * t, t * t * t
+    y = ((2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h[i] * m[i]
+         + (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * h[i] * m[i + 1])
+    return np.clip(y, 0.0, 1.0)
+
+
+def wheel_tint(dx: float, dy: float) -> np.ndarray:
+    """Zero-mean RGB shift for a wheel offset; hue angle is counter-clockwise from 3 o'clock."""
+    r = min(1.0, float(np.hypot(dx, dy)))
+    if r < 1e-6:
+        return np.zeros(3)
+    hue = (np.degrees(np.arctan2(dy, dx)) % 360.0) / 60.0
+    c = np.array([max(0.0, min(1.0, abs((hue + k) % 6 - 3) - 1)) for k in (0.0, 4.0, 2.0)])  # r, g, b
+    return (c - c.mean()) * r
+
+
+def grade_lut(d: dict) -> np.ndarray | None:
+    """Curves + Color Wheels as one 256×1×3 BGR uint8 LUT, or None when both are neutral."""
+    d = d or {}
+    curves = {k: d.get(k) for k in CURVE_KEYS}
+    wheels = {k: d.get(k) for k in WHEEL_KEYS}
+    if all(curve_is_identity(v) for v in curves.values()) and all(wheel_is_identity(v) for v in wheels.values()):
+        return None
+    x = np.linspace(0.0, 1.0, 256)
+    master = curve_values(curves["curve_master"])
+    out = []
+    for ch, key in enumerate(("curve_red", "curve_green", "curve_blue")):
+        y = np.interp(master, x, curve_values(curves[key]))
+        shift = np.zeros_like(y)
+        for wk, weight in (("wheel_shadows", (1 - y) ** 2), ("wheel_midtones", 4 * y * (1 - y)),
+                           ("wheel_highlights", y ** 2)):
+            w = wheels[wk]
+            if wheel_is_identity(w):
+                continue
+            dx, dy, lum = (list(w) + [0, 0, 0])[:3]
+            shift += weight * _WHEEL_GAIN * (wheel_tint(dx, dy)[ch] + float(lum))
+        out.append(np.clip(y + shift, 0.0, 1.0))
+    r, g, b = out
+    return np.clip(np.stack([b, g, r], axis=-1) * 255.0 + 0.5, 0, 255).astype(np.uint8).reshape(256, 1, 3)
+
+
 def lumetri_params(d: dict) -> dict:
     p = dict(LUMETRI_DEFAULTS)
     p.update({k: v for k, v in (d or {}).items() if k in LUMETRI_DEFAULTS})
@@ -43,7 +127,9 @@ def is_identity(d: dict) -> bool:
             continue
         if abs(float(p[k]) - float(v)) > 1e-6:
             return False
-    return True
+    d = d or {}
+    return all(curve_is_identity(d.get(k)) for k in CURVE_KEYS) and \
+        all(wheel_is_identity(d.get(k)) for k in WHEEL_KEYS)
 
 
 def _smooth(e0, e1, x):
@@ -168,6 +254,9 @@ def apply_lumetri(img: np.ndarray, d: dict, strength: float = 1.0) -> np.ndarray
             looked = table[q[:, :, 0], q[:, :, 1], q[:, :, 2]]
             k = max(0.0, min(1.0, p["lut_intensity"] / 100.0))
             out = looked if k >= 0.999 else cv2.addWeighted(looked, k, out, 1 - k, 0)
+    grade = grade_lut(d)
+    if grade is not None:        # Curves, then Color Wheels (Lumetri order: after Creative, before Vignette)
+        out = cv2.LUT(np.ascontiguousarray(out), grade)
     if abs(p["vignette"]) > 1e-6:
         h, w = out.shape[:2]
         out = cv2.multiply(out.astype(np.float32), _vignette_mask(w, h, float(p["vignette"])))

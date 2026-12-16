@@ -260,7 +260,8 @@ class Clip:
 
     def has_lumetri(self) -> bool:
         return any(abs(v) > 1e-6 for k, v in self.lumetri.items() if isinstance(v, (int, float))
-                   and k != "lut_intensity") or bool(self.lumetri.get("lut"))
+                   and k != "lut_intensity") or bool(self.lumetri.get("lut")) or \
+            any(k.startswith(("curve_", "wheel_")) for k in self.lumetri)
 
 
 def default_tracks() -> list[Track]:

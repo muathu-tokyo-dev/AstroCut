@@ -17,6 +17,7 @@ from ..model import TRANSITIONS
 from ..session import Session
 from ..timeline import EFFECT_MIME
 from ..widgets import Section, gradient_slider_style, sub_label, value_label
+from .color_widgets import CHANNEL_COLORS, ColorWheel, CurveEditor
 
 EFFECT_TREE = [
     ("Color Presets", [(f"lumetri:{n}", n) for n in PRESETS if n != "Original"]),
@@ -187,6 +188,65 @@ class LumetriPanel(QScrollArea):
             self.preset_grid.addWidget(b, i // 3, i % 3)
             self.preset_buttons.append((name, b))
 
+        # ---- Curves
+        sec = Section("Curves", key="lumetri.curves")
+        v.addWidget(sec)
+        sec.body.addWidget(sub_label("RGB Curves"))
+        chans = QHBoxLayout()
+        chans.setContentsMargins(10, 2, 10, 2)
+        chans.addStretch()
+        self.curve_buttons = {}
+        for ch, col in CHANNEL_COLORS.items():
+            b = QToolButton()
+            b.setCheckable(True)
+            b.setAutoExclusive(True)
+            b.setFixedSize(20, 20)
+            b.setToolTip(ch.capitalize())
+            b.setStyleSheet(f"QToolButton {{ background: {col}; border: 2px solid #232323; border-radius: 10px; }}"
+                            f"QToolButton:checked {{ border: 2px solid white; }}")
+            b.clicked.connect(lambda _=False, ch=ch: self.curves.set_channel(ch))
+            chans.addWidget(b)
+            self.curve_buttons[ch] = b
+        chans.addStretch()
+        sec.body.addLayout(chans)
+        self.curve_buttons["master"].setChecked(True)
+        self.curves = CurveEditor()
+        wrap = QHBoxLayout()
+        wrap.setContentsMargins(10, 0, 10, 6)
+        wrap.addWidget(self.curves)
+        sec.body.addLayout(wrap)
+        self.curves.edited.connect(lambda ch, pts: self._set_live("curve_" + ch, pts))
+        self.curves.finished.connect(self.s.commit)
+
+        # ---- Color Wheels
+        sec = Section("Color Wheels", key="lumetri.wheels")
+        v.addWidget(sec)
+        row = QHBoxLayout()
+        row.setContentsMargins(8, 4, 8, 8)
+        self.wheels = {}
+        for key, title in (("wheel_shadows", "Shadows"), ("wheel_midtones", "Midtones"),
+                           ("wheel_highlights", "Highlights")):
+            col = QVBoxLayout()
+            col.setSpacing(4)
+            lab = QLabel(title)
+            lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            wheel = ColorWheel(92)
+            lum = QSlider(Qt.Orientation.Horizontal)
+            lum.setRange(-100, 100)
+            lum.setToolTip(f"{title} brightness • double-click the wheel to reset both")
+            lum.setStyleSheet(gradient_slider_style("#111111", "#eeeeee"))
+            col.addWidget(lab)
+            col.addWidget(wheel, 0, Qt.AlignmentFlag.AlignHCenter)
+            col.addWidget(lum)
+            row.addLayout(col)
+            wheel.edited.connect(lambda dx, dy, k=key: self._wheel_changed(k))
+            wheel.resetRequested.connect(lambda lum=lum: lum.setValue(0))
+            wheel.finished.connect(self.s.commit)
+            lum.valueChanged.connect(lambda _=0, k=key: self._wheel_changed(k))
+            lum.sliderReleased.connect(self.s.commit)
+            self.wheels[key] = (wheel, lum)
+        sec.body.addLayout(row)
+
         sec = Section("Vignette", key="lumetri.vignette")
         v.addWidget(sec)
         g = grid()
@@ -241,6 +301,12 @@ class LumetriPanel(QScrollArea):
             sl.setValue(int(round(p[key] * scale)))
             val.setText(f"{p[key]:.1f}" if scale != 1 else str(int(round(p[key]))))
         self.lut_name.setText(os.path.basename(p["lut"]) if p["lut"] else "None")
+        d = c.lumetri if c else {}
+        self.curves.set_curves({ch: d.get("curve_" + ch) for ch in CHANNEL_COLORS})
+        for key, (wheel, lum) in self.wheels.items():
+            dx, dy, lv = (list(d.get(key) or []) + [0.0, 0.0, 0.0])[:3]
+            wheel.set_offset(dx, dy)
+            lum.setValue(int(round(lv * 100)))
         self._lock = False
         self._thumb_timer.start()
 
@@ -255,6 +321,24 @@ class LumetriPanel(QScrollArea):
         if key == "lut":
             self.lut_name.setText(os.path.basename(value) if value else "None")
         self.s.live()
+
+    def _set_live(self, key, value):
+        """Like _set, but None removes the key (neutral curve / wheel)."""
+        if self._lock:
+            return
+        for c in self.targets():
+            d = dict(c.lumetri)
+            if value is None:
+                d.pop(key, None)
+            else:
+                d[key] = value
+            c.lumetri = d
+        self.s.live()
+
+    def _wheel_changed(self, key):
+        wheel, lum = self.wheels[key]
+        val = [round(wheel.dx, 4), round(wheel.dy, 4), lum.value() / 100.0]
+        self._set_live(key, None if all(abs(x) < 1e-4 for x in val) else val)
 
     def pick_lut(self):
         p, _ = QFileDialog.getOpenFileName(self, "Choose LUT", "", "LUT (*.cube)")
