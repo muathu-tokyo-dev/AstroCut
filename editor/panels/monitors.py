@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import os
 
-from PyQt6.QtCore import QElapsedTimer, QMimeData, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QEvent, QElapsedTimer, QMimeData, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QDrag, QImage, QPainter, QPen, QPixmap, QPolygonF
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PyQt6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget, QStyle
@@ -133,23 +133,89 @@ def _transport(buttons):
     return ctr, out
 
 
+ZOOM_LEVELS = [("Fit", 0.0), ("10%", 0.1), ("25%", 0.25), ("50%", 0.5), ("75%", 0.75),
+               ("100%", 1.0), ("150%", 1.5), ("200%", 2.0), ("400%", 4.0)]
+
+
+def _zoom_combo(view) -> QComboBox:
+    """Select Zoom Level combo for a monitor (Fit / 10%…400%)."""
+    cb = QComboBox()
+    for name, z in ZOOM_LEVELS:
+        cb.addItem(name, z)
+    cb.setToolTip("Select Zoom Level — when zoomed in, drag with the middle mouse button to pan")
+    cb.setFixedWidth(70)
+    cb.currentIndexChanged.connect(lambda _: view.set_zoom(cb.currentData()))
+    return cb
+
+
 class FrameView(QWidget):
-    """Khung hiển thị hình, giữ đúng tỉ lệ khung."""
+    """Khung hiển thị hình, giữ đúng tỉ lệ khung. zoom 0 = Fit, otherwise a factor of the frame size."""
 
     def __init__(self):
         super().__init__()
         self.image: QImage | None = None
         self.aspect = 16 / 9
+        self.native: tuple[int, int] | None = None   # frame size in pixels (sequence / media)
+        self.zoom = 0.0
+        self.pan = QPointF(0, 0)
+        self._pan0 = None
         self.setMinimumSize(200, 120)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
-    def target_rect(self) -> QRectF:
+    def fit_rect(self) -> QRectF:
         w, h = self.width() - 8, self.height() - 8
         if w / max(1, h) > self.aspect:
             th, tw = h, h * self.aspect
         else:
             tw, th = w, w / self.aspect
         return QRectF((self.width() - tw) / 2, (self.height() - th) / 2, tw, th)
+
+    def native_size(self):
+        if self.native and self.native[0] > 1:
+            return self.native
+        if self.image is not None and not self.image.isNull():
+            return self.image.width(), self.image.height()
+        return None
+
+    def target_rect(self) -> QRectF:
+        ns = self.native_size()
+        if not self.zoom or not ns:
+            return self.fit_rect()
+        tw = ns[0] * self.zoom
+        th = tw / self.aspect
+        self._clamp_pan(tw, th)
+        return QRectF((self.width() - tw) / 2 + self.pan.x(), (self.height() - th) / 2 + self.pan.y(), tw, th)
+
+    def _clamp_pan(self, tw, th):
+        mx = max(0.0, (tw - self.width()) / 2 + 20)
+        my = max(0.0, (th - self.height()) / 2 + 20)
+        self.pan = QPointF(max(-mx, min(mx, self.pan.x())), max(-my, min(my, self.pan.y())))
+
+    def set_zoom(self, z: float):
+        self.zoom = float(z or 0.0)
+        self.pan = QPointF(0, 0)
+        self.update()
+
+    def start_pan(self, pos: QPointF):
+        self._pan0 = (QPointF(pos), QPointF(self.pan))
+        self.setCursor(Qt.CursorShape.ClosedHandCursor)
+
+    def event(self, e):
+        t = e.type()
+        if t == QEvent.Type.MouseButtonPress and e.button() == Qt.MouseButton.MiddleButton and self.zoom:
+            self.start_pan(e.position())
+            return True
+        if self._pan0 is not None:
+            if t == QEvent.Type.MouseMove:
+                p0, pan0 = self._pan0
+                self.pan = pan0 + (e.position() - p0)
+                self.update()
+                return True
+            if t == QEvent.Type.MouseButtonRelease:
+                self._pan0 = None
+                self.unsetCursor()
+                return True
+        return super().event(e)
 
     def paint_base(self, p: QPainter):
         p.fillRect(self.rect(), QColor(theme.PANEL))
@@ -278,7 +344,8 @@ class SourceMonitor(QWidget):
         self.drag_a = DragHandle(self, "a")
         for b in (self.drag_v, self.drag_a):
             b.setEnabled(False)
-        v.addLayout(_info_row(self.tc, None, self.drag_v, self.drag_a, self.name, None, self.dur))
+        self.zoom = _zoom_combo(self.view)
+        v.addLayout(_info_row(self.tc, self.zoom, None, self.drag_v, self.drag_a, self.name, None, self.dur))
         self.scrub = Scrubber()
         self.scrub.seek.connect(self.seek)
         v.addWidget(self.scrub)
@@ -326,6 +393,8 @@ class SourceMonitor(QWidget):
         self.media = m
         self.in_pt, self.out_pt = in_pt, out_pt
         self.name.setText(m.name)
+        self.view.native = (m.width, m.height) if m.width and m.height else None
+        self.view.pan = QPointF(0, 0)
         self.drag_v.setEnabled(m.kind in ("video", "image"))
         self.drag_a.setEnabled(bool(m.has_audio))
         self.view.aspect = (m.width / m.height) if m.width and m.height else 16 / 9
@@ -575,11 +644,15 @@ class ProgramView(FrameView):
             return
         c = mon.session.primary()
         if c is None or self.box is None or c.kind == "audio":
+            if self.zoom and e.button() == Qt.MouseButton.LeftButton:
+                self.start_pan(pos)
             return
         pts = [self._to_view(self.box[i], r) for i in range(4)]
         ctr = self._pivot_view(pts, r)
         mode = self._hit_mode(pos, pts)
         if mode is None:
+            if self.zoom and e.button() == Qt.MouseButton.LeftButton:
+                self.start_pan(pos)
             return
         t = mon.session.playhead
         self._drag = {"mode": mode, "p0": pos, "ctr": ctr, "x0": c.value("pos_x", t), "y0": c.value("pos_y", t),
@@ -657,7 +730,8 @@ class ProgramMonitor(QWidget):
         self.proxy.setToolTip("Toggle proxies (create them in the Project panel)")
         self.dur = QLabel("00:00:00:00")
         self.dur.setObjectName("Duration")
-        v.addLayout(_info_row(self.tc, None, self.quality, self.proxy, self.dur))
+        self.zoom = _zoom_combo(self.view)
+        v.addLayout(_info_row(self.tc, self.zoom, None, self.quality, self.proxy, self.dur))
         # Comparison View bar (shown while comparing)
         self.ref_t = 0.0
         self.compare_bar = QWidget()

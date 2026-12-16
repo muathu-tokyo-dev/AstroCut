@@ -560,6 +560,7 @@ class MainWindow(QMainWindow):
         self.lumetri.btn_compare.clicked.connect(self.program.toggle_compare)
         self.program.view.typeClick.connect(self._type_click)
         self.program.quality.currentIndexChanged.connect(lambda _: self.request_render())
+        self.program.zoom.currentIndexChanged.connect(lambda _: self.request_render())
         self.program.proxy.toggled.connect(self._toggle_proxy)
         self.effects.applyRequested.connect(self.apply_effect)
         self.graphics_panel.newGraphic.connect(self.new_item)
@@ -1125,6 +1126,9 @@ class MainWindow(QMainWindow):
         pr = self.s.project
         sc = min(1.0, 960 / max(pr.width, pr.height)) * self.program.scale() if self.playing else \
             min(1.0, 1280 / max(pr.width, pr.height)) * self.program.scale()
+        if self.program.view.zoom and not self.playing:
+            # zoomed in: render close to 1:1 so 100%+ shows real detail
+            sc = min(1.0, self.program.view.zoom) * self.program.scale()
         W = max(2, int(pr.width * sc) // 2 * 2)
         H = max(2, int(pr.height * sc) // 2 * 2)
         t = self.s.playhead
@@ -1136,6 +1140,7 @@ class MainWindow(QMainWindow):
         view = self.program.view
         view.image = img
         view.render_size = (W, H)
+        view.native = (pr.width, pr.height)
         c = self.s.primary()
         view.box = self.renderer.boxes.get(c.id) if c is not None and not self.playing else None
         view.pivot = None

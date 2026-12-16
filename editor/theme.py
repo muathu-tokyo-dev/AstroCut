@@ -26,13 +26,13 @@ TRACK_HEAD = "#262626"
 UI_FONT = "Segoe UI"
 
 CLIP_COLORS = {
-    "video": QColor(96, 143, 209),    # cerulean
+    "video": QColor(58, 138, 150),    # teal
     "image": QColor(197, 114, 199),   # magenta
     "text": QColor(186, 104, 190),
     "shape": QColor(186, 104, 190),
     "color": QColor(214, 128, 205),
     "adjust": QColor(226, 140, 222),
-    "audio": QColor(66, 122, 178),    # deep blue
+    "audio": QColor(48, 112, 72),     # green
     "caption": QColor(214, 122, 52),  # orange
 }
 

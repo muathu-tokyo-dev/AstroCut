@@ -46,6 +46,7 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | h3_test.py | Mask, Time Remapping |
 | h4_test.py | Voice-over (dùng bộ ghi giả) |
 | m1_test.py | Drag Video Only / Drag Audio Only từ Source Monitor |
+| ui2_test.py | Thả file từ Explorer vào Project, chiều cao tối thiểu Timeline, zoom monitor, bấm chỗ trống để dời playhead, render bar |
 | shot.py | Chụp ảnh UI theo workspace |
 
 Lần chạy cuối, tất cả đều in `FAILS: 0`, `OK`, và registry không đổi.
@@ -55,9 +56,8 @@ Lần chạy cuối, tất cả đều in `FAILS: 0`, `OK`, và registry không 
 ### Ưu tiên Trung bình
 
 1. ~~**Source Monitor: kéo riêng hình hoặc tiếng.**~~ **Đã xong.** `DragHandle` trong `monitors.py`; MEDIA_MIME giờ là `path|in|out|part` (part `v`/`a`/rỗng, dạng 3 trường cũ vẫn đọc được).
-2. **Timeline: thanh zoom hai đầu và thanh render.**
-   - Thay thanh cuộn ngang bằng thanh có hai tay kéo ở hai đầu để zoom.
-   - Thêm render bar dưới ruler: xanh lá = nhẹ, vàng = hiệu ứng nặng (lumetri/mask/blend), đỏ = cần render.
+2. **Timeline: thanh zoom hai đầu.** Thay thanh cuộn ngang bằng thanh có hai tay kéo ở hai đầu để zoom.
+   - Render bar đã xong (`timeline.render_segments`, `clip_cost`): xanh = không hiệu ứng, vàng = có hiệu ứng, đỏ = nhiều hiệu ứng/lớp chồng. Chưa có bộ nhớ đệm render nên "xanh" nghĩa là "không cần render".
    - Code liên quan: `TimelineCanvas.pps`, `offset`, `viewChanged`, `sync_scroll`.
 3. **Công cụ mới.**
    - Thêm Pen (P), Zoom (Z) và nhóm hình khối (Rectangle/Ellipse) vào cột Tools (`TimelinePanel`, objectName `ToolsColumn`). Hiện chưa có phím A (Track Select Forward).

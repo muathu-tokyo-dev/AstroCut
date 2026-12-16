@@ -7,7 +7,7 @@ import math
 import numpy as np
 from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QPolygonF
-from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QHBoxLayout, QInputDialog, QLabel, QMenu, QScrollArea, QScrollBar,
+from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu, QScrollArea, QScrollBar,
                              QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget)
 
 from . import theme
@@ -38,6 +38,52 @@ def fmt_tc(t: float, fps: int = 30) -> str:
     f = total % fps
     s = total // fps
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}:{f:02d}"
+
+
+VISUAL_KINDS = ("video", "image", "color", "adjust", "text", "shape")
+RENDER_COLORS = {0: QColor(70, 185, 95), 1: QColor(222, 190, 48), 2: QColor(222, 64, 52)}
+
+
+def clip_cost(c: Clip) -> int:
+    """How heavy a clip is to preview: 1 point per effect that is computed per frame."""
+    cost = 0
+    if c.has_lumetri():
+        cost += 1
+    if c.mask:
+        cost += 1
+    if c.blend != "normal":
+        cost += 1
+    if abs(c.remap - 1.0) > 1e-6 or "remap" in c.keyframes:
+        cost += 1
+    if abs(c.speed - 1.0) > 1e-6:
+        cost += 1
+    if c.kind == "adjust":
+        cost += 1
+    if c.trans_in or c.trans_out:
+        cost += 1
+    return cost
+
+
+def render_segments(pr) -> list[tuple[float, float, int]]:
+    """Render bar under the ruler: (start, end, level) with 0 = green (light, plays smoothly),
+    1 = yellow (effects, should still play), 2 = red (heavy: stacked effects / many layers, may lag).
+    AstroCut has no preview-render cache, so green means "nothing to render" rather than "rendered"."""
+    hidden = {t.id for t in pr.tracks if getattr(t, "hidden", False)}
+    vis = [c for c in pr.clips if c.kind in VISUAL_KINDS and c.track_id not in hidden]
+    cuts = sorted({round(x, 6) for c in vis for x in (c.start, c.end)})
+    out: list[tuple[float, float, int]] = []
+    for a, b in zip(cuts, cuts[1:]):
+        mid = (a + b) / 2
+        on = [c for c in vis if c.start <= mid < c.end]
+        if not on:
+            continue
+        total = sum(clip_cost(c) for c in on) + max(0, len(on) - 2)
+        level = 0 if total == 0 else (1 if total <= 2 else 2)
+        if out and out[-1][2] == level and abs(out[-1][1] - a) < 1e-6:
+            out[-1] = (out[-1][0], b, level)
+        else:
+            out.append((a, b, level))
+    return out
 
 
 class TimelineCanvas(QWidget):
@@ -197,10 +243,9 @@ class TimelineCanvas(QWidget):
             b = pr.out_point if pr.out_point >= 0 else pr.duration()
             p.fillRect(QRectF(self.x_of(a), 0, (b - a) * self.pps, RULER_H), QColor(45, 140, 235, 45))
             p.fillRect(QRectF(self.x_of(a), RULER_H - 3, (b - a) * self.pps, 3), QColor(77, 161, 255, 200))
-        # duration of the sequence (thin bar, like the work area)
-        dur = pr.duration()
-        if dur > 0:
-            p.fillRect(QRectF(self.x_of(0), RULER_H - 2, dur * self.pps, 2), QColor(214, 190, 60, 150))
+        # render bar: green = light, yellow = effects, red = heavy (may lag)
+        for a, b, level in render_segments(pr):
+            p.fillRect(QRectF(self.x_of(a), RULER_H - 3, (b - a) * self.pps, 3), RENDER_COLORS[level])
         step = next((s for s in (1 / pr.fps, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800)
                      if s * self.pps >= 96), 3600)
         minor = step / 5 if step >= 1 else step / 2
@@ -482,7 +527,7 @@ class TimelineCanvas(QWidget):
             path.lineTo(x, mid + a)
         path.closeSubpath()
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(150, 205, 255, 210))
+        p.setBrush(QColor(120, 230, 140, 215) if c.kind == "audio" else QColor(150, 205, 255, 210))
         p.drawPath(path)
 
     # ------------------------------------------------ hút cạnh
@@ -530,6 +575,9 @@ class TimelineCanvas(QWidget):
         if c is None:
             if not (e.modifiers() & Qt.KeyboardModifier.ShiftModifier):
                 self.s.select([])
+            # click on empty space: move the playhead there (drag to scrub)
+            self._drag = {"mode": "playhead"}
+            self.s.set_playhead(self._snap(self.t_of(pos.x())) if self.s.snapping else self.t_of(pos.x()))
             return
         if self.s.track_locked(c.track_id):
             return
@@ -1102,7 +1150,18 @@ class TimelinePanel(QWidget):
         tl.addStretch(1)
         self.tool_buttons["select"].setChecked(True)
         session.toolChanged.connect(lambda k: self.tool_buttons[k].setChecked(True))
-        lay.addWidget(tools)
+        # The tool column scrolls (mouse wheel) instead of forcing a tall minimum height, so the
+        # monitors above the timeline can be dragged down as far as the user wants.
+        tools_sa = QScrollArea()
+        tools_sa.setObjectName("ToolsScroll")
+        tools_sa.setWidget(tools)
+        tools_sa.setWidgetResizable(True)
+        tools_sa.setFixedWidth(38)
+        tools_sa.setFrameShape(QFrame.Shape.NoFrame)
+        tools_sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        tools_sa.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        tools_sa.setMinimumHeight(0)
+        lay.addWidget(tools_sa)
 
         mid = QWidget()
         mv = QVBoxLayout(mid)

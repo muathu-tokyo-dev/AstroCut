@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QInputDialog, QLabe
 
 from .. import ffmpeg_utils as fu
 from .. import theme
-from ..model import MediaInfo
+from ..model import MediaInfo, media_kind_from_ext
 from ..session import Session
 from ..timeline import MEDIA_MIME, WAVE_RATE, fmt_tc
 
@@ -80,7 +80,50 @@ class Assets(QObject):
         self.pool.submit(job)
 
 
-class _Tree(QTreeWidget):
+def dropped_files(md) -> list[str]:
+    """Local files in a drop from File Explorer; folders are searched for media files."""
+    out = []
+    for u in md.urls():
+        if not u.isLocalFile():
+            continue
+        p = u.toLocalFile()
+        if os.path.isdir(p):
+            for base, _, names in os.walk(p):
+                out += [os.path.join(base, n) for n in sorted(names) if media_kind_from_ext(n)]
+        elif os.path.isfile(p):
+            out.append(p)
+    return out
+
+
+class _FileDrop:
+    """Accept files dragged in from File Explorer (calls self.on_files(paths))."""
+    on_files = None
+
+    def _ext(self, e):
+        md = e.mimeData()
+        return md.hasUrls() and not md.hasFormat(MEDIA_MIME)
+
+    def dragEnterEvent(self, e):
+        if self._ext(e):
+            e.setDropAction(Qt.DropAction.CopyAction)
+            e.accept()
+        else:
+            e.ignore()
+
+    def dragMoveEvent(self, e):
+        self.dragEnterEvent(e)
+
+    def dropEvent(self, e):
+        if not self._ext(e):
+            e.ignore()
+            return
+        e.setDropAction(Qt.DropAction.CopyAction)
+        e.accept()
+        if self.on_files:
+            self.on_files(dropped_files(e.mimeData()))
+
+
+class _Tree(_FileDrop, QTreeWidget):
     def mimeData(self, items):
         md = QMimeData()
         paths = [i.data(0, ROLE_PATH) for i in items if i.data(0, ROLE_PATH)]
@@ -91,7 +134,7 @@ class _Tree(QTreeWidget):
         return [MEDIA_MIME]
 
 
-class _Grid(QListWidget):
+class _Grid(_FileDrop, QListWidget):
     def mimeData(self, items):
         md = QMimeData()
         md.setData(MEDIA_MIME, "\n".join(i.data(ROLE_PATH) for i in items).encode("utf-8"))
@@ -120,10 +163,12 @@ class ProjectPanel(QWidget):
         self.count.setObjectName("Dim")
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search…")
+        self.search.addAction(theme.icon("search", 16), QLineEdit.ActionPosition.LeadingPosition)
+        self.search.setMaximumWidth(260)
         self.search.textChanged.connect(self.rebuild)
-        tl.addWidget(self.count)
+        tl.addWidget(self.search, 1)
         tl.addStretch(1)
-        tl.addWidget(self.search, 2)
+        tl.addWidget(self.count)
         v.addWidget(top)
 
         self.tree = _Tree()
@@ -133,7 +178,9 @@ class ProjectPanel(QWidget):
         self.tree.setIconSize(QSize(40, 24))
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setDragEnabled(True)
-        self.tree.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
+        self.tree.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
+        self.tree.setAcceptDrops(True)
+        self.tree.on_files = self.import_dropped
         self.tree.itemDoubleClicked.connect(self._dbl_tree)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._menu)
@@ -147,6 +194,9 @@ class ProjectPanel(QWidget):
         self.grid.setWordWrap(True)
         self.grid.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.grid.setDragEnabled(True)
+        self.grid.setAcceptDrops(True)
+        self.grid.viewport().setAcceptDrops(True)   # setMovement(Static) switches viewport drops off
+        self.grid.on_files = self.import_dropped
         self.grid.itemDoubleClicked.connect(lambda it: self.openInSource.emit(it.data(ROLE_PATH)))
         self.grid.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.grid.customContextMenuRequested.connect(self._menu)
@@ -186,6 +236,11 @@ class ProjectPanel(QWidget):
         session.mediaAdded.connect(lambda m: (self.assets.request(m), self.rebuild()))
         session.projectReset.connect(self._on_reset)
         assets.updated.connect(self._refresh_icon)
+
+    def import_dropped(self, paths):
+        n = self.s.import_files(paths)
+        if not n:
+            self.s.message.emit("No supported media files in the drop.", 4000)
 
     def _on_reset(self):
         for m in self.s.project.media.values():
