@@ -681,6 +681,8 @@ class ProjectPanel(QWidget):
             m.addAction("Open Sequence" if paths[0].startswith("seq:") else "Open in Source Monitor",
                         lambda: self.openInSource.emit(paths[0]))
             m.addAction("Overwrite at Playhead", lambda: self.window().insert_paths(paths, "overwrite"))
+            if paths[0].startswith("seq:"):
+                m.addAction("Sequence Settings…", lambda: self.window().sequence_settings(paths[0][4:]))
             mv = m.addMenu("Move to Bin")
             for b in [""] + self.s.project.bins:
                 mv.addAction(b or "(Root)", lambda b=b: self._move_to_bin(paths, b))

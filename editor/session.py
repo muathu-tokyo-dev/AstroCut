@@ -40,6 +40,7 @@ class Session(QObject):
         self.audio_version = 0
         self.clipboard: list[dict] = []
         self._playheads: dict[str, float] = {}     # playhead of each sequence while another is open
+        self.closed_tabs: set[str] = set()         # sequences whose Timeline tab is closed (view state only)
         self._hist_timer = QTimer(self)
         self._hist_timer.setSingleShot(True)
         self._hist_timer.setInterval(500)
@@ -52,6 +53,7 @@ class Session(QObject):
         self.selected = []
         self.playhead = 0.0
         self._playheads = {}
+        self.closed_tabs = set()
         self.history.reset(project)
         self.dirty = False
         self.audio_version += 1
@@ -109,6 +111,7 @@ class Session(QObject):
         if self._hist_timer.isActive():
             self.commit()
         self._playheads[pr.seq_id] = self.playhead
+        self.closed_tabs.discard(sid)
         pr.switch(sid)
         self.selected = []
         self.playhead = self._playheads.get(sid, 0.0)
@@ -146,6 +149,42 @@ class Session(QObject):
         self.sequencesChanged.emit()
         return True
 
+    def sequence_settings(self, sid: str, name: str | None = None, width: int | None = None,
+                          height: int | None = None, fps: int | None = None) -> bool:
+        """Sequence > Sequence Settings: rename / resize / change the timebase of a sequence (one undo step)."""
+        pr = self.project
+        m = pr.seq_meta(sid)
+        d = pr.seq_data(sid)
+        if m is None or d is None:
+            return False
+        new = {"width": int(width or d["width"]), "height": int(height or d["height"]), "fps": int(fps or d["fps"])}
+        name = (name or "").strip() or m["name"]
+        if name == m["name"] and all(d.get(k) == v for k, v in new.items()):
+            return False
+        m["name"] = name
+        if sid == pr.seq_id:
+            pr.width, pr.height, pr.fps = new["width"], new["height"], new["fps"]
+        else:   # a new dict, so render caches keyed on the stored dict see the change
+            pr.packed[sid] = {**d, **new}
+        self.commit()
+        if sid == pr.seq_id:
+            self.projectReset.emit()
+        self.sequencesChanged.emit()
+        return True
+
+    def close_tab(self, sid: str) -> bool:
+        """Close a sequence's Timeline tab (the sequence stays in the project). The last open tab stays."""
+        pr = self.project
+        open_ids = [i for i in pr.sequence_ids() if i not in self.closed_tabs]
+        if sid not in open_ids or len(open_ids) < 2:
+            return False
+        if sid == pr.seq_id:
+            k = open_ids.index(sid)
+            self.switch_sequence(open_ids[k + 1] if k + 1 < len(open_ids) else open_ids[k - 1])
+        self.closed_tabs.add(sid)
+        self.sequencesChanged.emit()
+        return True
+
     def delete_sequence(self, sid: str) -> bool:
         pr = self.project
         if len(pr.sequence_ids()) < 2:
@@ -158,6 +197,7 @@ class Session(QObject):
             ids = pr.sequence_ids()
             self.switch_sequence(ids[ids.index(sid) - 1] if ids.index(sid) else ids[1])
         pr.remove_sequence(sid)
+        self.closed_tabs.discard(sid)
         pr.freeform.pop("seq:" + sid, None)
         self._playheads.pop(sid, None)
         self.commit()

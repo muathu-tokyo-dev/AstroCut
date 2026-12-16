@@ -402,7 +402,7 @@ class MainWindow(QMainWindow):
         act(m, "Export Captions (.srt)…", self.export_srt)
         act(m, "Copy YouTube Chapters (from Markers)", self.youtube_chapters)
         m.addSeparator()
-        act(m, "Project Settings…", self.project_settings)
+        act(m, "Project Settings…", self.project_settings)  # = Sequence Settings of the open sequence
         m.addSeparator()
         act(m, "Exit", self.close, "Ctrl+Q")
 
@@ -437,6 +437,8 @@ class MainWindow(QMainWindow):
         act(m, "New Sequence", lambda: s.new_sequence(), "Ctrl+N")
         act(m, "Rename Sequence…", lambda: self.timeline_panel.rename_sequence(s.project.seq_id))
         act(m, "Delete Sequence", lambda: s.delete_sequence(s.project.seq_id))
+        act(m, "Sequence Settings…", lambda: self.sequence_settings(s.project.seq_id))
+        act(m, "Close Sequence Tab", lambda: s.close_tab(s.project.seq_id))
         m.addSeparator()
         act(m, "Add Edit", lambda: s.razor(s.playhead), "Ctrl+K")
         act(m, "Add Edit to All Tracks", lambda: s.razor(s.playhead, all_tracks=True), "Ctrl+Shift+K")
@@ -748,36 +750,19 @@ class MainWindow(QMainWindow):
                 pass
 
     def project_settings(self):
+        self.sequence_settings(self.s.project.seq_id)
+
+    def sequence_settings(self, sid: str | None = None):
+        from .panels.seq_settings import SequenceSettingsDialog
         pr = self.s.project
-        d = QDialog(self)
-        d.setWindowTitle("Project Settings")
-        f = QFormLayout(d)
-        res = QComboBox()
-        opts = [("1080p HD – YouTube (1920×1080)", 1920, 1080), ("720p HD (1280×720)", 1280, 720),
-                ("4K UHD (3840×2160)", 3840, 2160), ("Vertical – Shorts/TikTok (1080×1920)", 1080, 1920),
-                ("Square (1080×1080)", 1080, 1080), ("Cinema 2.39:1 (1920×804)", 1920, 804)]
-        for n, w, h in opts:
-            res.addItem(n, (w, h))
-        idx = next((i for i, (_, w, h) in enumerate(opts) if (w, h) == (pr.width, pr.height)), -1)
-        if idx < 0:
-            res.addItem(f"Custom ({pr.width}×{pr.height})", (pr.width, pr.height))
-            idx = res.count() - 1
-        res.setCurrentIndex(idx)
-        fps = QComboBox()
-        for v in (24, 25, 30, 50, 60):
-            fps.addItem(f"{v} fps", v)
-        fps.setCurrentIndex(max(0, fps.findData(pr.fps)))
-        f.addRow("Frame Size", res)
-        f.addRow("Frame Rate", fps)
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        bb.accepted.connect(d.accept)
-        bb.rejected.connect(d.reject)
-        f.addRow(bb)
-        if d.exec():
-            pr.width, pr.height = res.currentData()
-            pr.fps = fps.currentData()
-            self.program.view.aspect = pr.width / pr.height
-            self.s.commit()
+        sid = sid or pr.seq_id
+        m, d = pr.seq_meta(sid), pr.seq_data(sid)
+        if m is None or d is None:
+            return
+        dlg = SequenceSettingsDialog(self, m["name"], d["width"], d["height"], d["fps"])
+        if dlg.exec():
+            name, w, h, fps = dlg.values()
+            self.s.sequence_settings(sid, name, w, h, fps)
 
     def closeEvent(self, e):
         self.voice.stop()
@@ -1271,6 +1256,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Preview error: {ex}", 4000)
             return
         view = self.program.view
+        view.aspect = pr.width / max(1, pr.height)
         view.image = img
         view.render_size = (W, H)
         view.native = (pr.width, pr.height)

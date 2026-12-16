@@ -496,8 +496,12 @@ class Renderer:
                 return
             boxes = self.boxes
             self._depth += 1
+            # a nested sequence of another frame size is fitted (letterboxed), not stretched
+            k_fit = min(W / max(1, sub.width), H / max(1, sub.height))
+            sw = max(2, int(round(sub.width * k_fit)))
+            sh = max(2, int(round(sub.height * k_fit)))
             try:
-                img, _ = self.render(sub, c.in_point + c.remap_offset(t - c.start) * c.speed, W, H,
+                img, _ = self.render(sub, c.in_point + c.remap_offset(t - c.start) * c.speed, sw, sh,
                                      transparent=True)
             finally:
                 self._depth -= 1

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Run every manual test script and check the real registry is untouched.
+# Git Bash, from the repo root:  bash tests/manual/run_all.sh <scratch dir> [script names...]
+set -u
+SCR="$1"; shift
+mkdir -p "$SCR/out"
+SCRW=$(cd "$SCR" && pwd -W)
+export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTINGS="$SCRW/out/t.ini"
+PY=.venv/Scripts/python.exe
+if [ ! -f "$SCR/sample.mp4" ]; then
+  # ffmpeg may not be on Git Bash's PATH: ffmpeg_utils finds it
+  $PY -c "import sys; sys.path.insert(0, '.'); from editor import ffmpeg_utils as fu; fu.run([fu.FFMPEG, '-y', '-v', 'error',
+'-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30:duration=8', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=8',
+'-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', sys.argv[1]], check=True)" "$SCRW/sample.mp4" \
+    || { echo "cannot make sample.mp4"; exit 2; }
+fi
+ALL="e2e interact home_test h1_test h2_test h3_test h4_test m1_test m2_test m3_test m4_test m5_test m6_test
+     l1_test l2_test l3_test l4_test l5_test p2_test p3_test p4_test ui2_test ui3_test ui4_test s1_test s2_test"
+LIST="${*:-$ALL}"
+reg query 'HKCU\Software\AstroCut' /s > "$SCR/reg_before.txt" 2>&1
+bad=0
+for f in $LIST; do
+  arg2="$SCRW"
+  [ "$f" = home_test ] && arg2="$SCRW/out"
+  $PY -u tests/manual/$f.py "$(pwd -W)" "$arg2" > "$SCR/out/run_$f.log" 2>&1
+  rc=$?
+  last=$(grep -E 'FAILS|^OK' "$SCR/out/run_$f.log" | tail -1)
+  echo "$f rc=$rc $last"
+  if [ $rc -ne 0 ]; then bad=$((bad + 1)); fi
+done
+reg query 'HKCU\Software\AstroCut' /s > "$SCR/reg_after.txt" 2>&1
+if diff -q "$SCR/reg_before.txt" "$SCR/reg_after.txt" > /dev/null; then echo REG_SAME; else echo REG_CHANGED; bad=$((bad + 1)); fi
+echo "FAILED SCRIPTS: $bad"
+exit $bad

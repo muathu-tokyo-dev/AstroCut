@@ -814,6 +814,9 @@ def describe_change(prev: dict | None, cur: dict) -> str:
         if q != ps[i]:
             if {k: v for k, v in q.items() if k != "name"} == {k: v for k, v in ps[i].items() if k != "name"}:
                 return "Rename Sequence"
+            if {k: v for k, v in q.items() if k not in ("name", "width", "height", "fps")} == \
+                    {k: v for k, v in ps[i].items() if k not in ("name", "width", "height", "fps")}:
+                return "Sequence Settings"
             if q.get("bin") != ps[i].get("bin") and {k: v for k, v in q.items() if k != "bin"} == \
                     {k: v for k, v in ps[i].items() if k != "bin"}:
                 return "Project Item"
@@ -857,6 +860,8 @@ def _describe_flat(prev: dict, cur: dict) -> str:
             if keys & set(fields_):
                 return label
         return "Edit Clip"
+    if any(prev.get(k) != cur.get(k) for k in ("width", "height", "fps")):
+        return "Sequence Settings"
     pt = {t["id"]: t for t in prev.get("tracks", [])}
     for t in cur.get("tracks", []):
         o = pt.get(t["id"])

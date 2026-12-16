@@ -5,7 +5,7 @@ import copy
 import math
 
 import numpy as np
-from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QPointF, QTimer, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu, QScrollArea,
                              QSizePolicy, QSlider, QTabBar, QToolButton, QVBoxLayout, QWidget)
@@ -1543,6 +1543,9 @@ class TimelinePanel(QWidget):
         self.seq_tabs.setDocumentMode(True)
         self.seq_tabs.setExpanding(False)
         self.seq_tabs.setUsesScrollButtons(True)
+        self.seq_tabs.setTabsClosable(True)
+        self.seq_tabs.tabCloseRequested.connect(   # later: the close button is rebuilt with the tabs
+            lambda i: QTimer.singleShot(0, lambda sid=self.seq_tabs.tabData(i): self.s.close_tab(sid)))
         self.seq_tabs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.seq_tabs.customContextMenuRequested.connect(self._tab_menu)
         self.seq_tabs.currentChanged.connect(self._tab_changed)
@@ -1626,9 +1629,18 @@ class TimelinePanel(QWidget):
         while tb.count():
             tb.removeTab(0)
         for m in pr.seqs or [pr.seq_meta(pr.seq_id)]:
+            if m["id"] in self.s.closed_tabs and m["id"] != pr.seq_id:
+                continue
             i = tb.addTab(m["name"])
             tb.setTabData(i, m["id"])
-            tb.setTabToolTip(i, f"{m['name']} — {fmt_tc(pr.seq_duration(m['id']), pr.fps)}")
+            d = pr.seq_data(m["id"]) or {}
+            tb.setTabToolTip(i, f"{m['name']} — {fmt_tc(pr.seq_duration(m['id']), pr.fps)} · "
+                                f"{d.get('width')}×{d.get('height')} {d.get('fps')} fps")
+        if tb.count() == 1:     # the only tab cannot be closed
+            for side in (QTabBar.ButtonPosition.RightSide, QTabBar.ButtonPosition.LeftSide):
+                btn = tb.tabButton(0, side)
+                if btn is not None:
+                    btn.hide()
         ids = [tb.tabData(i) for i in range(tb.count())]
         tb.setCurrentIndex(ids.index(pr.seq_id) if pr.seq_id in ids else 0)
         tb.blockSignals(False)
@@ -1653,6 +1665,8 @@ class TimelinePanel(QWidget):
         m.addAction("New Sequence", lambda: self.s.new_sequence())
         if sid:
             m.addAction("Rename…", lambda: self.rename_sequence(sid))
+            m.addAction("Sequence Settings…", lambda: self.window().sequence_settings(sid))
+            m.addAction("Close", lambda: self.s.close_tab(sid))
             m.addAction("Delete Sequence", lambda: self.s.delete_sequence(sid))
         m.exec(self.seq_tabs.mapToGlobal(pos))
 
