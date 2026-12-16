@@ -1,9 +1,10 @@
 """Small shared widgets: collapsible sections and value labels."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QPointF, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QPointF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen, QPolygonF
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QLayout, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (QAbstractSpinBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLayout, QSizePolicy,
+                             QVBoxLayout, QWidget)
 
 from . import theme
 
@@ -112,3 +113,86 @@ def sub_label(text: str) -> QLabel:
     lab = QLabel(text)
     lab.setStyleSheet(f"color:{theme.TEXT_BRIGHT}; font-weight:600; padding-top:4px;")
     return lab
+
+
+class ScrubSpin(QDoubleSpinBox):
+    """Numeric field you can drag left/right to change (Premiere-style "scrubby" value).
+
+    Drag: one step per pixel (Shift ×10, Ctrl ×0.1). A click without dragging starts typing.
+    The mouse wheel only changes the value while the field is being edited, so panels still scroll.
+    """
+    scrubStarted = pyqtSignal()
+    scrubFinished = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("Value")
+        self.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.setKeyboardTracking(False)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self._press_x = None
+        self._v0 = 0.0
+        self.scrubbing = False
+        self.editing = False
+        le = self.lineEdit()
+        le.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        le.installEventFilter(self)
+        le.setCursor(Qt.CursorShape.SizeHorCursor)
+
+    def eventFilter(self, obj, e):
+        if obj is not self.lineEdit():
+            return False
+        t = e.type()
+        if t == QEvent.Type.FocusIn:
+            if e.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason):
+                self._start_editing()
+        elif t == QEvent.Type.FocusOut:
+            self.editing = False
+            obj.setCursor(Qt.CursorShape.SizeHorCursor)
+        elif self.editing:
+            return False                      # typing: normal text-field behaviour
+        elif t == QEvent.Type.MouseButtonPress and e.button() == Qt.MouseButton.LeftButton:
+            self._press_x = e.globalPosition().x()
+            self._v0 = self.value()
+            self.scrubbing = False
+            return True
+        elif t == QEvent.Type.MouseMove and self._press_x is not None:
+            dx = e.globalPosition().x() - self._press_x
+            if not self.scrubbing and abs(dx) >= 3:
+                self.scrubbing = True
+                self.scrubStarted.emit()
+            if self.scrubbing:
+                mods = e.modifiers()
+                mult = 10.0 if mods & Qt.KeyboardModifier.ShiftModifier else \
+                    0.1 if mods & Qt.KeyboardModifier.ControlModifier else 1.0
+                self.setValue(self._v0 + round(dx) * self.singleStep() * mult)
+            return True
+        elif t == QEvent.Type.MouseButtonRelease and self._press_x is not None:
+            self._press_x = None
+            if self.scrubbing:
+                self.scrubbing = False
+                self.scrubFinished.emit()
+            else:
+                self._start_editing()
+                self.setFocus(Qt.FocusReason.MouseFocusReason)
+                self.selectAll()
+            return True
+        return False
+
+    def _start_editing(self):
+        self.editing = True
+        self.lineEdit().setCursor(Qt.CursorShape.IBeamCursor)
+
+    def wheelEvent(self, e):
+        if self.editing:
+            super().wheelEvent(e)
+        else:
+            e.ignore()
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape):
+            super().keyPressEvent(e)
+            self.editing = False
+            self.clearFocus()
+            return
+        super().keyPressEvent(e)

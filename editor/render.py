@@ -17,6 +17,15 @@ from .color import apply_lumetri, is_identity
 from .model import Clip, Project
 
 PREVIEW_DECODE_W = 960
+_CM = QPainter.CompositionMode
+BLEND_QT = {  # Clip.blend -> QPainter mode ("normal" = default source-over)
+    "darken": _CM.CompositionMode_Darken, "multiply": _CM.CompositionMode_Multiply,
+    "color_burn": _CM.CompositionMode_ColorBurn, "lighten": _CM.CompositionMode_Lighten,
+    "screen": _CM.CompositionMode_Screen, "color_dodge": _CM.CompositionMode_ColorDodge,
+    "add": _CM.CompositionMode_Plus, "overlay": _CM.CompositionMode_Overlay,
+    "soft_light": _CM.CompositionMode_SoftLight, "hard_light": _CM.CompositionMode_HardLight,
+    "difference": _CM.CompositionMode_Difference, "exclusion": _CM.CompositionMode_Exclusion,
+}
 
 
 def cv_path(path: str) -> str:
@@ -379,9 +388,14 @@ class Renderer:
         if abs(rot) > 1e-6:
             p.rotate(rot)
         p.scale(s, s)
-        target = QRectF(-w / 2, -h / 2, w, h)
+        # the anchor point (in layer space) sits at Position; scale / rotation pivot around it
+        target = QRectF(-c.value("anchor_x", tk) * w, -c.value("anchor_y", tk) * h, w, h)
         p.setOpacity(opacity)
+        mode = BLEND_QT.get(c.blend)
+        if mode is not None:
+            p.setCompositionMode(mode)
         p.drawImage(target, img)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         if mods.overlay > 0.001:
             col = QColor(mods.overlay_color)
             col.setAlphaF(min(1.0, mods.overlay))

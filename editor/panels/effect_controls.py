@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPolygonF
-from PyQt6.QtWidgets import (QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-                             QScrollArea, QToolButton, QVBoxLayout, QWidget)
+from PyQt6.QtGui import QActionGroup, QColor, QPainter, QPolygonF
+from PyQt6.QtWidgets import (QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu,
+                             QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
 from .. import theme
-from ..model import TRANSITIONS, Clip
+from ..model import BLEND_MODES, INTERPOLATIONS, TRANSITIONS, Clip, key_interp
 from ..session import Session
-from ..widgets import Section
+from ..widgets import ScrubSpin, Section
 
 
 class KeyStrip(QWidget):
@@ -37,8 +37,7 @@ class KeyStrip(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(210, 210, 210))
         for k in keys:
-            x = self._x(c, k[0])
-            p.drawPolygon(QPolygonF([QPointF(x, 4), QPointF(x + 5, 10), QPointF(x, 16), QPointF(x - 5, 10)]))
+            self.draw_key(p, self._x(c, k[0]), 10, key_interp(k))
         t = self.s.playhead - c.start
         if 0 <= t <= c.duration:
             x = self._x(c, t)
@@ -46,14 +45,81 @@ class KeyStrip(QWidget):
             p.drawLine(QPointF(x, 0), QPointF(x, 20))
         p.end()
 
+    @staticmethod
+    def draw_key(p: QPainter, x: float, y: float, mode: str):
+        """Keyframe glyph: ◆ linear, ● bezier, ■ hold, half-round for ease in / ease out."""
+        if mode == "linear":
+            p.drawPolygon(QPolygonF([QPointF(x, y - 6), QPointF(x + 5, y), QPointF(x, y + 6), QPointF(x - 5, y)]))
+        elif mode == "hold":
+            p.drawRect(QRectF(x - 4, y - 5, 8, 10))
+        elif mode == "bezier":
+            p.drawEllipse(QPointF(x, y), 5, 5)
+        else:  # ease in: round on the left (arrival); ease out: round on the right (departure)
+            left_round = mode == "ease_in"
+            p.drawChord(QRectF(x - 5, y - 5, 10, 10), (90 if left_round else -90) * 16, 180 * 16)
+            sx = 1 if left_round else -1
+            p.drawPolygon(QPolygonF([QPointF(x, y - 5), QPointF(x + 5 * sx, y), QPointF(x, y + 5)]))
+
+    def _key_near(self, c: Clip, px: float):
+        keys = c.keyframes.get(self.attr, [])
+        best = min(keys, key=lambda k: abs(self._x(c, k[0]) - px), default=None)
+        return best if best is not None and abs(self._x(c, best[0]) - px) < 8 else None
+
+    def contextMenuEvent(self, e):
+        c = self.s.primary()
+        if c is None:
+            return
+        k = self._key_near(c, e.pos().x())
+        if k is None:
+            return
+        self.jump.emit(c.start + k[0])
+        m = QMenu(self)
+        grp = QActionGroup(m)
+        cur = key_interp(k)
+        for mode, label in INTERPOLATIONS.items():
+            a = m.addAction(label)
+            a.setCheckable(True)
+            a.setChecked(mode == cur)
+            grp.addAction(a)
+            a.triggered.connect(lambda _=False, mode=mode, t=k[0]: self._set_interp(t, mode))
+        m.addSeparator()
+        m.addAction("Apply to All Keyframes", lambda: self._set_interp(None, cur))
+        m.addAction("Delete Keyframe", lambda: self._delete(k[0]))
+        m.exec(e.globalPos())
+
+    def _set_interp(self, t_rel, mode):
+        c = self.s.primary()
+        if c is None:
+            return
+        keys = c.keyframes.get(self.attr, [])
+        for k in (keys if t_rel is None else [c.key_at(self.attr, t_rel)]):
+            if k is not None:
+                c.set_interp(self.attr, k[0], mode)
+        self.s.commit()
+        self.update()
+
+    def _delete(self, t_rel):
+        c = self.s.primary()
+        keys = c.keyframes.get(self.attr, []) if c else []
+        k = c.key_at(self.attr, t_rel) if c else None
+        if k is None:
+            return
+        if len(keys) > 1:
+            keys.remove(k)
+        else:   # last key: stop animating, keep its value
+            c.toggle_animation(self.attr, c.start + k[0])
+        self.s.commit()
+
     def mousePressEvent(self, e):
+        if e.button() != Qt.MouseButton.LeftButton:
+            return
         c = self.s.primary()
         if c is None:
             return
         t = (e.position().x() - 6) / max(1, self.width() - 12) * c.duration
         keys = c.keyframes.get(self.attr, [])
-        best = min(keys, key=lambda k: abs(k[0] - t), default=None)
-        if best is not None and abs(self._x(c, best[0]) - e.position().x()) < 8:
+        best = self._key_near(c, e.position().x())
+        if best is not None:
             t = best[0]
         self.jump.emit(c.start + max(0.0, min(c.duration, t)))
 
@@ -128,8 +194,20 @@ class EffectControls(QScrollArea):
             self._row(g, 1, "Position Y", "pos_y", -2 * pr.height, 3 * pr.height, 1, 1, factor=pr.height, suffix=" px")
             self._row(g, 2, "Scale", "scale", 0, 2000, 1, 1, factor=100, suffix=" %")
             self._row(g, 3, "Rotation", "rotation", -3600, 3600, 1, 1, suffix=" °")
+            self._row(g, 4, "Anchor Point X", "anchor_x", -2 * pr.width, 3 * pr.width, 1, 1, factor=pr.width,
+                      suffix=" px")
+            self._row(g, 5, "Anchor Point Y", "anchor_y", -2 * pr.height, 3 * pr.height, 1, 1, factor=pr.height,
+                      suffix=" px")
             g = section("Opacity")
             self._row(g, 0, "Opacity", "opacity", 0, 100, 1, 1, factor=100, suffix=" %")
+            g.addWidget(QLabel("Blend Mode"), 1, 1)
+            self.blend = QComboBox()
+            for k, n in BLEND_MODES.items():
+                self.blend.addItem(n, k)
+            self.blend.setCurrentIndex(max(0, self.blend.findData(c.blend)))
+            self.blend.setToolTip("How this clip combines with the tracks below it")
+            self.blend.currentIndexChanged.connect(self._set_blend)
+            g.addWidget(self.blend, 1, 2, 1, 2)
 
             g = section("Transitions")
             for i, (attr, lab) in enumerate((("trans_in", "Clip Start"), ("trans_out", "Clip End"))):
@@ -195,8 +273,8 @@ class EffectControls(QScrollArea):
         sw.setToolTip("Toggle animation")
         sw.setCheckable(True)
         sw.setChecked(c.animated(attr))
-        sp = QDoubleSpinBox()
-        sp.setObjectName("Value")
+        sp = ScrubSpin()
+        sp.setToolTip("Drag left / right to change (Shift: faster, Ctrl: finer) • click to type")
         sp.setRange(lo, hi)
         sp.setSingleStep(step)
         sp.setDecimals(dec)
@@ -273,6 +351,7 @@ class EffectControls(QScrollArea):
                     self.s.set_playhead(cc.start + min(cand))
 
         sp.valueChanged.connect(on_val)
+        sp.scrubFinished.connect(self.s.commit)
         sw.toggled.connect(on_sw)
         add.clicked.connect(on_add)
         prev.clicked.connect(lambda: on_nav(-1))
@@ -281,8 +360,8 @@ class EffectControls(QScrollArea):
 
     def _plain(self, g, r, label, attr, lo, hi, step, dec, factor=1.0, suffix="", audio=False):
         c = self.s.primary()
-        sp = QDoubleSpinBox()
-        sp.setObjectName("Value")
+        sp = ScrubSpin()
+        sp.setToolTip("Drag left / right to change (Shift: faster, Ctrl: finer) • click to type")
         sp.setRange(lo, hi)
         sp.setSingleStep(step)
         sp.setDecimals(dec)
@@ -298,6 +377,7 @@ class EffectControls(QScrollArea):
                     setattr(cc, attr, v / factor)
             self.s.live(audio=audio)
         sp.valueChanged.connect(on)
+        sp.scrubFinished.connect(self.s.commit)
         g.addWidget(QLabel(label), r, 1)
         g.addWidget(sp, r, 2)
         self.rows["plain:" + attr] = (sp, factor, None, None)
@@ -324,11 +404,21 @@ class EffectControls(QScrollArea):
         for c in self.s.selected_clips():
             if c.kind == "audio":
                 continue
-            for a in ("pos_x", "pos_y", "scale", "rotation"):
+            for a in ("pos_x", "pos_y", "scale", "rotation", "anchor_x", "anchor_y"):
                 c.keyframes.pop(a, None)
             c.pos_x, c.pos_y, c.scale, c.rotation = 0.5, 0.5, 1.0, 0.0
+            c.anchor_x = c.anchor_y = 0.5
         self.s.commit()
         self.rebuild()
+
+    def _set_blend(self):
+        if self._building:
+            return
+        mode = self.blend.currentData()
+        for c in self.s.selected_clips():
+            if c.kind != "audio":
+                c.blend = mode
+        self.s.commit()
 
     def _clear_lumetri(self):
         for c in self.s.selected_clips():

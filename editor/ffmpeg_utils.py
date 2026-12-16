@@ -157,10 +157,14 @@ def _keyframe_expr(keys: list, mul: float) -> str:
     """Biểu thức tuyến tính từng đoạn theo t (giây kể từ đầu clip)."""
     keys = sorted(keys, key=lambda k: k[0])
     expr = _n(keys[-1][1] * mul)
-    for (t0, v0), (t1, v1) in reversed(list(zip(keys, keys[1:]))):
+    for k0, k1 in reversed(list(zip(keys, keys[1:]))):
+        t0, v0, t1, v1 = k0[0], k0[1], k1[0], k1[1]
         if t1 - t0 < 1e-6:
             continue
-        seg = f"{_n(v0 * mul)}+({_n((v1 - v0) * mul)})*(t-{_n(t0)})/{_n(t1 - t0)}"
+        if len(k0) > 2 and k0[2] == "hold":
+            seg = _n(v0 * mul)
+        else:
+            seg = f"{_n(v0 * mul)}+({_n((v1 - v0) * mul)})*(t-{_n(t0)})/{_n(t1 - t0)}"
         expr = f"if(lt(t,{_n(t1)}),{seg},{expr})"
     return f"if(lt(t,{_n(keys[0][0])}),{_n(keys[0][1] * mul)},{expr})"
 

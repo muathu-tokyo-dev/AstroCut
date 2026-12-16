@@ -266,7 +266,7 @@ class Session(QObject):
     @staticmethod
     def _shift_keys(c: Clip, dt: float):
         for attr, keys in list(c.keyframes.items()):
-            keys = [[round(k[0] + dt, 4), k[1]] for k in keys]
+            keys = [[round(k[0] + dt, 4)] + list(k[1:]) for k in keys]
             keys = [k for k in keys if -1e-6 <= k[0] <= c.duration + 1e-6] or [[0.0, keys[0][1]]]
             c.keyframes[attr] = keys
 
@@ -307,7 +307,7 @@ class Session(QObject):
         c.duration = left_dur
         right.keyframes = {}
         for attr, keys in c.keyframes.items():
-            right.keyframes[attr] = [[0.0, c.value(attr, t)]] + [[round(k[0] - left_dur, 4), k[1]]
+            right.keyframes[attr] = [[0.0, c.value(attr, t)]] + [[round(k[0] - left_dur, 4)] + list(k[1:])
                                                                  for k in keys if k[0] > left_dur + 1e-4]
             c.keyframes[attr] = [k for k in keys if k[0] < left_dur - 1e-4] + [[round(left_dur, 4), c.value(attr, t)]]
         c.trans_out = None
@@ -493,7 +493,8 @@ class Session(QObject):
         if not self.clipboard:
             return
         src = self.clipboard[-1]
-        vis = ("scale", "rotation", "opacity", "pos_x", "pos_y", "lumetri", "keyframes")
+        vis = ("scale", "rotation", "opacity", "pos_x", "pos_y", "anchor_x", "anchor_y", "blend", "lumetri",
+               "keyframes")
         aud = ("volume", "pan", "role", "denoise", "enhance", "duck", "duck_amount")
         for c in self.selected_clips():
             for k in (aud if c.kind == "audio" else vis):

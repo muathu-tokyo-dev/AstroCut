@@ -17,7 +17,31 @@ DEFAULT_STILL = 5.0
 INF = float("inf")
 
 VISUAL_KINDS = ("video", "image", "text", "shape", "color", "adjust")
-ANIMATABLE = ("pos_x", "pos_y", "scale", "rotation", "opacity", "volume")
+ANIMATABLE = ("pos_x", "pos_y", "scale", "rotation", "anchor_x", "anchor_y", "opacity", "volume")
+# keyframe interpolation (stored as an optional 3rd item of a key; missing = "bezier", the old behaviour)
+INTERPOLATIONS = {"linear": "Linear", "bezier": "Bezier", "hold": "Hold", "ease_in": "Ease In", "ease_out": "Ease Out"}
+# blend modes -> label (QPainter composition modes are picked in render.py)
+BLEND_MODES = {"normal": "Normal", "darken": "Darken", "multiply": "Multiply", "color_burn": "Color Burn",
+               "lighten": "Lighten", "screen": "Screen", "color_dodge": "Color Dodge", "add": "Linear Dodge (Add)",
+               "overlay": "Overlay", "soft_light": "Soft Light", "hard_light": "Hard Light",
+               "difference": "Difference", "exclusion": "Exclusion"}
+
+
+def key_interp(k) -> str:
+    return k[2] if len(k) > 2 and k[2] in INTERPOLATIONS else "bezier"
+
+
+def ease(u: float, out_mode: str, in_mode: str) -> float:
+    """Shape of the segment between two keys: out_mode of the first key, in_mode of the second."""
+    slow_start = out_mode in ("bezier", "ease_out")
+    slow_end = in_mode in ("bezier", "ease_in")
+    if slow_start and slow_end:
+        return u * u * (3 - 2 * u)
+    if slow_start:
+        return u * u
+    if slow_end:
+        return 1 - (1 - u) * (1 - u)
+    return u
 
 TRANSITIONS = {
     "cross": "Cross Dissolve",
@@ -107,7 +131,10 @@ class Clip:
     pos_y: float = 0.5
     scale: float = 1.0
     rotation: float = 0.0
+    anchor_x: float = 0.5     # anchor point inside the layer (0..1 of its width / height)
+    anchor_y: float = 0.5
     opacity: float = 1.0
+    blend: str = "normal"
     keyframes: dict = field(default_factory=dict)   # attr -> [[t_tương_đối, giá_trị], ...]
     # chuyển cảnh
     trans_in: dict | None = None    # {"type": "cross", "dur": 1.0}
@@ -185,14 +212,29 @@ class Clip:
             return keys[0][1]
         if t >= keys[-1][0]:
             return keys[-1][1]
-        for (t0, v0), (t1, v1) in zip(keys, keys[1:]):
+        for k0, k1 in zip(keys, keys[1:]):
+            t0, v0, t1, v1 = k0[0], k0[1], k1[0], k1[1]
             if t0 <= t <= t1:
                 if t1 - t0 < 1e-9:
                     return v1
-                u = (t - t0) / (t1 - t0)
-                u = u * u * (3 - 2 * u)   # ease in/out giống Bezier mặc định
+                m0 = key_interp(k0)
+                if m0 == "hold":
+                    return v1 if t >= t1 else v0
+                u = ease((t - t0) / (t1 - t0), m0, key_interp(k1))
                 return v0 + (v1 - v0) * u
         return keys[-1][1]
+
+    def key_at(self, attr: str, t_rel: float, tol: float = 1e-3):
+        return next((k for k in self.keyframes.get(attr, []) if abs(k[0] - t_rel) < tol), None)
+
+    def set_interp(self, attr: str, t_rel: float, mode: str) -> bool:
+        k = self.key_at(attr, t_rel)
+        if k is None or mode not in INTERPOLATIONS:
+            return False
+        del k[2:]
+        if mode != "bezier":
+            k.append(mode)
+        return True
 
     def set_value(self, attr: str, t_abs: float, v: float) -> None:
         keys = self.keyframes.get(attr)
