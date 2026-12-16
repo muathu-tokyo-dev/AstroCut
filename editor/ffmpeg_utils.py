@@ -140,6 +140,14 @@ def thumbnail(path: str, out_jpg: str, at: float = 1.0, width: int = 192) -> boo
     return False
 
 
+def scrub_sprite(path: str, out_jpg: str, duration: float, n: int = 20, width: int = 160) -> bool:
+    """n evenly spaced frames side by side in one image (Project panel hover scrub)."""
+    fps = n / max(0.1, duration)
+    r = run([FFMPEG, "-v", "error", "-y", "-i", path, "-vf", f"fps={fps:.6f},scale={width}:-2,tile={n}x1",
+             "-frames:v", "1", out_jpg])
+    return r.returncode == 0 and os.path.exists(out_jpg)
+
+
 def proxy_command(path: str, out: str) -> list[str]:
     return [FFMPEG, "-y", "-v", "error", "-i", path, "-vf", "scale=-2:540", "-c:v", "libx264", "-preset",
             "veryfast", "-crf", "26", "-g", "15", "-c:a", "aac", "-b:a", "128k", out]

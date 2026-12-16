@@ -125,10 +125,20 @@ class MediaInfo:
     audio_streams: int = 0  # number of audio streams (0 in old projects = 1 if has_audio)
     bin: str = ""          # thư mục (Bin) trong Project panel
     proxy: str = ""        # bản proxy độ phân giải thấp
+    # Project panel metadata (List View columns, editable); label = display name ("" = file name)
+    label: str = ""
+    scene: str = ""
+    shot: str = ""
+    description: str = ""
+    log_note: str = ""
 
     @property
     def name(self) -> str:
         return os.path.basename(self.path)
+
+    @property
+    def display(self) -> str:
+        return self.label or self.name
 
     @property
     def n_audio(self) -> int:
@@ -422,6 +432,8 @@ class Project:
     transcript: list = field(default_factory=list)
     # Clip > Make Subclip: {"id", "name", "path", "in", "out", "bin"} (a range of a media file)
     subclips: list = field(default_factory=list)
+    # Project panel Freeform View: item key (media path or "sub:<id>") -> [x, y]
+    freeform: dict = field(default_factory=dict)
 
     def subclip(self, key: str) -> dict | None:
         """A subclip by id, or by its Project panel key "sub:<id>"."""
@@ -542,6 +554,7 @@ class Project:
             "in_point": self.in_point, "out_point": self.out_point,
             "patch_video": self.patch_video, "patch_audio": self.patch_audio,
             "transcript": copy.deepcopy(self.transcript), "subclips": copy.deepcopy(self.subclips),
+            "freeform": copy.deepcopy(self.freeform),
         }
 
     @classmethod
@@ -567,6 +580,7 @@ class Project:
         p.patch_audio = d.get("patch_audio", "")
         p.transcript = copy.deepcopy(d.get("transcript", []))
         p.subclips = copy.deepcopy(d.get("subclips", []))
+        p.freeform = copy.deepcopy(d.get("freeform", {}))
         if d.get("version", 1) < 2:
             p._migrate_v1(d)
         return p
@@ -685,7 +699,8 @@ def describe_change(prev: dict | None, cur: dict) -> str:
         if o is not None and o.get("effects") != t.get("effects"):
             return "Track Effect"
     for key, label in (("markers", "Marker"), ("tracks", "Track"), ("transcript", "Transcript"),
-                       ("bins", "Bin"), ("media", "Project Item"), ("subclips", "Subclip")):
+                       ("bins", "Bin"), ("media", "Project Item"), ("subclips", "Subclip"),
+                       ("freeform", "Freeform Layout")):
         if prev.get(key) != cur.get(key):
             return label
     if (prev.get("in_point"), prev.get("out_point")) != (cur.get("in_point"), cur.get("out_point")):

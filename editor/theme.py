@@ -580,6 +580,10 @@ def _icon_pixmap(name: str, size: int, color: str) -> QPixmap:
         for x in (3, 11):
             for y in (3, 11):
                 p.drawRect(QRectF(x, y, 6, 6))
+    elif name == "freeform":
+        p.drawRect(QRectF(2.5, 3, 7, 5))
+        p.drawRect(QRectF(11, 6, 6.5, 4.5))
+        p.drawRect(QRectF(4.5, 12, 6, 4.5))
     elif name == "reset":
         p.drawArc(QRectF(4, 4, 12, 12), 90 * 16, 270 * 16)
         poly([(10, 1.5), (13.5, 4), (10, 6.5)], fill=True)

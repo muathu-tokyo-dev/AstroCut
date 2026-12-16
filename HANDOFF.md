@@ -2,7 +2,7 @@
 
 AstroCut là trình dựng video kiểu Premiere Pro, viết bằng Python 3.14, PyQt6, OpenCV và FFmpeg. Giao diện bằng **tiếng Anh**. Repo GitHub **private**: `muathu-tokyo-dev/AstroCut`, nhánh `main`. Commit mới nhất lúc viết: `546c65a`.
 
-Công việc đang làm là hiện thực file đặc tả *"Giao diện Premiere Pro toàn bộ thành phần và chức năng.pdf"*. Màn hình Home và **toàn bộ nhóm ưu tiên Cao** đã xong. Còn lại nhóm **Trung bình** và **Thấp** (mục 3 bên dưới).
+Công việc đang làm là hiện thực file đặc tả *"Giao diện Premiere Pro toàn bộ thành phần và chức năng.pdf"*. Màn hình Home và các nhóm ưu tiên **Cao**, **Trung bình**, **Thấp** trong bảng gap của PDF đều đã xong (mục 3). Phần còn lại là các giới hạn ghi trong từng mục.
 
 ---
 
@@ -47,6 +47,7 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | h3_test.py | Mask, Time Remapping |
 | h4_test.py | Voice-over (dùng bộ ghi giả) |
 | m1_test.py | Drag Video Only / Drag Audio Only từ Source Monitor |
+| l5_test.py | Project panel: cột metadata sửa được (Name, Scene, Shot, Description, Log Note; cột khác không sửa được), tìm theo metadata, sắp xếp, ẩn cột, undo, lưu/mở; hover scrub (dải khung hình nền, khung khớp video thật, subclip, di chuột thật, rebuild an toàn); Freeform View (đặt vị trí, giữ qua rebuild/resize, lưu/mở, reset, undo) |
 | l4_test.py | Audio Track Mixer: rack hiệu ứng track (thêm, giới hạn 5 ô, bypass, đổi thứ tự, xóa, undo; đo High Cut, Compressor), automation (đo mix theo keyframe âm lượng / pan, Off bỏ qua; ghi bằng Write, Touch, Latch khi phát giả lập; Read cho fader chạy theo; tỉa điểm; lưu/mở; xóa automation) |
 | l3_test.py | Essential Sound: preset theo loại âm thanh, DeHum (đo FFT: 50 Hz và hài giảm > 15 dB, 1 kHz không đổi), DeEss (đo ở 7 kHz), Reverb (đuôi vang, mức gần như giữ nguyên), panel (Custom, undo, lưu/mở, Paste Attributes, tự làm mới) |
 | l2_test.py | Group / Ungroup (chọn cả nhóm, Alt chọn lẻ, dán thành nhóm mới), Make Subclip (từ Source In/Out hoặc clip đang chọn, hiện ở Project panel, kéo/Overwrite dùng đúng đoạn, xóa, undo), Nest / Un-nest (hình và tiếng giống hệt trước khi lồng, cắt đầu, Motion và hiệu ứng trên nest, tốc độ, trong suốt chỗ trống, nest lồng nest, lưu/mở) |
@@ -125,7 +126,11 @@ Các mục còn lại trong bảng gap của PDF. Mở PDF để đối chiếu.
    - Mix: track có hiệu ứng hoặc automation thì xử lý sau chuỗi riêng của clip (sau `adelay`, nên `t` là thời gian sequence). Thứ tự: hiệu ứng (pre-fader) → âm lượng track (biểu thức `_keyframe_expr`) → pan. Pan automation tách hai kênh, mỗi kênh một `volume` theo biểu thức, rồi `join`. Track không có hiệu ứng/automation thì chuỗi lọc giữ nguyên như cũ.
    - Ghi: `AudioMixer.ctl` = MainWindow; ghi ở mỗi tick `playheadChanged` khi đang phát tốc độ 1×. Write ghi cả lượt; Touch ghi khi đang giữ fader hoặc núm pan; Latch ghi từ lúc chạm đến khi dừng. Đầu mỗi đoạn có điểm neo giữ đường cũ; cuối đoạn trượt về đường cũ sau 0,25 s (`AUTOMATCH`). Khi dừng (`MainWindow.stop` → `playback_stopped`): tỉa điểm (`sound.thin_auto`), một bước undo "Track Automation", Write chuyển thành Touch. Read: fader và núm chạy theo automation khi phát.
    - Giới hạn: bản xem trước là file mix dựng sẵn nên khi đang ghi không nghe được thay đổi; nghe ở lượt phát sau. Hiệu ứng track chạy riêng trên từng clip của track, không phải trên bus: hiệu ứng tuyến tính thì như nhau, Compressor/Limiter thì khác một chút khi các clip chồng nhau. Chưa có automation cho tham số hiệu ứng, chưa vẽ automation trên timeline, chưa có send/submix.
-5. Project panel: hover scrub ở Icon View, cột metadata sửa được, Freeform View.
+5. ~~Project panel: hover scrub ở Icon View, cột metadata sửa được, Freeform View~~ (xong):
+   - Metadata: `MediaInfo` thêm `label` (tên hiển thị, rỗng = tên file; `display`), `scene`, `shot`, `description`, `log_note`; subclip dùng cùng khóa trong dict. List View có các cột `COLUMNS`; chỉ cột trong `META_COLS` sửa được (`_MetaDelegate`). Sửa: bấm lần nữa vào ô đang chọn, F2, hoặc nhấp đúp ở cột metadata (nhấp đúp ở cột khác vẫn mở Source). Bấm tiêu đề cột để sắp xếp; chuột phải tiêu đề để ẩn/hiện cột. Tìm kiếm khớp cả metadata. Đổi tên trong Project không đổi tên clip đã có trên timeline (giống Premiere).
+   - Hover scrub (Icon View và Freeform View): `Assets.request_scrub` chạy một lệnh FFmpeg (`fu.scrub_sprite`: `fps`, `scale`, `tile`) ở luồng nền, tạo `SCRUB_FRAMES` = 20 khung nằm cạnh nhau. `_Grid.mouseMoveEvent` → `ProjectPanel._scrub` cắt khung theo vị trí chuột (subclip thì trong khoảng in/out), vẽ thanh vị trí, tooltip hiện timecode; rời chuột thì trả ảnh cũ. `scrub_time()` cho biết thời điểm đang xem.
+   - Freeform View (nút thứ ba ở thanh dưới): `_Free`, QListWidget `Movement.Free` + `ResizeMode.Fixed`. Kéo thẻ trong view thì đổi chỗ (thả từ view khác hoặc từ Explorer vẫn như cũ); vị trí lưu ở `Project.freeform` (`key → [x, y]`, một bước undo "Freeform Layout"). Mục mới xếp thành hàng bên dưới các thẻ đã đặt. Menu chuột phải có "Reset Freeform Layout".
+   - Giới hạn: chưa có thanh trượt cỡ thumbnail, chưa có nhóm/stack trong Freeform, chưa đặt poster frame. Kéo thả thật trong Freeform chưa được test tự động (QDrag cần chuột thật); test kiểm phần đặt vị trí, lưu và đọc lại.
 
 ### Phần cao đã làm nhưng còn giới hạn
 
