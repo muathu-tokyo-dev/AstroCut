@@ -209,6 +209,10 @@ class Clip:
     enhance: bool = False
     duck: bool = False
     duck_amount: float = 0.6
+    dehum: str = ""            # Essential Sound > Repair > DeHum: "" | "50" | "60" Hz (and harmonics)
+    deess: float = 0.0         # Repair > DeEss amount 0..1
+    reverb: float = 0.0        # Creative > Reverb amount 0..1
+    reverb_type: str = "room"  # room | hall | outdoor (see sound.REVERB_TYPES)
     # chữ
     text: str = ""
     font_family: str = "Arial"
@@ -620,7 +624,8 @@ _FIELD_LABELS = (
     (("link_id",), "Link / Unlink"), (("group_id",), "Group / Ungroup"),
     (("pos_x", "pos_y", "scale", "rotation", "anchor_x", "anchor_y"), "Motion"), (("opacity",), "Opacity"),
     (("volume", "pan", "muted", "audio_fade_in", "audio_fade_out"), "Audio"),
-    (("role", "denoise", "enhance", "duck", "duck_amount", "dehum", "deess", "reverb"), "Essential Sound"),
+    (("role", "denoise", "enhance", "duck", "duck_amount", "dehum", "deess", "reverb",
+      "reverb_type"), "Essential Sound"),
     (("text", "font_family", "font_size", "bold", "italic", "color", "gradient", "color2", "outline_color",
       "outline_width", "bg_enabled", "bg_color", "bg_opacity", "shadows"), "Edit Text"),
     (("shape", "shape_w", "shape_h", "fill", "stroke_color", "stroke_width", "radius"), "Edit Shape"),

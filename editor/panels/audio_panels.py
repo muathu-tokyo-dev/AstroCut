@@ -5,10 +5,10 @@ import math
 
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QLinearGradient, QPainter
-from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QDial, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDial, QGridLayout, QHBoxLayout, QLabel, QPushButton,
                              QScrollArea, QSlider, QToolButton, QVBoxLayout, QWidget)
 
-from .. import theme
+from .. import sound, theme
 from ..model import AUDIO_ROLES
 from ..session import Session
 
@@ -104,6 +104,16 @@ class EssentialSound(QScrollArea):
         clr.clicked.connect(lambda: self._set_role(""))
         v.addWidget(clr)
 
+        self.preset_box = QWidget()
+        pl = QHBoxLayout(self.preset_box)
+        pl.setContentsMargins(0, 8, 0, 0)
+        pl.addWidget(QLabel("Preset"))
+        self.preset = QComboBox()
+        self.preset.setToolTip("Settings for this audio type; editing any of them makes it “(Custom)”")
+        self.preset.activated.connect(lambda i: self._set_preset(self.preset.itemData(i)))
+        pl.addWidget(self.preset, 1)
+        v.addWidget(self.preset_box)
+
         self.dlg_box = QWidget()
         dl = QVBoxLayout(self.dlg_box)
         dl.setContentsMargins(0, 8, 0, 0)
@@ -114,6 +124,23 @@ class EssentialSound(QScrollArea):
         self.denoise.setRange(0, 100)
         self.denoise.valueChanged.connect(lambda x: self._set("denoise", x / 100))
         row.addWidget(self.denoise)
+        dl.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("DeHum"))
+        self.dehum = QComboBox()
+        for k, n in sound.DEHUM.items():
+            self.dehum.addItem(n, k)
+        self.dehum.setToolTip("Remove mains hum (50 Hz in Europe / Asia, 60 Hz in the Americas) and its harmonics")
+        self.dehum.currentIndexChanged.connect(lambda i: self._set("dehum", self.dehum.itemData(i)))
+        row.addWidget(self.dehum, 1)
+        dl.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("DeEss"))
+        self.deess = QSlider(Qt.Orientation.Horizontal)
+        self.deess.setRange(0, 100)
+        self.deess.setToolTip("Tame harsh “s” and “sh” sounds")
+        self.deess.valueChanged.connect(lambda x: self._set("deess", x / 100))
+        row.addWidget(self.deess)
         dl.addLayout(row)
         self.enhance = QCheckBox("Clarity (low cut, compression, presence boost)")
         self.enhance.toggled.connect(lambda x: self._set("enhance", bool(x)))
@@ -140,6 +167,24 @@ class EssentialSound(QScrollArea):
         ml.addWidget(note)
         v.addWidget(self.mus_box)
 
+        self.cre_box = QWidget()
+        cl = QVBoxLayout(self.cre_box)
+        cl.setContentsMargins(0, 8, 0, 0)
+        cl.addWidget(QLabel("<b>Creative</b>"))
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Reverb"))
+        self.reverb = QSlider(Qt.Orientation.Horizontal)
+        self.reverb.setRange(0, 100)
+        self.reverb.valueChanged.connect(lambda x: self._set("reverb", x / 100))
+        row.addWidget(self.reverb, 1)
+        self.reverb_type = QComboBox()
+        for k, (n, _) in sound.REVERB_TYPES.items():
+            self.reverb_type.addItem(n, k)
+        self.reverb_type.currentIndexChanged.connect(lambda i: self._set("reverb_type", self.reverb_type.itemData(i)))
+        row.addWidget(self.reverb_type)
+        cl.addLayout(row)
+        v.addWidget(self.cre_box)
+
         v.addWidget(QLabel("<b>Clip Volume</b>"))
         row = QHBoxLayout()
         self.vol = QSlider(Qt.Orientation.Horizontal)
@@ -165,9 +210,27 @@ class EssentialSound(QScrollArea):
         v.addWidget(tip)
         v.addStretch(1)
         self.setWidget(body)
+        self._editing = False
         session.selectionChanged.connect(self.load)
         session.projectReset.connect(self.load)
+        session.changed.connect(self._on_changed)
         self.load()
+
+    def _on_changed(self):
+        """Changes made elsewhere (Paste Attributes, another panel) show up here too."""
+        if not self._editing and not self._lock and self.isVisible():
+            self.load()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.load()       # it skips updates while hidden
+
+    def _edit(self, live=True):
+        self._editing = True
+        try:
+            self.s.live(audio=True) if live else self.s.commit()
+        finally:
+            self._editing = False
 
     def targets(self):
         return [c for c in self.s.selected_clips() if c.kind == "audio"]
@@ -187,8 +250,19 @@ class EssentialSound(QScrollArea):
             "<span style='color:#8a8a8a'>Select an audio clip in the timeline.</span>")
         self.dlg_box.setVisible(bool(c) and c.role == "dialogue")
         self.mus_box.setVisible(bool(c) and c.role == "music")
+        self.cre_box.setVisible(bool(c) and bool(c.role))
+        self.preset_box.setVisible(bool(c) and bool(c.role))
+        self.preset.clear()
+        if c and c.role:
+            for n, _ in sound.PRESETS.get(c.role, []):
+                self.preset.addItem(n, n)
+            self._sync_preset(c)
         if c:
             self.denoise.setValue(int(c.denoise * 100))
+            self.dehum.setCurrentIndex(max(0, self.dehum.findData(c.dehum)))
+            self.deess.setValue(int(round(c.deess * 100)))
+            self.reverb.setValue(int(round(c.reverb * 100)))
+            self.reverb_type.setCurrentIndex(max(0, self.reverb_type.findData(c.reverb_type)))
             self.enhance.setChecked(c.enhance)
             self.duck.setChecked(c.duck)
             self.duck_amt.setValue(int(c.duck_amount * 100))
@@ -202,15 +276,42 @@ class EssentialSound(QScrollArea):
             c.role = key
             if key == "dialogue" and c.denoise == 0:
                 c.denoise = 0.3
-        self.s.commit()
+        self._edit(live=False)
         self.load()
+
+    def _sync_preset(self, c):
+        """Show which preset the clip matches; "(Custom)" once a setting differs."""
+        name = sound.current_preset(c)
+        i = self.preset.findData("")
+        if name:
+            if i >= 0:
+                self.preset.removeItem(i)
+            self.preset.setCurrentIndex(self.preset.findData(name))
+        else:
+            if i < 0:
+                self.preset.addItem("(Custom)", "")
+                i = self.preset.count() - 1
+            self.preset.setCurrentIndex(i)
+
+    def _set_preset(self, name):
+        if self._lock or not name:
+            return
+        done = [c for c in self.targets() if sound.apply_preset(c, name)]
+        if done:
+            self._edit(live=False)
+            self.load()
 
     def _set(self, attr, val):
         if self._lock:
             return
-        for c in self.targets():
+        ts = self.targets()
+        for c in ts:
             setattr(c, attr, val)
-        self.s.live(audio=True)
+        if ts and ts[-1].role:
+            self._lock = True
+            self._sync_preset(ts[-1])
+            self._lock = False
+        self._edit()
 
     def _on_vol(self, x):
         self.vol_lab.setText(f"{to_db(x / 100):+.1f} dB")
@@ -221,7 +322,7 @@ class EssentialSound(QScrollArea):
                 c.set_value("volume", self.s.playhead, x / 100)
             else:
                 c.volume = x / 100
-        self.s.live(audio=True)
+        self._edit()
 
 
 class AudioMixer(QWidget):

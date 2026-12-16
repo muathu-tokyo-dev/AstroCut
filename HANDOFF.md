@@ -47,6 +47,7 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | h3_test.py | Mask, Time Remapping |
 | h4_test.py | Voice-over (dùng bộ ghi giả) |
 | m1_test.py | Drag Video Only / Drag Audio Only từ Source Monitor |
+| l3_test.py | Essential Sound: preset theo loại âm thanh, DeHum (đo FFT: 50 Hz và hài giảm > 15 dB, 1 kHz không đổi), DeEss (đo ở 7 kHz), Reverb (đuôi vang, mức gần như giữ nguyên), panel (Custom, undo, lưu/mở, Paste Attributes, tự làm mới) |
 | l2_test.py | Group / Ungroup (chọn cả nhóm, Alt chọn lẻ, dán thành nhóm mới), Make Subclip (từ Source In/Out hoặc clip đang chọn, hiện ở Project panel, kéo/Overwrite dùng đúng đoạn, xóa, undo), Nest / Un-nest (hình và tiếng giống hệt trước khi lồng, cắt đầu, Motion và hiệu ứng trên nest, tốc độ, trong suốt chỗ trống, nest lồng nest, lưu/mở) |
 | l1_test.py | Panel Markers (sửa tên/In/Duration/Comment, lọc màu, đổi màu, xóa, undo), History (nhãn từng bước, bấm để nhảy, Step Backward/Forward), Info |
 | m6_test.py | Text-Based Editing: transcript, chọn chữ → In/Out, bấm chữ → tua, Delete → Extract, Lift, tìm kiếm, From Captions, luồng Speech to Text, undo, lưu/mở |
@@ -111,7 +112,12 @@ Các mục còn lại trong bảng gap của PDF. Mở PDF để đối chiếu.
    - Nest: clip `kind="nest"`, `Clip.nested` = `{"tracks", "clips"}` (thời gian tính từ 0). `Project.nest_project(c)` dựng lại sequence bên trong (dùng chung media). Render: `Renderer.render(..., transparent=True)` cho sequence con rồi vẽ như một layer (Motion, Opacity, mask, hiệu ứng, Time Remapping đều dùng được). Tiếng: `ffmpeg_utils._nest_audio` chuyển các clip tiếng bên trong ra thời gian ngoài (cắt theo in/out, nhân tốc độ nest); âm lượng/pan của track bên trong nằm ở `clip._tr`. `TIMED_KINDS` = video, audio, nest (có in point, cắt/slip được).
    - Un-nest (thêm, Premiere không có): trả các clip về timeline, chỉ phần nest đang hiện; hiệu ứng của chính clip nest bị bỏ. Không cho un-nest khi nest đổi tốc độ hoặc có Time Remapping.
    - Giới hạn: AstroCut chỉ có một sequence nên không "mở" nest để sửa tại chỗ (double-click chỉ nhắc dùng Un-nest). Nest không có clip tiếng riêng trên track audio; tiếng bên trong không hiện trên Audio Track Mixer và không có dạng sóng. Time Remapping trên nest chỉ tác động lên hình.
-3. Essential Sound: preset, DeHum, DeEss, Reverb.
+3. ~~Essential Sound: preset, DeHum, DeEss, Reverb~~ (xong, `editor/sound.py`):
+   - Trường mới của `Clip`: `dehum` ("" | "50" | "60"), `deess` (0..1), `reverb` (0..1), `reverb_type` (room | hall | outdoor).
+   - `sound.clip_filters(c)` dựng chuỗi filter FFmpeg và được `build_audio_mix_command` gọi (xem trước và xuất đều dùng). Với Dialogue: highpass → DeHum (`bandreject` ở tần số điện và 3 hài) → Reduce Noise → Clarity → DeEss (`deesser`). Với mọi loại có Audio Type: Reverb (`aecho` nhiều tap, hạ mức đầu ra để âm lượng gần như giữ nguyên).
+   - Preset: `sound.PRESETS` theo loại âm thanh. Mỗi preset đặt đủ mọi trường của loại đó (`_BASE`), nên chọn preset khác sẽ thay hẳn preset cũ. Combo tự hiện "(Custom)" khi giá trị lệch preset.
+   - Panel tự làm mới khi dự án đổi từ nơi khác (Paste Attributes…) và khi được hiện lại.
+   - Giới hạn: Reverb là tiếng vang mô phỏng bằng `aecho`, không phải convolution reverb. DeEss không có ô chọn tần số. Chưa có Reduce Rumble, Reduce Reverb, Dynamics, EQ preset riêng.
 4. Audio Track Mixer: rack hiệu ứng theo track, automation (ghi lại thao tác fader thành keyframe).
 5. Project panel: hover scrub ở Icon View, cột metadata sửa được, Freeform View.
 

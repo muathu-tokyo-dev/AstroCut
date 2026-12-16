@@ -547,7 +547,8 @@ class TimelineCanvas(QWidget):
         if c.group_id:
             badges.append("group")
         txt = (" ".join(f"[{b}]" for b in badges) + " " + label).strip()
-        fx = bool(c.keyframes) or c.has_lumetri() or bool(c.effects) or (c.kind == "audio" and (c.role or c.denoise or c.enhance))
+        fx = bool(c.keyframes) or c.has_lumetri() or bool(c.effects) or (c.kind == "audio" and bool(c.role or c.denoise or c.enhance or c.dehum or c.deess
+                                                                          or c.reverb))
         x0 = r.x() + 4
         f = QFont(theme.UI_FONT)
         f.setPixelSize(11)

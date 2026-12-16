@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import sound
 from .model import Clip, MediaInfo, Project, Track, media_kind_from_ext
 
 APP_DIR = Path(__file__).resolve().parent.parent
@@ -268,12 +269,7 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
         idx = g.add((c.id, c.in_point, c.source_duration), ["-ss", _n(c.in_point), "-t", _n(c.source_duration), "-i", c.path])
         ch = ["asetpts=PTS-STARTPTS", *atempo_chain(c.speed),
               "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"]
-        if c.role == "dialogue":
-            ch.append("highpass=f=80")
-            if c.denoise > 0:
-                ch.append(f"afftdn=nr={_n(6 + 30 * c.denoise)}:nf=-30")
-            if c.enhance:
-                ch += ["equalizer=f=3000:t=q:w=1:g=3", "acompressor=threshold=0.1:ratio=3:attack=10:release=200:makeup=2"]
+        ch += sound.clip_filters(c)          # Essential Sound: repair, clarity, reverb
         gain = tr.volume
         if c.animated("volume"):
             ch.append(f"volume='{_keyframe_expr(c.keyframes['volume'], gain)}':eval=frame")
