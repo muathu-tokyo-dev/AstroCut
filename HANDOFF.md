@@ -1,4 +1,4 @@
-# AstroCut — Handoff (16/12/2026)
+# AstroCut — Handoff (17/12/2026)
 
 AstroCut là trình dựng video kiểu Premiere Pro, viết bằng Python 3.14, PyQt6, OpenCV và FFmpeg. Giao diện bằng **tiếng Anh**. Repo GitHub **private**: `muathu-tokyo-dev/AstroCut`, nhánh `main`. Commit mới nhất: xem `git log` (phần ưu tiên Thấp cuối cùng là `fb929cb`).
 
@@ -65,7 +65,16 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 
 Chạy với `PYTHONIOENCODING=utf-8` (ui4 và e2e in ký tự ngoài cp1252).
 
-Chạy toàn bộ (25 script, khoảng 6–8 phút) và so registry, trong Git Bash ở thư mục gốc repo, với `SCRW` là đường dẫn Windows của `<SCR>`:
+**Cách nhanh nhất (từ 17/12/2026):** `bash tests/manual/run_all.sh <SCR>` trong Git Bash ở thư mục gốc repo. Script tự tạo `sample.mp4` nếu thiếu, chạy mọi test (hoặc chỉ các tên truyền thêm, ví dụ `bash tests/manual/run_all.sh <SCR> k1_test m3_test`), in `rc=` từng script, so registry (`REG_SAME`) và kết thúc bằng `FAILED SCRIPTS: <n>`. Log từng script ở `<SCR>/out/run_<tên>.log`. Thêm test mới thì thêm tên vào biến `ALL` trong script.
+
+| Script mới (17/12) | Kiểm tra |
+|---|---|
+| s2_test.py | Sequence Settings (hộp thoại, đổi cỡ/fps/tên, undo, sequence đang đóng), đóng/mở tab sequence, nest khác tỉ lệ được letterbox |
+| k1_test.py | Keyframe mask (trường elip/chữ nhật và path Pen), tay nắm mask trên Program Monitor, render, razor, undo, lưu/mở |
+| k2_test.py | Ultra Key và 8 hiệu ứng mới (đo trên mảng), preset hiệu ứng, eyedropper, kéo thả đổi thứ tự hiệu ứng |
+| k3_test.py | Reduce Rumble / Reduce Reverb / Dynamics (đo FFT/RMS), panel Sound, Paste Attributes; chọn stream tiếng ở Source Monitor |
+
+Cách cũ, chạy tay (25 script, khoảng 6–8 phút) và so registry, trong Git Bash ở thư mục gốc repo, với `SCRW` là đường dẫn Windows của `<SCR>`:
 
 ```
 reg query 'HKCU\Software\AstroCut' /s > "$SCR/reg_before.txt" 2>&1
@@ -169,6 +178,21 @@ Mọi mục dưới đây đã làm. Phần "Giới hạn" / "Chưa có" trong t
 - **Chiều cao track**: `Track.height` (0 = mặc định), kéo viền dưới ở phần header hoặc double-click header.
 - **Voice-over**: chưa thử với micro thật; chưa có đếm ngược, pre-roll hay ghi đè lần thu (take).
 
+### Phiên 17/12/2026 (làm theo mục 5, tự động)
+
+1. **Sequence Settings** (`ecb488b`): `panels/seq_settings.py` (`SequenceSettingsDialog`: tên, preset cỡ khung, W/H tùy ý làm tròn số chẵn, timebase). `Session.sequence_settings(sid, name, w, h, fps)` sửa được cả sequence đang đóng (thay dict mới trong `packed` để cache nest nhận ra thay đổi), một bước undo "Sequence Settings". Mở từ menu Sequence, menu tab, menu Project panel (mục sequence) và File > Project Settings. Program Monitor đặt lại `aspect` mỗi lần render.
+   - Tab sequence đóng được (nút x, menu tab, Sequence > Close Sequence Tab): `Session.closed_tabs` (trạng thái xem, không lưu, không undo). Mở lại sequence (Project panel, double-click nest…) thì tab hiện lại. Tab cuối cùng không đóng được.
+   - Nest khác tỉ lệ khung: render sequence con ở cỡ vừa khít (letterbox) thay vì kéo giãn (`render._draw_clip`, nhánh nest).
+2. **Mask nâng cao** (`916a7fb`): thuộc tính keyframe `mask:<trường>` (x, y, w, h, feather, expansion, opacity) và `mask:pts` (path Pen, giá trị là list điểm, nội suy từng điểm khi cùng số điểm, khác số điểm thì giữ). `Clip.base_value/set_base` xử lý tiền tố `mask:`; `Clip.mask_at(t)` trả mask đã tính keyframe (render và Program Monitor dùng hàm này); `Clip.clear_mask()`. Effect Controls: các trường mask là dòng `_row` bình thường (đồng hồ, keyframe, đồ thị); mask Pen có dòng "Mask Path" (ô số hiện số điểm, bị tắt). Đổi kiểu mask thì bỏ keyframe mask cũ; vẽ lại bằng Pen cũng vậy.
+   - Program Monitor (công cụ Selection/Track Select): mask elip/chữ nhật có 9 tay nắm (`ProgramView.mask_handles`, `_mask_drag`): tâm = dời, cạnh = đổi rộng/cao, góc = cả hai, Shift + góc = giữ tỉ lệ. Kéo ở thời điểm khác khi trường đang animate thì thêm keyframe.
+   - Sửa lỗi có sẵn: clip màu (color matte) trước đây bỏ qua mask và hiệu ứng; giờ có mask/hiệu ứng thì đi qua đường layer chung.
+3. **Hiệu ứng** (`a6f50dd`): thêm Ultra Key (Keying), Brightness & Contrast, Invert, Mosaic, Posterize, Find Edges, Noise (`effects.TIME_AWARE`: hàm nhận thêm `tk`, hạt nhiễu cố định theo khung), Drop Shadow (có `blur_pad` cho text/shape). Helper `_unpremul/_premul`. Clip màu nhận hiệu ứng (`VFX_KINDS`).
+   - Ultra Key: khoảng cách sắc độ (Cb/Cr BT.709) tới màu khóa; Tolerance/Softness/Pedestal/Choke/Soften/Spill Suppression; Output Composite/Alpha Channel/Color Channel.
+   - Preset hiệu ứng: `editor/fx_presets.py` (lưu trong app settings key `fx_presets`, JSON; mang theo keyframe). Nút preset trên header mỗi hiệu ứng trong Effect Controls → `EffectControls.save_preset`. Effects panel có thư mục "Presets" (chuột phải: Apply / Delete). Áp dụng: key `preset:<tên>` trong `apply_effect_to` (double-click hoặc kéo lên clip).
+   - Eyedropper cạnh ô màu của hiệu ứng: `ProgramView.start_pick(cb)`; lần bấm trái kế tiếp gửi (u, v); chuột phải hủy. `EffectControls.fx_eyedropper` render lại khung với hiệu ứng đó và các hiệu ứng sau nó tắt, lấy trung bình 3×3.
+   - Kéo header hiệu ứng thả lên header hiệu ứng khác để đổi thứ tự (`_FxHeaderDrag`, MIME `application/x-astrocut-fx`, `EffectControls.fx_drop`; thả nửa dưới = đặt sau). Test gửi DragEnter/Drop thẳng vào header; bản thân `QDrag.exec` chưa test tự động được.
+4. **Âm thanh** (`3c76af7`): `Clip.rumble`, `dereverb`, `dyn_gate`, `dyn_comp`, `dyn_limit` (dB, 0 = tắt), chỉ cho Dialogue. Bộ lọc trong `sound.clip_filters`: Reduce Rumble = hai tầng highpass 60..150 Hz; Reduce Reverb = `agate` kiểu expander nhẹ; Auto Gate = `agate` ratio 20 (ngưỡng -60..-20 dB, release 50 ms); Compressor = `acompressor` + makeup; Limiter = `alimiter`. Preset mới "Broadcast Voice", "Reduce Room Echo". Panel Sound có các thanh trượt + Limiter. Source Monitor: combo chọn stream tiếng (`SourceMonitor.stream`, `set_stream` → `QMediaPlayer.setActiveAudioTrack`), chỉ hiện khi file có nhiều stream.
+
 ## 4. Bản đồ code (các phần mới)
 
 - `main.py` gọi `editor/app.py` (`AppController`). Bộ điều phối này chuyển giữa `editor/home.py` (StartScreen, NewProjectDialog) và `editor/mainwindow.py`.
@@ -217,11 +241,11 @@ Mọi mục dưới đây đã làm. Phần "Giới hạn" / "Chưa có" trong t
 
 Bảng gap trong PDF đã hết. Hỏi người dùng muốn làm gì tiếp; các hướng hợp lý (gom từ các mục "Giới hạn"/"Chưa có"):
 
-1. ~~**Nhiều sequence**~~ (xong, xem mục 3). Còn có thể thêm: Sequence Settings (đổi cỡ/fps), mở/đóng tab, nest có cỡ khung khác thì giữ tỉ lệ thay vì kéo giãn.
+1. ~~**Nhiều sequence**~~ (xong). ~~Sequence Settings, đóng/mở tab, nest giữ tỉ lệ~~ (xong 17/12).
 2. **Trộn tiếng trực tiếp khi phát** (thay file WAV trộn sẵn): cho nghe ngay khi kéo fader/ghi automation, và cho hiệu ứng track chạy trên bus thật.
 3. **Automation trên timeline**: vẽ và sửa keyframe automation của track ngay trên track audio; automation cho tham số hiệu ứng.
-4. **Mask nâng cao**: keyframe cho mask, kéo khung elip/chữ nhật trên Program Monitor, đường cong Bezier cho Pen, tracking.
-5. **Hiệu ứng**: kéo thả đổi thứ tự trong Effect Controls, preset hiệu ứng, thêm hiệu ứng (Ultra Key, Warp Stabilizer…).
-6. **Âm thanh**: Reduce Rumble / Reduce Reverb / Dynamics trong Essential Sound; convolution reverb (`afir`); Source Monitor phát được stream tiếng khác stream đầu.
+4. **Mask nâng cao**: ~~keyframe cho mask, kéo khung elip/chữ nhật trên Program Monitor~~ (xong 17/12). Còn: đường cong Bezier cho Pen, tracking (theo dõi chuyển động), xoay mask.
+5. **Hiệu ứng**: ~~kéo thả đổi thứ tự, preset, Ultra Key + 8 hiệu ứng~~ (xong 17/12). Còn: Warp Stabilizer (cần phân tích chuyển động cả clip), mask riêng cho từng hiệu ứng, Transform effect.
+6. **Âm thanh**: ~~Reduce Rumble / Reduce Reverb / Dynamics; Source Monitor chọn stream~~ (xong 17/12). Còn: convolution reverb (`afir`), EQ preset, Reduce Reverb thật (hiện là expander).
 7. **Project panel**: thanh trượt cỡ thumbnail, poster frame, nhóm trong Freeform View.
 8. **Voice-over**: thử với micro thật (phải hỏi người dùng trước), thêm đếm ngược và pre-roll.
