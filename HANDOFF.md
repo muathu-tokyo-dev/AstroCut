@@ -47,6 +47,7 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | h3_test.py | Mask, Time Remapping |
 | h4_test.py | Voice-over (dùng bộ ghi giả) |
 | m1_test.py | Drag Video Only / Drag Audio Only từ Source Monitor |
+| m3_test.py | Track Select Forward, Zoom tool, Rectangle/Ellipse, Pen mask (vẽ, đóng, kéo điểm, Enter/Esc/Backspace, render) |
 | m2_test.py | Thanh zoom hai đầu dưới Timeline (kéo thân, kéo hai đầu, bấm nhảy, nhấp đúp vừa khít) |
 | ui4_test.py | Timecode đậm, ruler cố định, bấm khi đang phát thì dừng, vị trí transition, Effect Controls mới (chọn/kéo keyframe, khung chọn, đồ thị, scrub) |
 | ui3_test.py | File nhiều track âm thanh, kéo đổi chiều cao track, dạng sóng, khử trùng đường dẫn |
@@ -63,9 +64,14 @@ Chạy với `PYTHONIOENCODING=utf-8` (ui4 và e2e in ký tự ngoài cp1252). L
 2. ~~**Timeline: thanh zoom hai đầu.**~~ **Đã xong.** `ZoomScrollBar` trong `timeline.py` (vẫn tên `TimelinePanel.hbar`). Phát `rangeChanged(start, end)` theo giây; `_on_hbar` đổi thành `pps = (width-HEADER_W)/(end-start)` (kẹp 1..1200) và `offset = start`. Kéo thân thanh để cuộn, kéo một đầu để zoom (đầu kia giữ nguyên), bấm ngoài thanh để nhảy tới đó, nhấp đúp để `zoom_fit`. Thanh luôn rộng tối thiểu `MIN_W` px.
    - Render bar đã xong (`timeline.render_segments`, `clip_cost`): xanh = không hiệu ứng, vàng = có hiệu ứng, đỏ = nhiều hiệu ứng/lớp chồng. Chưa có bộ nhớ đệm render nên "xanh" nghĩa là "không cần render".
    - Code liên quan: `TimelineCanvas.pps`, `offset`, `viewChanged`, `sync_scroll`.
-3. **Công cụ mới.**
-   - Thêm Pen (P), Zoom (Z) và nhóm hình khối (Rectangle/Ellipse) vào cột Tools (`TimelinePanel`, objectName `ToolsColumn`). Hiện chưa có phím A (Track Select Forward).
-   - Pen có thể dùng để vẽ mask tự do: mở rộng `Clip.mask` thêm `shape: "path"` cùng danh sách điểm.
+3. ~~**Công cụ mới.**~~ **Đã xong.**
+   - `timeline.TOOLS` là nguồn duy nhất: cột Tools và phím tắt trong `mainwindow` đều đọc từ đây (công cụ có phím rỗng thì không gán phím). `SELECT_LIKE` = các công cụ hành xử như Selection trong Timeline (pen, rect, ellipse, type).
+   - Track Select Forward (A): `_track_select_forward` chọn mọi clip có `end > t` (Shift: chỉ track đó, bỏ qua track khóa), rồi kéo kiểu move với `same_track=True` (không đổi track).
+   - Zoom (Z): bấm = ×2 quanh chỗ bấm, Alt+bấm = ÷2, kéo = zoom vừa khoảng đó (drag mode `zoomrect`, có vẽ vùng chọn). Con trỏ vẽ từ icon (`tool_cursor`).
+   - Rectangle/Ellipse: kéo trong Program Monitor → `ProgramView.shapeDrawn` → `MainWindow._shape_drawn` → `new_item(key, pos, size)`. Shift = hình vuông/tròn; bấm không kéo = cỡ mặc định. Công cụ vẫn giữ sau khi vẽ (giống Premiere).
+   - Pen (P): bấm các điểm lên clip đang chọn (tọa độ theo layer, qua `layer_pts`/`to_layer`/`from_layer`, nên đúng cả khi clip bị xoay/scale). Bấm điểm đầu hoặc Enter để đóng; Backspace bỏ điểm cuối; Esc hủy; đổi công cụ/clip thì hủy. Đóng → `maskDrawn` → `_mask_drawn` đặt `mask = {"shape": "path", "pts": [[x, y], ...]}`. Khi đang dùng Pen, kéo một điểm của mask path để di chuyển nó (có undo).
+   - Render: `render._path_alpha` (cv2.fillPoly có khử răng cưa; expansion = dilate/erode theo tỉ lệ bề rộng; feather = Gaussian blur). Effect Controls có mục "Free Draw (Pen)" (tạo path 4 điểm mặc định và chuyển sang Pen), ẩn Center/Size khi là path.
+   - Chưa có: Pen vẽ hình (shape layer dạng path) khi không chọn clip; đường cong Bezier cho điểm Pen; keyframe cho mask path.
 4. **Thêm hiệu ứng.** `EffectsPanel` nằm trong `panels/color_fx.py`, kéo hiệu ứng lên clip qua `EFFECT_MIME`. Các ứng viên: Gaussian Blur, Sharpen, Crop, Mirror, Black & White, Tint, Lens Distortion.
    - Mỗi hiệu ứng nên xử lý ở `render._draw_clip`, trên ảnh numpy trước khi vẽ.
    - Cần thêm cấu trúc lưu danh sách hiệu ứng, ví dụ `Clip.effects: list[dict]`, và các mục tương ứng trong Effect Controls.

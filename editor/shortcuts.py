@@ -5,7 +5,7 @@ TEXT = """
 Playback: Space • J / K / L (reverse / stop / forward, press repeatedly to go faster)
 Frames: ← / → (Shift: 5 frames) • ↑ / ↓ previous / next edit point • Home / End
 Marking: I / O mark in / out • Shift+I / Shift+O go to in / out • Ctrl+Shift+X clear • M marker
-Tools: V selection • B ripple edit • N rolling edit • R rate stretch • C razor • Y slip • U slide • H hand • T type
+Tools: V selection • A track select forward • B ripple edit • N rolling edit • R rate stretch • C razor • Y slip • U slide • P pen • H hand • Z zoom • T type
 Editing: Ctrl+K add edit • Ctrl+Shift+K add edit to all tracks • Q / W ripple trim previous / next
 Delete: Delete • Shift+Delete ripple delete
 Source: , insert • . overwrite (to patched tracks) • Program: ; lift • ' extract (In–Out on targeted tracks)

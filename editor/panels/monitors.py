@@ -492,6 +492,8 @@ class ProgramView(FrameView):
     transformEdited = pyqtSignal()
     transformDone = pyqtSignal()
     typeClick = pyqtSignal(float, float)
+    shapeDrawn = pyqtSignal(str, float, float, float, float)   # key, centre x/y, w, h (frame fractions; w=0: default)
+    maskDrawn = pyqtSignal(str, list)                          # clip id, [[x, y], ...] layer fractions
 
     def __init__(self, monitor):
         super().__init__()
@@ -503,7 +505,133 @@ class ProgramView(FrameView):
         self.compare = ""                   # "" | "side" (side by side) | "split" (left half = reference)
         self.ref_image: QImage | None = None
         self._drag = None
+        self._pen: list = []                # Pen points being placed (layer fractions)
+        self._pen_clip = None
+        self._hover: QPointF | None = None
+        self._shape_drag = None
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        monitor.session.toolChanged.connect(lambda _: self.cancel_pen())
+        monitor.session.selectionChanged.connect(self._on_selection)
+
+    def _on_selection(self):
+        c = self.monitor.session.primary()
+        if self._pen and (c is None or c.id != self._pen_clip):
+            self.cancel_pen()
+
+    # ---- layer <-> view mapping (the layer box is a parallelogram: TL, TR, BR, BL)
+    def layer_pts(self, r=None):
+        if self.box is None or len(self.box) < 4:
+            return None
+        r = r or self.target_rect()
+        return [self._to_view(self.box[i], r) for i in range(4)]
+
+    @staticmethod
+    def from_layer(u, v, pts) -> QPointF:
+        return pts[0] + (pts[1] - pts[0]) * u + (pts[3] - pts[0]) * v
+
+    @staticmethod
+    def to_layer(pos, pts):
+        ax, ay = pts[1].x() - pts[0].x(), pts[1].y() - pts[0].y()
+        bx, by = pts[3].x() - pts[0].x(), pts[3].y() - pts[0].y()
+        det = ax * by - ay * bx
+        if abs(det) < 1e-9:
+            return 0.0, 0.0
+        px, py = pos.x() - pts[0].x(), pos.y() - pts[0].y()
+        return (round((px * by - py * bx) / det, 4), round((ax * py - ay * px) / det, 4))
+
+    # ---- Pen tool
+    def cancel_pen(self):
+        if self._pen:
+            self._pen = []
+            self._pen_clip = None
+            self.update()
+
+    def finish_pen(self):
+        if len(self._pen) >= 3 and self._pen_clip:
+            pts, cid = [list(q) for q in self._pen], self._pen_clip
+            self._pen, self._pen_clip = [], None
+            self.maskDrawn.emit(cid, pts)
+        else:
+            self.cancel_pen()
+        self.update()
+
+    def _pen_press(self, pos):
+        ses = self.monitor.session
+        c = ses.primary()
+        pts = self.layer_pts()
+        if c is None or c.kind == "audio" or pts is None:
+            ses.message.emit("Pen Tool: select a video, image or graphic clip first, then click points on it "
+                             "to draw a mask.", 4000)
+            return
+        if not self._pen and c.mask and c.mask.get("shape") == "path":
+            for i, (u, v) in enumerate(c.mask.get("pts") or []):
+                q = self.from_layer(u, v, pts)
+                if abs(q.x() - pos.x()) < 8 and abs(q.y() - pos.y()) < 8:
+                    self._drag = {"mode": "vertex", "i": i, "pts": pts}
+                    return
+        if len(self._pen) >= 3:
+            q = self.from_layer(*self._pen[0], pts)
+            if abs(q.x() - pos.x()) < 9 and abs(q.y() - pos.y()) < 9:
+                self.finish_pen()
+                return
+        self._pen_clip = c.id
+        self._pen.append(list(self.to_layer(pos, pts)))
+        self.setFocus()
+        self.update()
+
+    def event(self, e):
+        if e.type() == QEvent.Type.ShortcutOverride and self._pen and e.key() in (
+                Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape, Qt.Key.Key_Backspace):
+            e.accept()
+            return True
+        return super().event(e)
+
+    def keyPressEvent(self, e):
+        if self._pen and e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.finish_pen()
+        elif self._pen and e.key() == Qt.Key.Key_Escape:
+            self.cancel_pen()
+        elif self._pen and e.key() == Qt.Key.Key_Backspace:
+            self._pen.pop()
+            self.update()
+        else:
+            super().keyPressEvent(e)
+
+    def _shape_rect(self, d, shift):
+        p0, p1 = d["p0"], d["p1"]
+        dx, dy = p1.x() - p0.x(), p1.y() - p0.y()
+        if shift:
+            m = max(abs(dx), abs(dy))
+            dx, dy = math.copysign(m, dx or 1), math.copysign(m, dy or 1)
+        return QRectF(p0, QPointF(p0.x() + dx, p0.y() + dy)).normalized()
+
+    def _paint_tools(self, p, r):
+        """Pen points in progress, the shape being dragged out."""
+        ses = self.monitor.session
+        pts = self.layer_pts(r)
+        if self._pen and pts is not None:
+            vp = [self.from_layer(u, v, pts) for u, v in self._pen]
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(240, 200, 60), 1.4))
+            for a, b in zip(vp, vp[1:]):
+                p.drawLine(a, b)
+            if self._hover is not None:
+                p.setPen(QPen(QColor(240, 200, 60, 160), 1, Qt.PenStyle.DashLine))
+                p.drawLine(vp[-1], self._hover)
+            p.setPen(QPen(QColor(40, 40, 40), 1))
+            for i, q in enumerate(vp):
+                p.setBrush(QColor(255, 230, 120) if i == 0 else QColor(255, 255, 255))
+                k = 5 if i == 0 else 3.5
+                p.drawRect(QRectF(q.x() - k, q.y() - k, 2 * k, 2 * k))
+        if self._shape_drag is not None:
+            rr = self._shape_rect(self._shape_drag, self._shape_drag.get("shift", False))
+            p.setBrush(QColor(255, 255, 255, 40))
+            p.setPen(QPen(QColor(theme.ACCENT_2), 1.2, Qt.PenStyle.DashLine))
+            if self._shape_drag["key"] == "ellipse":
+                p.drawEllipse(rr)
+            else:
+                p.drawRect(rr)
 
     # ---- comparison view
     def _fit(self, area: QRectF) -> QRectF:
@@ -581,8 +709,9 @@ class ProgramView(FrameView):
                 m = {**MASK_DEFAULT, **c.mask}
                 u0, v0 = pts[1] - pts[0], pts[3] - pts[0]
                 rx, ry = m["w"] / 2 + m["expansion"], m["h"] / 2 + m["expansion"]
-                outline = []
-                for i in range(64):
+                path_pts = (m.get("pts") or []) if m["shape"] == "path" else []
+                outline = [self.from_layer(u, v, pts) for u, v in path_pts]
+                for i in range(0 if m["shape"] == "path" else 64):
                     a_ = 2 * math.pi * i / 64
                     if m["shape"] == "ellipse":
                         ux, vy = math.cos(a_), math.sin(a_)
@@ -596,6 +725,11 @@ class ProgramView(FrameView):
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.setPen(QPen(QColor(240, 200, 60), 1.2, Qt.PenStyle.DashLine))
                 p.drawPolygon(QPolygonF(outline))
+                if path_pts and self.monitor.session.tool == "pen":
+                    p.setPen(QPen(QColor(40, 40, 40), 1))
+                    p.setBrush(QColor(240, 200, 60))
+                    for q in outline:
+                        p.drawRect(QRectF(q.x() - 3.5, q.y() - 3.5, 7, 7))
                 p.restore()
             a, b = self._rot_handle(pts)
             p.drawLine(a, b)
@@ -605,6 +739,7 @@ class ProgramView(FrameView):
             p.drawEllipse(pv, 5, 5)
             p.drawLine(QPointF(pv.x() - 8, pv.y()), QPointF(pv.x() + 8, pv.y()))
             p.drawLine(QPointF(pv.x(), pv.y() - 8), QPointF(pv.x(), pv.y() + 8))
+        self._paint_tools(p, r)
         p.end()
 
     @staticmethod
@@ -639,8 +774,15 @@ class ProgramView(FrameView):
         mon = self.monitor
         r = self.target_rect()
         pos = e.position()
-        if mon.session.tool == "type" and r.contains(pos):
+        tool = mon.session.tool
+        if tool == "type" and r.contains(pos):
             self.typeClick.emit((pos.x() - r.x()) / r.width(), (pos.y() - r.y()) / r.height())
+            return
+        if e.button() == Qt.MouseButton.LeftButton and tool in ("rect", "ellipse") and r.contains(pos):
+            self._shape_drag = {"key": tool, "p0": QPointF(pos), "p1": QPointF(pos), "r": r}
+            return
+        if e.button() == Qt.MouseButton.LeftButton and tool == "pen":
+            self._pen_press(pos)
             return
         c = mon.session.primary()
         if c is None or self.box is None or c.kind == "audio":
@@ -663,6 +805,25 @@ class ProgramView(FrameView):
     def mouseMoveEvent(self, e):
         d = self._drag
         pos = e.position()
+        if self._shape_drag is not None:
+            self._shape_drag["p1"] = QPointF(pos)
+            self._shape_drag["shift"] = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            self.update()
+            return
+        if d is not None and d["mode"] == "vertex":
+            c = self.monitor.session.primary()
+            if c is not None and c.mask and c.mask.get("shape") == "path":
+                pl = [list(q) for q in c.mask["pts"]]
+                pl[d["i"]] = list(self.to_layer(pos, d["pts"]))
+                c.mask = {**c.mask, "pts": pl}
+                self.transformEdited.emit()
+            return
+        if d is None and self.monitor.session.tool in ("pen", "rect", "ellipse"):
+            self.setCursor(Qt.CursorShape.CrossCursor)
+            if self._pen:
+                self._hover = QPointF(pos)
+                self.update()
+            return
         if d is None:
             cur = Qt.CursorShape.ArrowCursor
             if self.monitor.session.tool == "type":
@@ -702,6 +863,20 @@ class ProgramView(FrameView):
         self.transformEdited.emit()
 
     def mouseReleaseEvent(self, e):
+        if self._shape_drag is not None:
+            d, self._shape_drag = self._shape_drag, None
+            r = d["r"]
+            rr = self._shape_rect(d, bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+            c = rr.center()
+            cx, cy = (c.x() - r.x()) / r.width(), (c.y() - r.y()) / r.height()
+            if rr.width() < 4 and rr.height() < 4:          # a click: default size at that spot
+                self.shapeDrawn.emit(d["key"], round(cx, 4), round(cy, 4), 0.0, 0.0)
+            else:
+                self.shapeDrawn.emit(d["key"], round(cx, 4), round(cy, 4),
+                                     round(max(0.005, rr.width() / r.width()), 4),
+                                     round(max(0.005, rr.height() / r.height()), 4))
+            self.update()
+            return
         if self._drag is not None:
             self._drag = None
             self.transformDone.emit()

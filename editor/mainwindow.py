@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, Q
 from . import ffmpeg_utils as fu
 from . import recent, shortcuts, theme
 from .color import PRESETS
-from .model import (DEFAULT_STILL, MIN_CLIP, TRANSITIONS, Clip, Project, Track, make_srt, parse_srt)
+from .model import (DEFAULT_STILL, MASK_DEFAULT, MIN_CLIP, TRANSITIONS, Clip, Project, Track, make_srt, parse_srt)
 from .panels.audio_panels import AudioMeter, AudioMixer, EssentialSound
 from .panels.color_fx import EffectsPanel, LumetriPanel, ScopesPanel
 from .panels.effect_controls import EffectControls
@@ -28,7 +28,7 @@ from .panels.project_panel import Assets, ProjectPanel
 from .panels.text_panels import CaptionsPanel, EssentialGraphics
 from .render import Renderer
 from .session import Session
-from .timeline import TimelinePanel, fmt_tc
+from .timeline import TOOLS, TimelinePanel, fmt_tc
 from .voiceover import VoiceOver
 
 MEDIA_FILTER = ("Media (*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.flv *.wmv *.mts *.ts *.3gp *.mxf "
@@ -464,9 +464,9 @@ class MainWindow(QMainWindow):
         act(m, "Zoom to Sequence", self.timeline.zoom_fit, "\\")
         act(m, "Maximize / Restore Panel", self.toggle_maximize, "`")
         m.addSeparator()
-        for key, _, sc in (("select", "", "V"), ("ripple", "", "B"), ("rolling", "", "N"), ("rate", "", "R"),
-                           ("razor", "", "C"), ("slip", "", "Y"), ("slide", "", "U"), ("hand", "", "H"),
-                           ("type", "", "T")):
+        for key, _, sc in TOOLS:
+            if not sc:
+                continue
             a = QAction(self)
             a.setShortcut(QKeySequence(sc))
             a.triggered.connect(lambda _, k=key: s.set_tool(k))
@@ -561,6 +561,8 @@ class MainWindow(QMainWindow):
         self.lumetri.ref_provider = lambda: self.ref_frame if self.program.view.compare else None
         self.lumetri.btn_compare.clicked.connect(self.program.toggle_compare)
         self.program.view.typeClick.connect(self._type_click)
+        self.program.view.shapeDrawn.connect(self._shape_drawn)
+        self.program.view.maskDrawn.connect(self._mask_drawn)
         self.program.quality.currentIndexChanged.connect(lambda _: self.request_render())
         self.program.zoom.currentIndexChanged.connect(lambda _: self.request_render())
         self.program.proxy.toggled.connect(self._toggle_proxy)
@@ -864,7 +866,7 @@ class MainWindow(QMainWindow):
         pr.tracks.insert(idx, tr)
         return tr
 
-    def new_item(self, key, pos=None):
+    def new_item(self, key, pos=None, size=None):
         t = self.s.playhead
         dur = DEFAULT_STILL
         if key == "color":
@@ -883,12 +885,28 @@ class MainWindow(QMainWindow):
                 c = Clip("adjust", tr.id, t, dur, lumetri={"saturation": 110, "contrast": 10})
         if pos is not None:
             c.pos_x, c.pos_y = pos
+        if size is not None and c.kind == "shape":
+            c.shape_w, c.shape_h = size
         self.s.project.clips.append(c)
         self.s.select([c.id])
         self.s.structure()
         if key == "text":
             self.show_panel("graphics")
         return c
+
+    def _shape_drawn(self, key, x, y, w, h):
+        """Rectangle / Ellipse tool: drag in the Program Monitor draws a new shape layer."""
+        self.new_item(key, (x, y), (w, h) if w > 0 and h > 0 else None)
+
+    def _mask_drawn(self, clip_id, pts):
+        """Pen tool: a closed path becomes the clip's opacity mask (feather etc. are kept)."""
+        c = self.s.project.clip(clip_id)
+        if c is None:
+            return
+        base = {**MASK_DEFAULT, "feather": 0.01, **(c.mask or {})}
+        c.mask = {**base, "shape": "path", "pts": [[float(x), float(y)] for x, y in pts]}
+        self.s.commit()
+        self.show_effect_controls()
 
     def _type_click(self, x, y):
         self.new_item("text", (round(x, 4), round(y, 4)))

@@ -373,6 +373,23 @@ def _icon_pixmap(name: str, size: int, color: str) -> QPixmap:
         f.setBold(True)
         p.setFont(f)
         p.drawText(QRectF(0, 0, 20, 20), Qt.AlignmentFlag.AlignCenter, "T")
+    elif name == "track_fwd":
+        bar(3.5, 4, 16, 1.6)
+        poly([(6, 10), (11, 5.5), (11, 14.5)], fill=True)
+        poly([(11, 10), (16, 5.5), (16, 14.5)], fill=True)
+    elif name == "rect":
+        p.drawRect(QRectF(3, 5, 14, 10))
+    elif name == "ellipse":
+        p.drawEllipse(QRectF(3, 4.5, 14, 11))
+    elif name == "zoom":
+        p.drawEllipse(QRectF(3, 3, 10, 10))
+        pen2 = QPen(col, 2.4)
+        pen2.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen2)
+        line(11.8, 11.8, 16.5, 16.5)
+        p.setPen(pen)
+        line(5.5, 8, 10.5, 8)
+        line(8, 5.5, 8, 10.5)
     elif name == "pen":
         poly([(4, 16), (6, 10), (13, 3), (17, 7), (10, 14)])
         line(4, 16, 8, 12)

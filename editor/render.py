@@ -134,13 +134,47 @@ _mask_cache: "OrderedDict[tuple, np.ndarray]" = OrderedDict()
 
 
 def mask_alpha(w: int, h: int, m: dict) -> np.ndarray:
-    """uint8 alpha (h×w) for an ellipse / rectangle mask with feather, expansion, opacity and invert."""
+    """uint8 alpha (h×w) for an ellipse / rectangle / free-form path mask with feather, expansion,
+    opacity and invert."""
     key = (w, h, repr(sorted(m.items())))
     a = _mask_cache.get(key)
     if a is not None:
         return a
     from .model import MASK_DEFAULT
     m = {**MASK_DEFAULT, **m}
+    if m["shape"] == "path":
+        alpha = _path_alpha(w, h, m)
+    else:
+        alpha = _shape_alpha(w, h, m)
+    if m["invert"]:
+        alpha = 1.0 - alpha
+    a = np.ascontiguousarray(np.clip(alpha * float(m["opacity"]) * 255 + 0.5, 0, 255).astype(np.uint8))
+    _mask_cache[key] = a
+    while len(_mask_cache) > 16:
+        _mask_cache.popitem(last=False)
+    return a
+
+
+def _path_alpha(w: int, h: int, m: dict) -> np.ndarray:
+    """Free-form (Pen) mask: polygon through m["pts"] (fractions of the layer), grown or shrunk by
+    expansion (fraction of the width) and softened by feather (fraction of the shorter side)."""
+    pts = m.get("pts") or []
+    out = np.zeros((h, w), np.uint8)
+    if len(pts) >= 3:
+        poly = np.array([[x * w * 4, y * h * 4] for x, y in pts], np.float64).round().astype(np.int32)
+        cv2.fillPoly(out, [poly], 255, lineType=cv2.LINE_AA, shift=2)     # sub-pixel (2 bits)
+    grow = int(round(float(m["expansion"]) * w))
+    if grow:
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * abs(grow) + 1, 2 * abs(grow) + 1))
+        out = cv2.dilate(out, k) if grow > 0 else cv2.erode(out, k)
+    alpha = out.astype(np.float32) / 255.0
+    sigma = float(m["feather"]) * min(w, h) / 2
+    if sigma > 0.3:
+        alpha = cv2.GaussianBlur(alpha, (0, 0), sigma)
+    return alpha
+
+
+def _shape_alpha(w: int, h: int, m: dict) -> np.ndarray:
     ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
     xs = (xs + 0.5) / w
     ys = (ys + 0.5) / h
@@ -150,14 +184,7 @@ def mask_alpha(w: int, h: int, m: dict) -> np.ndarray:
     d = np.sqrt(nx * nx + ny * ny) if m["shape"] == "ellipse" else np.maximum(np.abs(nx), np.abs(ny))
     f = max(1e-3, m["feather"]) / min(rx, ry) / 2
     t = np.clip((1 + f - d) / (2 * f), 0.0, 1.0)
-    alpha = t * t * (3 - 2 * t)
-    if m["invert"]:
-        alpha = 1.0 - alpha
-    a = np.ascontiguousarray(np.clip(alpha * float(m["opacity"]) * 255 + 0.5, 0, 255).astype(np.uint8))
-    _mask_cache[key] = a
-    while len(_mask_cache) > 16:
-        _mask_cache.popitem(last=False)
-    return a
+    return t * t * (3 - 2 * t)
 
 
 def apply_mask(img: QImage, m: dict) -> QImage:

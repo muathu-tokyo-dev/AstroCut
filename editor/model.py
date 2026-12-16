@@ -18,7 +18,8 @@ INF = float("inf")
 
 VISUAL_KINDS = ("video", "image", "text", "shape", "color", "adjust")
 ANIMATABLE = ("pos_x", "pos_y", "scale", "rotation", "anchor_x", "anchor_y", "opacity", "volume", "remap")
-# opacity mask (fractions of the layer): shape ellipse | rect
+# opacity mask (fractions of the layer): shape ellipse | rect | path
+# ("path" = Pen mask: "pts" is a list of [x, y] layer fractions; x/y/w/h are unused)
 MASK_DEFAULT = {"shape": "ellipse", "x": 0.5, "y": 0.5, "w": 0.5, "h": 0.5, "feather": 0.05, "expansion": 0.0,
                 "opacity": 1.0, "invert": False}
 # keyframe interpolation (stored as an optional 3rd item of a key; missing = "bezier", the old behaviour)

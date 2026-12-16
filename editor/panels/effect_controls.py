@@ -910,8 +910,11 @@ class EffectControls(QWidget):
         shape.addItem("None", None)
         shape.addItem("Ellipse", "ellipse")
         shape.addItem("Rectangle", "rect")
+        shape.addItem("Free Draw (Pen)", "path")
         shape.setCurrentIndex(max(0, shape.findData(c.mask["shape"] if c.mask else None)))
-        shape.setToolTip("Opacity mask: shows only part of the clip (the outline appears in the Program monitor)")
+        shape.setToolTip("Opacity mask: shows only part of the clip (the outline appears in the Program monitor)\n"
+                         "Free Draw: draw it with the Pen Tool (P) — click points on the clip, click the first "
+                         "point to close; with the Pen Tool, drag a point to move it")
         g.addWidget(shape, row, 2, 1, 2)
 
         def on_shape(_=None):
@@ -919,14 +922,23 @@ class EffectControls(QWidget):
             for cc in self.s.selected_clips():
                 if cc.kind == "audio":
                     continue
-                cc.mask = None if k is None else {**MASK_DEFAULT, **(cc.mask or {}), "shape": k}
+                if k is None:
+                    cc.mask = None
+                    continue
+                cc.mask = {**MASK_DEFAULT, **(cc.mask or {}), "shape": k}
+                if k == "path" and not cc.mask.get("pts"):
+                    cc.mask["pts"] = [[0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]]
             self.s.commit()
+            if k == "path":
+                self.s.set_tool("pen")          # ready to reshape / redraw it
             self.rebuild()
         shape.currentIndexChanged.connect(on_shape)
         if not c.mask:
             return
         m = {**MASK_DEFAULT, **c.mask}
         for i, (key, label, lo, hi) in enumerate(self.MASK_FIELDS, 1):
+            if m["shape"] == "path" and key in ("x", "y", "w", "h"):
+                continue                       # a Pen path is placed by its points
             sp = ScrubSpin()
             sp.setRange(lo, hi)
             sp.setDecimals(1)

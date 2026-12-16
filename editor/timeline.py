@@ -51,12 +51,34 @@ def peak_columns(wave, edges):
     return np.maximum.reduceat(np.asarray(wave)[:hi], lo)
 
 TOOLS = [
-    ("select", "Selection Tool (V)", "V"), ("ripple", "Ripple Edit Tool (B)", "B"),
+    ("select", "Selection Tool (V)", "V"),
+    ("track_fwd", "Track Select Forward Tool (A)\nClick: select every clip from here to the end"
+                  " (all tracks)\nShift+click: only that track", "A"),
+    ("ripple", "Ripple Edit Tool (B)", "B"),
     ("rolling", "Rolling Edit Tool (N)", "N"), ("rate", "Rate Stretch Tool (R)", "R"),
     ("razor", "Razor Tool (C)", "C"), ("slip", "Slip Tool (Y)", "Y"),
-    ("slide", "Slide Tool (U)", "U"), ("hand", "Hand Tool (H)", "H"),
+    ("slide", "Slide Tool (U)", "U"),
+    ("pen", "Pen Tool (P)\nProgram Monitor: click points on the selected clip to draw a mask;"
+            " click the first point (or press Enter) to close\nDrag a point of an existing mask to move it", "P"),
+    ("rect", "Rectangle Tool\nDrag in the Program Monitor to draw a rectangle (Shift: square)", ""),
+    ("ellipse", "Ellipse Tool\nDrag in the Program Monitor to draw an ellipse (Shift: circle)", ""),
+    ("hand", "Hand Tool (H)", "H"),
+    ("zoom", "Zoom Tool (Z)\nClick: zoom in • Alt+click: zoom out • drag: zoom to that range", "Z"),
     ("type", "Type Tool (T)", "T"),
 ]
+# tools that act like the Selection Tool inside the timeline (they draw in the Program Monitor)
+SELECT_LIKE = ("select", "type", "pen", "rect", "ellipse")
+
+
+_CURSORS = {}
+
+
+def tool_cursor(tool):
+    """Cursor drawn from the tool's icon (hot spot: zoom = lens centre, track select = arrow tip)."""
+    if tool not in _CURSORS:
+        pm = theme.icon(tool, 22, "#ffffff").pixmap(22, 22)
+        _CURSORS[tool] = QCursor(pm, 9, 9) if tool == "zoom" else QCursor(pm, 4, 3)
+    return _CURSORS[tool]
 
 
 def fmt_tc(t: float, fps: int = 30) -> str:
@@ -260,6 +282,13 @@ class TimelineCanvas(QWidget):
         p.translate(0, vy)          # the ruler stays at the top while the tracks scroll
         self._paint_ruler(p)
         p.restore()
+        d = self._drag
+        if d is not None and d.get("mode") == "zoomrect" and "x1" in d:
+            a, b = sorted((d["x0"], d["x1"]))
+            p.fillRect(QRectF(max(HEADER_W, a), vy + RULER_H, b - max(HEADER_W, a), H), QColor(120, 160, 255, 50))
+            p.setPen(QPen(QColor(150, 185, 255), 1))
+            p.drawLine(QPointF(a, vy + RULER_H), QPointF(a, H))
+            p.drawLine(QPointF(b, vy + RULER_H), QPointF(b, H))
         # đầu phát
         x = self.x_of(self.s.playhead)
         if x >= HEADER_W:
@@ -633,6 +662,15 @@ class TimelineCanvas(QWidget):
                 return
             self._header_click(pos)
             return
+        if tool == "zoom":
+            if e.modifiers() & Qt.KeyboardModifier.AltModifier:
+                self.set_zoom(self.pps / 2, pos.x())
+            else:
+                self._drag = {"mode": "zoomrect", "x0": pos.x()}
+            return
+        if tool == "track_fwd":
+            self._track_select_forward(pos, bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+            return
         c, r, tr = self.clip_at(pos)
         if c is None:
             if not (e.modifiers() & Qt.KeyboardModifier.ShiftModifier):
@@ -659,7 +697,7 @@ class TimelineCanvas(QWidget):
         group = self.s.selected_clips()
         d = {"x0": pos.x(), "y0": pos.y(), "clip": c.id, "orig": snap_all, "moved": False,
              "ids": [x.id for x in group], "edge": edge}
-        if tool in ("select", "type"):
+        if tool in SELECT_LIKE:
             d["mode"] = "trim" if edge else "move"
         elif tool == "ripple":
             d["mode"] = "ripple" if edge else "move"
@@ -687,6 +725,29 @@ class TimelineCanvas(QWidget):
             d["ids"] = [x.id for x in (self.pr.linked(c) if not alt else [c])
                         if abs((x.start if edge == "l" else x.end) - et) < 1e-3]
         self._drag = d
+
+    def track_select_forward_ids(self, t, track_id=None):
+        """Clips under or after time t (on one track, or on every track), skipping locked tracks."""
+        return [c.id for c in self.pr.clips
+                if c.end > t + 1e-6 and not self.s.track_locked(c.track_id)
+                and (track_id is None or c.track_id == track_id)]
+
+    def _track_select_forward(self, pos, one_track):
+        t = self.t_of(pos.x())
+        tr, _, _ = self.track_at(pos.y())
+        if one_track and tr is None:
+            return
+        c, _, _ = self.clip_at(pos)
+        # start from the clicked clip's own start, so the clip under the cursor is included whole
+        ids = self.track_select_forward_ids(min(t, c.start) if c is not None else t,
+                                            tr.id if one_track else None)
+        self.s.select(ids, linked=False)
+        if not ids:
+            return
+        grab = c if c is not None and c.id in ids else self.pr.clip(min(ids, key=lambda i: self.pr.clip(i).start))
+        self._drag = {"mode": "move", "x0": pos.x(), "y0": pos.y(), "clip": grab.id, "moved": False,
+                      "orig": {x.id: copy.deepcopy(x) for x in self.pr.clips}, "ids": ids, "edge": None,
+                      "was_selected": False, "same_track": True}
 
     def event(self, e):
         if e.type() == QEvent.Type.ToolTip:
@@ -756,6 +817,10 @@ class TimelineCanvas(QWidget):
                 d["moved"] = True
                 self.update_height()
             return
+        if d["mode"] == "zoomrect":
+            d["x1"] = pos.x()
+            self.update()
+            return
         if d["mode"] == "playhead":
             t = self.t_of(pos.x())
             if e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
@@ -795,7 +860,8 @@ class TimelineCanvas(QWidget):
         kind_tracks = None
         dv = 0
         src_tr = pr.track(o.track_id)
-        if tr_now is not None and src_tr is not None and tr_now.kind == src_tr.kind and not tr_now.locked:
+        if (not d.get("same_track") and tr_now is not None and src_tr is not None
+                and tr_now.kind == src_tr.kind and not tr_now.locked):
             kind_tracks = [t for t in pr.tracks if t.kind == src_tr.kind]
             dv = kind_tracks.index(tr_now) - kind_tracks.index(src_tr)
         for c in group:
@@ -974,6 +1040,18 @@ class TimelineCanvas(QWidget):
         self.setCursor(Qt.CursorShape.ArrowCursor)
         if not d or d["mode"] in ("pan", "playhead"):
             return
+        if d["mode"] == "zoomrect":
+            x1 = e.position().x()
+            if abs(x1 - d["x0"]) < 5:
+                self.set_zoom(self.pps * 2, d["x0"])          # click: zoom in around the click
+            else:
+                a, b = sorted((max(HEADER_W, d["x0"]), max(HEADER_W, x1)))
+                t0, t1 = self.t_of(a), self.t_of(b)
+                self.pps = max(1.0, min(1200.0, (self.width() - HEADER_W) / max(1e-3, t1 - t0)))
+                self.offset = max(0.0, t0)
+                self.viewChanged.emit()
+            self.update()
+            return
         if d["mode"] == "track_h":
             if d.get("moved"):
                 self.s.commit()
@@ -1026,6 +1104,9 @@ class TimelineCanvas(QWidget):
         tool = self.s.tool
         if tool == "hand":
             self.setCursor(Qt.CursorShape.OpenHandCursor)
+            return
+        if tool in ("zoom", "track_fwd") and pos.x() >= HEADER_W:
+            self.setCursor(tool_cursor(tool))
             return
         c, r, tr = self.clip_at(pos)
         if c is None:
