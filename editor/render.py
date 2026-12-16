@@ -469,7 +469,7 @@ class Renderer:
 
     def _draw_clip(self, p: QPainter, project: Project, c: Clip, t: float, tk: float, W: int, H: int,
                    opacity: float, mods: Mods):
-        if c.kind == "color":
+        if c.kind == "color" and not c.mask and not effects.active(c):
             p.save()
             p.setOpacity(opacity)
             p.fillRect(QRectF(mods.dx * W, 0, W, H), QColor(c.fill))
@@ -490,6 +490,10 @@ class Renderer:
                 return
             img = np_to_qimage(frame)
             fit = min(W / img.width(), H / img.height())
+        elif c.kind == "color":          # masked / with effects: a full-frame layer through the normal path
+            img = QImage(W, H, QImage.Format.Format_ARGB32_Premultiplied)
+            img.fill(QColor(c.fill))
+            fit = 1.0
         elif c.kind == "nest":
             sub = self._nest(project, c)
             if sub is None or self._depth > 8:
@@ -519,7 +523,7 @@ class Renderer:
                 pad = effects.blur_pad(c, tk, k)            # room for a blur to spread past tight bounds
             img = apply_effects(img, c, tk, k, pad)
         if c.mask:
-            img = apply_mask(img, c.mask, pad)
+            img = apply_mask(img, c.mask_at(tk), pad)
         s = c.value("scale", tk) * mods.scale
         w, h = (img.width() - 2 * pad) * fit, (img.height() - 2 * pad) * fit
         pf = pad * fit

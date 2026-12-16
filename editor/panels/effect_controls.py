@@ -174,6 +174,8 @@ class KeyLanes(QWidget):
 
     def _range(self, c: Clip, attr: str):
         vals = [k[1] for k in c.keyframes.get(attr, [])] or [c.base_value(attr)]
+        if not all(isinstance(v, (int, float)) for v in vals):
+            return 0.0, 1.0               # a mask path: no value graph
         lo, hi = min(vals), max(vals)
         if hi - lo < 1e-6:
             pad = max(abs(hi) * 0.25, 0.1)
@@ -887,7 +889,16 @@ class EffectControls(QWidget):
         sp.setSuffix(suffix)
         sp.setKeyboardTracking(False)
         sp.setMinimumWidth(92)
-        sp.setValue(c.value(attr, self.s.playhead) * factor)
+        v0 = c.value(attr, self.s.playhead)
+        if isinstance(v0, list):     # Mask Path: the spin box only shows the point count
+            arrow.setEnabled(False)
+            arrow.setText("")
+            sp.setEnabled(False)
+            sp.setSuffix(" points")
+            sp.setDecimals(0)
+            sp.setToolTip("Keyframes of the Pen mask's points: with the Pen Tool, drag points at another time")
+            v0 = len(v0)
+        sp.setValue(v0 * factor)
         prev = QToolButton()
         prev.setIcon(theme.icon("prev", 12))
         prev.setToolTip("Go to Previous Keyframe")
@@ -1005,7 +1016,8 @@ class EffectControls(QWidget):
             if attr.startswith("plain:"):
                 val = getattr(c, attr[6:]) * factor
             else:
-                val = c.value(attr, self.s.playhead) * factor
+                val = c.value(attr, self.s.playhead)
+                val = (len(val) if isinstance(val, list) else val) * factor
             if abs(sp.value() - val) > 1e-6 and not sp.hasFocus():
                 sp.blockSignals(True)
                 sp.setValue(val)
@@ -1051,8 +1063,11 @@ class EffectControls(QWidget):
                 if cc.kind == "audio":
                     continue
                 if k is None:
-                    cc.mask = None
+                    cc.clear_mask()
                     continue
+                if cc.mask and cc.mask.get("shape") != k:     # another kind of shape: old keys don't apply
+                    for a in [a for a in cc.keyframes if a.startswith("mask:")]:
+                        del cc.keyframes[a]
                 cc.mask = {**MASK_DEFAULT, **(cc.mask or {}), "shape": k}
                 if k == "path" and not cc.mask.get("pts"):
                     cc.mask["pts"] = [[0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]]
@@ -1064,27 +1079,15 @@ class EffectControls(QWidget):
         if not c.mask:
             return
         m = {**MASK_DEFAULT, **c.mask}
-        for i, (key, label, lo, hi) in enumerate(self.MASK_FIELDS, 1):
+        r = row + 1
+        if m["shape"] == "path":
+            self._row(g, r, "Mask Path", "mask:pts", 0, 10000, 1, 0)
+            r += 1
+        for key, label, lo, hi in self.MASK_FIELDS:
             if m["shape"] == "path" and key in ("x", "y", "w", "h"):
                 continue                       # a Pen path is placed by its points
-            sp = ScrubSpin()
-            sp.setRange(lo, hi)
-            sp.setDecimals(1)
-            sp.setSuffix(" %")
-            sp.setValue(m[key] * 100)
-            sp.setToolTip("Drag left / right to change (Shift: faster, Ctrl: finer) • click to type")
-
-            def on(v, key=key):
-                if self._building:
-                    return
-                for cc in self.s.selected_clips():
-                    if cc.mask:
-                        cc.mask = {**cc.mask, key: round(v / 100, 4)}
-                self.s.live()
-            sp.valueChanged.connect(on)
-            sp.scrubFinished.connect(self.s.commit)
-            g.addWidget(QLabel(label), row + i, 1)
-            g.addWidget(sp, row + i, 2)
+            self._row(g, r, label, "mask:" + key, lo, hi, 0.5, 1, factor=100, suffix=" %")
+            r += 1
         inv = QCheckBox("Inverted")
         inv.setChecked(bool(m["invert"]))
 
@@ -1094,7 +1097,7 @@ class EffectControls(QWidget):
                     cc.mask = {**cc.mask, "invert": bool(v)}
             self.s.commit()
         inv.toggled.connect(on_inv)
-        g.addWidget(inv, row + len(self.MASK_FIELDS) + 1, 2, 1, 2)
+        g.addWidget(inv, r, 2, 1, 2)
 
     def _set_blend(self):
         if self._building:

@@ -297,6 +297,10 @@ class Clip:
                 spec = param_spec(e["type"], key)
                 return spec["default"] if spec else 0.0
             return e["params"][key]
+        if attr.startswith("mask:"):     # mask geometry: "mask:x", "mask:w", ..., "mask:pts" (Pen path)
+            key = attr[5:]
+            v = (self.mask or {}).get(key, MASK_DEFAULT.get(key, [] if key == "pts" else 0.0))
+            return [list(q) for q in v] if key == "pts" else v
         return getattr(self, attr)
 
     def set_base(self, attr: str, v) -> None:
@@ -305,6 +309,11 @@ class Clip:
             e = self.effect(fid)
             if e is not None:
                 e["params"][key] = v
+            return
+        if attr.startswith("mask:"):
+            if self.mask is not None:
+                key = attr[5:]
+                self.mask = {**self.mask, key: [list(q) for q in v] if key == "pts" else v}
             return
         setattr(self, attr, v)
 
@@ -326,8 +335,27 @@ class Clip:
                 if m0 == "hold":
                     return v1 if t >= t1 else v0
                 u = seg_ease((t - t0) / (t1 - t0), k0, k1)
+                if isinstance(v0, list):     # a mask path: point by point (same point count), else hold
+                    if len(v0) != len(v1):
+                        return v0
+                    return [[a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u] for a, b in zip(v0, v1)]
                 return v0 + (v1 - v0) * u
         return keys[-1][1]
+
+    def mask_at(self, t_abs: float) -> dict | None:
+        """The mask with its keyframed geometry evaluated at sequence time t_abs."""
+        if not self.mask:
+            return None
+        m = dict(self.mask)
+        for attr in self.keyframes:
+            if attr.startswith("mask:"):
+                m[attr[5:]] = self.value(attr, t_abs)
+        return m
+
+    def clear_mask(self) -> None:
+        self.mask = None
+        for attr in [a for a in self.keyframes if a.startswith("mask:")]:
+            del self.keyframes[attr]
 
     def remap_offset(self, dt: float) -> float:
         """Time Remapping: clip time -> source offset (integral of the remap speed, before clip.speed)."""

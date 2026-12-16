@@ -565,7 +565,7 @@ class ProgramView(FrameView):
                              "to draw a mask.", 4000)
             return
         if not self._pen and c.mask and c.mask.get("shape") == "path":
-            for i, (u, v) in enumerate(c.mask.get("pts") or []):
+            for i, (u, v) in enumerate(c.mask_at(ses.playhead).get("pts") or []):
                 q = self.from_layer(u, v, pts)
                 if abs(q.x() - pos.x()) < 8 and abs(q.y() - pos.y()) < 8:
                     self._drag = {"mode": "vertex", "i": i, "pts": pts}
@@ -706,7 +706,7 @@ class ProgramView(FrameView):
             c = self.monitor.session.primary()
             if c is not None and c.mask:
                 from ..model import MASK_DEFAULT
-                m = {**MASK_DEFAULT, **c.mask}
+                m = {**MASK_DEFAULT, **c.mask_at(self.monitor.session.playhead)}
                 u0, v0 = pts[1] - pts[0], pts[3] - pts[0]
                 rx, ry = m["w"] / 2 + m["expansion"], m["h"] / 2 + m["expansion"]
                 path_pts = (m.get("pts") or []) if m["shape"] == "path" else []
@@ -730,6 +730,15 @@ class ProgramView(FrameView):
                     p.setBrush(QColor(240, 200, 60))
                     for q in outline:
                         p.drawRect(QRectF(q.x() - 3.5, q.y() - 3.5, 7, 7))
+                handles = self.mask_handles(c, pts)
+                if handles:
+                    p.setPen(QPen(QColor(40, 40, 40), 1))
+                    p.setBrush(QColor(240, 200, 60))
+                    for name, q in handles.items():
+                        if name == "c":
+                            p.drawEllipse(q, 4.5, 4.5)
+                        else:
+                            p.drawRect(QRectF(q.x() - 3.5, q.y() - 3.5, 7, 7))
                 p.restore()
             a, b = self._rot_handle(pts)
             p.drawLine(a, b)
@@ -755,6 +764,51 @@ class ProgramView(FrameView):
         if self.pivot is not None:
             return self._to_view(self.pivot, r)
         return QPointF(sum(q.x() for q in pts) / 4, sum(q.y() for q in pts) / 4)
+
+    # ---- ellipse / rectangle mask handles (Selection tool): center moves, edges / corners resize
+    MASK_HANDLES = {"c": (0, 0), "l": (-1, 0), "r": (1, 0), "t": (0, -1), "b": (0, 1),
+                    "tl": (-1, -1), "tr": (1, -1), "bl": (-1, 1), "br": (1, 1)}
+
+    def mask_handles(self, c, pts) -> dict:
+        if c is None or not c.mask or c.mask.get("shape") == "path" or pts is None \
+                or self.monitor.session.tool not in ("select", "track_fwd"):
+            return {}
+        from ..model import MASK_DEFAULT
+        m = {**MASK_DEFAULT, **c.mask_at(self.monitor.session.playhead)}
+        rx, ry = m["w"] / 2 + m["expansion"], m["h"] / 2 + m["expansion"]
+        return {k: self.from_layer(m["x"] + sx * rx, m["y"] + sy * ry, pts)
+                for k, (sx, sy) in self.MASK_HANDLES.items()}
+
+    def _hit_mask(self, c, pos, pts):
+        for name, q in self.mask_handles(c, pts).items():
+            if abs(q.x() - pos.x()) < 7 and abs(q.y() - pos.y()) < 7:
+                return name
+        return None
+
+    def _mask_drag(self, d, pos, mods):
+        c = self.monitor.session.primary()
+        if c is None or not c.mask:
+            return
+        t = self.monitor.session.playhead
+        u, v = self.to_layer(pos, d["pts"])
+        m0 = d["m0"]
+        sx, sy = self.MASK_HANDLES[d["h"]]
+        if d["h"] == "c":
+            u0, v0 = d["uv0"]
+            c.set_value("mask:x", t, round(m0["x"] + u - u0, 4))
+            c.set_value("mask:y", t, round(m0["y"] + v - v0, 4))
+        else:
+            e = m0["expansion"]
+            w = 2 * abs(u - m0["x"]) - 2 * e if sx else m0["w"]
+            h = 2 * abs(v - m0["y"]) - 2 * e if sy else m0["h"]
+            if sx and sy and mods & Qt.KeyboardModifier.ShiftModifier and m0["w"] > 1e-6:
+                k = max(w / m0["w"], h / max(1e-6, m0["h"]))     # Shift on a corner: keep the proportions
+                w, h = m0["w"] * k, m0["h"] * k
+            if sx:
+                c.set_value("mask:w", t, round(max(0.005, w), 4))
+            if sy:
+                c.set_value("mask:h", t, round(max(0.005, h), 4))
+        self.transformEdited.emit()
 
     def _hit_mode(self, pos, pts):
         _, hnd = self._rot_handle(pts)
@@ -790,6 +844,13 @@ class ProgramView(FrameView):
                 self.start_pan(pos)
             return
         pts = [self._to_view(self.box[i], r) for i in range(4)]
+        if e.button() == Qt.MouseButton.LeftButton:
+            h = self._hit_mask(c, pos, pts)
+            if h is not None:
+                from ..model import MASK_DEFAULT
+                self._drag = {"mode": "mask", "h": h, "pts": pts, "uv0": self.to_layer(pos, pts),
+                              "m0": {**MASK_DEFAULT, **c.mask_at(mon.session.playhead)}}
+                return
         ctr = self._pivot_view(pts, r)
         mode = self._hit_mode(pos, pts)
         if mode is None:
@@ -813,10 +874,14 @@ class ProgramView(FrameView):
         if d is not None and d["mode"] == "vertex":
             c = self.monitor.session.primary()
             if c is not None and c.mask and c.mask.get("shape") == "path":
-                pl = [list(q) for q in c.mask["pts"]]
-                pl[d["i"]] = list(self.to_layer(pos, d["pts"]))
-                c.mask = {**c.mask, "pts": pl}
+                t = self.monitor.session.playhead
+                pl = [list(q) for q in c.mask_at(t)["pts"]]
+                pl[d["i"]] = [round(x, 4) for x in self.to_layer(pos, d["pts"])]
+                c.set_value("mask:pts", t, pl)       # a keyframe at the playhead when Mask Path is animated
                 self.transformEdited.emit()
+            return
+        if d is not None and d["mode"] == "mask":
+            self._mask_drag(d, pos, e.modifiers())
             return
         if d is None and self.monitor.session.tool in ("pen", "rect", "ellipse"):
             self.setCursor(Qt.CursorShape.CrossCursor)
@@ -830,9 +895,16 @@ class ProgramView(FrameView):
                 cur = Qt.CursorShape.IBeamCursor
             elif self.box is not None and len(self.box) >= 4 and self.monitor.session.primary() is not None:
                 r = self.target_rect()
-                mode = self._hit_mode(pos, [self._to_view(self.box[i], r) for i in range(4)])
-                cur = {"rotate": Qt.CursorShape.CrossCursor, "scale": Qt.CursorShape.SizeFDiagCursor,
-                       "move": Qt.CursorShape.SizeAllCursor}.get(mode, cur)
+                bp = [self._to_view(self.box[i], r) for i in range(4)]
+                mh = self._hit_mask(self.monitor.session.primary(), pos, bp)
+                if mh is not None:
+                    cur = {"c": Qt.CursorShape.SizeAllCursor, "l": Qt.CursorShape.SizeHorCursor,
+                           "r": Qt.CursorShape.SizeHorCursor, "t": Qt.CursorShape.SizeVerCursor,
+                           "b": Qt.CursorShape.SizeVerCursor}.get(mh, Qt.CursorShape.SizeFDiagCursor)
+                else:
+                    mode = self._hit_mode(pos, bp)
+                    cur = {"rotate": Qt.CursorShape.CrossCursor, "scale": Qt.CursorShape.SizeFDiagCursor,
+                           "move": Qt.CursorShape.SizeAllCursor}.get(mode, cur)
             self.setCursor(cur)
             return
         c = self.monitor.session.primary()
