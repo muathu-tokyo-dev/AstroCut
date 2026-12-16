@@ -47,6 +47,7 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | h3_test.py | Mask, Time Remapping |
 | h4_test.py | Voice-over (dùng bộ ghi giả) |
 | m1_test.py | Drag Video Only / Drag Audio Only từ Source Monitor |
+| l1_test.py | Panel Markers (sửa tên/In/Duration/Comment, lọc màu, đổi màu, xóa, undo), History (nhãn từng bước, bấm để nhảy, Step Backward/Forward), Info |
 | m6_test.py | Text-Based Editing: transcript, chọn chữ → In/Out, bấm chữ → tua, Delete → Extract, Lift, tìm kiếm, From Captions, luồng Speech to Text, undo, lưu/mở |
 | m5_test.py | Essential Graphics > Layers: thứ tự, chọn, ẩn/hiện (Shift+E), đổi thứ tự (đổi track / thêm track), đổi tên, clip tắt không render/không mix |
 | m4_test.py | Hiệu ứng video: xử lý từng hiệu ứng, render, keyframe tham số, Effect Controls (bật/tắt, đổi thứ tự, xóa, reset), undo, lưu/mở, adjustment layer |
@@ -97,6 +98,16 @@ Chạy với `PYTHONIOENCODING=utf-8` (ui4 và e2e in ký tự ngoài cp1252). L
 ### Ưu tiên Thấp
 
 Các mục còn lại trong bảng gap của PDF. Mở PDF để đối chiếu.
+
+1. ~~Panel Markers, History, Info~~ (xong, `editor/panels/info_panels.py`):
+   - Markers: bảng Name / In / Duration / Comment sửa trực tiếp, lọc theo màu, menu chuột phải đổi màu (`MARKER_COLORS`), bấm dòng → tua. Marker có thêm `dur` và `comment`; marker có độ dài vẽ thành thanh trên thước timeline.
+   - History: `History.labels` lưu nhãn mỗi bước (`describe_change` so sánh hai trạng thái), `History.goto(i)`; bấm một dòng → `Session.goto_history(i)`. Bước đã undo hiện màu xám.
+   - Info: clip đang chọn, sequence, các clip dưới playhead.
+   - Ba panel nằm chung tab với Project trong workspace Editing; menu Markers có "Markers Panel".
+2. Menu Clip: Group, Make Subclip, Nest.
+3. Essential Sound: preset, DeHum, DeEss, Reverb.
+4. Audio Track Mixer: rack hiệu ứng theo track, automation (ghi lại thao tác fader thành keyframe).
+5. Project panel: hover scrub ở Icon View, cột metadata sửa được, Freeform View.
 
 ### Phần cao đã làm nhưng còn giới hạn
 

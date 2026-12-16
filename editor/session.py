@@ -92,6 +92,11 @@ class Session(QObject):
     def redo(self):
         self.restore(self.history.redo())
 
+    def goto_history(self, i: int):
+        """History panel: go back (or forward) to state i."""
+        self._hist_timer.stop()
+        self.restore(self.history.goto(i))
+
     # ------------------------------------------------ chọn / đầu phát / công cụ
     def primary(self) -> Clip | None:
         return self.project.clip(self.selected[-1]) if self.selected else None
@@ -639,6 +644,6 @@ class Session(QObject):
         if any(abs(m["t"] - t) < 1e-3 for m in self.project.markers):
             return
         self.project.markers.append({"t": t, "name": name or f"Marker {len(self.project.markers) + 1}",
-                                     "color": "#5ec75e"})
+                                     "color": "#5ec75e", "dur": 0.0, "comment": ""})
         self.project.markers.sort(key=lambda m: m["t"])
         self.commit()

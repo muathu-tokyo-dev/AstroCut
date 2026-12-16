@@ -349,6 +349,10 @@ class TimelineCanvas(QWidget):
             x = self.x_of(m["t"])
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(m.get("color", "#5ec75e")))
+            if m.get("dur", 0) > 0:                       # duration marker: a bar along the ruler
+                col = QColor(m.get("color", "#5ec75e"))
+                col.setAlpha(150)
+                p.fillRect(QRectF(x, 14, self.x_of(m["t"] + m["dur"]) - x, 7), col)
             p.drawPolygon(QPolygonF([QPointF(x - 5, 14), QPointF(x + 5, 14), QPointF(x + 5, 21),
                                      QPointF(x, RULER_H - 3), QPointF(x - 5, 21)]))
         p.restore()

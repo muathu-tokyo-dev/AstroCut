@@ -29,6 +29,7 @@ from .panels.monitors import ProgramMonitor, SourceMonitor
 from .panels.project_panel import Assets, ProjectPanel
 from .panels.text_panels import CaptionsPanel, EssentialGraphics
 from .panels.transcript_panel import TranscriptPanel
+from .panels.info_panels import HistoryPanel, InfoPanel, MarkersPanel
 from . import transcript as tx
 from .render import Renderer
 from .session import Session
@@ -154,6 +155,9 @@ class MainWindow(QMainWindow):
         self.graphics_panel = EssentialGraphics(s)
         self.captions = CaptionsPanel(s)
         self.text_panel = TranscriptPanel(s, self)
+        self.markers_panel = MarkersPanel(s, self)
+        self.history_panel = HistoryPanel(s)
+        self.info_panel = InfoPanel(s)
         self.queue = ExportQueue()
         for key, title, w in (
             ("project", "Project", self.project_panel), ("source", "Source", self.source),
@@ -162,7 +166,8 @@ class MainWindow(QMainWindow):
             ("lumetri", "Color", self.lumetri), ("scopes", "Scopes", self.scopes),
             ("essential_sound", "Sound", self.essential_sound), ("mixer", "Audio Track Mixer", self.mixer),
             ("graphics", "Graphics", self.graphics_panel), ("captions", "Captions", self.captions),
-            ("text", "Text", self.text_panel),
+            ("text", "Text", self.text_panel), ("markers", "Markers", self.markers_panel),
+            ("history", "History", self.history_panel), ("info", "Info", self.info_panel),
             ("queue", "Export Queue", self.queue),
         ):
             self._dock(key, title, w)
@@ -265,7 +270,8 @@ class MainWindow(QMainWindow):
             put(R, "program")
             put(B, "project")
             split("project", "timeline", H)
-            tab("project", "effects", "queue")
+            tab("project", "effects", "markers", "history", "info", "queue")
+            D["project"].raise_()
             self.resizeDocks([D["source"], D["program"]], [int(W * 0.42), int(W * 0.58)], H)
             self.resizeDocks([D["project"], D["timeline"]], [int(W * 0.3), int(W * 0.7)], H)
             self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.52), int(Hh * 0.48)], V)
@@ -448,6 +454,8 @@ class MainWindow(QMainWindow):
         act(m, "Go to Previous Marker", lambda: self.jump_marker(-1), "Ctrl+Shift+M")
         act(m, "Clear Selected Marker", self.remove_marker)
         act(m, "Clear All Markers", self.clear_markers)
+        m.addSeparator()
+        act(m, "Markers Panel", lambda: self.show_panel("markers"))
 
         m = mb.addMenu("&Graphics")
         act(m, "New Text Layer", lambda: self.new_item("text"), "Ctrl+T")

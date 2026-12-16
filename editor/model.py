@@ -581,38 +581,119 @@ class Project:
             return cls.from_dict(json.load(f))
 
 
+MARKER_COLORS = {"Green": "#5ec75e", "Red": "#e05252", "Purple": "#b061d8", "Orange": "#ef9a3c",
+                 "Yellow": "#e8d44d", "White": "#e8e8e8", "Blue": "#4f8ff0", "Cyan": "#4fd2d8"}
+
+_FIELD_LABELS = (
+    (("start",), "Move"), (("track_id",), "Move to Track"), (("duration", "in_point"), "Trim"),
+    (("speed",), "Speed / Duration"), (("keyframes",), "Keyframe"), (("effects",), "Effect"),
+    (("lumetri",), "Lumetri Color"), (("mask",), "Mask"), (("enabled",), "Enable / Disable"),
+    (("trans_in", "trans_out"), "Transition"), (("blend",), "Blend Mode"), (("label",), "Rename"),
+    (("link_id",), "Link / Unlink"), (("group_id",), "Group / Ungroup"),
+    (("pos_x", "pos_y", "scale", "rotation", "anchor_x", "anchor_y"), "Motion"), (("opacity",), "Opacity"),
+    (("volume", "pan", "muted", "audio_fade_in", "audio_fade_out"), "Audio"),
+    (("role", "denoise", "enhance", "duck", "duck_amount", "dehum", "deess", "reverb"), "Essential Sound"),
+    (("text", "font_family", "font_size", "bold", "italic", "color", "gradient", "color2", "outline_color",
+      "outline_width", "bg_enabled", "bg_color", "bg_opacity", "shadows"), "Edit Text"),
+    (("shape", "shape_w", "shape_h", "fill", "stroke_color", "stroke_width", "radius"), "Edit Shape"),
+)
+_KIND_NAMES = {"text": "Text", "shape": "Shape", "color": "Color Matte", "adjust": "Adjustment Layer"}
+
+
+def describe_change(prev: dict | None, cur: dict) -> str:
+    """Short name for what changed between two saved project states (History panel)."""
+    if prev is None:
+        return "Open Project"
+    pc = {c["id"]: c for c in prev.get("clips", [])}
+    cc = {c["id"]: c for c in cur.get("clips", [])}
+    added = [cc[i] for i in cc if i not in pc]
+    removed = [pc[i] for i in pc if i not in cc]
+    changed = [(pc[i], cc[i]) for i in cc if i in pc and pc[i] != cc[i]]
+    cap_tracks = {t["id"] for t in cur.get("tracks", []) if t.get("kind") == "caption"}
+
+    def noun(items):
+        kinds = {("caption" if c["track_id"] in cap_tracks else c["kind"]) for c in items}
+        k = kinds.pop() if len(kinds) == 1 else "clip"
+        name = {"caption": "Caption", **_KIND_NAMES}.get(k, "Clip")
+        return name if len(items) == 1 or name.endswith("Layer") else name + "s"
+
+    if added and not removed:
+        if changed and any(a.get("duration") != b.get("duration") for a, b in changed):
+            return "Add Edit (Razor)"
+        return f"Add {noun(added)}"
+    if removed and not added:
+        moved = any(a.get("start") != b.get("start") for a, b in changed)
+        return f"{'Ripple Delete' if moved else 'Delete'} {noun(removed)}"
+    if added and removed:
+        return "Edit Clips"
+    if changed:
+        keys = set()
+        for a, b in changed:
+            keys |= {k for k in set(a) | set(b) if a.get(k) != b.get(k)}
+        for fields_, label in _FIELD_LABELS:
+            if keys & set(fields_):
+                return label
+        return "Edit Clip"
+    for key, label in (("markers", "Marker"), ("tracks", "Track"), ("transcript", "Transcript"),
+                       ("bins", "Bin"), ("media", "Project Item")):
+        if prev.get(key) != cur.get(key):
+            return label
+    if (prev.get("in_point"), prev.get("out_point")) != (cur.get("in_point"), cur.get("out_point")):
+        return "Mark In / Out"
+    return "Edit"
+
+
 class History:
     def __init__(self, limit: int = 300):
         self.states: list[str] = []
+        self.labels: list[str] = []
         self.index = -1
         self.limit = limit
+        self._last: dict | None = None
 
     def reset(self, project: Project) -> None:
-        self.states = [json.dumps(project.to_dict())]
+        d = project.to_dict()
+        self.states = [json.dumps(d)]
+        self.labels = ["Open Project"]
         self.index = 0
+        self._last = d
 
     def push(self, project: Project) -> bool:
-        s = json.dumps(project.to_dict())
+        d = project.to_dict()
+        s = json.dumps(d)
         if self.index >= 0 and self.states[self.index] == s:
             return False
+        prev = self._last if self._last is not None else (json.loads(self.states[self.index]) if self.index >= 0
+                                                           else None)
+        label = describe_change(prev, d)
         self.states = self.states[: self.index + 1]
+        self.labels = self.labels[: self.index + 1]
         self.states.append(s)
+        self.labels.append(label)
         if len(self.states) > self.limit:
             self.states.pop(0)
+            self.labels.pop(0)
         self.index = len(self.states) - 1
+        self._last = d
         return True
+
+    def goto(self, i: int) -> Project | None:
+        """Jump to any state (History panel); later states stay available for redo."""
+        if not 0 <= i < len(self.states) or i == self.index:
+            return None
+        self.index = i
+        self._last = json.loads(self.states[i])
+        return Project.from_dict(copy.deepcopy(self._last))
 
     def undo(self) -> Project | None:
         if self.index <= 0:
             return None
-        self.index -= 1
-        return Project.from_dict(json.loads(self.states[self.index]))
+        return self.goto(self.index - 1)
 
     def redo(self) -> Project | None:
         if self.index >= len(self.states) - 1:
             return None
-        self.index += 1
-        return Project.from_dict(json.loads(self.states[self.index]))
+        return self.goto(self.index + 1)
 
 
 # ------------------------------------------------------------------ phụ đề .srt
