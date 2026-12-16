@@ -509,6 +509,7 @@ class ProgramView(FrameView):
         self._pen_clip = None
         self._hover: QPointF | None = None
         self._shape_drag = None
+        self.pick_cb = None                 # eyedropper: called with (u, v) frame fractions on the next click
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         monitor.session.toolChanged.connect(lambda _: self.cancel_pen())
@@ -824,10 +825,20 @@ class ProgramView(FrameView):
             return "move"
         return None
 
+    def start_pick(self, cb):
+        self.pick_cb = cb
+        self.setCursor(Qt.CursorShape.CrossCursor)
+
     def mousePressEvent(self, e):
         mon = self.monitor
         r = self.target_rect()
         pos = e.position()
+        if self.pick_cb is not None:
+            cb, self.pick_cb = self.pick_cb, None
+            self.unsetCursor()
+            if e.button() == Qt.MouseButton.LeftButton and r.contains(pos):
+                cb((pos.x() - r.x()) / r.width(), (pos.y() - r.y()) / r.height())
+            return
         tool = mon.session.tool
         if tool == "type" and r.contains(pos):
             self.typeClick.emit((pos.x() - r.x()) / r.width(), (pos.y() - r.y()) / r.height())
@@ -883,7 +894,7 @@ class ProgramView(FrameView):
         if d is not None and d["mode"] == "mask":
             self._mask_drag(d, pos, e.modifiers())
             return
-        if d is None and self.monitor.session.tool in ("pen", "rect", "ellipse"):
+        if d is None and (self.pick_cb is not None or self.monitor.session.tool in ("pen", "rect", "ellipse")):
             self.setCursor(Qt.CursorShape.CrossCursor)
             if self._pen:
                 self._hover = QPointF(pos)

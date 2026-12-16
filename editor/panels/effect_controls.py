@@ -1,18 +1,56 @@
 """Effect Controls: thuộc tính bên trái, một timeline keyframe chung bên phải (như Premiere)."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QActionGroup, QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu,
-                             QPushButton, QScrollArea, QSizePolicy, QSplitter, QToolButton, QVBoxLayout, QWidget)
+from PyQt6.QtCore import QEvent, QMimeData, QObject, QPoint, QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtGui import QActionGroup, QColor, QDrag, QFont, QPainter, QPainterPath, QPen, QPolygonF
+from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout,
+                             QInputDialog, QLabel, QMenu, QPushButton, QScrollArea, QSizePolicy, QSplitter,
+                             QToolButton, QVBoxLayout, QWidget)
 
-from .. import theme
+from .. import fx_presets, theme
 from ..effects import EFFECT_DEFS, fx_attr
 from ..model import BLEND_MODES, INTERPOLATIONS, MASK_DEFAULT, TRANSITIONS, Clip, key_infl, key_interp
 from ..session import Session
 from ..widgets import ScrubSpin, Section
 
 GRAPH_H = 130          # height of an expanded value graph
+FX_MIME = "application/x-astrocut-fx"     # an effect section header dragged to reorder the stack
+
+
+class _FxHeaderDrag(QObject):
+    """Drag an effect's section header onto another effect's header to move it there."""
+
+    def __init__(self, ec: "EffectControls", fid: str):
+        super().__init__(ec)
+        self.ec, self.fid, self._p0 = ec, fid, None
+
+    def eventFilter(self, obj, e):
+        t = e.type()
+        if t == QEvent.Type.MouseButtonPress and e.button() == Qt.MouseButton.LeftButton:
+            self._p0 = e.position().toPoint()
+        elif t == QEvent.Type.MouseMove and self._p0 is not None and e.buttons() & Qt.MouseButton.LeftButton:
+            if (e.position().toPoint() - self._p0).manhattanLength() >= QApplication.startDragDistance():
+                self._p0 = None
+                md = QMimeData()
+                md.setData(FX_MIME, self.fid.encode("utf-8"))
+                drag = QDrag(obj)
+                drag.setMimeData(md)
+                drag.setPixmap(obj.grab())
+                drag.exec(Qt.DropAction.MoveAction)
+                return True
+        elif t == QEvent.Type.MouseButtonRelease:
+            self._p0 = None
+        elif t in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
+            if e.mimeData().hasFormat(FX_MIME):
+                e.acceptProposedAction()
+                return True
+        elif t == QEvent.Type.Drop and e.mimeData().hasFormat(FX_MIME):
+            src = bytes(e.mimeData().data(FX_MIME)).decode("utf-8")
+            below = e.position().y() > obj.height() / 2
+            e.acceptProposedAction()
+            self.ec.fx_drop(src, self.fid, below)
+            return True
+        return False
 LANE_PAD = 10          # px margin left / right of the clip span in the keyframe area
 
 
@@ -757,7 +795,18 @@ class EffectControls(QWidget):
         dl.setToolTip("Remove effect")
         dl.clicked.connect(lambda: self.fx_remove(fid))
         extra.append(dl)
+        pb = QToolButton()
+        pb.setIcon(theme.icon("preset", 14, "#a8a8a8"))
+        pb.setToolTip("Save Preset… (keeps the settings and keyframes; find it under Effects › Presets)")
+        pb.clicked.connect(lambda: self.save_preset([fid]))
+        extra.insert(0, pb)
         g = section(d["name"], reset=lambda: self.fx_reset(fid), extra=extra, key="fx." + fid)
+        hdr = g.parentWidget().parentWidget().header
+        hdr.setToolTip("Drag onto another effect to change the order (effects run top to bottom)")
+        hdr.setAcceptDrops(True)
+        filt = _FxHeaderDrag(self, fid)
+        filt.setParent(hdr)                     # goes away with the header
+        hdr.installEventFilter(filt)
         row = 0
         for p in d["params"]:
             if p["kind"] == "num":
@@ -786,6 +835,12 @@ class EffectControls(QWidget):
                 sw_.setStyleSheet(f"QPushButton {{ background:{col}; border:1px solid #666; border-radius:2px; }}")
                 sw_.clicked.connect(lambda _, k=p["key"], cur=col: self._fx_pick_color(fid, k, cur))
                 g.addWidget(sw_, row, 2, Qt.AlignmentFlag.AlignLeft)
+                ed = QToolButton()
+                ed.setIcon(theme.icon("eyedropper", 14, "#a8a8a8"))
+                ed.setToolTip("Eyedropper: click in the Program Monitor to sample a color (right-click cancels)")
+                ed.setFixedSize(22, 20)
+                ed.clicked.connect(lambda _, k=p["key"]: self.fx_eyedropper(fid, k))
+                g.addWidget(ed, row, 3, Qt.AlignmentFlag.AlignLeft)
             row += 1
         if not d["params"]:
             lab = QLabel("No settings — turns the clip black and white.")
@@ -797,6 +852,69 @@ class EffectControls(QWidget):
         col = QColorDialog.getColor(QColor(cur), self, "Pick Color")
         if col.isValid():
             self.fx_set(fid, key, col.name())
+
+    def fx_eyedropper(self, fid, key):
+        """Sample the Program Monitor (this effect and later ones off) into a color setting of the effect."""
+        view = getattr(getattr(self.ctl, "program", None), "view", None)
+        if view is None:
+            return
+
+        def done(u, v):
+            c, e = self._fx_target(fid)
+            if e is None:
+                return
+            pr = self.s.project
+            W = max(2, min(960, pr.width))
+            H = max(2, int(W * pr.height / max(1, pr.width)))
+            # the layer as this effect sees it: this effect and the ones after it are off
+            later = c.effects[c.effects.index(e):]
+            was = [x.get("on", True) for x in later]
+            for x in later:
+                x["on"] = False
+            try:
+                img, arr = self.ctl.renderer.render(pr, self.s.playhead, W, H)
+                x = min(W - 1, max(0, int(u * W)))
+                y = min(H - 1, max(0, int(v * H)))
+                px = arr[max(0, y - 1):y + 2, max(0, x - 1):x + 2, :3].reshape(-1, 3).astype(float).mean(0)
+                del img
+            finally:
+                for x, on in zip(later, was):
+                    x["on"] = on
+            self.fx_set(fid, key, QColor(int(px[2] + 0.5), int(px[1] + 0.5), int(px[0] + 0.5)).name())
+        view.start_pick(done)
+        self.s.message.emit("Eyedropper: click in the Program Monitor to pick the color (right-click cancels).", 5000)
+
+    def fx_drop(self, src, dst, below=False) -> bool:
+        """Move effect `src` to where effect `dst` is (after it when dropped on its lower half)."""
+        c = self.s.primary()
+        if c is None or src == dst or c.effect(src) is None or c.effect(dst) is None:
+            return False
+        e = c.effect(src)
+        c.effects.remove(e)
+        j = c.effects.index(c.effect(dst)) + (1 if below else 0)
+        c.effects.insert(j, e)
+        self.s.commit()
+        from PyQt6.QtCore import QTimer
+        QTimer.singleShot(0, self.rebuild)       # the header that got the drop is rebuilt away
+        return True
+
+    def save_preset(self, fids, name: str | None = None):
+        c = self.s.primary()
+        if c is None:
+            return None
+        if name is None:
+            e = c.effect(fids[0]) if fids else None
+            default = EFFECT_DEFS[e["type"]]["name"] + " Preset" if e else "Preset"
+            name, ok = QInputDialog.getText(self, "Save Preset", "Preset name:", text=default)
+            if not ok:
+                return None
+        p = fx_presets.save(name, c, fids)
+        if p is not None:
+            fx = getattr(self.ctl, "effects", None)
+            if fx is not None and hasattr(fx, "build"):
+                fx.build()
+            self.s.message.emit(f"Saved preset \"{p['name']}\" (Effects › Presets).", 4000)
+        return p
 
     def _fx_target(self, fid):
         c = self.s.primary()

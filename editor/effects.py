@@ -51,8 +51,51 @@ EFFECT_DEFS = {
         "params": [{"key": "map_black", "label": "Map Black To", "kind": "color", "default": "#000000"},
                    {"key": "map_white", "label": "Map White To", "kind": "color", "default": "#ffffff"},
                    _num("amount", "Amount to Tint", 0, 100, 100.0, 1, 1, " %")]},
+    "ultra_key": {
+        "name": "Ultra Key", "cat": "Keying",
+        "params": [{"key": "output", "label": "Output", "kind": "choice", "default": "composite",
+                    "choices": [("composite", "Composite"), ("alpha", "Alpha Channel"), ("color", "Color Channel")]},
+                   {"key": "key_color", "label": "Key Color", "kind": "color", "default": "#00ff00"},
+                   _num("tolerance", "Tolerance", 0, 100, 30.0, 0.5, 1),
+                   _num("softness", "Softness", 0, 100, 15.0, 0.5, 1),
+                   _num("pedestal", "Pedestal", 0, 100, 10.0, 0.5, 1),
+                   _num("choke", "Choke", 0, 100, 0.0, 0.5, 1),
+                   _num("soften", "Soften", 0, 100, 0.0, 0.5, 1),
+                   _num("spill", "Spill Suppression", 0, 100, 50.0, 0.5, 1)]},
+    "brightness_contrast": {
+        "name": "Brightness & Contrast", "cat": "Color Correction",
+        "params": [_num("brightness", "Brightness", -100, 100, 0.0, 0.5, 1),
+                   _num("contrast", "Contrast", -100, 100, 0.0, 0.5, 1)]},
+    "invert": {
+        "name": "Invert", "cat": "Channel",
+        "params": [_num("blend", "Blend With Original", 0, 100, 0.0, 1, 0, " %")]},
+    "mosaic": {
+        "name": "Mosaic", "cat": "Stylize",
+        "params": [_num("h_blocks", "Horizontal Blocks", 1, 1000, 32.0, 1, 0),
+                   _num("v_blocks", "Vertical Blocks", 1, 1000, 18.0, 1, 0),
+                   {"key": "sharp", "label": "Sharp Colors", "kind": "bool", "default": False}]},
+    "posterize": {
+        "name": "Posterize", "cat": "Stylize",
+        "params": [_num("levels", "Level", 2, 32, 6.0, 1, 0)]},
+    "find_edges": {
+        "name": "Find Edges", "cat": "Stylize",
+        "params": [{"key": "invert", "label": "Invert", "kind": "bool", "default": False},
+                   _num("blend", "Blend With Original", 0, 100, 0.0, 1, 0, " %")]},
+    "noise": {
+        "name": "Noise", "cat": "Noise & Grain",
+        "params": [_num("amount", "Amount of Noise", 0, 100, 20.0, 0.5, 1, " %"),
+                   {"key": "color_noise", "label": "Use Color Noise", "kind": "bool", "default": True}]},
+    "drop_shadow": {
+        "name": "Drop Shadow", "cat": "Perspective",
+        "params": [{"key": "color", "label": "Shadow Color", "kind": "color", "default": "#000000"},
+                   _num("opacity", "Opacity", 0, 100, 50.0, 1, 0, " %"),
+                   _num("direction", "Direction", -3600, 3600, 135.0, 1, 1, " °"),
+                   _num("distance", "Distance", 0, 4000, 10.0, 1, 1, " px"),
+                   _num("softness", "Softness", 0, 500, 10.0, 1, 1, " px"),
+                   {"key": "shadow_only", "label": "Shadow Only", "kind": "bool", "default": False}]},
 }
-EFFECT_CATEGORIES = ("Blur & Sharpen", "Distort", "Image Control", "Transform")
+EFFECT_CATEGORIES = ("Blur & Sharpen", "Channel", "Color Correction", "Distort", "Image Control", "Keying",
+                     "Noise & Grain", "Perspective", "Stylize", "Transform")
 
 
 def new_effect(kind: str, fid: str) -> dict:
@@ -89,6 +132,9 @@ def blur_pad(clip, tk: float, k: float) -> int:
     for e in active(clip):
         if e["type"] == "gaussian_blur":
             pad += int(math.ceil(3 * resolved_params(clip, e, tk)["blurriness"] * k / 2))
+        elif e["type"] == "drop_shadow":
+            p = resolved_params(clip, e, tk)
+            pad += int(math.ceil((p["distance"] + 1.5 * p["softness"]) * k))
     return min(pad, 2000)
 
 
@@ -217,13 +263,158 @@ def tint(a, p, k):
     return out
 
 
+def _unpremul(a):
+    """(straight BGR float 0..255, alpha float 0..1 with a trailing axis)"""
+    al = a[..., 3:4].astype(np.float32) / 255.0
+    rgb = a[..., :3].astype(np.float32) / np.maximum(al, 1e-6)
+    return np.clip(rgb, 0, 255), al
+
+
+def _premul(rgb, al):
+    out = np.empty(rgb.shape[:2] + (4,), np.uint8)
+    out[..., :3] = np.clip(rgb * al + 0.5, 0, 255).astype(np.uint8)
+    out[..., 3] = np.clip(al[..., 0] * 255 + 0.5, 0, 255).astype(np.uint8)
+    return out
+
+
+def _cbcr(bgr):
+    """Chroma (Cb, Cr) of straight BGR 0..255 arrays (BT.709), centred on 0, range about ±128."""
+    b, g, r = bgr[..., 0], bgr[..., 1], bgr[..., 2]
+    y = 0.0722 * b + 0.7152 * g + 0.2126 * r
+    return (b - y) / 1.8556, (r - y) / 1.5748, y
+
+
+def ultra_key(a, p, k):
+    rgb, al = _unpremul(a)
+    kc = _bgr(p["key_color"])
+    cb, cr, y = _cbcr(rgb)
+    kcb, kcr, ky = _cbcr(kc[None, None, :])
+    kcb, kcr = float(kcb[0, 0]), float(kcr[0, 0])
+    kn = math.hypot(kcb, kcr)
+    if kn < 1e-3:                                  # a grey key colour: nothing to key on
+        return a
+    ux, uy = kcb / kn, kcr / kn
+    along = cb * ux + cr * uy                      # chroma in the key direction
+    across = np.abs(-cb * uy + cr * ux)
+    # how far a pixel is from the key colour: 0 = exactly the key, 1 = clearly not
+    dist = np.hypot(np.maximum(kn - along, 0), across) / kn
+    t0 = p["tolerance"] / 100 * 0.9
+    t1 = t0 + max(0.01, p["softness"] / 100 * 0.9)
+    matte = np.clip((dist - t0) / (t1 - t0), 0, 1)
+    matte = matte * matte * (3 - 2 * matte)
+    ped = p["pedestal"] / 100                      # pedestal: clean up low-level noise in the matte
+    if ped > 0:
+        matte = np.clip((matte - ped * 0.5) / max(1e-3, 1 - ped * 0.5), 0, 1)
+    if p["choke"] > 0:
+        r = max(1, int(round(p["choke"] / 100 * 10 * max(0.25, k))))
+        matte = cv2.erode(matte, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+    if p["soften"] > 0:
+        matte = cv2.GaussianBlur(matte, (0, 0), max(0.3, p["soften"] / 100 * 10 * k))
+    sp = p["spill"] / 100
+    if sp > 0:                                     # pull the key colour's chroma out of what stays
+        rem = np.maximum(along, 0) * sp * (1 - np.clip(dist - 1, 0, 1))
+        cb2, cr2 = cb - rem * ux, cr - rem * uy
+        r_ = y + 1.5748 * cr2
+        b_ = y + 1.8556 * cb2
+        g_ = (y - 0.0722 * b_ - 0.2126 * r_) / 0.7152
+        rgb = np.stack([b_, g_, r_], axis=-1)
+    if p["output"] == "alpha":
+        m = (matte[..., None] * al)
+        return _premul(np.repeat(m * 255, 3, axis=-1), np.ones_like(al))
+    if p["output"] == "color":
+        return _premul(rgb, al)
+    return _premul(rgb, al * matte[..., None])
+
+
+def brightness_contrast(a, p, k):
+    b, c = p["brightness"], p["contrast"]
+    if abs(b) < 1e-4 and abs(c) < 1e-4:
+        return a
+    rgb, al = _unpremul(a)
+    f = (100 + c) / 100 if c <= 0 else 100 / max(1e-3, 100 - c * 0.99)
+    rgb = (rgb - 127.5) * f + 127.5 + b * 1.275
+    return _premul(rgb, al)
+
+
+def invert(a, p, k):
+    rgb, al = _unpremul(a)
+    inv = 255.0 - rgb
+    bl = p["blend"] / 100
+    return _premul(inv * (1 - bl) + rgb * bl, al)
+
+
+def mosaic(a, p, k):
+    h, w = a.shape[:2]
+    bx = max(1, min(w, int(round(p["h_blocks"]))))
+    by = max(1, min(h, int(round(p["v_blocks"]))))
+    small = cv2.resize(a, (bx, by), interpolation=cv2.INTER_NEAREST if p["sharp"] else cv2.INTER_AREA)
+    return cv2.resize(small, (w, h), interpolation=cv2.INTER_NEAREST)
+
+
+def posterize(a, p, k):
+    n = max(2, int(round(p["levels"])))
+    rgb, al = _unpremul(a)
+    q = np.round(rgb / 255.0 * (n - 1)) / (n - 1) * 255.0
+    return _premul(q, al)
+
+
+def find_edges(a, p, k):
+    rgb, al = _unpremul(a)
+    gx = cv2.Sobel(rgb, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(rgb, cv2.CV_32F, 0, 1, ksize=3)
+    mag = np.clip(np.sqrt(gx * gx + gy * gy) * 0.5, 0, 255)
+    edges = mag if p["invert"] else 255.0 - mag     # Premiere: dark lines on white
+    bl = p["blend"] / 100
+    return _premul(edges * (1 - bl) + rgb * bl, al)
+
+
+def noise(a, p, k, tk: float = 0.0):
+    amt = p["amount"] / 100
+    if amt <= 1e-4:
+        return a
+    h, w = a.shape[:2]
+    rng = np.random.default_rng(int(tk * 1000) & 0xFFFFFFFF)       # same frame -> same grain
+    shape = (h, w, 3) if p["color_noise"] else (h, w, 1)
+    n = rng.standard_normal(shape, dtype=np.float32) * (amt * 60)
+    rgb, al = _unpremul(a)
+    return _premul(rgb + n, al)
+
+
+def drop_shadow(a, p, k):
+    op = p["opacity"] / 100
+    al = a[..., 3].astype(np.float32) / 255.0
+    ang = math.radians(p["direction"] - 90)        # 0° = up, 90° = right, 135° = down-right (Premiere)
+    dx, dy = math.cos(ang) * p["distance"] * k, math.sin(ang) * p["distance"] * k
+    m = np.float32([[1, 0, dx], [0, 1, dy]])
+    sh = cv2.warpAffine(al, m, (a.shape[1], a.shape[0]), flags=cv2.INTER_LINEAR, borderValue=0)
+    if p["softness"] > 0:
+        sh = cv2.GaussianBlur(sh, (0, 0), max(0.3, p["softness"] * k / 2))
+    sh = sh * op
+    col = _bgr(p["color"])
+    shadow = np.empty_like(a)
+    shadow[..., :3] = np.clip(col * sh[..., None] + 0.5, 0, 255).astype(np.uint8)
+    shadow[..., 3] = np.clip(sh * 255 + 0.5, 0, 255).astype(np.uint8)
+    if p["shadow_only"]:
+        return shadow
+    # layer over its shadow (premultiplied "over")
+    fa = al[..., None]
+    out = a.astype(np.float32) + shadow.astype(np.float32) * (1 - fa)
+    return np.clip(out + 0.5, 0, 255).astype(np.uint8)
+
+
 PROCESS = {"gaussian_blur": gaussian_blur, "sharpen": sharpen, "crop": crop, "mirror": mirror,
-           "lens_distortion": lens_distortion, "black_white": black_white, "tint": tint}
+           "lens_distortion": lens_distortion, "black_white": black_white, "tint": tint,
+           "ultra_key": ultra_key, "brightness_contrast": brightness_contrast, "invert": invert,
+           "mosaic": mosaic, "posterize": posterize, "find_edges": find_edges, "noise": noise,
+           "drop_shadow": drop_shadow}
+TIME_AWARE = {"noise"}          # processors that also take the clip time (tk)
 
 
 def apply_stack(arr: np.ndarray, clip, tk: float, k: float) -> np.ndarray:
     """Run the clip's enabled effects, top to bottom, on a premultiplied BGRA array."""
     a = np.ascontiguousarray(arr)
     for e in active(clip):
-        a = np.ascontiguousarray(PROCESS[e["type"]](a, resolved_params(clip, e, tk), k))
+        fn = PROCESS[e["type"]]
+        p = resolved_params(clip, e, tk)
+        a = np.ascontiguousarray(fn(a, p, k, tk) if e["type"] in TIME_AWARE else fn(a, p, k))
     return a

@@ -610,6 +610,14 @@ def _icon_pixmap(name: str, size: int, color: str) -> QPixmap:
     elif name in ("pin", "pin_on"):
         poly([(7, 3), (13, 3), (12, 9), (15, 12), (5, 12), (8, 9)], fill=(name == "pin_on"))
         line(10, 12, 10, 18)
+    elif name == "eyedropper":
+        poly([(12, 3.5), (16.5, 8), (14.5, 10), (10, 5.5)], fill=True)
+        poly([(11, 7), (13, 9), (6, 16), (4, 16), (4, 14)])
+    elif name == "preset":
+        p.drawRoundedRect(QRectF(3.5, 4, 13, 12), 1.5, 1.5)
+        line(6.5, 8, 13.5, 8)
+        line(6.5, 11, 13.5, 11)
+        line(6.5, 14, 10.5, 14)
     elif name == "dots":
         for y in (5, 10, 15):
             p.setBrush(col)

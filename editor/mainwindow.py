@@ -44,7 +44,7 @@ WORKSPACES = ["Assembly", "Editing", "Color", "Effects", "Audio", "Graphics", "C
 METER_RATE = 50   # mức âm mỗi giây
 
 
-VFX_KINDS = ("video", "image", "text", "shape", "adjust", "nest")   # clip kinds that take video effects
+VFX_KINDS = ("video", "image", "text", "shape", "color", "adjust", "nest")   # clip kinds that take video effects
 
 class MainWindow(QMainWindow):
     mixReady = pyqtSignal(str, int, object)
@@ -986,6 +986,8 @@ class MainWindow(QMainWindow):
         if c is None:
             return
         base = {**MASK_DEFAULT, "feather": 0.01, **(c.mask or {})}
+        for a in [a for a in c.keyframes if a.startswith("mask:")]:
+            del c.keyframes[a]                 # a newly drawn path replaces the animated one
         c.mask = {**base, "shape": "path", "pts": [[float(x), float(y)] for x, y in pts]}
         self.s.commit()
         self.show_effect_controls()
@@ -1014,6 +1016,13 @@ class MainWindow(QMainWindow):
                                              4000)
                 return
             tgt.effects.append(new_effect(k, new_id()))
+        elif key.startswith("preset:"):
+            from . import fx_presets
+            tgt = c if c.kind != "audio" else next((x for x in self.s.project.linked(c) if x.kind != "audio"), None)
+            if tgt is None or tgt.kind not in VFX_KINDS or not fx_presets.apply(tgt, key[7:]):
+                self.statusBar().showMessage("Effect presets go on video, image, text, shape or adjustment layers.",
+                                             4000)
+                return
         elif key.startswith("lumetri:"):
             if c.kind in ("video", "image", "adjust"):
                 c.lumetri = dict(PRESETS[key.split(":", 1)[1]])

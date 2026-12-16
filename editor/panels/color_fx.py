@@ -59,6 +59,8 @@ class EffectsPanel(QWidget):
         self.tree.setDragEnabled(True)
         self.tree.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
         self.tree.itemDoubleClicked.connect(self._dbl)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._menu)
         v.addWidget(self.tree, 1)
         hint = QLabel("Drag an effect onto a clip in the timeline (drop near a clip edge for transitions), "
                       "or select a clip and double-click the effect.")
@@ -68,9 +70,11 @@ class EffectsPanel(QWidget):
         self.build()
 
     def build(self):
+        from .. import fx_presets
         q = self.search.text().strip().lower()
         self.tree.clear()
-        for cat, items in EFFECT_TREE:
+        presets = [(f"preset:{p['name']}", p["name"]) for p in fx_presets.load()]
+        for cat, items in ([("Presets", presets)] if presets else []) + EFFECT_TREE:
             top = QTreeWidgetItem([cat])
             top.setIcon(0, theme.icon("folder", 16, "#e0b050"))
             top.setFlags(top.flags() & ~Qt.ItemFlag.ItemIsDragEnabled)
@@ -84,6 +88,18 @@ class EffectsPanel(QWidget):
             if top.childCount():
                 self.tree.addTopLevelItem(top)
                 top.setExpanded(bool(q) or cat.startswith("Video Transitions"))
+
+    def _menu(self, pos):
+        it = self.tree.itemAt(pos)
+        key = it.data(0, Qt.ItemDataRole.UserRole) if it is not None else None
+        if not key or not key.startswith("preset:"):
+            return
+        from PyQt6.QtWidgets import QMenu
+        from .. import fx_presets
+        m = QMenu(self)
+        m.addAction("Apply to Selected Clip", lambda: self.applyRequested.emit(key))
+        m.addAction("Delete Preset", lambda: (fx_presets.remove(key[7:]), self.build()))
+        m.exec(self.tree.viewport().mapToGlobal(pos))
 
     def _dbl(self, it, col):
         key = it.data(0, Qt.ItemDataRole.UserRole)
