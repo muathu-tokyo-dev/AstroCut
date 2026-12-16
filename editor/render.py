@@ -130,6 +130,47 @@ class PipeReader:
             self.proc = None
 
 
+_mask_cache: "OrderedDict[tuple, np.ndarray]" = OrderedDict()
+
+
+def mask_alpha(w: int, h: int, m: dict) -> np.ndarray:
+    """uint8 alpha (h×w) for an ellipse / rectangle mask with feather, expansion, opacity and invert."""
+    key = (w, h, repr(sorted(m.items())))
+    a = _mask_cache.get(key)
+    if a is not None:
+        return a
+    from .model import MASK_DEFAULT
+    m = {**MASK_DEFAULT, **m}
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    xs = (xs + 0.5) / w
+    ys = (ys + 0.5) / h
+    rx = max(1e-3, m["w"] / 2 + m["expansion"])
+    ry = max(1e-3, m["h"] / 2 + m["expansion"] * w / max(1, h))
+    nx, ny = (xs - m["x"]) / rx, (ys - m["y"]) / ry
+    d = np.sqrt(nx * nx + ny * ny) if m["shape"] == "ellipse" else np.maximum(np.abs(nx), np.abs(ny))
+    f = max(1e-3, m["feather"]) / min(rx, ry) / 2
+    t = np.clip((1 + f - d) / (2 * f), 0.0, 1.0)
+    alpha = t * t * (3 - 2 * t)
+    if m["invert"]:
+        alpha = 1.0 - alpha
+    a = np.ascontiguousarray(np.clip(alpha * float(m["opacity"]) * 255 + 0.5, 0, 255).astype(np.uint8))
+    _mask_cache[key] = a
+    while len(_mask_cache) > 16:
+        _mask_cache.popitem(last=False)
+    return a
+
+
+def apply_mask(img: QImage, m: dict) -> QImage:
+    out = img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+    a = mask_alpha(out.width(), out.height(), m)
+    mq = QImage(a.data, a.shape[1], a.shape[0], a.strides[0], QImage.Format.Format_Alpha8)
+    p = QPainter(out)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+    p.drawImage(0, 0, mq)
+    p.end()
+    return out
+
+
 def np_to_qimage(arr: np.ndarray) -> QImage:
     h, w = arr.shape[:2]
     if arr.ndim == 3 and arr.shape[2] == 4:
@@ -309,7 +350,7 @@ class Renderer:
         return out
 
     def source_time(self, project: Project, clip: Clip, t: float) -> float:
-        src = clip.in_point + (t - clip.start) * clip.speed
+        src = clip.in_point + clip.remap_offset(t - clip.start) * clip.speed
         m = project.media.get(clip.path)
         hi = (m.duration - 1.0 / max(1.0, m.fps)) if m and m.duration > 0 else src
         return max(0.0, min(src, hi))
@@ -377,6 +418,8 @@ class Renderer:
             if img is None:
                 return
             fit = 1.0
+        if c.mask:
+            img = apply_mask(img, c.mask)
         s = c.value("scale", tk) * mods.scale
         w, h = img.width() * fit, img.height() * fit
         p.save()

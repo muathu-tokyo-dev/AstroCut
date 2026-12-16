@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QActionGroup, QColor, QPainter, QPolygonF
-from PyQt6.QtWidgets import (QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu,
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu,
                              QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
 from .. import theme
-from ..model import BLEND_MODES, INTERPOLATIONS, TRANSITIONS, Clip, key_interp
+from ..model import BLEND_MODES, INTERPOLATIONS, MASK_DEFAULT, TRANSITIONS, Clip, key_interp
 from ..session import Session
 from ..widgets import ScrubSpin, Section
 
@@ -208,6 +208,14 @@ class EffectControls(QScrollArea):
             self.blend.setToolTip("How this clip combines with the tracks below it")
             self.blend.currentIndexChanged.connect(self._set_blend)
             g.addWidget(self.blend, 1, 2, 1, 2)
+            self._mask_rows(g, 2, c)
+            if c.kind == "video":
+                g = section("Time Remapping")
+                self._row(g, 0, "Speed", "remap", 0, 1000, 5, 1, factor=100, suffix=" %")
+                note = QLabel("Keyframe Speed to ramp or freeze (0 %). Video only — audio keeps the clip speed.")
+                note.setObjectName("Dim")
+                note.setWordWrap(True)
+                g.addWidget(note, 1, 1, 1, 4)
 
             g = section("Transitions")
             for i, (attr, lab) in enumerate((("trans_in", "Clip Start"), ("trans_out", "Clip End"))):
@@ -410,6 +418,63 @@ class EffectControls(QScrollArea):
             c.anchor_x = c.anchor_y = 0.5
         self.s.commit()
         self.rebuild()
+
+    MASK_FIELDS = (("x", "Mask Center X", -100, 200), ("y", "Mask Center Y", -100, 200),
+                   ("w", "Mask Width", 0, 300), ("h", "Mask Height", 0, 300),
+                   ("feather", "Mask Feather", 0, 100), ("expansion", "Mask Expansion", -50, 50),
+                   ("opacity", "Mask Opacity", 0, 100))
+
+    def _mask_rows(self, g, row, c):
+        g.addWidget(QLabel("Mask"), row, 1)
+        shape = QComboBox()
+        shape.addItem("None", None)
+        shape.addItem("Ellipse", "ellipse")
+        shape.addItem("Rectangle", "rect")
+        shape.setCurrentIndex(max(0, shape.findData(c.mask["shape"] if c.mask else None)))
+        shape.setToolTip("Opacity mask: shows only part of the clip (the outline appears in the Program monitor)")
+        g.addWidget(shape, row, 2, 1, 2)
+
+        def on_shape(_=None):
+            k = shape.currentData()
+            for cc in self.s.selected_clips():
+                if cc.kind == "audio":
+                    continue
+                cc.mask = None if k is None else {**MASK_DEFAULT, **(cc.mask or {}), "shape": k}
+            self.s.commit()
+            self.rebuild()
+        shape.currentIndexChanged.connect(on_shape)
+        if not c.mask:
+            return
+        m = {**MASK_DEFAULT, **c.mask}
+        for i, (key, label, lo, hi) in enumerate(self.MASK_FIELDS, 1):
+            sp = ScrubSpin()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSuffix(" %")
+            sp.setValue(m[key] * 100)
+            sp.setToolTip("Drag left / right to change (Shift: faster, Ctrl: finer) • click to type")
+
+            def on(v, key=key):
+                if self._building:
+                    return
+                for cc in self.s.selected_clips():
+                    if cc.mask:
+                        cc.mask = {**cc.mask, key: round(v / 100, 4)}
+                self.s.live()
+            sp.valueChanged.connect(on)
+            sp.scrubFinished.connect(self.s.commit)
+            g.addWidget(QLabel(label), row + i, 1)
+            g.addWidget(sp, row + i, 2)
+        inv = QCheckBox("Inverted")
+        inv.setChecked(bool(m["invert"]))
+
+        def on_inv(v):
+            for cc in self.s.selected_clips():
+                if cc.mask:
+                    cc.mask = {**cc.mask, "invert": bool(v)}
+            self.s.commit()
+        inv.toggled.connect(on_inv)
+        g.addWidget(inv, row + len(self.MASK_FIELDS) + 1, 2, 1, 2)
 
     def _set_blend(self):
         if self._building:

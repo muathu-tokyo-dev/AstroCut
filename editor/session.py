@@ -257,10 +257,11 @@ class Session(QObject):
 
     def _trim_start(self, c: Clip, new_start: float):
         d = new_start - c.start
+        src = c.remap_offset(d)
         c.start = new_start
         c.duration = max(MIN_CLIP, c.duration - d)
         if c.kind in ("video", "audio"):
-            c.in_point += d * c.speed
+            c.in_point += src * c.speed
         self._shift_keys(c, -d)
 
     @staticmethod
@@ -303,13 +304,19 @@ class Session(QObject):
         right.start = t
         right.duration = c.end - t
         if c.kind in ("video", "audio"):
-            right.in_point = c.in_point + left_dur * c.speed
+            right.in_point = c.in_point + c.remap_offset(left_dur) * c.speed
         c.duration = left_dur
         right.keyframes = {}
         for attr, keys in c.keyframes.items():
-            right.keyframes[attr] = [[0.0, c.value(attr, t)]] + [[round(k[0] - left_dur, 4)] + list(k[1:])
-                                                                 for k in keys if k[0] > left_dur + 1e-4]
-            c.keyframes[attr] = [k for k in keys if k[0] < left_dur - 1e-4] + [[round(left_dur, 4), c.value(attr, t)]]
+            # keys created at the cut inherit the interpolation of the segment being cut
+            before = [k for k in keys if k[0] <= left_dur + 1e-4]
+            after = [k for k in keys if k[0] >= left_dur - 1e-4]
+            k_in = list(before[-1][2:3]) if before else []
+            k_out = list(after[0][2:3]) if after else []
+            right.keyframes[attr] = [[0.0, c.value(attr, t)] + k_in] + [[round(k[0] - left_dur, 4)] + list(k[1:])
+                                                                        for k in keys if k[0] > left_dur + 1e-4]
+            c.keyframes[attr] = [k for k in keys if k[0] < left_dur - 1e-4] + \
+                [[round(left_dur, 4), c.value(attr, t)] + k_out]
         c.trans_out = None
         c.audio_fade_out = 0.0
         right.trans_in = None
@@ -493,7 +500,7 @@ class Session(QObject):
         if not self.clipboard:
             return
         src = self.clipboard[-1]
-        vis = ("scale", "rotation", "opacity", "pos_x", "pos_y", "anchor_x", "anchor_y", "blend", "lumetri",
+        vis = ("scale", "rotation", "opacity", "pos_x", "pos_y", "anchor_x", "anchor_y", "blend", "mask", "lumetri",
                "keyframes")
         aud = ("volume", "pan", "role", "denoise", "enhance", "duck", "duck_amount")
         for c in self.selected_clips():

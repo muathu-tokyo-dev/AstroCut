@@ -17,7 +17,10 @@ DEFAULT_STILL = 5.0
 INF = float("inf")
 
 VISUAL_KINDS = ("video", "image", "text", "shape", "color", "adjust")
-ANIMATABLE = ("pos_x", "pos_y", "scale", "rotation", "anchor_x", "anchor_y", "opacity", "volume")
+ANIMATABLE = ("pos_x", "pos_y", "scale", "rotation", "anchor_x", "anchor_y", "opacity", "volume", "remap")
+# opacity mask (fractions of the layer): shape ellipse | rect
+MASK_DEFAULT = {"shape": "ellipse", "x": 0.5, "y": 0.5, "w": 0.5, "h": 0.5, "feather": 0.05, "expansion": 0.0,
+                "opacity": 1.0, "invert": False}
 # keyframe interpolation (stored as an optional 3rd item of a key; missing = "bezier", the old behaviour)
 INTERPOLATIONS = {"linear": "Linear", "bezier": "Bezier", "hold": "Hold", "ease_in": "Ease In", "ease_out": "Ease Out"}
 # blend modes -> label (QPainter composition modes are picked in render.py)
@@ -25,6 +28,9 @@ BLEND_MODES = {"normal": "Normal", "darken": "Darken", "multiply": "Multiply", "
                "lighten": "Lighten", "screen": "Screen", "color_dodge": "Color Dodge", "add": "Linear Dodge (Add)",
                "overlay": "Overlay", "soft_light": "Soft Light", "hard_light": "Hard Light",
                "difference": "Difference", "exclusion": "Exclusion"}
+
+
+_REMAP_CACHE: dict = {}
 
 
 def key_interp(k) -> str:
@@ -135,6 +141,8 @@ class Clip:
     anchor_y: float = 0.5
     opacity: float = 1.0
     blend: str = "normal"
+    mask: dict | None = None   # see MASK_DEFAULT
+    remap: float = 1.0         # Time Remapping speed multiplier (keyframeable; video only)
     keyframes: dict = field(default_factory=dict)   # attr -> [[t_tương_đối, giá_trị], ...]
     # chuyển cảnh
     trans_in: dict | None = None    # {"type": "cross", "dur": 1.0}
@@ -223,6 +231,26 @@ class Clip:
                 u = ease((t - t0) / (t1 - t0), m0, key_interp(k1))
                 return v0 + (v1 - v0) * u
         return keys[-1][1]
+
+    def remap_offset(self, dt: float) -> float:
+        """Time Remapping: clip time -> source offset (integral of the remap speed, before clip.speed)."""
+        keys = self.keyframes.get("remap")
+        if not keys:
+            return dt * max(0.0, self.remap)
+        key = (self.id, repr(keys), round(self.duration, 4), self.start)
+        table = _REMAP_CACHE.get(key)
+        if table is None:
+            import numpy as np
+            n = max(2, int(self.duration * 120) + 2)        # 1/120 s steps
+            ts = np.linspace(0.0, self.duration, n)
+            v = np.array([max(0.0, self.value("remap", self.start + x)) for x in ts])
+            cum = np.concatenate([[0.0], np.cumsum((v[1:] + v[:-1]) * 0.5 * np.diff(ts))])
+            if len(_REMAP_CACHE) > 64:
+                _REMAP_CACHE.clear()
+            table = _REMAP_CACHE[key] = (ts, cum)
+        import numpy as np
+        ts, cum = table
+        return float(np.interp(dt, ts, cum))
 
     def key_at(self, attr: str, t_rel: float, tol: float = 1e-3):
         return next((k for k in self.keyframes.get(attr, []) if abs(k[0] - t_rel) < tol), None)

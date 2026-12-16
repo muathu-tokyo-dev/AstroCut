@@ -459,6 +459,28 @@ class ProgramView(FrameView):
             p.setBrush(QColor(255, 255, 255))
             for q in pts:
                 p.drawRect(QRectF(q.x() - 4, q.y() - 4, 8, 8))
+            c = self.monitor.session.primary()
+            if c is not None and c.mask:
+                from ..model import MASK_DEFAULT
+                m = {**MASK_DEFAULT, **c.mask}
+                u0, v0 = pts[1] - pts[0], pts[3] - pts[0]
+                rx, ry = m["w"] / 2 + m["expansion"], m["h"] / 2 + m["expansion"]
+                outline = []
+                for i in range(64):
+                    a_ = 2 * math.pi * i / 64
+                    if m["shape"] == "ellipse":
+                        ux, vy = math.cos(a_), math.sin(a_)
+                    else:
+                        ux, vy = math.cos(a_), math.sin(a_)
+                        k = max(abs(ux), abs(vy))
+                        ux, vy = ux / k, vy / k
+                    fu, fv = m["x"] + rx * ux, m["y"] + ry * vy
+                    outline.append(pts[0] + u0 * fu + v0 * fv)
+                p.save()
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(QColor(240, 200, 60), 1.2, Qt.PenStyle.DashLine))
+                p.drawPolygon(QPolygonF(outline))
+                p.restore()
             a, b = self._rot_handle(pts)
             p.drawLine(a, b)
             p.drawEllipse(b, 4.5, 4.5)
