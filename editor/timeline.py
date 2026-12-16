@@ -14,7 +14,7 @@ from . import theme
 from .model import MIN_CLIP, TRANSITIONS, Clip, Track
 from .session import Session
 
-HEADER_W = 220
+HEADER_W = 244
 RULER_H = 28
 TRACK_H = {"video": 54, "audio": 50, "caption": 30}
 EDGE_PX = 7
@@ -235,6 +235,7 @@ class TimelineCanvas(QWidget):
         "target": "Track targeting: Add Edit, Lift / Extract, Paste and ↑ / ↓ edit points use targeted tracks",
         "sync": "Sync Lock: when on, this track shifts with insert, extract and ripple edits on other tracks",
         "lock": "Lock track", "eye": "Toggle track output", "mute": "Mute track", "solo": "Solo track",
+        "vo": "Voice-over record: plays the timeline and records the microphone onto this track (click again to stop)",
     }
 
     def _header_buttons(self, tr: Track, ty, h):
@@ -247,6 +248,9 @@ class TimelineCanvas(QWidget):
         out.append(("sync", QRectF(68, cy, 18, 18), tr.sync_lock))
         out.append(("lock", QRectF(90, cy, 18, 18), tr.locked))
         if tr.kind == "audio":
+            vo = getattr(self.window(), "voice", None)
+            out.append(("vo", QRectF(HEADER_W - 74, cy, 20, 18),
+                        bool(vo and vo.recording and vo.track_id == tr.id)))
             out.append(("mute", QRectF(HEADER_W - 50, cy, 20, 18), tr.muted))
             out.append(("solo", QRectF(HEADER_W - 27, cy, 20, 18), tr.solo))
         else:
@@ -308,6 +312,13 @@ class TimelineCanvas(QWidget):
                 elif key == "sync":
                     ic = theme.icon("sync" if on else "sync_off", 18, "#b4b4b4" if on else "#5c5c5c")
                     ic.paint(p, rect.toRect())
+                elif key == "vo":
+                    ic = theme.icon("mic", 16, "#ff4d4d" if on else "#8a8a8a")
+                    if on:
+                        p.setPen(Qt.PenStyle.NoPen)
+                        p.setBrush(QColor(120, 20, 20))
+                        p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
+                    ic.paint(p, rect.adjusted(2, 1, -2, -1).toRect())
                 elif key == "lock":
                     ic = theme.icon("lock" if on else "unlock", 18, "#e6a23c" if on else "#7a7a7a")
                     ic.paint(p, rect.toRect())
@@ -593,6 +604,12 @@ class TimelineCanvas(QWidget):
             return
         for key, rect, on in self._header_buttons(tr, ty, h):
             if rect.contains(pos):
+                if key == "vo":
+                    vo = getattr(self.window(), "voice", None)
+                    if vo is not None:
+                        vo.toggle(tr.id)
+                    self.update()
+                    return
                 if key == "patch":
                     attr = "patch_video" if tr.kind == "video" else "patch_audio"
                     setattr(self.pr, attr, "off" if on else tr.id)

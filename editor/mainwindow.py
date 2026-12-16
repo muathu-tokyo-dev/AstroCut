@@ -29,6 +29,7 @@ from .panels.text_panels import CaptionsPanel, EssentialGraphics
 from .render import Renderer
 from .session import Session
 from .timeline import TimelinePanel, fmt_tc
+from .voiceover import VoiceOver
 
 MEDIA_FILTER = ("Media (*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.flv *.wmv *.mts *.ts *.3gp *.mxf "
                 "*.mp3 *.wav *.aac *.m4a *.flac *.ogg *.opus *.wma *.aiff *.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff)"
@@ -552,6 +553,8 @@ class MainWindow(QMainWindow):
         self.program.view.transformEdited.connect(lambda: self.s.live())
         self.program.view.transformDone.connect(self.s.commit)
         self.program.compareChanged.connect(self.request_render)
+        self.voice = VoiceOver(self)
+        self.voice.stateChanged.connect(lambda *_: self.timeline.update())
         self.ref_frame = None
         self.lumetri.ref_provider = lambda: self.ref_frame if self.program.view.compare else None
         self.lumetri.btn_compare.clicked.connect(self.program.toggle_compare)
@@ -661,6 +664,7 @@ class MainWindow(QMainWindow):
         return n
 
     def back_to_start(self):
+        self.voice.stop()
         if self.queue.busy():
             QMessageBox.information(self, "AstroCut", "Wait for the export queue to finish first.")
             return
@@ -739,6 +743,7 @@ class MainWindow(QMainWindow):
             self.s.commit()
 
     def closeEvent(self, e):
+        self.voice.stop()
         if self.queue.busy():
             r = QMessageBox.question(self, "AstroCut", "An export is in progress. Cancel it and quit?")
             if r != QMessageBox.StandardButton.Yes:
@@ -1203,10 +1208,15 @@ class MainWindow(QMainWindow):
         else:
             self._begin(False)
 
+    def _mixing_ui_done(self):
+        self.statusBar().clearMessage()
+        self.program.set_playing(False)
+
     def _start_mix(self):
         if self._mixing:
             return
         self._mixing = True
+        self._mix_cancelled = False
         ver = self.s.audio_version
         out = os.path.join(self.tmp, f"mix_{ver}.wav")
         args = fu.build_audio_mix_command(self.s.project, out, self.tmp)
@@ -1232,21 +1242,26 @@ class MainWindow(QMainWindow):
     def _on_mix_ready(self, path, ver, levels):
         self._mixing = False
         self.statusBar().clearMessage()
+        cancelled = getattr(self, "_mix_cancelled", False)
+        self._mix_cancelled = False
         if not path:
-            self.statusBar().showMessage("Could not render preview audio — playing silently.", 5000)
-            self._begin(False)
+            if not cancelled:
+                self.statusBar().showMessage("Could not render preview audio — playing silently.", 5000)
+                self._begin(False)
             return
         old = self.mix_file
         self.mix_file = path
         self.mixed_version = ver
         self.meter_levels = levels
-        self._audio_pending = True
         self.player.setSource(QUrl.fromLocalFile(path))
         if old and old != path:
             try:
                 os.remove(old)
             except OSError:
                 pass
+        if cancelled:
+            return                          # stopped while rendering: keep the mix, stay stopped
+        self._audio_pending = True
         self._begin(True, pending=True)
 
     def _on_media_status(self, status):
@@ -1305,6 +1320,9 @@ class MainWindow(QMainWindow):
         self.render_program()
 
     def stop(self):
+        if self._mixing:
+            self._mix_cancelled = True     # stopped while preview audio was still rendering: don't start later
+            self._mixing_ui_done()
         if not self.playing:
             return
         self.playing = False
