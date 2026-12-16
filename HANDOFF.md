@@ -1,6 +1,6 @@
 # AstroCut — Handoff (16/12/2026)
 
-AstroCut là trình dựng video kiểu Premiere Pro, viết bằng Python 3.14, PyQt6, OpenCV và FFmpeg. Giao diện bằng **tiếng Anh**. Repo GitHub **private**: `muathu-tokyo-dev/AstroCut`, nhánh `main`. Commit mới nhất lúc viết: `546c65a`.
+AstroCut là trình dựng video kiểu Premiere Pro, viết bằng Python 3.14, PyQt6, OpenCV và FFmpeg. Giao diện bằng **tiếng Anh**. Repo GitHub **private**: `muathu-tokyo-dev/AstroCut`, nhánh `main`. Commit mới nhất: xem `git log` (phần ưu tiên Thấp cuối cùng là `fb929cb`).
 
 Công việc đang làm là hiện thực file đặc tả *"Giao diện Premiere Pro toàn bộ thành phần và chức năng.pdf"*. Màn hình Home và các nhóm ưu tiên **Cao**, **Trung bình**, **Thấp** trong bảng gap của PDF đều đã xong (mục 3). Phần còn lại là các giới hạn ghi trong từng mục.
 
