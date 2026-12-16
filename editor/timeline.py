@@ -1,0 +1,1111 @@
+"""Timeline kiểu Premiere: track header, công cụ (V, B, N, C, Y, U, R, H), clip liên kết, marker, In/Out."""
+from __future__ import annotations
+
+import copy
+import math
+
+import numpy as np
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QPolygonF
+from PyQt6.QtWidgets import (QButtonGroup, QHBoxLayout, QInputDialog, QLabel, QMenu, QScrollArea, QScrollBar,
+                             QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget)
+
+from . import theme
+from .model import MIN_CLIP, TRANSITIONS, Clip, Track
+from .session import Session
+
+HEADER_W = 172
+RULER_H = 28
+TRACK_H = {"video": 54, "audio": 50, "caption": 30}
+EDGE_PX = 7
+SNAP_PX = 10
+MEDIA_MIME = "application/x-astrocut-media"
+EFFECT_MIME = "application/x-astrocut-effect"
+WAVE_RATE = 50
+
+TOOLS = [
+    ("select", "Selection Tool (V)", "V"), ("ripple", "Ripple Edit Tool (B)", "B"),
+    ("rolling", "Rolling Edit Tool (N)", "N"), ("rate", "Rate Stretch Tool (R)", "R"),
+    ("razor", "Razor Tool (C)", "C"), ("slip", "Slip Tool (Y)", "Y"),
+    ("slide", "Slide Tool (U)", "U"), ("hand", "Hand Tool (H)", "H"),
+    ("type", "Type Tool (T)", "T"),
+]
+
+
+def fmt_tc(t: float, fps: int = 30) -> str:
+    t = max(0.0, t)
+    total = int(round(t * fps))
+    f = total % fps
+    s = total // fps
+    return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}:{f:02d}"
+
+
+class TimelineCanvas(QWidget):
+    clipDoubleClicked = pyqtSignal(str)
+    requestSpeedDialog = pyqtSignal()
+    viewChanged = pyqtSignal()
+
+    def __init__(self, session: Session, assets, parent=None):
+        super().__init__(parent)
+        self.s = session
+        self.assets = assets
+        self.pps = 60.0
+        self.offset = 0.0
+        self._drag = None
+        self._drop_hint = None
+        self._hover_edge = None
+        self.setMouseTracking(True)
+        self.setAcceptDrops(True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.DefaultContextMenu)
+        session.projectReset.connect(self.update_height)
+        session.structureChanged.connect(self.update_height)
+        for sig in (session.changed, session.selectionChanged, session.toolChanged):
+            sig.connect(self.update)
+        session.playheadChanged.connect(lambda _: self.update())
+
+    @property
+    def pr(self):
+        return self.s.project
+
+    # ------------------------------------------------ hình học
+    def update_height(self):
+        h = RULER_H + sum(TRACK_H[t.kind] for t in self.pr.tracks) + 30
+        self.setFixedHeight(h)
+        self.update()
+
+    def x_of(self, t):
+        return HEADER_W + (t - self.offset) * self.pps
+
+    def t_of(self, x):
+        return (x - HEADER_W) / self.pps + self.offset
+
+    def rows(self):
+        y = RULER_H
+        for tr in self.pr.tracks:
+            h = TRACK_H[tr.kind]
+            yield tr, y, h
+            y += h
+
+    def track_at(self, y):
+        for tr, ty, h in self.rows():
+            if ty <= y < ty + h:
+                return tr, ty, h
+        return None, 0, 0
+
+    def clip_rect(self, c: Clip, ty, h) -> QRectF:
+        return QRectF(self.x_of(c.start), ty + 1, max(1.0, c.duration * self.pps), h - 2)
+
+    def clip_at(self, pos: QPointF):
+        tr, ty, h = self.track_at(pos.y())
+        if tr is None or pos.x() < HEADER_W:
+            return None, None, tr
+        for c in self.pr.clips_on(tr.id):
+            r = self.clip_rect(c, ty, h)
+            if r.adjusted(-3, 0, 3, 0).contains(pos):
+                return c, r, tr
+        return None, None, tr
+
+    def visible_seconds(self):
+        return max(1.0, (self.width() - HEADER_W) / self.pps)
+
+    def set_zoom(self, pps, anchor_x=None):
+        pps = max(1.0, min(1200.0, pps))
+        if anchor_x is None:
+            anchor_x = self.x_of(self.s.playhead)
+        at = self.t_of(anchor_x)
+        self.pps = pps
+        self.offset = max(0.0, at - (anchor_x - HEADER_W) / self.pps)
+        self.viewChanged.emit()
+        self.update()
+
+    def zoom_fit(self):
+        d = max(5.0, self.pr.duration() * 1.04)
+        self.pps = max(1.0, (self.width() - HEADER_W - 10) / d)
+        self.offset = 0.0
+        self.viewChanged.emit()
+        self.update()
+
+    def ensure_visible(self, t):
+        vis = self.visible_seconds()
+        if t < self.offset or t > self.offset + vis * 0.97:
+            self.offset = max(0.0, t - vis * 0.1)
+            self.viewChanged.emit()
+
+    # ------------------------------------------------ vẽ
+    def paintEvent(self, e):
+        p = QPainter(self)
+        W, H = self.width(), self.height()
+        p.fillRect(self.rect(), QColor(theme.TIMELINE_BG))
+        sel = set(self.s.selected)
+        # vùng In/Out
+        pr = self.pr
+        # hàng track
+        for tr, ty, h in self.rows():
+            base = QColor(33, 33, 33) if tr.kind != "caption" else QColor(36, 31, 28)
+            p.fillRect(QRectF(HEADER_W, ty, W - HEADER_W, h), base)
+            p.fillRect(QRectF(HEADER_W, ty + h - 1, W - HEADER_W, 1), QColor(24, 24, 24))
+        # đường phân cách video / audio
+        for tr, ty, h in self.rows():
+            if tr.kind == "audio":
+                p.fillRect(QRectF(0, ty - 1, W, 3), QColor(18, 18, 18))
+                break
+        # clip
+        p.save()
+        p.setClipRect(QRectF(HEADER_W, RULER_H, W - HEADER_W, H - RULER_H))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        for tr, ty, h in self.rows():
+            for c in pr.clips_on(tr.id):
+                self._paint_clip(p, c, tr, ty, h, c.id in sel)
+            if tr.locked:
+                p.fillRect(QRectF(HEADER_W, ty, W - HEADER_W, h), QColor(0, 0, 0, 90))
+        if self._drop_hint:
+            tid, t0, dur = self._drop_hint
+            for tr, ty, h in self.rows():
+                if tr.id == tid:
+                    r = QRectF(self.x_of(t0), ty + 1, max(4.0, dur * self.pps), h - 2)
+                    p.fillRect(r, QColor(255, 255, 255, 35))
+                    p.setPen(QPen(QColor(255, 255, 255, 170), 1, Qt.PenStyle.DashLine))
+                    p.drawRect(r)
+        p.restore()
+        self._paint_headers(p)
+        self._paint_ruler(p)
+        # đầu phát
+        x = self.x_of(self.s.playhead)
+        if x >= HEADER_W:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            p.setPen(QPen(QColor(theme.PLAYHEAD), 1))
+            p.drawLine(QPointF(x + 0.5, RULER_H - 6), QPointF(x + 0.5, H))
+            p.setBrush(QColor(theme.PLAYHEAD))
+            p.setPen(Qt.PenStyle.NoPen)
+            head = QPainterPath()
+            head.addRoundedRect(QRectF(x - 6, 3, 13, 13), 2.5, 2.5)
+            head.addPolygon(QPolygonF([QPointF(x - 6, 12), QPointF(x + 7, 12), QPointF(x + 0.5, RULER_H - 5)]))
+            p.drawPath(head.simplified())
+        p.end()
+
+    def _paint_ruler(self, p: QPainter):
+        W = self.width()
+        pr = self.pr
+        p.fillRect(QRectF(0, 0, W, RULER_H), QColor(theme.PANEL))
+        p.save()
+        p.setClipRect(QRectF(HEADER_W, 0, W - HEADER_W, RULER_H))
+        # In/Out
+        if pr.in_point >= 0 or pr.out_point >= 0:
+            a = pr.in_point if pr.in_point >= 0 else 0
+            b = pr.out_point if pr.out_point >= 0 else pr.duration()
+            p.fillRect(QRectF(self.x_of(a), 0, (b - a) * self.pps, RULER_H), QColor(45, 140, 235, 45))
+            p.fillRect(QRectF(self.x_of(a), RULER_H - 3, (b - a) * self.pps, 3), QColor(77, 161, 255, 200))
+        # duration of the sequence (thin bar, like the work area)
+        dur = pr.duration()
+        if dur > 0:
+            p.fillRect(QRectF(self.x_of(0), RULER_H - 2, dur * self.pps, 2), QColor(214, 190, 60, 150))
+        step = next((s for s in (1 / pr.fps, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800)
+                     if s * self.pps >= 96), 3600)
+        minor = step / 5 if step >= 1 else step / 2
+        t = math.floor(self.offset / minor) * minor
+        end_t = self.t_of(W)
+        f = QFont(theme.UI_FONT)
+        f.setPixelSize(10)
+        p.setFont(f)
+        while t <= end_t:
+            x = int(self.x_of(t)) + 0.5
+            major = abs(t / step - round(t / step)) < 1e-6
+            p.setPen(QColor(120, 120, 120) if major else QColor(72, 72, 72))
+            p.drawLine(QPointF(x, RULER_H - (10 if major else 5)), QPointF(x, RULER_H - 2))
+            if major:
+                p.setPen(QColor(150, 150, 150))
+                p.drawText(QPointF(x + 4, 13), fmt_tc(t, pr.fps))
+            t += minor
+        p.setFont(self.font())
+        # marker
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        for m in pr.markers:
+            x = self.x_of(m["t"])
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(m.get("color", "#5ec75e")))
+            p.drawPolygon(QPolygonF([QPointF(x - 5, 14), QPointF(x + 5, 14), QPointF(x + 5, 21),
+                                     QPointF(x, RULER_H - 3), QPointF(x - 5, 21)]))
+        p.restore()
+        p.fillRect(QRectF(0, RULER_H - 1, W, 1), QColor(20, 20, 20))
+
+    def _header_buttons(self, tr: Track, ty, h):
+        """[(key, rect, bật?)]"""
+        out = []
+        cy = ty + (h - 18) / 2
+        out.append(("lock", QRectF(38, cy, 18, 18), tr.locked))
+        if tr.kind == "audio":
+            out.append(("mute", QRectF(HEADER_W - 50, cy, 20, 18), tr.muted))
+            out.append(("solo", QRectF(HEADER_W - 27, cy, 20, 18), tr.solo))
+        else:
+            out.append(("eye", QRectF(HEADER_W - 27, cy, 18, 18), not tr.hidden))
+        return out
+
+    @staticmethod
+    def _track_label(tr: Track) -> tuple[str, str]:
+        """(short code for the target box, long name)"""
+        name = tr.name or ""
+        if tr.kind == "caption":
+            return "C", name or "Captions"
+        if len(name) <= 3 and name[:1] in "VA" and name[1:].isdigit():
+            return name, ("Video " if tr.kind == "video" else "Audio ") + name[1:]
+        return ("V" if tr.kind == "video" else "A"), name
+
+    def _paint_headers(self, p: QPainter):
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        small = QFont(theme.UI_FONT)
+        small.setPixelSize(11)
+        for tr, ty, h in self.rows():
+            p.fillRect(QRectF(0, ty, HEADER_W, h), QColor(theme.TRACK_HEAD))
+            p.fillRect(QRectF(0, ty + h - 1, HEADER_W, 1), QColor(24, 24, 24))
+            p.fillRect(QRectF(HEADER_W - 1, ty, 1, h), QColor(18, 18, 18))
+            code, long_name = self._track_label(tr)
+            # ô target (giống nút target của Premiere)
+            r = QRectF(8, ty + (h - 20) / 2, 26, 20)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(theme.CLIP_COLORS["caption"]).darker(115) if tr.kind == "caption"
+                       else QColor(41, 108, 186))
+            p.drawRoundedRect(r, 3, 3)
+            p.setPen(QColor(255, 255, 255))
+            p.setFont(small)
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, code[:3])
+            btns = self._header_buttons(tr, ty, h)
+            right = min(b[1].left() for b in btns if b[0] != "lock") - 6
+            if h >= 30 and right - 62 > 20:
+                p.setPen(QColor(150, 150, 150))
+                txt = p.fontMetrics().elidedText(long_name, Qt.TextElideMode.ElideRight, int(right - 62))
+                p.drawText(QRectF(62, ty, right - 62, h), Qt.AlignmentFlag.AlignVCenter, txt)
+            for key, rect, on in btns:
+                if key == "lock":
+                    ic = theme.icon("lock" if on else "unlock", 18, "#e6a23c" if on else "#7a7a7a")
+                    ic.paint(p, rect.toRect())
+                elif key == "eye":
+                    ic = theme.icon("eye" if on else "eye_off", 18, "#b4b4b4" if on else "#5c5c5c")
+                    ic.paint(p, rect.toRect())
+                else:
+                    if on:
+                        p.setPen(Qt.PenStyle.NoPen)
+                        p.setBrush(QColor(62, 168, 92) if key == "mute" else QColor(222, 186, 52))
+                    else:
+                        p.setPen(QPen(QColor(78, 78, 78), 1))
+                        p.setBrush(QColor(38, 38, 38))
+                    p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
+                    p.setPen(QColor(20, 20, 20) if on else QColor(176, 176, 176))
+                    p.drawText(rect, Qt.AlignmentFlag.AlignCenter, "M" if key == "mute" else "S")
+            p.setFont(self.font())
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+
+    def _paint_clip(self, p: QPainter, c: Clip, tr: Track, ty, h, selected: bool):
+        r = self.clip_rect(c, ty, h)
+        if r.right() < HEADER_W or r.left() > self.width():
+            return
+        col = QColor(theme.CLIP_COLORS["caption" if tr.kind == "caption" else c.kind])
+        d = self._drag
+        if d and d.get("invalid") and c.id in d.get("ids", ()):
+            col = QColor(190, 60, 60)
+        if (tr.hidden or tr.muted) and tr.kind != "caption":
+            col = col.darker(180)
+        if selected:
+            col = col.lighter(118)
+        is_audio = c.kind == "audio"
+        body = col.darker(150 if is_audio else 128)
+        name_h = min(16.0, r.height() / 2) if tr.kind != "caption" else r.height()
+        shape = QPainterPath()
+        shape.addRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setClipPath(shape)
+        p.fillRect(r, body)
+        p.fillRect(QRectF(r.x(), r.y(), r.width(), name_h), col)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        p.restore()
+        p.save()
+        p.setClipRect(r.adjusted(1, 1, -1, -1).intersected(QRectF(HEADER_W, 0, self.width(), self.height())))
+        # ảnh thu nhỏ
+        if c.kind in ("video", "image") and self.assets is not None and self.assets.show_thumbs and r.height() > 30:
+            pm = self.assets.thumbs.get(c.path)
+            if pm is not None:
+                th = r.height() - name_h - 2
+                tw = th * pm.width() / max(1, pm.height())
+                xs = [r.x() + 1]
+                if r.width() > tw * 2.5:
+                    xs.append(r.right() - tw - 1)
+                p.setOpacity(0.9)
+                for x in xs:
+                    p.drawPixmap(QRectF(x, r.y() + name_h + 1, tw, th), pm, QRectF(pm.rect()))
+                p.setOpacity(1.0)
+        # dạng sóng
+        if c.kind == "audio" and self.assets is not None:
+            wave = self.assets.waves.get(c.path)
+            if wave is not None and len(wave):
+                self._paint_wave(p, c, wave, QRectF(r.x(), r.y() + name_h, r.width(), r.height() - name_h - 1))
+        # chữ trong clip phụ đề / đồ họa
+        dark_text = col.lightness() > 150
+        text_col = QColor(18, 18, 18) if dark_text else QColor(244, 244, 244)
+        p.setPen(text_col)
+        label = c.name
+        badges = []
+        if abs(c.speed - 1) > 1e-3:
+            badges.append(f"{c.speed * 100:g}%")
+        if c.muted:
+            badges.append("muted")
+        txt = (" ".join(f"[{b}]" for b in badges) + " " + label).strip()
+        fx = bool(c.keyframes) or c.has_lumetri() or (c.kind == "audio" and (c.role or c.denoise or c.enhance))
+        x0 = r.x() + 4
+        f = QFont(theme.UI_FONT)
+        f.setPixelSize(11)
+        if fx:
+            fr = QRectF(r.x() + 3, r.y() + 2.5, 15, min(12.0, name_h - 4))
+            p.fillRect(fr, QColor(232, 196, 46))
+            p.setPen(QColor(25, 25, 25))
+            fb = QFont("Times New Roman")
+            fb.setPixelSize(11)
+            fb.setBold(True)
+            fb.setItalic(True)
+            p.setFont(fb)
+            p.drawText(fr, Qt.AlignmentFlag.AlignCenter, "fx")
+            p.setPen(text_col)
+            x0 += 18
+        p.setFont(f)
+        p.drawText(QRectF(x0, r.y(), r.width() - (x0 - r.x()) - 2, name_h),
+                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, txt)
+        p.setFont(self.font())
+        # keyframe
+        if c.keyframes and r.height() > 24:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 255, 255, 200))
+            yk = r.bottom() - 5
+            for keys in c.keyframes.values():
+                for k in keys:
+                    x = r.x() + k[0] * self.pps
+                    p.drawPolygon(QPolygonF([QPointF(x, yk - 3.5), QPointF(x + 3.5, yk), QPointF(x, yk + 3.5),
+                                             QPointF(x - 3.5, yk)]))
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        # fade âm thanh
+        if c.kind == "audio" and (c.audio_fade_in > 0 or c.audio_fade_out > 0):
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            p.setPen(QPen(QColor(255, 255, 255, 180), 1))
+            if c.audio_fade_in > 0:
+                p.drawLine(QPointF(r.left(), r.bottom()), QPointF(r.left() + c.audio_fade_in * self.pps, r.top() + name_h))
+            if c.audio_fade_out > 0:
+                p.drawLine(QPointF(r.right() - c.audio_fade_out * self.pps, r.top() + name_h), QPointF(r.right(), r.bottom()))
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        p.restore()
+        # chuyển cảnh
+        for tr_d, at_start in ((c.trans_in, True), (c.trans_out, False)):
+            if not tr_d:
+                continue
+            wpx = tr_d["dur"] * self.pps
+            prev, nxt = self.pr.neighbors(c)
+            if at_start:
+                x = r.left() - (wpx / 2 if prev is not None else 0)
+            else:
+                x = r.right() - wpx
+            tr_rect = QRectF(x, r.y() + name_h, wpx, r.height() - name_h)
+            p.fillRect(tr_rect, QColor(60, 60, 60, 230))
+            p.setPen(QColor(140, 140, 140))
+            p.drawRect(tr_rect)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            p.drawLine(tr_rect.bottomLeft(), tr_rect.topRight())
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            if wpx > 50:
+                p.setPen(QColor(220, 220, 220))
+                p.drawText(tr_rect.adjusted(3, 0, -2, 0), Qt.AlignmentFlag.AlignVCenter,
+                           TRANSITIONS.get(tr_d["type"], "").split(" (")[0])
+        # viền
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(255, 255, 255), 1.4) if selected else QPen(QColor(0, 0, 0, 150), 1))
+        p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+
+    def _paint_wave(self, p, c, wave, wr: QRectF):
+        x0 = max(wr.left(), HEADER_W)
+        x1 = min(wr.right(), self.width())
+        if x1 <= x0 or wr.height() < 6:
+            return
+        xs = np.arange(int(x0), int(x1), 1, dtype=np.float64)
+        src = c.in_point + (xs - wr.left()) / self.pps * c.speed
+        idx = np.clip((src * WAVE_RATE).astype(np.int64), 0, len(wave) - 1)
+        vol = c.volume if not c.animated("volume") else 1.0
+        amp = np.clip(wave[idx] * min(2.0, vol), 0, 1) * (wr.height() / 2 - 1)
+        mid = wr.center().y()
+        path = QPainterPath()
+        path.moveTo(xs[0], mid)
+        for x, a in zip(xs, amp):
+            path.lineTo(x, mid - a)
+        for x, a in zip(xs[::-1], amp[::-1]):
+            path.lineTo(x, mid + a)
+        path.closeSubpath()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(150, 205, 255, 210))
+        p.drawPath(path)
+
+    # ------------------------------------------------ hút cạnh
+    def _snap(self, t, ignore=()):
+        if not self.s.snapping:
+            return t
+        cands = [0.0, self.s.playhead] + [m["t"] for m in self.pr.markers]
+        for c in self.pr.clips:
+            if c.id not in ignore:
+                cands += [c.start, c.end]
+        best, bd = t, SNAP_PX / self.pps
+        for x in cands:
+            if abs(x - t) < bd:
+                best, bd = x, abs(x - t)
+        return best
+
+    # ------------------------------------------------ chuột
+    def _edge_at(self, c, r, pos):
+        if r.width() < EDGE_PX * 2.5:
+            return None
+        if pos.x() - r.left() < EDGE_PX:
+            return "l"
+        if r.right() - pos.x() < EDGE_PX:
+            return "r"
+        return None
+
+    def mousePressEvent(self, e):
+        pos = e.position()
+        tool = self.s.tool
+        if e.button() == Qt.MouseButton.MiddleButton or tool == "hand":
+            self._drag = {"mode": "pan", "x0": pos.x(), "off0": self.offset}
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            return
+        if e.button() != Qt.MouseButton.LeftButton:
+            return
+        if pos.y() < RULER_H and pos.x() >= HEADER_W:
+            self._drag = {"mode": "playhead"}
+            self.s.set_playhead(self._snap(self.t_of(pos.x())) if e.modifiers() & Qt.KeyboardModifier.ShiftModifier
+                                else self.t_of(pos.x()))
+            return
+        if pos.x() < HEADER_W:
+            self._header_click(pos)
+            return
+        c, r, tr = self.clip_at(pos)
+        if c is None:
+            if not (e.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+                self.s.select([])
+            return
+        if self.s.track_locked(c.track_id):
+            return
+        alt = bool(e.modifiers() & Qt.KeyboardModifier.AltModifier)
+        shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        t = self.t_of(pos.x())
+        if tool == "razor":
+            tcut = self._snap(t)
+            targets = [c] if alt else self.pr.linked(c)
+            self.s.razor(tcut, targets, all_tracks=shift)
+            return
+        edge = self._edge_at(c, r, pos)
+        was_selected = c.id in self.s.selected and len(self.s.selected) > len(self.pr.linked(c))
+        if c.id not in self.s.selected or shift:
+            self.s.select([c.id], add=shift, linked=not alt)
+        snap_all = {x.id: copy.deepcopy(x) for x in self.pr.clips}
+        group = self.s.selected_clips()
+        d = {"x0": pos.x(), "y0": pos.y(), "clip": c.id, "orig": snap_all, "moved": False,
+             "ids": [x.id for x in group], "edge": edge}
+        if tool in ("select", "type"):
+            d["mode"] = "trim" if edge else "move"
+        elif tool == "ripple":
+            d["mode"] = "ripple" if edge else "move"
+        elif tool == "rolling":
+            d["mode"] = "rolling" if edge else "move"
+        elif tool == "rate":
+            d["mode"] = "rate" if edge else "move"
+        elif tool == "slip":
+            d["mode"] = "slip"
+        elif tool == "slide":
+            d["mode"] = "slide"
+        else:
+            d["mode"] = "move"
+        if d["mode"] == "rolling":
+            prev, nxt = self.pr.neighbors(c)
+            other = prev if edge == "l" else nxt
+            if other is None:
+                d["mode"] = "trim"
+            else:
+                d["pair"] = (other.id, c.id) if edge == "l" else (c.id, other.id)
+        d["was_selected"] = was_selected and not shift
+        if d["mode"] in ("trim", "ripple", "rate"):
+            # các clip liên kết có cùng cạnh sẽ cắt theo
+            et = c.start if edge == "l" else c.end
+            d["ids"] = [x.id for x in (self.pr.linked(c) if not alt else [c])
+                        if abs((x.start if edge == "l" else x.end) - et) < 1e-3]
+        self._drag = d
+
+    def _header_click(self, pos):
+        tr, ty, h = self.track_at(pos.y())
+        if tr is None:
+            return
+        for key, rect, on in self._header_buttons(tr, ty, h):
+            if rect.contains(pos):
+                if key == "lock":
+                    tr.locked = not tr.locked
+                elif key == "eye":
+                    tr.hidden = not tr.hidden
+                elif key == "mute":
+                    tr.muted = not tr.muted
+                elif key == "solo":
+                    tr.solo = not tr.solo
+                self.s.commit()
+                return
+
+    def mouseMoveEvent(self, e):
+        pos = e.position()
+        d = self._drag
+        if d is None:
+            self._update_cursor(pos)
+            return
+        if d["mode"] == "pan":
+            self.offset = max(0.0, d["off0"] - (pos.x() - d["x0"]) / self.pps)
+            self.viewChanged.emit()
+            self.update()
+            return
+        if d["mode"] == "playhead":
+            t = self.t_of(pos.x())
+            if e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                t = self._snap(t)
+            self.s.set_playhead(t)
+            return
+        if not d["moved"] and abs(pos.x() - d["x0"]) < 3 and abs(pos.y() - d["y0"]) < 4:
+            return
+        d["moved"] = True
+        self._restore(d)
+        dt = (pos.x() - d["x0"]) / self.pps
+        getattr(self, "_do_" + d["mode"])(d, dt, pos)
+        self.s.live(audio=True)
+
+    def _restore(self, d):
+        """Khôi phục trạng thái gốc trước khi áp dụng độ lệch mới (tránh sai số cộng dồn)."""
+        for c in self.pr.clips:
+            o = d["orig"].get(c.id)
+            if o is not None:
+                c.__dict__.update(copy.deepcopy(o.__dict__))
+
+    def _do_move(self, d, dt, pos):
+        pr = self.pr
+        grabbed = pr.clip(d["clip"])
+        group = [pr.clip(i) for i in d["ids"] if pr.clip(i)]
+        o = d["orig"][grabbed.id]
+        new_start = max(0.0, o.start + dt)
+        ss = self._snap(new_start, d["ids"])
+        se = self._snap(new_start + o.duration, d["ids"])
+        if ss != new_start:
+            new_start = ss
+        elif se != new_start + o.duration:
+            new_start = se - o.duration
+        delta = max(new_start - o.start, -min(d["orig"][c.id].start for c in group))
+        # đổi track theo chiều dọc
+        tr_now, _, _ = self.track_at(pos.y())
+        kind_tracks = None
+        dv = 0
+        src_tr = pr.track(o.track_id)
+        if tr_now is not None and src_tr is not None and tr_now.kind == src_tr.kind and not tr_now.locked:
+            kind_tracks = [t for t in pr.tracks if t.kind == src_tr.kind]
+            dv = kind_tracks.index(tr_now) - kind_tracks.index(src_tr)
+        for c in group:
+            c.start = d["orig"][c.id].start + delta
+            if dv and kind_tracks:
+                ct = pr.track(c.track_id)
+                if ct in kind_tracks:
+                    ni = kind_tracks.index(ct) + dv
+                    if 0 <= ni < len(kind_tracks) and kind_tracks[ni].accepts(c.kind):
+                        c.track_id = kind_tracks[ni].id
+        ids = set(d["ids"])
+        d["invalid"] = any(not pr.is_free(c.track_id, c.start, c.duration, ids) for c in group)
+
+    def _trim_one(self, c: Clip, o: Clip, edge, dt, ignore):
+        pr = self.pr
+        if edge == "l":
+            new_start = self._snap(max(0.0, o.start + dt), ignore)
+            delta = new_start - o.start
+            if c.kind in ("video", "audio"):
+                delta = max(delta, -o.in_point / o.speed)
+            delta = min(delta, o.duration - MIN_CLIP)
+            left = max((x.end for x in pr.clips_on(c.track_id) if x.id not in ignore and x.end <= o.start + 1e-4),
+                       default=0.0)
+            delta = max(delta, left - o.start)
+            c.start = o.start + delta
+            c.duration = o.duration - delta
+            if c.kind in ("video", "audio"):
+                c.in_point = o.in_point + delta * o.speed
+            if c.keyframes:
+                self.s._shift_keys(c, -delta)
+            return delta
+        new_end = self._snap(o.end + dt, ignore)
+        dur = max(MIN_CLIP, new_end - o.start)
+        dur = min(dur, pr.max_duration(o))
+        right = min((x.start for x in pr.clips_on(c.track_id) if x.id not in ignore and x.start >= o.end - 1e-4),
+                    default=float("inf"))
+        dur = min(dur, right - o.start)
+        c.duration = max(MIN_CLIP, dur)
+        return c.duration - o.duration
+
+    def _do_trim(self, d, dt, pos):
+        ids = set(d["ids"])
+        # tính độ lệch chung nhỏ nhất để các clip liên kết cắt bằng nhau
+        deltas = []
+        for i in d["ids"]:
+            c = self.pr.clip(i)
+            deltas.append(self._trim_one(c, d["orig"][i], d["edge"], dt, ids))
+            self._restore_one(d, i)
+        delta = min(deltas, key=abs) if deltas else 0.0
+        for i in d["ids"]:
+            self._apply_trim_exact(self.pr.clip(i), d["orig"][i], d["edge"], delta)
+
+    def _restore_one(self, d, cid):
+        c = self.pr.clip(cid)
+        c.__dict__.update(copy.deepcopy(d["orig"][cid].__dict__))
+
+    def _apply_trim_exact(self, c, o, edge, delta):
+        if edge == "l":
+            c.start = o.start + delta
+            c.duration = o.duration - delta
+            if c.kind in ("video", "audio"):
+                c.in_point = o.in_point + delta * o.speed
+            if c.keyframes:
+                self.s._shift_keys(c, -delta)
+        else:
+            c.duration = max(MIN_CLIP, o.duration + delta)
+
+    def _do_ripple(self, d, dt, pos):
+        pr = self.pr
+        ids = set(d["ids"])
+        edge = d["edge"]
+        c0 = pr.clip(d["clip"])
+        o0 = d["orig"][c0.id]
+        # ripple: cạnh phải đổi độ dài; cạnh trái giữ vị trí, đổi in_point
+        if edge == "r":
+            new_dur = max(MIN_CLIP, min(o0.duration + dt, pr.max_duration(o0)))
+            delta = new_dur - o0.duration
+            for i in ids:
+                c, o = pr.clip(i), d["orig"][i]
+                c.duration = max(MIN_CLIP, o.duration + delta)
+            pivot = o0.end
+        else:
+            delta_in = min(max(dt, -o0.in_point / o0.speed if o0.kind in ("video", "audio") else -1e9),
+                           o0.duration - MIN_CLIP)
+            for i in ids:
+                c, o = pr.clip(i), d["orig"][i]
+                c.duration = o.duration - delta_in
+                if c.kind in ("video", "audio"):
+                    c.in_point = o.in_point + delta_in * o.speed
+                if c.keyframes:
+                    self.s._shift_keys(c, -delta_in)
+            delta = -delta_in
+            pivot = o0.end
+        for c in pr.clips:
+            if c.id in ids or self.s.track_locked(c.track_id):
+                continue
+            o = d["orig"].get(c.id)
+            if o and o.start >= pivot - 1e-4:
+                c.start = max(0.0, o.start + delta)
+
+    def _do_rolling(self, d, dt, pos):
+        pr = self.pr
+        a_id, b_id = d["pair"]
+        a, b = pr.clip(a_id), pr.clip(b_id)
+        oa, ob = d["orig"][a_id], d["orig"][b_id]
+        cut = self._snap(ob.start + dt, {a_id, b_id})
+        delta = cut - ob.start
+        delta = max(delta, -(oa.duration - MIN_CLIP))
+        delta = min(delta, ob.duration - MIN_CLIP)
+        delta = min(delta, pr.max_duration(oa) - oa.duration)
+        if ob.kind in ("video", "audio"):
+            delta = max(delta, -ob.in_point / ob.speed)
+        a.duration = oa.duration + delta
+        b.start = ob.start + delta
+        b.duration = ob.duration - delta
+        if b.kind in ("video", "audio"):
+            b.in_point = ob.in_point + delta * ob.speed
+
+    def _do_rate(self, d, dt, pos):
+        pr = self.pr
+        for i in d["ids"]:
+            c, o = pr.clip(i), d["orig"][i]
+            if c.kind not in ("video", "audio"):
+                if d["edge"] == "r":
+                    c.duration = max(MIN_CLIP, o.duration + dt)
+                continue
+            new_dur = max(MIN_CLIP, o.duration + (dt if d["edge"] == "r" else -dt))
+            right = min((x.start for x in pr.clips_on(c.track_id) if x.id not in d["ids"] and x.start >= o.end - 1e-4),
+                        default=float("inf"))
+            if d["edge"] == "r":
+                new_dur = min(new_dur, right - o.start)
+            speed = o.source_duration / new_dur
+            speed = max(0.1, min(10.0, speed))
+            c.speed = round(speed, 4)
+            c.duration = o.source_duration / c.speed
+            if d["edge"] == "l":
+                c.start = o.end - c.duration
+
+    def _do_slip(self, d, dt, pos):
+        pr = self.pr
+        for i in d["ids"]:
+            c, o = pr.clip(i), d["orig"][i]
+            if c.kind not in ("video", "audio"):
+                continue
+            m = pr.media.get(c.path)
+            hi = (m.duration - o.source_duration) if m and m.duration > 0 else o.in_point
+            c.in_point = max(0.0, min(hi, o.in_point - dt * o.speed))
+
+    def _do_slide(self, d, dt, pos):
+        pr = self.pr
+        c = pr.clip(d["clip"])
+        o = d["orig"][c.id]
+        prev, nxt = pr.neighbors(o)
+        lo = -(prev.duration - MIN_CLIP) if prev else -o.start
+        hi = (nxt.duration - MIN_CLIP) if nxt else 1e9
+        if prev and prev.kind in ("video", "audio"):
+            hi = min(hi, pr.max_duration(prev) - prev.duration)
+        if nxt and nxt.kind in ("video", "audio"):
+            lo = max(lo, -nxt.in_point / nxt.speed)
+        delta = max(lo, min(hi, dt))
+        c.start = o.start + delta
+        if prev:
+            pc = pr.clip(prev.id)
+            pc.duration = d["orig"][prev.id].duration + delta
+        if nxt:
+            nc = pr.clip(nxt.id)
+            on = d["orig"][nxt.id]
+            nc.start = on.start + delta
+            nc.duration = on.duration - delta
+            if nc.kind in ("video", "audio"):
+                nc.in_point = on.in_point + delta * on.speed
+
+    def mouseReleaseEvent(self, e):
+        d = self._drag
+        self._drag = None
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        if not d or d["mode"] in ("pan", "playhead"):
+            return
+        if not d["moved"]:
+            if d.get("was_selected"):
+                alt = bool(e.modifiers() & Qt.KeyboardModifier.AltModifier)
+                self.s.select([d["clip"]], linked=not alt)
+            return
+        if d.get("invalid"):
+            self._restore(d)
+            self.s.message.emit("Clips cannot overlap.", 2500)
+            self.s.changed.emit()
+            return
+        self.s.commit()
+
+    def mouseDoubleClickEvent(self, e):
+        c, r, tr = self.clip_at(e.position())
+        if c is not None:
+            self.clipDoubleClicked.emit(c.id)
+        elif e.position().y() < RULER_H:
+            self.zoom_fit()
+
+    def _update_cursor(self, pos):
+        tool = self.s.tool
+        if tool == "hand":
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            return
+        c, r, tr = self.clip_at(pos)
+        if c is None:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            return
+        edge = self._edge_at(c, r, pos)
+        if tool == "razor":
+            self.setCursor(Qt.CursorShape.IBeamCursor)
+        elif tool in ("slip", "slide"):
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+        elif edge:
+            self.setCursor(Qt.CursorShape.SplitHCursor if tool == "rolling" else Qt.CursorShape.SizeHorCursor)
+        else:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+
+    def wheelEvent(self, e):
+        dy = e.angleDelta().y()
+        if e.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier):
+            self.set_zoom(self.pps * (1.2 if dy > 0 else 1 / 1.2), e.position().x())
+        else:
+            dx = e.angleDelta().x() or dy
+            self.offset = max(0.0, self.offset - dx / 120 * 90 / self.pps)
+            self.viewChanged.emit()
+            self.update()
+        e.accept()
+
+    # ------------------------------------------------ menu chuột phải
+    def contextMenuEvent(self, e):
+        pos = QPointF(e.pos())
+        m = QMenu(self)
+        if pos.x() < HEADER_W:
+            tr, _, _ = self.track_at(pos.y())
+            if tr is None:
+                return
+            m.addAction("Rename Track…", lambda: self._rename_track(tr))
+            m.addAction("Add Video Track", lambda: self.window().add_track("video"))
+            m.addAction("Add Audio Track", lambda: self.window().add_track("audio"))
+            if not any(c.track_id == tr.id for c in self.pr.clips) and len(self.pr.tracks_of(tr.kind)) > 1:
+                m.addAction("Delete Track", lambda: self._delete_track(tr))
+            m.exec(e.globalPos())
+            return
+        c, r, tr = self.clip_at(pos)
+        if c is None:
+            if tr is not None:
+                t = self.t_of(pos.x())
+                m.addAction("Ripple Delete Gap", lambda: self.s.close_gap_at(tr.id, t))
+                m.addAction("Paste (Ctrl+V)", self.s.paste)
+                m.exec(e.globalPos())
+            return
+        if c.id not in self.s.selected:
+            self.s.select([c.id])
+        win = self.window()
+        m.addAction("Add Edit (Ctrl+K)", lambda: self.s.razor(self.s.playhead))
+        m.addAction("Speed / Duration… (Ctrl+R)", self.requestSpeedDialog.emit)
+        m.addSeparator()
+        if c.link_id:
+            m.addAction("Unlink", self.s.unlink_selected)
+        elif len(self.s.selected) > 1:
+            m.addAction("Link", self.s.link_selected)
+        m.addAction("Copy (Ctrl+C)", self.s.copy_selection)
+        m.addAction("Paste Attributes (Ctrl+Alt+V)", self.s.paste_attributes)
+        m.addAction("Rename…", lambda: self._rename_clip(c))
+        if c.kind in ("video", "audio"):
+            a = m.addAction("Mute / Unmute Clip")
+            a.triggered.connect(lambda: self._toggle_mute())
+        tm = m.addMenu("Transitions")
+        for k, name in TRANSITIONS.items():
+            tm.addAction(f"Clip start: {name}", lambda k=k: win.apply_transition(k, "in"))
+        tm.addSeparator()
+        for k, name in TRANSITIONS.items():
+            tm.addAction(f"Clip end: {name}", lambda k=k: win.apply_transition(k, "out"))
+        tm.addSeparator()
+        tm.addAction("Remove All Transitions", lambda: win.apply_transition(None, "both"))
+        if c.kind in ("video", "audio", "image"):
+            m.addAction("Open in Source Monitor", lambda: self.clipDoubleClicked.emit(c.id))
+        m.addSeparator()
+        m.addAction("Clear (Delete)", lambda: self.s.delete())
+        m.addAction("Ripple Delete (Shift+Delete)", lambda: self.s.delete(ripple=True))
+        m.exec(e.globalPos())
+
+    def _toggle_mute(self):
+        for c in self.s.selected_clips():
+            if c.kind == "audio":
+                c.muted = not c.muted
+        self.s.commit()
+
+    def _rename_clip(self, c):
+        name, ok = QInputDialog.getText(self, "Rename Clip", "Name:", text=c.name)
+        if ok:
+            c.label = name
+            self.s.commit()
+
+    def _rename_track(self, tr):
+        name, ok = QInputDialog.getText(self, "Rename Track", "Name:", text=tr.name)
+        if ok and name.strip():
+            tr.name = name.strip()
+            self.s.commit()
+
+    def _delete_track(self, tr):
+        self.pr.tracks.remove(tr)
+        self.s.structure()
+
+    # ------------------------------------------------ thả
+    def _drop_pos(self, e):
+        tr, _, _ = self.track_at(e.position().y())
+        return tr, self._snap(max(0.0, self.t_of(e.position().x())))
+
+    def dragEnterEvent(self, e):
+        md = e.mimeData()
+        if md.hasFormat(MEDIA_MIME) or md.hasFormat(EFFECT_MIME) or md.hasUrls():
+            e.acceptProposedAction()
+
+    def dragMoveEvent(self, e):
+        md = e.mimeData()
+        if md.hasFormat(EFFECT_MIME):
+            c, r, tr = self.clip_at(e.position())
+            self._drop_hint = (c.track_id, c.start, c.duration) if c else None
+        else:
+            tr, t = self._drop_pos(e)
+            dur = 3.0
+            if md.hasFormat(MEDIA_MIME):
+                first = bytes(md.data(MEDIA_MIME)).decode("utf-8").split("\n")[0].split("|")
+                m = self.pr.media.get(first[0])
+                if m:
+                    a = float(first[1]) if len(first) > 1 else 0.0
+                    b = float(first[2]) if len(first) > 2 and float(first[2]) > a else m.duration
+                    dur = (b - a) if m.kind != "image" else 5.0
+            self._drop_hint = (tr.id, t, dur) if tr else None
+        self.update()
+        e.acceptProposedAction()
+
+    def dragLeaveEvent(self, e):
+        self._drop_hint = None
+        self.update()
+
+    def dropEvent(self, e):
+        self._drop_hint = None
+        md = e.mimeData()
+        win = self.window()
+        if md.hasFormat(EFFECT_MIME):
+            c, r, tr = self.clip_at(e.position())
+            if c is not None:
+                eff = bytes(md.data(EFFECT_MIME)).decode("utf-8")
+                at_start = (e.position().x() - r.left()) < r.width() / 2
+                win.apply_effect_to(c, eff, at_start)
+            e.acceptProposedAction()
+            self.update()
+            return
+        tr, t = self._drop_pos(e)
+        items = []
+        if md.hasFormat(MEDIA_MIME):
+            for line in bytes(md.data(MEDIA_MIME)).decode("utf-8").split("\n"):
+                parts = line.split("|")
+                if parts[0]:
+                    items.append((parts[0], float(parts[1]) if len(parts) > 1 else 0.0,
+                                  float(parts[2]) if len(parts) > 2 else -1.0))
+        elif md.hasUrls():
+            for u in md.urls():
+                if u.isLocalFile():
+                    items.append((u.toLocalFile(), 0.0, -1.0))
+        insert = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        made_ids = []
+        for path, a, b in items:
+            made = self.s.place_media(path, t, tr.id if tr else None, a, b if b > a else None,
+                                      mode="insert" if insert else "overwrite")
+            if made:
+                t = max(c.end for c in made)
+                made_ids += [c.id for c in made]
+        if made_ids:
+            self.s.select(made_ids, linked=False)
+            self.s.structure()
+        e.acceptProposedAction()
+
+
+class TimelinePanel(QWidget):
+    """Panel Timeline: thanh công cụ dọc (Tools) + timeline + đồng hồ âm thanh."""
+
+    def __init__(self, session: Session, assets, meter: QWidget | None = None):
+        super().__init__()
+        self.s = session
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        # công cụ
+        tools = QWidget()
+        tools.setObjectName("ToolsColumn")
+        tools.setFixedWidth(38)
+        tools.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        tools.setStyleSheet(f"#ToolsColumn {{ background:{theme.PANEL}; border-right:4px solid {theme.GUTTER}; }}"
+                            "QToolButton:checked { background:#303030; }")
+        tl = QVBoxLayout(tools)
+        tl.setContentsMargins(2, 8, 6, 6)
+        tl.setSpacing(3)
+        self.tool_group = QButtonGroup(self)
+        self.tool_buttons = {}
+        for key, tip, sc in TOOLS:
+            b = QToolButton()
+            b.setIcon(theme.icon(key, 20, "#bdbdbd", theme.ACCENT_2))
+            b.setIconSize(QSize(20, 20))
+            b.setToolTip(tip)
+            b.setCheckable(True)
+            b.setFixedSize(30, 30)
+            b.clicked.connect(lambda _, k=key: self.s.set_tool(k))
+            self.tool_group.addButton(b)
+            self.tool_buttons[key] = b
+            tl.addWidget(b)
+        tl.addStretch(1)
+        self.tool_buttons["select"].setChecked(True)
+        session.toolChanged.connect(lambda k: self.tool_buttons[k].setChecked(True))
+        lay.addWidget(tools)
+
+        mid = QWidget()
+        mv = QVBoxLayout(mid)
+        mv.setContentsMargins(0, 0, 0, 0)
+        mv.setSpacing(0)
+        bar = QWidget()
+        bar.setFixedHeight(34)
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(10, 2, 8, 0)
+        bl.setSpacing(2)
+        self.tc = QLabel(fmt_tc(0))
+        self.tc.setObjectName("Timecode")
+        self.tc.setFixedWidth(HEADER_W - 48)
+        bl.addWidget(self.tc)
+        session.playheadChanged.connect(lambda t: self.tc.setText(fmt_tc(t, self.s.project.fps)))
+
+        def tbtn(ic, tip, fn, checkable=False, checked=False):
+            b = QToolButton()
+            b.setIcon(theme.icon(ic, 18, "#bdbdbd", theme.ACCENT_2 if checkable else None))
+            b.setToolTip(tip)
+            b.setCheckable(checkable)
+            b.setChecked(checked)
+            b.setFixedSize(28, 26)
+            b.clicked.connect(fn)
+            bl.addWidget(b)
+            return b
+        self.btn_snap = tbtn("snap", "Snap in Timeline (S)", lambda v: setattr(self.s, "snapping", v), True, True)
+        self.btn_link = tbtn("link", "Linked Selection",
+                             lambda v: setattr(self.s, "linked_selection", v), True, True)
+        tbtn("marker", "Add Marker (M)", lambda: self.s.add_marker())
+        tbtn("wrench", "Timeline Display Settings", self._settings_menu)
+        bl.addStretch(1)
+        lab = QLabel("Zoom")
+        lab.setObjectName("Dim")
+        bl.addWidget(lab)
+        self.zoom = QSlider(Qt.Orientation.Horizontal)
+        self.zoom.setRange(0, 1000)
+        self.zoom.setFixedWidth(150)
+        bl.addWidget(self.zoom)
+        mv.addWidget(bar)
+
+        self.canvas = TimelineCanvas(session, assets)
+        sa = QScrollArea()
+        sa.setWidgetResizable(True)
+        sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        sa.setWidget(self.canvas)
+        mv.addWidget(sa, 1)
+        self.hbar = QScrollBar(Qt.Orientation.Horizontal)
+        mv.addWidget(self.hbar)
+        lay.addWidget(mid, 1)
+        if meter is not None:
+            lay.addWidget(meter)
+
+        self.hbar.valueChanged.connect(self._on_hbar)
+        self.canvas.viewChanged.connect(self.sync_scroll)
+        self.zoom.valueChanged.connect(self._on_zoom_slider)
+        session.changed.connect(self.sync_scroll)
+        session.projectReset.connect(self.sync_scroll)
+        self._zoom_lock = False
+
+    def _settings_menu(self):
+        m = QMenu(self)
+        a = m.addAction("Show Video Thumbnails")
+        a.setCheckable(True)
+        a.setChecked(self.canvas.assets.show_thumbs)
+        a.toggled.connect(lambda v: (setattr(self.canvas.assets, "show_thumbs", v), self.canvas.update()))
+        m.exec(QCursor.pos())
+
+    def _on_zoom_slider(self, v):
+        if self._zoom_lock:
+            return
+        pps = 1.0 * (1200.0 ** (v / 1000))
+        self.canvas.set_zoom(pps)
+
+    def sync_scroll(self):
+        c = self.canvas
+        total = max(self.s.project.duration() + 30, c.visible_seconds())
+        self.hbar.blockSignals(True)
+        self.hbar.setRange(0, int(max(0, (total - c.visible_seconds()) * c.pps)))
+        self.hbar.setPageStep(int(c.visible_seconds() * c.pps))
+        self.hbar.setValue(int(c.offset * c.pps))
+        self.hbar.blockSignals(False)
+        self._zoom_lock = True
+        self.zoom.setValue(int(1000 * math.log(max(1.0, c.pps)) / math.log(1200.0)))
+        self._zoom_lock = False
+        c.update()
+
+    def _on_hbar(self, v):
+        self.canvas.offset = v / self.canvas.pps
+        self.canvas.update()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.sync_scroll()

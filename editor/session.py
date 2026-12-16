@@ -1,0 +1,455 @@
+"""Trạng thái phiên làm việc + các thao tác dựng dùng chung cho mọi panel."""
+from __future__ import annotations
+
+import copy
+import os
+
+from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+
+from . import ffmpeg_utils as fu
+from .model import (DEFAULT_STILL, MIN_CLIP, Clip, History, MediaInfo, Project, Track, media_kind_from_ext,
+                    new_id)
+
+
+class Session(QObject):
+    projectReset = pyqtSignal()
+    changed = pyqtSignal()               # mọi thay đổi cần vẽ lại
+    structureChanged = pyqtSignal()      # thêm/bớt track hoặc clip
+    selectionChanged = pyqtSignal()
+    playheadChanged = pyqtSignal(float)
+    mediaAdded = pyqtSignal(object)      # MediaInfo
+    mediaRemoved = pyqtSignal(str)
+    message = pyqtSignal(str, int)
+    toolChanged = pyqtSignal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.project = Project()
+        self.path: str | None = None
+        self.dirty = False
+        self.history = History()
+        self.selected: list[str] = []
+        self.playhead = 0.0
+        self.tool = "select"
+        self.snapping = True
+        self.linked_selection = True
+        self.audio_version = 0
+        self.clipboard: list[dict] = []
+        self._hist_timer = QTimer(self)
+        self._hist_timer.setSingleShot(True)
+        self._hist_timer.setInterval(500)
+        self._hist_timer.timeout.connect(self.commit)
+
+    # ------------------------------------------------ dự án
+    def reset(self, project: Project, path: str | None):
+        self.project = project
+        self.path = path
+        self.selected = []
+        self.playhead = 0.0
+        self.history.reset(project)
+        self.dirty = False
+        self.audio_version += 1
+        self.projectReset.emit()
+        self.selectionChanged.emit()
+        self.playheadChanged.emit(0.0)
+
+    def commit(self):
+        """Ghi lịch sử sau một thao tác hoàn chỉnh."""
+        self._hist_timer.stop()
+        if self.history.push(self.project):
+            self.dirty = True
+            self.audio_version += 1
+        self.changed.emit()
+
+    def live(self, audio=False):
+        """Thay đổi liên tục (đang kéo thanh trượt…): vẽ lại ngay, ghi lịch sử sau."""
+        self.dirty = True
+        if audio:
+            self.audio_version += 1
+        self._hist_timer.start()
+        self.changed.emit()
+
+    def structure(self):
+        self.commit()
+        self.structureChanged.emit()
+
+    def restore(self, proj: Project | None):
+        if proj is None:
+            return
+        proj.media = self.project.media | proj.media
+        self.project = proj
+        self.selected = [s for s in self.selected if proj.clip(s)]
+        self.dirty = True
+        self.audio_version += 1
+        self.projectReset.emit()
+        self.selectionChanged.emit()
+
+    def undo(self):
+        self._hist_timer.stop()
+        self.restore(self.history.undo())
+
+    def redo(self):
+        self.restore(self.history.redo())
+
+    # ------------------------------------------------ chọn / đầu phát / công cụ
+    def primary(self) -> Clip | None:
+        return self.project.clip(self.selected[-1]) if self.selected else None
+
+    def selected_clips(self) -> list[Clip]:
+        return [c for c in (self.project.clip(i) for i in self.selected) if c]
+
+    def select(self, ids, add=False, linked=None):
+        linked = self.linked_selection if linked is None else linked
+        ids = [i for i in ids if i]
+        if linked:
+            more = []
+            for i in ids:
+                c = self.project.clip(i)
+                if c:
+                    more += [x.id for x in self.project.linked(c) if x.id != i]
+            ids = more + ids    # clip được bấm là "chính" (cuối danh sách)
+        new = (self.selected + [i for i in ids if i not in self.selected]) if add else list(dict.fromkeys(ids))
+        if new != self.selected:
+            self.selected = new
+            self.selectionChanged.emit()
+
+    def set_playhead(self, t: float):
+        t = max(0.0, t)
+        if abs(t - self.playhead) > 1e-9:
+            self.playhead = t
+            self.playheadChanged.emit(t)
+
+    def set_tool(self, tool: str):
+        self.tool = tool
+        self.toolChanged.emit(tool)
+
+    def track_locked(self, track_id: str) -> bool:
+        t = self.project.track(track_id)
+        return bool(t and t.locked)
+
+    # ------------------------------------------------ media
+    def ensure_media(self, path: str) -> MediaInfo | None:
+        m = self.project.media.get(path)
+        if m is not None:
+            return m
+        if not fu.ffmpeg_ok():
+            self.message.emit("FFmpeg is not installed – cannot read media files.", 6000)
+            return None
+        try:
+            m = fu.probe(path)
+        except Exception as ex:
+            self.message.emit(f"Skipped {os.path.basename(path)}: {ex}", 6000)
+            return None
+        self.project.media[path] = m
+        self.mediaAdded.emit(m)
+        self.dirty = True
+        return m
+
+    def import_files(self, paths, bin_name: str = "") -> int:
+        n = 0
+        for p in paths:
+            if os.path.isfile(p) and media_kind_from_ext(p):
+                m = self.ensure_media(p)
+                if m:
+                    if bin_name:
+                        m.bin = bin_name
+                    n += 1
+        if n:
+            self.message.emit(f"Imported {n} file", 3000)
+        return n
+
+    # ------------------------------------------------ đặt clip lên timeline
+    def _pick_track(self, kind: str, prefer: str | None, start: float, dur: float) -> Track:
+        pr = self.project
+        tr = pr.track(prefer) if prefer else None
+        if tr is None or not tr.accepts(kind) or tr.locked:
+            cands = [t for t in pr.tracks if t.accepts(kind) and not t.locked]
+            if kind in ("video", "image", "color", "adjust"):
+                cands = list(reversed(cands))   # V1 trước
+            tr = next((t for t in cands if pr.is_free(t.id, start, dur)), cands[0] if cands else None)
+        if tr is None:
+            tk = "audio" if kind == "audio" else "video"
+            tr = Track(tk, f"{tk[0].upper()}{len(pr.tracks_of(tk)) + 1}")
+            if tk == "audio":
+                pr.tracks.append(tr)
+            else:
+                idx = next((i for i, x in enumerate(pr.tracks) if x.kind == "video"), len(pr.tracks))
+                pr.tracks.insert(idx, tr)
+        return tr
+
+    def _audio_partner_track(self, video_track: Track) -> Track:
+        pr = self.project
+        vids = list(reversed(pr.tracks_of("video")))
+        auds = pr.tracks_of("audio")
+        i = vids.index(video_track) if video_track in vids else 0
+        while len(auds) <= i:
+            t = Track("audio", f"A{len(auds) + 1}")
+            pr.tracks.append(t)
+            auds.append(t)
+        return auds[i]
+
+    def place_media(self, path: str, t: float, track_id: str | None = None, in_point: float = 0.0,
+                    out_point: float | None = None, mode: str = "overwrite", video=True, audio=True) -> list[Clip]:
+        """Đặt media lên timeline. mode: overwrite (ghi đè) | insert (chèn, đẩy các clip phía sau)."""
+        m = self.ensure_media(path)
+        if m is None:
+            return []
+        pr = self.project
+        if m.kind == "image":
+            dur = DEFAULT_STILL
+        else:
+            end = m.duration if out_point is None or out_point <= in_point else out_point
+            dur = max(MIN_CLIP, end - in_point)
+        t = max(0.0, t)
+        made: list[Clip] = []
+        want_v = m.kind in ("video", "image") and video
+        want_a = m.has_audio and audio
+        vt = at = None
+        if want_v:
+            vt = self._pick_track("image" if m.kind == "image" else "video", track_id, t, dur)
+        if want_a:
+            tr_pref = pr.track(track_id) if track_id else None
+            if vt is not None:
+                at = self._audio_partner_track(vt)
+            elif tr_pref is not None and tr_pref.kind == "audio":
+                at = tr_pref
+            else:
+                at = self._pick_track("audio", None, t, dur)
+        targets = [x for x in (vt, at) if x is not None]
+        if mode == "insert":
+            self.ripple_insert_space(t, dur, [x.id for x in targets])
+        else:
+            for tr in targets:
+                self.clear_range(tr.id, t, t + dur)
+        link = new_id() if (vt and at) else ""
+        if vt:
+            made.append(Clip("image" if m.kind == "image" else "video", vt.id, t, dur, path=path,
+                             in_point=in_point if m.kind != "image" else 0.0, link_id=link))
+        if at:
+            made.append(Clip("audio", at.id, t, dur, path=path, in_point=in_point, link_id=link))
+        pr.clips += made
+        return made
+
+    def clear_range(self, track_id: str, a: float, b: float):
+        """Xóa nội dung trên một track trong khoảng [a, b) (dùng cho ghi đè)."""
+        pr = self.project
+        for c in list(pr.clips):
+            if c.track_id != track_id or c.end <= a + 1e-6 or c.start >= b - 1e-6:
+                continue
+            if c.start >= a - 1e-6 and c.end <= b + 1e-6:
+                pr.clips.remove(c)
+            elif c.start < a and c.end > b:
+                right = self._split_clip(c, b)
+                right.link_id = ""
+                self._trim_end(c, a)
+            elif c.start < a:
+                self._trim_end(c, a)
+            else:
+                self._trim_start(c, b)
+
+    def _trim_end(self, c: Clip, new_end: float):
+        c.duration = max(MIN_CLIP, new_end - c.start)
+
+    def _trim_start(self, c: Clip, new_start: float):
+        d = new_start - c.start
+        c.start = new_start
+        c.duration = max(MIN_CLIP, c.duration - d)
+        if c.kind in ("video", "audio"):
+            c.in_point += d * c.speed
+        self._shift_keys(c, -d)
+
+    @staticmethod
+    def _shift_keys(c: Clip, dt: float):
+        for attr, keys in list(c.keyframes.items()):
+            keys = [[round(k[0] + dt, 4), k[1]] for k in keys]
+            keys = [k for k in keys if -1e-6 <= k[0] <= c.duration + 1e-6] or [[0.0, keys[0][1]]]
+            c.keyframes[attr] = keys
+
+    def ripple_insert_space(self, t: float, dur: float, track_ids=None):
+        """Đẩy mọi clip từ thời điểm t về sau một khoảng dur (chèn)."""
+        for c in list(self.project.clips):
+            if self.track_locked(c.track_id):
+                continue
+            if c.start >= t - 1e-6:
+                c.start += dur
+            elif c.end > t + 1e-6:
+                right = self._split_clip(c, t)
+                right.start += dur
+
+    # ------------------------------------------------ cắt / xóa
+    def _split_clip(self, c: Clip, t: float, link_map: dict | None = None) -> Clip:
+        right = copy.deepcopy(c)
+        right.id = new_id()
+        if c.link_id:
+            if link_map is not None:
+                right.link_id = link_map.setdefault(c.link_id, new_id())
+            else:
+                right.link_id = new_id()
+        left_dur = t - c.start
+        right.start = t
+        right.duration = c.end - t
+        if c.kind in ("video", "audio"):
+            right.in_point = c.in_point + left_dur * c.speed
+        c.duration = left_dur
+        right.keyframes = {}
+        for attr, keys in c.keyframes.items():
+            right.keyframes[attr] = [[0.0, c.value(attr, t)]] + [[round(k[0] - left_dur, 4), k[1]]
+                                                                 for k in keys if k[0] > left_dur + 1e-4]
+            c.keyframes[attr] = [k for k in keys if k[0] < left_dur - 1e-4] + [[round(left_dur, 4), c.value(attr, t)]]
+        c.trans_out = None
+        c.audio_fade_out = 0.0
+        right.trans_in = None
+        right.audio_fade_in = 0.0
+        self.project.clips.append(right)
+        return right
+
+    def razor(self, t: float, clips: list[Clip] | None = None, all_tracks=False) -> int:
+        pr = self.project
+        if clips is None:
+            if all_tracks:
+                clips = [c for c in pr.clips if not self.track_locked(c.track_id)]
+            else:
+                sel = [c for c in self.selected_clips() if c.start < t < c.end]
+                clips = sel if sel else [c for c in pr.clips if not self.track_locked(c.track_id)]
+        link_map: dict = {}
+        n = 0
+        for c in list(clips):
+            if c.start + MIN_CLIP <= t <= c.end - MIN_CLIP:
+                self._split_clip(c, t, link_map)
+                n += 1
+        if n:
+            self.structure()
+        return n
+
+    def delete(self, ids=None, ripple=False):
+        pr = self.project
+        ids = list(ids if ids is not None else self.selected)
+        victims = [c for c in pr.clips if c.id in ids and not self.track_locked(c.track_id)]
+        if not victims:
+            return
+        for c in victims:
+            pr.clips.remove(c)
+        if ripple:
+            a = min(c.start for c in victims)
+            b = max(c.end for c in victims)
+            tracks = {c.track_id for c in victims}
+            gap = b - a
+            # chỉ dồn khi khoảng trống không còn clip nào trên các track liên quan
+            if all(pr.is_free(tid, a, gap) for tid in tracks):
+                for c in pr.clips:
+                    if c.start >= b - 1e-6 and not self.track_locked(c.track_id):
+                        c.start -= gap
+        self.selected = [s for s in self.selected if pr.clip(s)]
+        self.selectionChanged.emit()
+        self.structure()
+
+    def ripple_trim(self, which: str):
+        """Q: cắt phần trước đầu phát và dồn; W: cắt phần sau đầu phát và dồn."""
+        t = self.playhead
+        pr = self.project
+        under = [c for c in pr.clips if c.start < t < c.end and not self.track_locked(c.track_id)]
+        if not under:
+            return
+        if which == "prev":
+            a = min(c.start for c in under)
+            gap = t - a
+            for c in under:
+                self._trim_start(c, t)
+            for c in pr.clips:
+                if c.start >= t - 1e-6 and not self.track_locked(c.track_id):
+                    c.start -= gap
+            self.set_playhead(a)
+        else:
+            b = max(c.end for c in under)
+            gap = b - t
+            for c in under:
+                self._trim_end(c, t)
+            for c in pr.clips:
+                if c.start >= b - 1e-6 and not self.track_locked(c.track_id):
+                    c.start -= gap
+        self.structure()
+
+    def close_gap_at(self, track_id: str, t: float):
+        pr = self.project
+        clips = pr.clips_on(track_id)
+        prev_end = max((c.end for c in clips if c.end <= t + 1e-6), default=0.0)
+        nxt = min((c.start for c in clips if c.start >= t - 1e-6), default=None)
+        if nxt is None or nxt - prev_end < 1e-4:
+            return
+        gap = nxt - prev_end
+        for c in pr.clips:
+            if c.start >= nxt - 1e-6 and not self.track_locked(c.track_id):
+                c.start -= gap
+        self.structure()
+
+    # ------------------------------------------------ sao chép
+    def copy_selection(self):
+        from dataclasses import asdict
+        clips = self.selected_clips()
+        if not clips:
+            return
+        t0 = min(c.start for c in clips)
+        self.clipboard = [dict(asdict(c), start=c.start - t0) for c in clips]
+        self.message.emit(f"Copied {len(clips)} clip", 2000)
+
+    def paste(self):
+        if not self.clipboard:
+            return
+        pr = self.project
+        t = self.playhead
+        link_map: dict = {}
+        new_ids = []
+        dur = max(d["start"] + d["duration"] for d in self.clipboard)
+        for tid in {d["track_id"] for d in self.clipboard}:
+            if pr.track(tid):
+                self.clear_range(tid, t, t + dur)
+        for d in self.clipboard:
+            c = Clip(**{k: copy.deepcopy(v) for k, v in d.items()})
+            c.id = new_id()
+            c.start = t + d["start"]
+            if c.link_id:
+                c.link_id = link_map.setdefault(c.link_id, new_id())
+            if not pr.track(c.track_id):
+                c.track_id = self._pick_track(c.kind, None, c.start, c.duration).id
+            pr.clips.append(c)
+            new_ids.append(c.id)
+        self.select(new_ids, linked=False)
+        self.set_playhead(t + dur)
+        self.structure()
+
+    def paste_attributes(self):
+        if not self.clipboard:
+            return
+        src = self.clipboard[-1]
+        vis = ("scale", "rotation", "opacity", "pos_x", "pos_y", "lumetri", "keyframes")
+        aud = ("volume", "pan", "role", "denoise", "enhance", "duck", "duck_amount")
+        for c in self.selected_clips():
+            for k in (aud if c.kind == "audio" else vis):
+                if k in src:
+                    setattr(c, k, copy.deepcopy(src[k]))
+        self.commit()
+
+    # ------------------------------------------------ liên kết
+    def link_selected(self):
+        clips = self.selected_clips()
+        if len(clips) < 2:
+            return
+        lid = new_id()
+        for c in clips:
+            c.link_id = lid
+        self.commit()
+
+    def unlink_selected(self):
+        for c in self.selected_clips():
+            c.link_id = ""
+        self.commit()
+
+    # ------------------------------------------------ marker
+    def add_marker(self, name: str = ""):
+        t = round(self.playhead, 3)
+        if any(abs(m["t"] - t) < 1e-3 for m in self.project.markers):
+            return
+        self.project.markers.append({"t": t, "name": name or f"Marker {len(self.project.markers) + 1}",
+                                     "color": "#5ec75e"})
+        self.project.markers.sort(key=lambda m: m["t"])
+        self.commit()

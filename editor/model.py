@@ -1,0 +1,465 @@
+"""Mô hình dữ liệu AstroCut: dự án, track, clip (có keyframe, chuyển cảnh, Lumetri), marker."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import re
+import uuid
+from dataclasses import asdict, dataclass, field, fields
+
+VIDEO_EXT = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".flv", ".wmv", ".mts", ".ts", ".3gp", ".mxf"}
+AUDIO_EXT = {".mp3", ".wav", ".aac", ".m4a", ".flac", ".ogg", ".opus", ".wma", ".aiff"}
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
+
+MIN_CLIP = 1 / 30
+DEFAULT_STILL = 5.0
+INF = float("inf")
+
+VISUAL_KINDS = ("video", "image", "text", "shape", "color", "adjust")
+ANIMATABLE = ("pos_x", "pos_y", "scale", "rotation", "opacity", "volume")
+
+TRANSITIONS = {
+    "cross": "Cross Dissolve",
+    "dip_black": "Dip to Black",
+    "dip_white": "Dip to White",
+    "push": "Push",
+    "wipe": "Wipe",
+    "zoom": "Zoom",
+}
+
+AUDIO_ROLES = {"": "Unassigned", "dialogue": "Dialogue", "music": "Music", "sfx": "SFX",
+               "ambience": "Ambience"}
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex[:10]
+
+
+def media_kind_from_ext(path: str) -> str | None:
+    ext = os.path.splitext(path)[1].lower()
+    if ext in VIDEO_EXT:
+        return "video"
+    if ext in AUDIO_EXT:
+        return "audio"
+    if ext in IMAGE_EXT:
+        return "image"
+    return None
+
+
+@dataclass
+class MediaInfo:
+    path: str
+    kind: str
+    duration: float
+    width: int = 0
+    height: int = 0
+    fps: float = 30.0
+    has_audio: bool = False
+    bin: str = ""          # thư mục (Bin) trong Project panel
+    proxy: str = ""        # bản proxy độ phân giải thấp
+
+    @property
+    def name(self) -> str:
+        return os.path.basename(self.path)
+
+
+@dataclass
+class Track:
+    kind: str              # video | audio | caption
+    name: str
+    id: str = field(default_factory=new_id)
+    muted: bool = False
+    solo: bool = False
+    hidden: bool = False
+    locked: bool = False
+    volume: float = 1.0    # bộ trộn âm theo track
+    pan: float = 0.0
+
+    def accepts(self, clip_kind: str) -> bool:
+        if self.kind == "video":
+            return clip_kind in VISUAL_KINDS
+        if self.kind == "audio":
+            return clip_kind == "audio"
+        return clip_kind == "text"
+
+
+def _default_shadows():
+    return [{"color": "#000000", "dx": 4.0, "dy": 4.0, "blur": 6.0, "opacity": 0.75}]
+
+
+@dataclass
+class Clip:
+    kind: str
+    track_id: str
+    start: float
+    duration: float
+    id: str = field(default_factory=new_id)
+    path: str = ""
+    in_point: float = 0.0
+    speed: float = 1.0
+    link_id: str = ""
+    label: str = ""
+    # chuyển động
+    pos_x: float = 0.5
+    pos_y: float = 0.5
+    scale: float = 1.0
+    rotation: float = 0.0
+    opacity: float = 1.0
+    keyframes: dict = field(default_factory=dict)   # attr -> [[t_tương_đối, giá_trị], ...]
+    # chuyển cảnh
+    trans_in: dict | None = None    # {"type": "cross", "dur": 1.0}
+    trans_out: dict | None = None
+    # màu Lumetri
+    lumetri: dict = field(default_factory=dict)
+    # âm thanh
+    volume: float = 1.0
+    pan: float = 0.0
+    muted: bool = False
+    audio_fade_in: float = 0.0
+    audio_fade_out: float = 0.0
+    role: str = ""
+    denoise: float = 0.0
+    enhance: bool = False
+    duck: bool = False
+    duck_amount: float = 0.6
+    # chữ
+    text: str = ""
+    font_family: str = "Arial"
+    font_size: int = 72
+    bold: bool = True
+    italic: bool = False
+    color: str = "#ffffff"
+    gradient: bool = False
+    color2: str = "#ffcc00"
+    outline_color: str = "#000000"
+    outline_width: float = 0.0
+    bg_enabled: bool = False
+    bg_color: str = "#000000"
+    bg_opacity: float = 0.6
+    shadows: list = field(default_factory=list)
+    # hình khối / nền màu
+    shape: str = "rect"
+    shape_w: float = 0.4
+    shape_h: float = 0.15
+    fill: str = "#2d8ceb"
+    stroke_color: str = "#ffffff"
+    stroke_width: float = 0.0
+    radius: float = 0.0
+
+    @property
+    def end(self) -> float:
+        return self.start + self.duration
+
+    @property
+    def source_duration(self) -> float:
+        return self.duration * self.speed
+
+    @property
+    def name(self) -> str:
+        if self.label:
+            return self.label
+        if self.kind == "text":
+            first = (self.text or "").strip().splitlines()
+            return first[0] if first else "(empty text)"
+        if self.kind == "shape":
+            return "Rectangle" if self.shape == "rect" else "Ellipse"
+        if self.kind == "color":
+            return "Color Matte"
+        if self.kind == "adjust":
+            return "Adjustment Layer"
+        return os.path.basename(self.path)
+
+    # ------------------------------------------------ keyframe
+    def animated(self, attr: str) -> bool:
+        return bool(self.keyframes.get(attr))
+
+    def value(self, attr: str, t_abs: float) -> float:
+        keys = self.keyframes.get(attr)
+        if not keys:
+            return getattr(self, attr)
+        t = t_abs - self.start
+        if t <= keys[0][0]:
+            return keys[0][1]
+        if t >= keys[-1][0]:
+            return keys[-1][1]
+        for (t0, v0), (t1, v1) in zip(keys, keys[1:]):
+            if t0 <= t <= t1:
+                if t1 - t0 < 1e-9:
+                    return v1
+                u = (t - t0) / (t1 - t0)
+                u = u * u * (3 - 2 * u)   # ease in/out giống Bezier mặc định
+                return v0 + (v1 - v0) * u
+        return keys[-1][1]
+
+    def set_value(self, attr: str, t_abs: float, v: float) -> None:
+        keys = self.keyframes.get(attr)
+        if not keys:
+            setattr(self, attr, v)
+            return
+        t = round(max(0.0, min(self.duration, t_abs - self.start)), 4)
+        for k in keys:
+            if abs(k[0] - t) < 1e-3:
+                k[1] = v
+                break
+        else:
+            keys.append([t, v])
+            keys.sort(key=lambda k: k[0])
+
+    def toggle_animation(self, attr: str, t_abs: float) -> None:
+        if self.animated(attr):
+            setattr(self, attr, self.value(attr, t_abs))
+            self.keyframes.pop(attr, None)
+        else:
+            t = round(max(0.0, min(self.duration, t_abs - self.start)), 4)
+            self.keyframes[attr] = [[t, getattr(self, attr)]]
+
+    def has_lumetri(self) -> bool:
+        return any(abs(v) > 1e-6 for k, v in self.lumetri.items() if isinstance(v, (int, float))
+                   and k != "lut_intensity") or bool(self.lumetri.get("lut"))
+
+
+def default_tracks() -> list[Track]:
+    return [
+        Track("caption", "Captions"),
+        Track("video", "V3"),
+        Track("video", "V2"),
+        Track("video", "V1"),
+        Track("audio", "A1"),
+        Track("audio", "A2"),
+        Track("audio", "A3"),
+    ]
+
+
+@dataclass
+class Project:
+    width: int = 1920
+    height: int = 1080
+    fps: int = 30
+    tracks: list = field(default_factory=default_tracks)
+    clips: list = field(default_factory=list)
+    media: dict = field(default_factory=dict)
+    bins: list = field(default_factory=list)
+    markers: list = field(default_factory=list)   # {"t":, "name":, "color":}
+    in_point: float = -1.0
+    out_point: float = -1.0
+
+    def track(self, track_id: str) -> Track | None:
+        return next((t for t in self.tracks if t.id == track_id), None)
+
+    def clip(self, clip_id: str | None) -> Clip | None:
+        if not clip_id:
+            return None
+        return next((c for c in self.clips if c.id == clip_id), None)
+
+    def clips_on(self, track_id: str) -> list[Clip]:
+        return sorted((c for c in self.clips if c.track_id == track_id), key=lambda c: c.start)
+
+    def duration(self) -> float:
+        return max((c.end for c in self.clips), default=0.0)
+
+    def tracks_of(self, kind: str) -> list[Track]:
+        return [t for t in self.tracks if t.kind == kind]
+
+    def visual_tracks_bottom_up(self) -> list[Track]:
+        vids = [t for t in reversed(self.tracks) if t.kind == "video"]
+        caps = [t for t in reversed(self.tracks) if t.kind == "caption"]
+        return vids + caps
+
+    def linked(self, clip: Clip) -> list[Clip]:
+        if not clip.link_id:
+            return [clip]
+        return [c for c in self.clips if c.link_id == clip.link_id]
+
+    def max_duration(self, clip: Clip, in_point: float | None = None, speed: float | None = None) -> float:
+        if clip.kind not in ("video", "audio"):
+            return INF
+        m = self.media.get(clip.path)
+        if not m or m.duration <= 0:
+            return INF
+        ip = clip.in_point if in_point is None else in_point
+        sp = clip.speed if speed is None else speed
+        return max(0.0, (m.duration - ip) / sp)
+
+    def is_free(self, track_id: str, start: float, duration: float, ignore=()) -> bool:
+        eps = 1e-4
+        if isinstance(ignore, str):
+            ignore = (ignore,)
+        end = start + duration
+        for c in self.clips:
+            if c.track_id != track_id or c.id in ignore:
+                continue
+            if start < c.end - eps and end > c.start + eps:
+                return False
+        return start >= -eps
+
+    def track_end(self, track_id: str) -> float:
+        return max((c.end for c in self.clips if c.track_id == track_id), default=0.0)
+
+    def neighbors(self, clip: Clip):
+        """(clip liền trước, clip liền sau) cùng track, chạm sát nhau."""
+        prev = nxt = None
+        for c in self.clips:
+            if c.track_id != clip.track_id or c.id == clip.id:
+                continue
+            if abs(c.end - clip.start) < 1e-3:
+                prev = c
+            if abs(c.start - clip.end) < 1e-3:
+                nxt = c
+        return prev, nxt
+
+    def edit_points(self) -> list[float]:
+        pts = {0.0}
+        for c in self.clips:
+            pts.add(round(c.start, 4))
+            pts.add(round(c.end, 4))
+        return sorted(pts)
+
+    # ------------------------------------------------ lưu / mở
+    def to_dict(self) -> dict:
+        return {
+            "app": "AstroCut", "version": 2,
+            "width": self.width, "height": self.height, "fps": self.fps,
+            "tracks": [asdict(t) for t in self.tracks],
+            "clips": [asdict(c) for c in self.clips],
+            "media": {k: asdict(v) for k, v in self.media.items()},
+            "bins": list(self.bins), "markers": copy.deepcopy(self.markers),
+            "in_point": self.in_point, "out_point": self.out_point,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Project":
+        def build(klass, data):
+            names = {f.name for f in fields(klass)}
+            return klass(**{k: copy.deepcopy(v) for k, v in data.items() if k in names})
+
+        p = cls(width=d.get("width", 1920), height=d.get("height", 1080), fps=d.get("fps", 30))
+        tracks = []
+        for t in d.get("tracks", []):
+            if t.get("kind") == "text":      # dự án HuyCut 1: track chữ -> track video
+                t = dict(t, kind="video")
+            tracks.append(build(Track, t))
+        p.tracks = tracks or default_tracks()
+        p.clips = [build(Clip, c) for c in d.get("clips", [])]
+        p.media = {k: build(MediaInfo, v) for k, v in d.get("media", {}).items()}
+        p.bins = d.get("bins", [])
+        p.markers = d.get("markers", [])
+        p.in_point = d.get("in_point", -1.0)
+        p.out_point = d.get("out_point", -1.0)
+        if d.get("version", 1) < 2:
+            p._migrate_v1(d)
+        return p
+
+    def _migrate_v1(self, d: dict):
+        """Dự án HuyCut 1: video có tiếng đi kèm -> tách thành clip âm thanh liên kết; mờ dần -> chuyển cảnh."""
+        raw = {c["id"]: c for c in d.get("clips", [])}
+        auds = self.tracks_of("audio")
+        if not auds:
+            auds = [Track("audio", "A1")]
+            self.tracks += auds
+        extra = []
+        for c in self.clips:
+            old = raw.get(c.id, {})
+            if old.get("fade_in", 0) > 0 and c.kind != "audio":
+                c.trans_in = {"type": "cross", "dur": old["fade_in"]}
+            if old.get("fade_out", 0) > 0 and c.kind != "audio":
+                c.trans_out = {"type": "cross", "dur": old["fade_out"]}
+            if c.kind == "audio":
+                c.audio_fade_in = old.get("audio_fade_in", 0.0)
+                c.audio_fade_out = old.get("audio_fade_out", 0.0)
+            m = self.media.get(c.path)
+            if c.kind == "video" and m and m.has_audio and not old.get("muted"):
+                tr = next((t for t in auds if self.is_free(t.id, c.start, c.duration)), None)
+                if tr is None:
+                    tr = Track("audio", f"A{len(self.tracks_of('audio')) + 1}")
+                    self.tracks.append(tr)
+                    auds.append(tr)
+                c.link_id = new_id()
+                a = Clip("audio", tr.id, c.start, c.duration, path=c.path, in_point=c.in_point, speed=c.speed,
+                         link_id=c.link_id, volume=old.get("volume", 1.0),
+                         audio_fade_in=old.get("audio_fade_in", 0.0), audio_fade_out=old.get("audio_fade_out", 0.0))
+                extra.append(a)
+                self.clips.append(a)
+            if c.kind == "video":
+                c.volume = 1.0
+        if not self.tracks_of("caption"):
+            self.tracks.insert(0, Track("caption", "Captions"))
+
+    def save(self, path: str) -> None:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.to_dict(), f, ensure_ascii=False, indent=1)
+        os.replace(tmp, path)
+
+    @classmethod
+    def load(cls, path: str) -> "Project":
+        with open(path, "r", encoding="utf-8") as f:
+            return cls.from_dict(json.load(f))
+
+
+class History:
+    def __init__(self, limit: int = 300):
+        self.states: list[str] = []
+        self.index = -1
+        self.limit = limit
+
+    def reset(self, project: Project) -> None:
+        self.states = [json.dumps(project.to_dict())]
+        self.index = 0
+
+    def push(self, project: Project) -> bool:
+        s = json.dumps(project.to_dict())
+        if self.index >= 0 and self.states[self.index] == s:
+            return False
+        self.states = self.states[: self.index + 1]
+        self.states.append(s)
+        if len(self.states) > self.limit:
+            self.states.pop(0)
+        self.index = len(self.states) - 1
+        return True
+
+    def undo(self) -> Project | None:
+        if self.index <= 0:
+            return None
+        self.index -= 1
+        return Project.from_dict(json.loads(self.states[self.index]))
+
+    def redo(self) -> Project | None:
+        if self.index >= len(self.states) - 1:
+            return None
+        self.index += 1
+        return Project.from_dict(json.loads(self.states[self.index]))
+
+
+# ------------------------------------------------------------------ phụ đề .srt
+def parse_srt(text: str) -> list[tuple[float, float, str]]:
+    def ts(s: str) -> float:
+        h, m, rest = s.strip().replace(".", ",").split(":")
+        sec, ms = rest.split(",")
+        return int(h) * 3600 + int(m) * 60 + int(sec) + int(ms) / 1000
+
+    out = []
+    for b in re.split(r"\r?\n\s*\r?\n", text.strip().lstrip("﻿")):
+        lines = [l for l in b.splitlines() if l.strip()]
+        idx = next((i for i, l in enumerate(lines) if "-->" in l), None)
+        if idx is None:
+            continue
+        a, b2 = lines[idx].split("-->")
+        body = re.sub(r"<[^>]+>", "", "\n".join(lines[idx + 1:]))
+        try:
+            out.append((ts(a), ts(b2.split()[0]), body))
+        except Exception:
+            continue
+    return out
+
+
+def srt_time(t: float) -> str:
+    ms = int(round(max(0.0, t) * 1000))
+    h, ms = divmod(ms, 3600000)
+    m, ms = divmod(ms, 60000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def make_srt(items: list[tuple[float, float, str]]) -> str:
+    return "\n".join(f"{i}\n{srt_time(a)} --> {srt_time(b)}\n{txt}\n" for i, (a, b, txt) in enumerate(items, 1))

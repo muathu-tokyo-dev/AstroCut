@@ -1,0 +1,337 @@
+"""FFmpeg: tìm chương trình, đọc thông tin file, dạng sóng, proxy, trộn âm thanh, mã hóa."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+from fractions import Fraction
+from pathlib import Path
+
+import numpy as np
+
+from .model import Clip, MediaInfo, Project, media_kind_from_ext
+
+APP_DIR = Path(__file__).resolve().parent.parent
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+
+def _find(name: str) -> str | None:
+    exe = name + (".exe" if os.name == "nt" else "")
+    for cand in (APP_DIR / "ffmpeg" / "bin" / exe, APP_DIR / "ffmpeg" / exe, APP_DIR / exe):
+        if cand.exists():
+            return str(cand)
+    found = shutil.which(name)
+    if found:
+        return found
+    # winget cài vào đây; PATH của terminal/VS Code đang mở có thể chưa cập nhật
+    local = os.environ.get("LOCALAPPDATA")
+    if os.name == "nt" and local:
+        hits = sorted(Path(local, "Microsoft", "WinGet", "Packages").glob(f"Gyan.FFmpeg*/*/bin/{exe}"))
+        if hits:
+            return str(hits[-1])
+    return None
+
+
+FFMPEG = _find("ffmpeg")
+FFPROBE = _find("ffprobe")
+
+
+def ffmpeg_ok() -> bool:
+    return bool(FFMPEG and FFPROBE)
+
+
+def run(args: list[str], **kw) -> subprocess.CompletedProcess:
+    return subprocess.run(args, capture_output=True, creationflags=NO_WINDOW, **kw)
+
+
+_major: int | None = None
+
+
+def ffmpeg_major() -> int:
+    global _major
+    if _major is None:
+        try:
+            out = run([FFMPEG, "-version"]).stdout.decode("utf-8", "ignore")
+            m = re.search(r"ffmpeg version n?(\d+)", out)
+            _major = int(m.group(1)) if m else 6
+        except Exception:
+            _major = 6
+    return _major
+
+
+def _n(x: float) -> str:
+    return f"{x:.4f}".rstrip("0").rstrip(".") or "0"
+
+
+def _rate(s) -> float:
+    try:
+        f = float(Fraction(s))
+        return f if f > 0 else 0.0
+    except Exception:
+        return 0.0
+
+
+# ------------------------------------------------------------------ đọc file
+def probe(path: str) -> MediaInfo:
+    kind = media_kind_from_ext(path)
+    if kind is None:
+        raise ValueError("Unsupported format")
+    r = run([FFPROBE, "-v", "error", "-print_format", "json", "-show_streams", "-show_format", path])
+    data = json.loads(r.stdout.decode("utf-8", "ignore") or "{}")
+    streams = data.get("streams", [])
+    if not streams:
+        raise ValueError("Could not read file")
+    v = next((s for s in streams if s.get("codec_type") == "video"
+              and not s.get("disposition", {}).get("attached_pic")), None)
+    a = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    dur = 0.0
+    for src in (data.get("format", {}), v or {}, a or {}):
+        try:
+            dur = float(src.get("duration", 0) or 0)
+        except ValueError:
+            dur = 0.0
+        if dur > 0:
+            break
+    if kind == "video" and v is None:
+        kind = "audio"
+    if kind == "audio" and a is None:
+        raise ValueError("File has no audio")
+    info = MediaInfo(path=path, kind=kind, duration=0.0 if kind == "image" else dur,
+                     has_audio=(a is not None and kind != "image"))
+    if v is not None:
+        info.width, info.height = int(v.get("width", 0)), int(v.get("height", 0))
+        info.fps = _rate(v.get("avg_frame_rate")) or _rate(v.get("r_frame_rate")) or 30.0
+        rot = 0
+        for sd in v.get("side_data_list", []) or []:
+            if "rotation" in sd:
+                rot = int(sd["rotation"])
+        rot = rot or int(v.get("tags", {}).get("rotate", 0) or 0)
+        if abs(rot) % 180 == 90:
+            info.width, info.height = info.height, info.width
+    return info
+
+
+def waveform(path: str, per_second: int = 50) -> np.ndarray:
+    sr = 8000
+    r = run([FFMPEG, "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"])
+    a = np.frombuffer(r.stdout, dtype=np.int16)
+    per = sr // per_second
+    n = len(a) // per
+    if n == 0:
+        return np.zeros(0, np.float32)
+    peaks = np.abs(a[: n * per].reshape(n, per).astype(np.int32)).max(axis=1) / 32768.0
+    return np.clip(peaks * 1.3, 0, 1).astype(np.float32)
+
+
+def thumbnail(path: str, out_jpg: str, at: float = 1.0, width: int = 192) -> bool:
+    for extra in (["-ss", f"{at:.2f}"], []):
+        r = run([FFMPEG, "-v", "error", "-y", *extra, "-i", path, "-frames:v", "1",
+                 "-vf", f"scale={width}:-2", out_jpg])
+        if r.returncode == 0 and os.path.exists(out_jpg):
+            return True
+    return False
+
+
+def proxy_command(path: str, out: str) -> list[str]:
+    return [FFMPEG, "-y", "-v", "error", "-i", path, "-vf", "scale=-2:540", "-c:v", "libx264", "-preset",
+            "veryfast", "-crf", "26", "-g", "15", "-c:a", "aac", "-b:a", "128k", out]
+
+
+# ------------------------------------------------------------------ trộn âm thanh
+def atempo_chain(speed: float) -> list[str]:
+    out, s = [], speed
+    while s > 2.0:
+        out.append("atempo=2.0")
+        s /= 2.0
+    while s < 0.5:
+        out.append("atempo=0.5")
+        s /= 0.5
+    if abs(s - 1.0) > 1e-4:
+        out.append(f"atempo={_n(s)}")
+    return out
+
+
+def _keyframe_expr(keys: list, mul: float) -> str:
+    """Biểu thức tuyến tính từng đoạn theo t (giây kể từ đầu clip)."""
+    keys = sorted(keys, key=lambda k: k[0])
+    expr = _n(keys[-1][1] * mul)
+    for (t0, v0), (t1, v1) in reversed(list(zip(keys, keys[1:]))):
+        if t1 - t0 < 1e-6:
+            continue
+        seg = f"{_n(v0 * mul)}+({_n((v1 - v0) * mul)})*(t-{_n(t0)})/{_n(t1 - t0)}"
+        expr = f"if(lt(t,{_n(t1)}),{seg},{expr})"
+    return f"if(lt(t,{_n(keys[0][0])}),{_n(keys[0][1] * mul)},{expr})"
+
+
+def audible_clips(project: Project) -> list[Clip]:
+    tracks = {t.id: t for t in project.tracks if t.kind == "audio"}
+    solo = any(t.solo for t in tracks.values())
+    out = []
+    for c in project.clips:
+        tr = tracks.get(c.track_id)
+        if tr is None or c.kind != "audio" or c.muted or tr.muted or (solo and not tr.solo):
+            continue
+        if c.volume <= 0 and not c.animated("volume"):
+            continue
+        out.append(c)
+    return sorted(out, key=lambda c: c.start)
+
+
+class _Graph:
+    def __init__(self):
+        self.inputs: list[list[str]] = []
+        self.keys: dict[str, int] = {}
+        self.filters: list[str] = []
+
+    def add(self, key, args) -> int:
+        if key not in self.keys:
+            self.inputs.append(args)
+            self.keys[key] = len(self.inputs) - 1
+        return self.keys[key]
+
+    def input_args(self):
+        out = []
+        for a in self.inputs:
+            out += a
+        return out
+
+
+def _mix(g: _Graph, labels: list[str], out: str):
+    if len(labels) == 1:
+        g.filters.append(f"{labels[0]}anull[{out}]")
+    else:
+        g.filters.append(f"{''.join(labels)}amix=inputs={len(labels)}:duration=longest:dropout_transition=0:"
+                         f"normalize=0[{out}]")
+
+
+def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start: float = 0.0,
+                            end: float | None = None, loudnorm: float | None = None) -> list[str]:
+    total = max(project.duration(), 0.1)
+    end = total if end is None else end
+    g = _Graph()
+    groups: dict[str, list[str]] = {"dialogue": [], "duck": [], "other": []}
+    duck_amount = 0.0
+    for i, c in enumerate(audible_clips(project)):
+        tr = project.track(c.track_id)
+        idx = g.add(c.id, ["-ss", _n(c.in_point), "-t", _n(c.source_duration), "-i", c.path])
+        ch = ["asetpts=PTS-STARTPTS", *atempo_chain(c.speed),
+              "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"]
+        if c.role == "dialogue":
+            ch.append("highpass=f=80")
+            if c.denoise > 0:
+                ch.append(f"afftdn=nr={_n(6 + 30 * c.denoise)}:nf=-30")
+            if c.enhance:
+                ch += ["equalizer=f=3000:t=q:w=1:g=3", "acompressor=threshold=0.1:ratio=3:attack=10:release=200:makeup=2"]
+        gain = tr.volume
+        if c.animated("volume"):
+            ch.append(f"volume='{_keyframe_expr(c.keyframes['volume'], gain)}':eval=frame")
+        elif abs(c.volume * gain - 1) > 1e-3:
+            ch.append(f"volume={_n(c.volume * gain)}")
+        pan = max(-1.0, min(1.0, c.pan + tr.pan))
+        if abs(pan) > 1e-3:
+            ch.append(f"pan=stereo|c0={_n(min(1, 1 - pan))}*c0|c1={_n(min(1, 1 + pan))}*c1")
+        if c.audio_fade_in > 0:
+            ch.append(f"afade=t=in:st=0:d={_n(c.audio_fade_in)}")
+        if c.audio_fade_out > 0:
+            ch.append(f"afade=t=out:st={_n(max(0, c.duration - c.audio_fade_out))}:d={_n(c.audio_fade_out)}")
+        ch.append(f"atrim=duration={_n(c.duration)}")
+        ms = int(round(c.start * 1000))
+        if ms > 0:
+            ch.append(f"adelay={ms}:all=1")
+        lab = f"a{i}"
+        g.filters.append(f"[{idx}:a]{','.join(ch)}[{lab}]")
+        if c.role == "dialogue":
+            groups["dialogue"].append(f"[{lab}]")
+        elif c.role == "music" and c.duck:
+            groups["duck"].append(f"[{lab}]")
+            duck_amount = max(duck_amount, c.duck_amount)
+        else:
+            groups["other"].append(f"[{lab}]")
+
+    finals = []
+    if groups["duck"] and groups["dialogue"]:
+        _mix(g, groups["dialogue"], "dlg")
+        _mix(g, groups["duck"], "mus")
+        g.filters.append("[dlg]asplit=2[dlg1][dlgsc]")
+        ratio = 2 + 18 * duck_amount
+        g.filters.append(f"[mus][dlgsc]sidechaincompress=threshold=0.015:ratio={_n(ratio)}:attack=40:release=700[musd]")
+        finals += ["[dlg1]", "[musd]"]
+    else:
+        finals += groups["dialogue"] + groups["duck"]
+    finals += groups["other"]
+
+    tail = f"apad,atrim=start={_n(start)}:end={_n(end)},asetpts=PTS-STARTPTS"
+    if loudnorm is not None:
+        tail += f",loudnorm=I={_n(loudnorm)}:TP=-1.5:LRA=11,aresample=48000"
+    if not finals:
+        idx = g.add("__silence", ["-f", "lavfi", "-t", _n(end), "-i", "anullsrc=r=48000:cl=stereo"])
+        finals = [f"[{idx}:a]"]
+    _mix(g, finals, "mixed")
+    g.filters.append(f"[mixed]{tail}[aout]")
+
+    script = os.path.join(work_dir, f"audio_graph_{os.getpid()}_{id(g)}.txt")
+    with open(script, "w", encoding="utf-8") as f:
+        f.write(";\n".join(g.filters))
+    fc = ["-/filter_complex", script] if ffmpeg_major() >= 7 else ["-filter_complex_script", script]
+    return [FFMPEG, "-y", "-hide_banner", "-v", "error"] + g.input_args() + fc + \
+           ["-map", "[aout]", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", out_wav]
+
+
+def measure_loudness(wav: str) -> float | None:
+    r = run([FFMPEG, "-hide_banner", "-nostats", "-i", wav, "-af", "ebur128=framelog=quiet", "-f", "null", "-"])
+    txt = r.stderr.decode("utf-8", "ignore")
+    m = re.findall(r"I:\s*(-?[\d.]+)\s*LUFS", txt)
+    return float(m[-1]) if m else None
+
+
+# ------------------------------------------------------------------ mã hóa
+FORMATS = {
+    "mp4_h264": ("MP4 – H.264 (YouTube, Facebook)", ".mp4"),
+    "mp4_hevc": ("MP4 – H.265/HEVC (smaller)", ".mp4"),
+    "mov_prores": ("MOV – Apple ProRes 422 HQ", ".mov"),
+    "gif": ("Animated GIF", ".gif"),
+    "mp3": ("Audio only – MP3", ".mp3"),
+    "wav": ("Audio only – WAV", ".wav"),
+}
+
+
+def available_encoders() -> list[str]:
+    out = []
+    try:
+        txt = run([FFMPEG, "-hide_banner", "-encoders"]).stdout.decode("utf-8", "ignore")
+        for enc in ("h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_amf", "hevc_amf"):
+            if re.search(rf"\b{enc}\b", txt):
+                out.append(enc)
+    except Exception:
+        pass
+    return out
+
+
+def encode_command(fmt: str, W: int, H: int, fps: int, out: str, wav: str, crf: int = 19,
+                   preset: str = "medium", hw: str = "") -> list[str]:
+    if fmt in ("mp3", "wav"):
+        codec = ["-c:a", "libmp3lame", "-b:a", "320k"] if fmt == "mp3" else ["-c:a", "pcm_s16le"]
+        return [FFMPEG, "-y", "-hide_banner", "-v", "error", "-i", wav, *codec, out]
+    base = [FFMPEG, "-y", "-hide_banner", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgra",
+            "-s", f"{W}x{H}", "-r", str(fps), "-i", "-"]
+    if fmt == "gif":
+        gw = min(W, 640)
+        return base + ["-vf", f"fps=15,scale={gw}:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse",
+                       "-an", out]
+    base += ["-i", wav, "-map", "0:v", "-map", "1:a"]
+    if fmt == "mov_prores":
+        return base + ["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le",
+                       "-shortest", out]
+    hevc = fmt == "mp4_hevc"
+    if hw:
+        v = ["-c:v", hw, "-b:v", f"{max(4, 44 - crf)}M", "-maxrate", f"{max(6, 60 - crf)}M", "-bufsize", "40M"]
+    elif hevc:
+        v = ["-c:v", "libx265", "-preset", preset, "-crf", str(crf + 4)]
+    else:
+        v = ["-c:v", "libx264", "-preset", preset, "-crf", str(crf)]
+    if hevc:
+        v += ["-tag:v", "hvc1"]
+    return base + v + ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart",
+                       "-shortest", out]

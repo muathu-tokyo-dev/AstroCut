@@ -1,0 +1,1389 @@
+"""Cửa sổ chính AstroCut — bố cục panel và workspace kiểu Premiere Pro."""
+from __future__ import annotations
+
+import os
+import tempfile
+import threading
+import wave
+
+import numpy as np
+from PyQt6.QtCore import QElapsedTimer, QSettings, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QAction, QActionGroup, QKeySequence, QPixmap
+from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+                             QDockWidget, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
+                             QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QSizePolicy, QTabWidget, QToolBar,
+                             QToolButton, QWidget)
+
+from . import ffmpeg_utils as fu
+from . import theme
+from .color import PRESETS
+from .model import (DEFAULT_STILL, MIN_CLIP, TRANSITIONS, Clip, Project, Track, make_srt, parse_srt)
+from .panels.audio_panels import AudioMeter, AudioMixer, EssentialSound
+from .panels.color_fx import EffectsPanel, LumetriPanel, ScopesPanel
+from .panels.effect_controls import EffectControls
+from .panels.export import ExportDialog, ExportQueue
+from .panels.monitors import ProgramMonitor, SourceMonitor
+from .panels.project_panel import Assets, ProjectPanel
+from .panels.text_panels import CaptionsPanel, EssentialGraphics
+from .render import Renderer
+from .session import Session
+from .timeline import TimelinePanel, fmt_tc
+
+MEDIA_FILTER = ("Media (*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.flv *.wmv *.mts *.ts *.3gp *.mxf "
+                "*.mp3 *.wav *.aac *.m4a *.flac *.ogg *.opus *.wma *.aiff *.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff)"
+                ";;All files (*.*)")
+PROJECT_FILTER = "AstroCut Project (*.hcproj)"
+WORKSPACES = ["Assembly", "Editing", "Color", "Effects", "Audio", "Graphics", "Captions"]
+METER_RATE = 50   # mức âm mỗi giây
+
+
+class MainWindow(QMainWindow):
+    mixReady = pyqtSignal(str, int, object)
+    transcribeDone = pyqtSignal(object, str)
+
+    def __init__(self):
+        super().__init__()
+        self.settings = QSettings("AstroCut", "AstroCut")
+        self.s = Session()
+        self.assets = Assets()
+        self.renderer = Renderer()
+        self.tmp = tempfile.mkdtemp(prefix="astrocut_")
+        self.last_frame = None
+        self._maximized_state = None
+
+        # phát lại
+        self.playing = False
+        self.shuttle = 1.0
+        self.play_t0 = 0.0
+        self.clock = QElapsedTimer()
+        self.play_timer = QTimer(self)
+        self.play_timer.setInterval(15)
+        self.play_timer.timeout.connect(self._tick)
+        self.audio_out = QAudioOutput(self)
+        self.audio_out.setVolume(0.85)
+        self.player = QMediaPlayer(self)
+        self.player.setAudioOutput(self.audio_out)
+        self.player.mediaStatusChanged.connect(self._on_media_status)
+        self.mixed_version = -1
+        self.mix_file = None
+        self.meter_levels = None
+        self._mixing = False
+        self._audio_pending = False
+        self._use_audio = False
+        self.mixReady.connect(self._on_mix_ready)
+        self.transcribeDone.connect(self._on_transcribed)
+
+        self._render_timer = QTimer(self)
+        self._render_timer.setSingleShot(True)
+        self._render_timer.setInterval(0)
+        self._render_timer.timeout.connect(self.render_program)
+
+        self._build_panels()
+        self._build_workspace_bar()
+        self._build_menus()
+        self._connect()
+        self.resize(1600, 940)
+        self.set_workspace(self.settings.value("workspace", "Editing"))
+        self.s.reset(Project(), None)
+        self.autosave = QTimer(self)
+        self.autosave.setInterval(180000)
+        self.autosave.timeout.connect(self._autosave)
+        self.autosave.start()
+        if not fu.ffmpeg_ok():
+            QTimer.singleShot(400, self._warn_ffmpeg)
+
+    # ================================================================ panel
+    def _dock(self, key, title, widget) -> QDockWidget:
+        d = QDockWidget(title, self)
+        d.setObjectName(key)
+        d.setWidget(widget)
+        d.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable |
+                      QDockWidget.DockWidgetFeature.DockWidgetFloatable |
+                      QDockWidget.DockWidgetFeature.DockWidgetClosable)
+        title_w = QWidget()
+        title_w.setObjectName("PanelTitle")
+        tl = QHBoxLayout(title_w)
+        tl.setContentsMargins(0, 0, 0, 0)
+        title_w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        lab = QLabel(title)
+        lab.setObjectName("PanelTitleLabel")
+        tl.addWidget(lab)
+        menu_btn = QToolButton()
+        menu_btn.setObjectName("PanelMenu")
+        menu_btn.setIcon(theme.icon("menu", 14, "#a8a8a8"))
+        menu_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        pm = QMenu(menu_btn)
+        pm.addAction("Maximize Panel", lambda d=d: self._maximize_dock(d))
+        pm.addAction("Undock Panel", lambda d=d: d.setFloating(True))
+        pm.addSeparator()
+        pm.addAction("Close Panel", d.close)
+        menu_btn.setMenu(pm)
+        tl.addWidget(menu_btn)
+        tl.addStretch(1)
+        d._title_widget = title_w
+        d._empty_title = QWidget()
+        d.setTitleBarWidget(title_w)
+        self.docks[key] = d
+        return d
+
+    def _build_panels(self):
+        self.docks: dict[str, QDockWidget] = {}
+        s = self.s
+        self.project_panel = ProjectPanel(s, self.assets)
+        self.source = SourceMonitor(self.assets)
+        self.source.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.program = ProgramMonitor(s, self)
+        self.meter = AudioMeter()
+        self.timeline_panel = TimelinePanel(s, self.assets, self.meter)
+        self.timeline = self.timeline_panel.canvas
+        self.effect_controls = EffectControls(s, self)
+        self.effects = EffectsPanel()
+        self.lumetri = LumetriPanel(s, lambda: self.last_frame)
+        self.scopes = ScopesPanel()
+        self.essential_sound = EssentialSound(s, self)
+        self.mixer = AudioMixer(s)
+        self.graphics_panel = EssentialGraphics(s)
+        self.captions = CaptionsPanel(s)
+        self.queue = ExportQueue()
+        for key, title, w in (
+            ("project", "Project", self.project_panel), ("source", "Source", self.source),
+            ("program", "Program", self.program), ("timeline", "Timeline", self.timeline_panel),
+            ("effect_controls", "Effect Controls", self.effect_controls), ("effects", "Effects", self.effects),
+            ("lumetri", "Color", self.lumetri), ("scopes", "Scopes", self.scopes),
+            ("essential_sound", "Sound", self.essential_sound), ("mixer", "Audio Track Mixer", self.mixer),
+            ("graphics", "Graphics", self.graphics_panel), ("captions", "Captions", self.captions),
+            ("queue", "Export Queue", self.queue),
+        ):
+            self._dock(key, title, w)
+        self.setDockNestingEnabled(True)
+        self.setDockOptions(QMainWindow.DockOption.AllowTabbedDocks | QMainWindow.DockOption.AllowNestedDocks |
+                            QMainWindow.DockOption.AnimatedDocks)
+        self.setTabPosition(Qt.DockWidgetArea.AllDockWidgetAreas, QTabWidget.TabPosition.North)
+        for corner, area in ((Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.BottomDockWidgetArea),
+                             (Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.BottomDockWidgetArea)):
+            self.setCorner(corner, area)
+        self.setCentralWidget(None)
+
+    def _build_workspace_bar(self):
+        bar = QWidget()
+        bar.setObjectName("WorkspaceBar")
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(10, 0, 10, 0)
+        bl.setSpacing(0)
+        logo = QLabel("<span style='color:#4da1ff; font-weight:700; font-size:15px'>✦</span>"
+                      "<span style='color:#e6e6e6; font-size:13px; font-weight:600'>&nbsp;Astro</span>"
+                      "<span style='color:#9a9a9a; font-size:13px'>Cut</span>")
+        logo.setObjectName("Logo")
+        bl.addWidget(logo)
+        bl.addSpacing(18)
+        self.project_label = QLabel("")
+        self.project_label.setObjectName("Dim")
+        bl.addWidget(self.project_label)
+        bl.addStretch(1)
+        self.ws_group = QButtonGroup(self)
+        self.ws_buttons = {}
+        for name in WORKSPACES:
+            b = QPushButton(name)
+            b.setObjectName("WsButton")
+            b.setCheckable(True)
+            b.clicked.connect(lambda _, n=name: self.set_workspace(n))
+            self.ws_group.addButton(b)
+            self.ws_buttons[name] = b
+            bl.addWidget(b)
+        bl.addStretch(1)
+        exp = QPushButton(" Export")
+        exp.setObjectName("Primary")
+        exp.setIcon(theme.icon("export", 15, "#ffffff"))
+        exp.setToolTip("Export Media (Ctrl+M)")
+        exp.setCursor(Qt.CursorShape.PointingHandCursor)
+        exp.clicked.connect(self.export_video)
+        bl.addWidget(exp)
+        bar.setFixedHeight(40)
+        bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._ws_bar = bar
+
+    # ================================================================ workspace
+    def set_workspace(self, name: str):
+        if name not in WORKSPACES:
+            name = "Editing"
+        self._maximized_state = None
+        self.settings.setValue("workspace", name)
+        if name in self.ws_buttons:
+            self.ws_buttons[name].setChecked(True)
+        D = self.docks
+        for d in D.values():
+            self.removeDockWidget(d)
+            d.setFloating(False)
+            d.hide()
+        L, R, B = (Qt.DockWidgetArea.LeftDockWidgetArea, Qt.DockWidgetArea.RightDockWidgetArea,
+                   Qt.DockWidgetArea.BottomDockWidgetArea)
+        H, V = Qt.Orientation.Horizontal, Qt.Orientation.Vertical
+
+        def put(area, key):
+            self.addDockWidget(area, D[key])
+            D[key].show()
+
+        def tab(first, *others):
+            for k in others:
+                self.tabifyDockWidget(D[first], D[k])
+                D[k].show()
+            D[first].raise_()
+
+        def split(a, b, orient):
+            self.splitDockWidget(D[a], D[b], orient)
+            D[b].show()
+
+        W, Hh = max(1200, self.width()), max(700, self.height())
+        if name == "Assembly":
+            put(L, "project")
+            put(R, "source")
+            tab("source", "program")
+            put(B, "timeline")
+            self.resizeDocks([D["project"], D["source"]], [int(W * 0.55), int(W * 0.45)], H)
+            self.resizeDocks([D["project"], D["timeline"]], [int(Hh * 0.62), int(Hh * 0.38)], V)
+        elif name == "Editing":
+            put(L, "source")
+            tab("source", "effect_controls", "mixer")
+            put(R, "program")
+            put(B, "project")
+            split("project", "timeline", H)
+            tab("project", "effects", "queue")
+            self.resizeDocks([D["source"], D["program"]], [int(W * 0.42), int(W * 0.58)], H)
+            self.resizeDocks([D["project"], D["timeline"]], [int(W * 0.3), int(W * 0.7)], H)
+            self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.52), int(Hh * 0.48)], V)
+        elif name == "Color":
+            put(L, "program")
+            put(R, "lumetri")
+            tab("lumetri", "effect_controls")
+            put(B, "scopes")
+            split("scopes", "timeline", H)
+            self.resizeDocks([D["program"], D["lumetri"]], [int(W * 0.72), int(W * 0.28)], H)
+            self.resizeDocks([D["scopes"], D["timeline"]], [int(W * 0.28), int(W * 0.72)], H)
+            self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.6), int(Hh * 0.4)], V)
+        elif name == "Effects":
+            put(L, "effect_controls")
+            tab("effect_controls", "source")
+            put(R, "program")
+            split("program", "effects", H)
+            put(B, "project")
+            split("project", "timeline", H)
+            self.resizeDocks([D["effect_controls"], D["program"], D["effects"]],
+                             [int(W * 0.3), int(W * 0.48), int(W * 0.22)], H)
+            self.resizeDocks([D["project"], D["timeline"]], [int(W * 0.25), int(W * 0.75)], H)
+            self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.55), int(Hh * 0.45)], V)
+        elif name == "Audio":
+            put(L, "mixer")
+            tab("mixer", "effect_controls")
+            put(R, "program")
+            split("program", "essential_sound", H)
+            put(B, "project")
+            split("project", "timeline", H)
+            self.resizeDocks([D["mixer"], D["program"], D["essential_sound"]],
+                             [int(W * 0.32), int(W * 0.43), int(W * 0.25)], H)
+            self.resizeDocks([D["project"], D["timeline"]], [int(W * 0.22), int(W * 0.78)], H)
+            self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.5), int(Hh * 0.5)], V)
+        elif name == "Graphics":
+            put(L, "program")
+            put(R, "graphics")
+            tab("graphics", "effect_controls")
+            put(B, "project")
+            split("project", "timeline", H)
+            self.resizeDocks([D["program"], D["graphics"]], [int(W * 0.7), int(W * 0.3)], H)
+            self.resizeDocks([D["project"], D["timeline"]], [int(W * 0.22), int(W * 0.78)], H)
+            self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.58), int(Hh * 0.42)], V)
+        elif name == "Captions":
+            put(L, "captions")
+            put(R, "program")
+            tab("program", "graphics")
+            D["program"].raise_()
+            put(B, "timeline")
+            self.resizeDocks([D["captions"], D["program"]], [int(W * 0.4), int(W * 0.6)], H)
+            self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.6), int(Hh * 0.4)], V)
+        QTimer.singleShot(0, self._update_titles)
+
+    def _update_titles(self):
+        """Panel đang ghép tab: ẩn tiêu đề riêng (tab đã hiện tên) — giống Premiere."""
+        for d in self.docks.values():
+            tabbed = bool(self.tabifiedDockWidgets(d))
+            d.setTitleBarWidget(d._empty_title if tabbed else d._title_widget)
+
+    def _maximize_dock(self, dock):
+        if self._maximized_state is not None:
+            self.toggle_maximize()
+        self.toggle_maximize(dock)
+
+    def toggle_maximize(self, target=None):
+        """Phím ` : phóng to panel đang làm việc / trả lại bố cục."""
+        if self._maximized_state is not None:
+            self.restoreState(self._maximized_state)
+            self._maximized_state = None
+            QTimer.singleShot(0, self._update_titles)
+            return
+        if target is None:
+            fw = QApplication.focusWidget()
+            for d in self.docks.values():
+                if d.isVisible() and fw is not None and d.isAncestorOf(fw):
+                    target = d
+        target = target or self.docks["program"]
+        self._maximized_state = self.saveState()
+        for d in self.docks.values():
+            if d is not target:
+                d.hide()
+
+    def show_panel(self, key):
+        d = self.docks[key]
+        if not d.isVisible():
+            self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, d)
+            d.show()
+        d.raise_()
+        QTimer.singleShot(0, self._update_titles)
+
+    # ================================================================ menu
+    def _build_menus(self):
+        mb = self.menuBar()
+        tb = QToolBar("Workspace")
+        tb.setMovable(False)
+        tb.setFloatable(False)
+        tb.addWidget(self._ws_bar)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, tb)
+
+        def act(menu, text, fn, sc=None, checkable=False, checked=False):
+            a = QAction(text, self)
+            if sc:
+                a.setShortcuts([QKeySequence(x) for x in (sc if isinstance(sc, list) else [sc])])
+            a.setCheckable(checkable)
+            a.setChecked(checked)
+            a.triggered.connect(fn)
+            menu.addAction(a)
+            return a
+
+        s = self.s
+        m = mb.addMenu("&File")
+        act(m, "New Project", self.new_project, "Ctrl+Alt+N")
+        act(m, "Open Project…", self.open_project, "Ctrl+O")
+        self.recent_menu = m.addMenu("Open Recent")
+        self._fill_recent()
+        act(m, "Save", self.save_project, "Ctrl+S")
+        act(m, "Save As…", lambda: self.save_project(True), "Ctrl+Shift+S")
+        m.addSeparator()
+        act(m, "Import Media…", self.import_dialog, "Ctrl+I")
+        act(m, "Import Captions (.srt)…", self.import_srt)
+        m.addSeparator()
+        act(m, "Export Media…", self.export_video, "Ctrl+M")
+        act(m, "Export Frame…", self.export_frame, "Ctrl+Shift+E")
+        act(m, "Export Captions (.srt)…", self.export_srt)
+        act(m, "Copy YouTube Chapters (from Markers)", self.youtube_chapters)
+        m.addSeparator()
+        act(m, "Project Settings…", self.project_settings)
+        m.addSeparator()
+        act(m, "Exit", self.close, "Ctrl+Q")
+
+        m = mb.addMenu("&Edit")
+        act(m, "Undo", s.undo, "Ctrl+Z")
+        act(m, "Redo", s.redo, ["Ctrl+Shift+Z", "Ctrl+Y"])
+        m.addSeparator()
+        act(m, "Copy", s.copy_selection, "Ctrl+C")
+        act(m, "Cut", lambda: (s.copy_selection(), s.delete()), "Ctrl+X")
+        act(m, "Paste", s.paste, "Ctrl+V")
+        act(m, "Paste Attributes", s.paste_attributes, "Ctrl+Alt+V")
+        act(m, "Clear", lambda: s.delete(), ["Delete", "Backspace"])
+        act(m, "Ripple Delete", lambda: s.delete(ripple=True), ["Shift+Delete", "Alt+Backspace"])
+        act(m, "Select All", lambda: s.select([c.id for c in s.project.clips], linked=False), "Ctrl+A")
+        act(m, "Deselect All", lambda: s.select([]), "Ctrl+Shift+A")
+
+        m = mb.addMenu("C&lip")
+        act(m, "Speed / Duration…", self.speed_dialog, "Ctrl+R")
+        act(m, "Link / Unlink", self.toggle_link, "Ctrl+L")
+        act(m, "Apply Video Transition (Cross Dissolve)", lambda: self.default_transition(False), "Ctrl+D")
+        act(m, "Apply Audio Transition", lambda: self.default_transition(True), "Ctrl+Shift+D")
+        act(m, "Mute / Unmute Clip", self.timeline._toggle_mute)
+
+        m = mb.addMenu("&Sequence")
+        act(m, "Add Edit", lambda: s.razor(s.playhead), "Ctrl+K")
+        act(m, "Add Edit to All Tracks", lambda: s.razor(s.playhead, all_tracks=True), "Ctrl+Shift+K")
+        act(m, "Ripple Trim Previous Edit to Playhead", lambda: s.ripple_trim("prev"), "Q")
+        act(m, "Ripple Trim Next Edit to Playhead", lambda: s.ripple_trim("next"), "W")
+        m.addSeparator()
+        act(m, "Insert", lambda: self.source.send("insert"), ",")
+        act(m, "Overwrite", lambda: self.source.send("overwrite"), ".")
+        m.addSeparator()
+        act(m, "Mark In", lambda: self.mark("in"), "I")
+        act(m, "Mark Out", lambda: self.mark("out"), "O")
+        act(m, "Go to In", lambda: self.goto_mark("in"), "Shift+I")
+        act(m, "Go to Out", lambda: self.goto_mark("out"), "Shift+O")
+        act(m, "Clear In and Out", self.clear_marks, "Ctrl+Shift+X")
+        m.addSeparator()
+        self.snap_action = act(m, "Snap in Timeline", self._toggle_snap, "S", checkable=True, checked=True)
+        act(m, "Add Video Track", lambda: self.add_track("video"))
+        act(m, "Add Audio Track", lambda: self.add_track("audio"))
+        act(m, "Add Caption Track", lambda: self.add_track("caption"))
+
+        m = mb.addMenu("&Markers")
+        act(m, "Add Marker", lambda: s.add_marker(), "M")
+        act(m, "Go to Next Marker", lambda: self.jump_marker(1), "Shift+M")
+        act(m, "Go to Previous Marker", lambda: self.jump_marker(-1), "Ctrl+Shift+M")
+        act(m, "Clear Selected Marker", self.remove_marker)
+        act(m, "Clear All Markers", self.clear_markers)
+
+        m = mb.addMenu("&Graphics")
+        act(m, "New Text Layer", lambda: self.new_item("text"), "Ctrl+T")
+        act(m, "Rectangle", lambda: self.new_item("rect"))
+        act(m, "Ellipse", lambda: self.new_item("ellipse"))
+        act(m, "Color Matte", lambda: self.new_item("color"))
+        act(m, "Adjustment Layer", lambda: self.new_item("adjust"))
+
+        m = mb.addMenu("&View")
+        act(m, "Play / Stop", self.toggle_play, "Space")
+        act(m, "Shuttle Left (J)", lambda: self.shuttle_key(-1), "J")
+        act(m, "Shuttle Stop (K)", self.stop, "K")
+        act(m, "Shuttle Right (L)", lambda: self.shuttle_key(1), "L")
+        act(m, "Step Back 1 Frame", lambda: self.step(-1), "Left")
+        act(m, "Step Forward 1 Frame", lambda: self.step(1), "Right")
+        act(m, "Step Back 5 Frames", lambda: self.step(-5), "Shift+Left")
+        act(m, "Step Forward 5 Frames", lambda: self.step(5), "Shift+Right")
+        act(m, "Go to Previous Edit Point", lambda: self.jump_edit(-1), "Up")
+        act(m, "Go to Next Edit Point", lambda: self.jump_edit(1), "Down")
+        act(m, "Go to Start", lambda: self.seek(0), "Home")
+        act(m, "Go to End", lambda: self.seek(s.project.duration()), "End")
+        m.addSeparator()
+        act(m, "Zoom In", lambda: self.timeline.set_zoom(self.timeline.pps * 1.4), "=")
+        act(m, "Zoom Out", lambda: self.timeline.set_zoom(self.timeline.pps / 1.4), "-")
+        act(m, "Zoom to Sequence", self.timeline.zoom_fit, "\\")
+        act(m, "Maximize / Restore Panel", self.toggle_maximize, "`")
+        m.addSeparator()
+        for key, _, sc in (("select", "", "V"), ("ripple", "", "B"), ("rolling", "", "N"), ("rate", "", "R"),
+                           ("razor", "", "C"), ("slip", "", "Y"), ("slide", "", "U"), ("hand", "", "H"),
+                           ("type", "", "T")):
+            a = QAction(self)
+            a.setShortcut(QKeySequence(sc))
+            a.triggered.connect(lambda _, k=key: s.set_tool(k))
+            self.addAction(a)
+
+        m = mb.addMenu("&Window")
+        wm = m.addMenu("Workspace")
+        for i, name in enumerate(WORKSPACES):
+            act(wm, name, lambda _, n=name: self.set_workspace(n), f"Alt+Shift+{i + 1}")
+        wm.addSeparator()
+        act(wm, "Reset Current Workspace",
+            lambda: self.set_workspace(self.settings.value("workspace", "Editing")))
+        m.addSeparator()
+        for key, d in self.docks.items():
+            act(m, d.windowTitle(), lambda _, k=key: self.show_panel(k))
+
+        m = mb.addMenu("&Help")
+        act(m, "Keyboard Shortcuts", self.show_shortcuts, "F1")
+        act(m, "About AstroCut", lambda: QMessageBox.about(
+            self, "AstroCut", "AstroCut – non-linear video editor.\nPython + PyQt6 + FFmpeg."))
+
+    def _toggle_snap(self, v=None):
+        self.s.snapping = self.snap_action.isChecked()
+        self.timeline_panel.btn_snap.setChecked(self.s.snapping)
+
+    def _fill_recent(self):
+        self.recent_menu.clear()
+        for p in (self.settings.value("recent", []) or [])[:8]:
+            self.recent_menu.addAction(p, lambda p=p: self.open_project(p))
+
+    def _add_recent(self, p):
+        rec = [x for x in (self.settings.value("recent", []) or []) if x != p]
+        self.settings.setValue("recent", [p] + rec[:9])
+        self._fill_recent()
+
+    # ================================================================ tín hiệu
+    def _connect(self):
+        s = self.s
+        s.changed.connect(self._on_changed)
+        s.projectReset.connect(self._on_reset)
+        s.playheadChanged.connect(self._on_playhead)
+        s.selectionChanged.connect(self.request_render)
+        s.message.connect(lambda m, ms: self.statusBar().showMessage(m, ms))
+        s.mediaAdded.connect(lambda m: self.timeline.update())
+        self.assets.updated.connect(lambda _: self.timeline.update())
+        self.assets.proxyDone.connect(self._on_proxy)
+        self.project_panel.openInSource.connect(self.open_in_source)
+        self.project_panel.importRequested.connect(self.import_dialog)
+        self.project_panel.newItem.connect(self.new_item)
+        self.source.insertRequested.connect(self._source_insert)
+        self.timeline.clipDoubleClicked.connect(self._clip_dbl)
+        self.timeline.requestSpeedDialog.connect(self.speed_dialog)
+        self.timeline.viewChanged.connect(self.timeline_panel.sync_scroll)
+        self.program.view.transformEdited.connect(lambda: self.s.live())
+        self.program.view.transformDone.connect(self.s.commit)
+        self.program.view.typeClick.connect(self._type_click)
+        self.program.quality.currentIndexChanged.connect(lambda _: self.request_render())
+        self.program.proxy.toggled.connect(self._toggle_proxy)
+        self.effects.applyRequested.connect(self.apply_effect)
+        self.graphics_panel.newGraphic.connect(self.new_item)
+        self.captions.importSrt.connect(self.import_srt)
+        self.captions.exportSrt.connect(self.export_srt)
+        self.captions.transcribe.connect(self.transcribe)
+        self.queue.status.connect(lambda m: self.statusBar().showMessage(m, 8000))
+        for d in self.docks.values():
+            d.dockLocationChanged.connect(lambda _: QTimer.singleShot(0, self._update_titles))
+            d.topLevelChanged.connect(lambda _: QTimer.singleShot(0, self._update_titles))
+
+    def _on_reset(self):
+        self.stop()
+        self.renderer.clear()
+        pr = self.s.project
+        self.program.view.aspect = pr.width / pr.height
+        self.timeline.update_height()
+        self.timeline_panel.sync_scroll()
+        if pr.clips:
+            QTimer.singleShot(0, self.timeline.zoom_fit)
+        self._update_title()
+        self.request_render()
+
+    def _on_changed(self):
+        if self.playing and self.mixed_version != self.s.audio_version:
+            self.stop()
+        self._update_title()
+        self.request_render()
+
+    def _on_playhead(self, t):
+        if not self.playing:
+            self.timeline.ensure_visible(t)
+        self.request_render()
+
+    def request_render(self):
+        if not self._render_timer.isActive():
+            self._render_timer.start()
+
+    def _update_title(self):
+        name = os.path.basename(self.s.path) if self.s.path else "Untitled"
+        self.setWindowTitle(f"{'*' if self.s.dirty else ''}{name} — AstroCut")
+        self.project_label.setText(f"{name}{' — Edited' if self.s.dirty else ''}")
+
+    # ================================================================ dự án
+    def _confirm_discard(self) -> bool:
+        if not self.s.dirty or not self.s.project.clips:
+            return True
+        r = QMessageBox.question(self, "AstroCut", "The project has unsaved changes. Save before closing?",
+                                 QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard |
+                                 QMessageBox.StandardButton.Cancel)
+        if r == QMessageBox.StandardButton.Save:
+            return self.save_project()
+        return r == QMessageBox.StandardButton.Discard
+
+    def new_project(self):
+        if self._confirm_discard():
+            self.s.reset(Project(), None)
+
+    def open_project(self, path=None):
+        if not self._confirm_discard():
+            return
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Open Project", self.settings.value("last_dir", ""),
+                                                  PROJECT_FILTER)
+        if not path:
+            return
+        try:
+            pr = Project.load(path)
+        except Exception as ex:
+            QMessageBox.critical(self, "Error", f"Could not open project:\n{ex}")
+            return
+        self.settings.setValue("last_dir", os.path.dirname(path))
+        self._add_recent(path)
+        self.s.reset(pr, path)
+        missing = [m for m in pr.media if not os.path.exists(m)]
+        if missing:
+            QMessageBox.warning(self, "Missing Media", "Could not find (it may have been moved):\n\n" +
+                                "\n".join(missing[:15]))
+
+    def save_project(self, save_as=False) -> bool:
+        path = self.s.path
+        if save_as or not path:
+            path, _ = QFileDialog.getSaveFileName(self, "Save Project", self.settings.value("last_dir", ""),
+                                                  PROJECT_FILTER)
+            if not path:
+                return False
+            if not path.lower().endswith(".hcproj"):
+                path += ".hcproj"
+        try:
+            self.s.project.save(path)
+        except Exception as ex:
+            QMessageBox.critical(self, "Error", f"Could not save:\n{ex}")
+            return False
+        self.s.path = path
+        self.s.dirty = False
+        self.settings.setValue("last_dir", os.path.dirname(path))
+        self._add_recent(path)
+        self._update_title()
+        self.statusBar().showMessage(f"Saved {path}", 4000)
+        return True
+
+    def _autosave(self):
+        if self.s.dirty and self.s.path:
+            try:
+                self.s.project.save(os.path.splitext(self.s.path)[0] + ".autosave.hcproj")
+            except Exception:
+                pass
+
+    def project_settings(self):
+        pr = self.s.project
+        d = QDialog(self)
+        d.setWindowTitle("Project Settings")
+        f = QFormLayout(d)
+        res = QComboBox()
+        opts = [("1080p HD – YouTube (1920×1080)", 1920, 1080), ("720p HD (1280×720)", 1280, 720),
+                ("4K UHD (3840×2160)", 3840, 2160), ("Vertical – Shorts/TikTok (1080×1920)", 1080, 1920),
+                ("Square (1080×1080)", 1080, 1080), ("Cinema 2.39:1 (1920×804)", 1920, 804)]
+        for n, w, h in opts:
+            res.addItem(n, (w, h))
+        idx = next((i for i, (_, w, h) in enumerate(opts) if (w, h) == (pr.width, pr.height)), -1)
+        if idx < 0:
+            res.addItem(f"Custom ({pr.width}×{pr.height})", (pr.width, pr.height))
+            idx = res.count() - 1
+        res.setCurrentIndex(idx)
+        fps = QComboBox()
+        for v in (24, 25, 30, 50, 60):
+            fps.addItem(f"{v} fps", v)
+        fps.setCurrentIndex(max(0, fps.findData(pr.fps)))
+        f.addRow("Frame Size", res)
+        f.addRow("Frame Rate", fps)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        f.addRow(bb)
+        if d.exec():
+            pr.width, pr.height = res.currentData()
+            pr.fps = fps.currentData()
+            self.program.view.aspect = pr.width / pr.height
+            self.s.commit()
+
+    def closeEvent(self, e):
+        if self.queue.busy():
+            r = QMessageBox.question(self, "AstroCut", "An export is in progress. Cancel it and quit?")
+            if r != QMessageBox.StandardButton.Yes:
+                e.ignore()
+                return
+            self.queue.cancel_all()
+        if self._confirm_discard():
+            self.stop()
+            self.player.setSource(QUrl())
+            self.source.player.setSource(QUrl())
+            self.renderer.clear()
+            e.accept()
+        else:
+            e.ignore()
+
+    # ================================================================ media
+    def _warn_ffmpeg(self):
+        QMessageBox.warning(self, "FFmpeg Not Found",
+                            "Could not find ffmpeg and ffprobe.\n\nQuick install on Windows (PowerShell):\n"
+                            "    winget install Gyan.FFmpeg\nthen restart AstroCut.\n\n"
+                            "Or copy ffmpeg.exe and ffprobe.exe into an ffmpeg\\bin folder next to main.py.")
+
+    def import_dialog(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Import Media", self.settings.value("media_dir", ""), MEDIA_FILTER)
+        if paths:
+            self.settings.setValue("media_dir", os.path.dirname(paths[0]))
+            self.s.import_files(paths)
+
+    def _fit_if_first(self, was_empty):
+        if was_empty:
+            QTimer.singleShot(0, self.timeline.zoom_fit)
+
+    def insert_paths(self, paths, mode):
+        was_empty = not self.s.project.clips
+        t = self.s.playhead
+        ids = []
+        for p in paths:
+            made = self.s.place_media(p, t, None, mode=mode)
+            if made:
+                t = max(c.end for c in made)
+                ids += [c.id for c in made]
+        if ids:
+            self.s.select(ids, linked=False)
+            self.s.structure()
+            self._fit_if_first(was_empty)
+
+    def open_in_source(self, path, in_pt=-1.0, out_pt=-1.0, at=None):
+        m = self.s.ensure_media(path)
+        if m is None:
+            return
+        self.source.load(m, in_pt, out_pt, at)
+        self.docks["source"].show()
+        self.docks["source"].raise_()
+
+    def _clip_dbl(self, cid):
+        c = self.s.project.clip(cid)
+        if c is None:
+            return
+        if c.kind in ("video", "audio", "image"):
+            self.open_in_source(c.path, c.in_point, c.in_point + c.source_duration, c.in_point)
+        elif c.kind in ("text", "shape"):
+            self.show_panel("graphics")
+
+    def _source_insert(self, path, a, b, mode):
+        self._fit_if_first(not self.s.project.clips)
+        made = self.s.place_media(path, self.s.playhead, None, a, b if b > a else None, mode=mode)
+        if made:
+            self.s.select([c.id for c in made], linked=False)
+            self.s.set_playhead(max(c.end for c in made))
+            self.s.structure()
+
+    def _on_proxy(self, path, out, ok):
+        m = self.s.project.media.get(path)
+        if ok and m:
+            m.proxy = out
+            self.s.dirty = True
+            self.project_panel.rebuild()
+            self.statusBar().showMessage(f"Proxy created for {m.name}. Turn on “Proxy” in the Program monitor to use it.", 6000)
+        elif not ok:
+            self.statusBar().showMessage(f"Proxy creation failed: {os.path.basename(path)}", 6000)
+
+    def _toggle_proxy(self, on):
+        self.renderer.clear()
+        self.renderer.use_proxy = on
+        self.request_render()
+
+    # ================================================================ đồ họa / mục mới
+    def _free_video_track(self, t, dur) -> Track:
+        pr = self.s.project
+        for tr in pr.tracks_of("video"):     # từ trên xuống: V cao nhất trước
+            if not tr.locked and pr.is_free(tr.id, t, dur):
+                return tr
+        tr = Track("video", f"V{len(pr.tracks_of('video')) + 1}")
+        idx = next((i for i, x in enumerate(pr.tracks) if x.kind == "video"), 0)
+        pr.tracks.insert(idx, tr)
+        return tr
+
+    def new_item(self, key, pos=None):
+        t = self.s.playhead
+        dur = DEFAULT_STILL
+        if key == "color":
+            vids = list(reversed(self.s.project.tracks_of("video")))
+            tr = next((x for x in vids if self.s.project.is_free(x.id, t, dur)), None) or self._free_video_track(t, dur)
+            c = Clip("color", tr.id, t, dur, fill="#1f3a5f")
+        else:
+            tr = self._free_video_track(t, dur)
+            if key == "text":
+                c = Clip("text", tr.id, t, dur, text="New Text Layer", shadows=[{"color": "#000000", "dx": 3.0, "dy": 3.0,
+                                                                        "blur": 6.0, "opacity": 0.7}])
+            elif key in ("rect", "ellipse"):
+                c = Clip("shape", tr.id, t, dur, shape=key, shape_w=0.3 if key == "rect" else 0.18,
+                         shape_h=0.12 if key == "rect" else 0.32)
+            else:
+                c = Clip("adjust", tr.id, t, dur, lumetri={"saturation": 110, "contrast": 10})
+        if pos is not None:
+            c.pos_x, c.pos_y = pos
+        self.s.project.clips.append(c)
+        self.s.select([c.id])
+        self.s.structure()
+        if key == "text":
+            self.show_panel("graphics")
+        return c
+
+    def _type_click(self, x, y):
+        self.new_item("text", (round(x, 4), round(y, 4)))
+        self.s.set_tool("select")
+
+    # ================================================================ hiệu ứng
+    def apply_effect_to(self, c: Clip, key: str, at_start: bool = True):
+        targets_audio = [x for x in self.s.project.linked(c) if x.kind == "audio"]
+        if key.startswith("trans:"):
+            k = key.split(":", 1)[1]
+            if c.kind == "audio":
+                setattr(c, "audio_fade_in" if at_start else "audio_fade_out", 1.0)
+            else:
+                setattr(c, "trans_in" if at_start else "trans_out", {"type": k, "dur": 1.0})
+        elif key == "afade":
+            for a in (targets_audio if c.kind != "audio" else [c]):
+                setattr(a, "audio_fade_in" if at_start else "audio_fade_out", 1.0)
+        elif key.startswith("lumetri:"):
+            if c.kind in ("video", "image", "adjust"):
+                c.lumetri = dict(PRESETS[key.split(":", 1)[1]])
+        elif key.startswith("audio:"):
+            k = key.split(":", 1)[1]
+            for a in (targets_audio if c.kind != "audio" else [c]):
+                if k == "dialogue":
+                    a.role, a.denoise, a.enhance = "dialogue", max(a.denoise, 0.3), True
+                elif k == "denoise":
+                    a.role, a.denoise = "dialogue", max(a.denoise, 0.5)
+                elif k == "music_duck":
+                    a.role, a.duck = "music", True
+        self.s.commit()
+        self.effect_controls.rebuild()
+        self.statusBar().showMessage("Effect applied", 2000)
+
+    def apply_effect(self, key):
+        clips = self.s.selected_clips()
+        if not clips:
+            self.statusBar().showMessage("Select a clip in the timeline first, or drag the effect onto a clip.", 4000)
+            return
+        seen = set()
+        for c in clips:
+            if key.startswith(("audio:", "afade")) and c.link_id:
+                if c.link_id in seen:
+                    continue
+                seen.add(c.link_id)
+            near_start = abs(self.s.playhead - c.start) <= abs(self.s.playhead - c.end)
+            self.apply_effect_to(c, key, near_start)
+
+    def apply_transition(self, kind, where):
+        for c in self.s.selected_clips():
+            if c.kind == "audio":
+                continue
+            if where in ("in", "both"):
+                c.trans_in = {"type": kind, "dur": 1.0} if kind else None
+            if where in ("out", "both"):
+                c.trans_out = {"type": kind, "dur": 1.0} if kind else None
+        self.s.commit()
+
+    def default_transition(self, audio=False):
+        pr = self.s.project
+        clips = self.s.selected_clips()
+        if not clips:
+            t = self.s.playhead
+            pts = [c for c in pr.clips if abs(c.start - t) < 0.5 or abs(c.end - t) < 0.5]
+            clips = pts
+        if not clips:
+            return
+        for c in clips:
+            near_start = abs(self.s.playhead - c.start) <= abs(self.s.playhead - c.end)
+            if audio and c.kind == "audio":
+                setattr(c, "audio_fade_in" if near_start else "audio_fade_out", 1.0)
+            elif not audio and c.kind != "audio":
+                setattr(c, "trans_in" if near_start else "trans_out", {"type": "cross", "dur": 1.0})
+        self.s.commit()
+
+    def toggle_link(self):
+        clips = self.s.selected_clips()
+        if any(c.link_id for c in clips):
+            self.s.unlink_selected()
+        else:
+            self.s.link_selected()
+
+    def speed_dialog(self):
+        clips = [c for c in self.s.selected_clips() if c.kind in ("video", "audio", "image", "text", "shape",
+                                                                   "color", "adjust")]
+        if not clips:
+            return
+        c0 = clips[-1]
+        d = QDialog(self)
+        d.setWindowTitle("Clip Speed / Duration")
+        f = QFormLayout(d)
+        sp = QDoubleSpinBox()
+        sp.setRange(10, 1000)
+        sp.setSuffix(" %")
+        sp.setValue(c0.speed * 100)
+        du = QDoubleSpinBox()
+        du.setRange(MIN_CLIP, 36000)
+        du.setDecimals(2)
+        du.setSuffix(" s")
+        du.setValue(c0.duration)
+        timed = c0.kind in ("video", "audio")
+        sp.setEnabled(timed)
+        src = c0.source_duration
+
+        def sync_from_speed(v):
+            if timed:
+                du.blockSignals(True)
+                du.setValue(src / (v / 100))
+                du.blockSignals(False)
+
+        def sync_from_dur(v):
+            if timed:
+                sp.blockSignals(True)
+                sp.setValue(src / v * 100)
+                sp.blockSignals(False)
+        sp.valueChanged.connect(sync_from_speed)
+        du.valueChanged.connect(sync_from_dur)
+        ripple = QCheckBox("Ripple Edit, Shifting Trailing Clips")
+        ripple.setChecked(True)
+        f.addRow("Speed", sp)
+        f.addRow("Duration", du)
+        f.addRow("", ripple)
+        note = QLabel("Audio pitch is maintained when changing speed.")
+        note.setObjectName("Dim")
+        f.addRow(note)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        f.addRow(bb)
+        if not d.exec():
+            return
+        pr = self.s.project
+        for c in clips:
+            old_end = c.end
+            if c.kind in ("video", "audio"):
+                span = c.source_duration
+                c.speed = sp.value() / 100
+                c.duration = span / c.speed
+            else:
+                c.duration = du.value()
+            delta = c.end - old_end
+            if ripple.isChecked() and abs(delta) > 1e-6:
+                for x in pr.clips:
+                    if x.id not in self.s.selected and x.track_id == c.track_id and x.start >= old_end - 1e-4:
+                        x.start += delta
+            else:
+                nxt = min((x.start for x in pr.clips_on(c.track_id) if x.id != c.id and x.start >= old_end - 1e-4),
+                          default=None)
+                if nxt is not None and c.end > nxt:
+                    c.duration = nxt - c.start
+        self.s.structure()
+
+    # ================================================================ In/Out, marker, điều hướng
+    def _source_has_focus(self) -> bool:
+        fw = QApplication.focusWidget()
+        return fw is not None and (fw is self.source or self.source.isAncestorOf(fw))
+
+    def mark(self, which):
+        if self._source_has_focus():
+            self.source.mark_in() if which == "in" else self.source.mark_out()
+        else:
+            self.program_mark(which)
+
+    def program_mark(self, which):
+        pr = self.s.project
+        if which == "in":
+            pr.in_point = self.s.playhead
+            if pr.out_point >= 0 and pr.out_point <= pr.in_point:
+                pr.out_point = -1
+        else:
+            pr.out_point = self.s.playhead
+            if pr.in_point >= pr.out_point:
+                pr.in_point = -1
+        self.s.commit()
+
+    def goto_mark(self, which):
+        if self._source_has_focus():
+            self.source.seek(max(0, self.source.in_pt) if which == "in" else
+                             (self.source.out_pt if self.source.out_pt >= 0 else self.source._dur()))
+            return
+        pr = self.s.project
+        t = pr.in_point if which == "in" else pr.out_point
+        if t >= 0:
+            self.seek(t)
+
+    def clear_marks(self):
+        self.s.project.in_point = self.s.project.out_point = -1.0
+        self.s.commit()
+
+    def jump_edit(self, direction):
+        pts = self.s.project.edit_points()
+        t = self.s.playhead
+        if direction > 0:
+            nxt = [p for p in pts if p > t + 1e-3]
+            if nxt:
+                self.seek(nxt[0])
+        else:
+            prv = [p for p in pts if p < t - 1e-3]
+            if prv:
+                self.seek(prv[-1])
+
+    def jump_marker(self, direction):
+        ms = [m["t"] for m in self.s.project.markers]
+        t = self.s.playhead
+        cand = [x for x in ms if (x > t + 1e-3 if direction > 0 else x < t - 1e-3)]
+        if cand:
+            self.seek(min(cand) if direction > 0 else max(cand))
+
+    def remove_marker(self):
+        t = self.s.playhead
+        ms = self.s.project.markers
+        hit = min(ms, key=lambda m: abs(m["t"] - t), default=None)
+        if hit and abs(hit["t"] - t) < 0.25:
+            ms.remove(hit)
+            self.s.commit()
+
+    def clear_markers(self):
+        self.s.project.markers = []
+        self.s.commit()
+
+    def add_track(self, kind):
+        pr = self.s.project
+        n = len(pr.tracks_of(kind)) + 1
+        tr = Track(kind, {"video": f"V{n}", "audio": f"A{n}", "caption": f"Captions {n}"}[kind])
+        if kind == "audio":
+            pr.tracks.append(tr)
+        elif kind == "caption":
+            pr.tracks.insert(0, tr)
+        else:
+            idx = next((i for i, x in enumerate(pr.tracks) if x.kind == "video"), 0)
+            pr.tracks.insert(idx, tr)
+        self.s.structure()
+
+    # ================================================================ xem / phát
+    def render_program(self):
+        pr = self.s.project
+        sc = min(1.0, 960 / max(pr.width, pr.height)) * self.program.scale() if self.playing else \
+            min(1.0, 1280 / max(pr.width, pr.height)) * self.program.scale()
+        W = max(2, int(pr.width * sc) // 2 * 2)
+        H = max(2, int(pr.height * sc) // 2 * 2)
+        t = self.s.playhead
+        try:
+            img, arr = self.renderer.render(pr, t, W, H)
+        except Exception as ex:
+            self.statusBar().showMessage(f"Preview error: {ex}", 4000)
+            return
+        view = self.program.view
+        view.image = img
+        view.render_size = (W, H)
+        c = self.s.primary()
+        view.box = self.renderer.boxes.get(c.id) if c is not None and not self.playing else None
+        view.update()
+        self.last_frame = arr.copy()
+        if self.docks["scopes"].isVisible():
+            self.scopes.set_frame(self.last_frame)
+        self.program.tc.setText(fmt_tc(t, pr.fps))
+        self.program.dur.setText(fmt_tc(pr.duration(), pr.fps))
+        self.program.scrub.set_state(max(pr.duration(), 0.01), t, pr.in_point, pr.out_point,
+                                     [m["t"] for m in pr.markers])
+
+    def seek(self, t):
+        if self.playing:
+            self.stop()
+        self.s.set_playhead(max(0.0, t))
+        self.timeline.ensure_visible(self.s.playhead)
+
+    def step(self, frames):
+        self.seek(self.s.playhead + frames / self.s.project.fps)
+
+    def _has_audio(self) -> bool:
+        return bool(fu.audible_clips(self.s.project))
+
+    def toggle_play(self):
+        if self.playing or self._mixing:
+            self.stop()
+        else:
+            self.shuttle = 1.0
+            self.play()
+
+    def shuttle_key(self, direction):
+        if not self.playing:
+            self.shuttle = float(direction)
+            self.play()
+            return
+        if (self.shuttle > 0) == (direction > 0):
+            self.shuttle = max(-8.0, min(8.0, self.shuttle * 2))
+        else:
+            self.shuttle = float(direction)
+        self.play_t0 = self.s.playhead
+        self.clock.restart()
+        self._sync_audio_mode()
+
+    def play(self):
+        dur = self.s.project.duration()
+        if dur <= 0:
+            return
+        if self.shuttle > 0 and self.s.playhead >= dur - 0.05:
+            self.s.set_playhead(0.0)
+        if self.shuttle == 1.0 and self._has_audio() and fu.ffmpeg_ok():
+            if self.mixed_version != self.s.audio_version:
+                self._start_mix()
+                return
+            self._begin(True)
+        else:
+            self._begin(False)
+
+    def _start_mix(self):
+        if self._mixing:
+            return
+        self._mixing = True
+        ver = self.s.audio_version
+        out = os.path.join(self.tmp, f"mix_{ver}.wav")
+        args = fu.build_audio_mix_command(self.s.project, out, self.tmp)
+        self.statusBar().showMessage("Preparing preview audio…")
+
+        def job():
+            r = fu.run(args)
+            levels = None
+            if r.returncode == 0:
+                try:
+                    with wave.open(out, "rb") as w:
+                        data = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, 2)
+                    per = 48000 // METER_RATE
+                    n = len(data) // per
+                    blk = data[: n * per].reshape(n, per, 2).astype(np.float32) / 32768
+                    rms = np.sqrt((blk ** 2).mean(axis=1))
+                    levels = 20 * np.log10(np.maximum(rms * 1.41, 1e-5))
+                except Exception:
+                    levels = None
+            self.mixReady.emit(out if r.returncode == 0 else "", ver, levels)
+        threading.Thread(target=job, daemon=True).start()
+
+    def _on_mix_ready(self, path, ver, levels):
+        self._mixing = False
+        self.statusBar().clearMessage()
+        if not path:
+            self.statusBar().showMessage("Could not render preview audio — playing silently.", 5000)
+            self._begin(False)
+            return
+        old = self.mix_file
+        self.mix_file = path
+        self.mixed_version = ver
+        self.meter_levels = levels
+        self._audio_pending = True
+        self.player.setSource(QUrl.fromLocalFile(path))
+        if old and old != path:
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+        self._begin(True, pending=True)
+
+    def _on_media_status(self, status):
+        if self._audio_pending and self.playing and status in (QMediaPlayer.MediaStatus.LoadedMedia,
+                                                               QMediaPlayer.MediaStatus.BufferedMedia):
+            self._audio_pending = False
+            self.player.setPosition(int(self._now() * 1000))
+            self.player.play()
+
+    def _sync_audio_mode(self):
+        want = self.shuttle == 1.0 and self.mixed_version == self.s.audio_version and self.mix_file is not None
+        self._use_audio = want
+        if want:
+            self.player.setPosition(int(self.s.playhead * 1000))
+            self.player.play()
+        else:
+            self.player.pause()
+
+    def _begin(self, with_audio, pending=False):
+        self.playing = True
+        self.play_t0 = self.s.playhead
+        self.clock.start()
+        self.program.set_playing(True)
+        self._use_audio = with_audio
+        if with_audio and not pending:
+            self.player.setPosition(int(self.play_t0 * 1000))
+            self.player.play()
+        self.play_timer.start()
+
+    def _now(self):
+        return max(0.0, self.play_t0 + self.clock.elapsed() / 1000.0 * self.shuttle)
+
+    def _tick(self):
+        t = self._now()
+        pr = self.s.project
+        dur = pr.duration()
+        if t >= dur or (self.shuttle < 0 and t <= 0):
+            self.stop()
+            self.s.set_playhead(min(max(t, 0.0), dur))
+            return
+        if self._use_audio and not self._audio_pending and \
+                self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            if abs(self.player.position() / 1000 - t) > 0.25:
+                self.player.setPosition(int(t * 1000))
+        if self.meter_levels is not None and self._use_audio:
+            i = int(t * METER_RATE)
+            if 0 <= i < len(self.meter_levels):
+                l, r = self.meter_levels[i]
+                self.meter.set_levels(float(l), float(r))
+                self.mixer.master.set_levels(float(l), float(r))
+        tl = self.timeline
+        if tl.x_of(t) > tl.width() - 40:
+            tl.offset = t - 0.05 * tl.visible_seconds()
+            self.timeline_panel.sync_scroll()
+        self.s.set_playhead(t)
+        self.render_program()
+
+    def stop(self):
+        if not self.playing:
+            return
+        self.playing = False
+        self._audio_pending = False
+        self.play_timer.stop()
+        self.player.pause()
+        self.program.set_playing(False)
+        self.meter.reset()
+        self.mixer.master.reset()
+        self.request_render()
+
+    # ================================================================ phụ đề
+    def import_srt(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Choose Caption File", self.settings.value("media_dir", ""),
+                                           "Captions (*.srt)")
+        if not p:
+            return
+        raw = open(p, "rb").read()
+        text = ""
+        for enc in ("utf-8-sig", "utf-16", "cp1258", "latin-1"):
+            try:
+                text = raw.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        subs = parse_srt(text)
+        if not subs:
+            QMessageBox.warning(self, "Captions", "Could not read the caption file.")
+            return
+        self._add_captions(subs)
+
+    def _add_captions(self, subs):
+        pr = self.s.project
+        tr = self.captions.caption_track()
+        if any(c.track_id == tr.id for c in pr.clips):
+            tr = Track("caption", f"Captions {len(pr.tracks_of('caption')) + 1}")
+            pr.tracks.insert(0, tr)
+        n = 0
+        for a, b, body in subs:
+            if b - a >= MIN_CLIP and body.strip():
+                c = self.captions.new_caption(a, b - a, body.strip())
+                c.track_id = tr.id
+                pr.clips.append(c)
+                n += 1
+        self.s.structure()
+        self.captions.reload()
+        self.statusBar().showMessage(f"Added {n} captions to track {tr.name}", 5000)
+
+    def export_srt(self):
+        caps = self.captions.captions()
+        if not caps:
+            QMessageBox.information(self, "Captions", "There are no captions on the caption track.")
+            return
+        base = os.path.splitext(self.s.path)[0] if self.s.path else os.path.expanduser("~/phude")
+        p, _ = QFileDialog.getSaveFileName(self, "Export Captions", base + ".srt", "Captions (*.srt)")
+        if p:
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(make_srt([(c.start, c.end, c.text) for c in caps]))
+            self.statusBar().showMessage(f"Saved {p}", 4000)
+
+    def transcribe(self):
+        if not self._has_audio():
+            QMessageBox.information(self, "Speech to Text", "The timeline has no audio to transcribe.")
+            return
+        engine = None
+        try:
+            import faster_whisper  # noqa: F401
+            engine = "faster"
+        except ImportError:
+            try:
+                import whisper  # noqa: F401
+                engine = "openai"
+            except ImportError:
+                pass
+        if engine is None:
+            QMessageBox.information(
+                self, "Speech to Text",
+                "Speech to Text uses a Whisper model that runs locally on your computer (free, works offline "
+                "once the model is downloaded).\n\nInstall it once with:\n    pip install faster-whisper\n\n"
+                "then restart AstroCut.")
+            return
+        lang, ok = QInputDialog.getItem(self, "Speech to Text", "Spoken language:",
+                                        ["Vietnamese", "English", "Auto-detect"], 0, False)
+        if not ok:
+            return
+        size, ok = QInputDialog.getItem(self, "Speech to Text", "Model (larger = more accurate, slower):",
+                                        ["small", "base", "medium", "large-v3"], 0, False)
+        if not ok:
+            return
+        code = {"Vietnamese": "vi", "English": "en"}.get(lang)
+        wav = os.path.join(self.tmp, "stt.wav")
+        args = fu.build_audio_mix_command(self.s.project, wav, self.tmp)
+        self.statusBar().showMessage("Transcribing… (the first run downloads the model and may take a few minutes)")
+
+        def job():
+            try:
+                r = fu.run(args)
+                if r.returncode != 0:
+                    raise RuntimeError("Could not mix audio")
+                wav16 = os.path.join(self.tmp, "stt16.wav")
+                fu.run([fu.FFMPEG, "-y", "-v", "error", "-i", wav, "-ac", "1", "-ar", "16000", wav16])
+                subs = []
+                if engine == "faster":
+                    from faster_whisper import WhisperModel
+                    model = WhisperModel(size, device="auto", compute_type="int8")
+                    segs, _ = model.transcribe(wav16, language=code, vad_filter=True)
+                    subs = [(s.start, s.end, s.text.strip()) for s in segs]
+                else:
+                    import whisper
+                    model = whisper.load_model(size)
+                    res = model.transcribe(wav16, language=code)
+                    subs = [(s["start"], s["end"], s["text"].strip()) for s in res["segments"]]
+                self.transcribeDone.emit(subs, "")
+            except Exception as ex:
+                self.transcribeDone.emit([], str(ex))
+        threading.Thread(target=job, daemon=True).start()
+
+    def _on_transcribed(self, subs, err):
+        if err:
+            QMessageBox.warning(self, "Speech to Text", f"Transcription error:\n{err}")
+            return
+        if not subs:
+            self.statusBar().showMessage("No speech was detected.", 5000)
+            return
+        self._add_captions(subs)
+        self.set_workspace("Captions")
+
+    # ================================================================ xuất
+    def export_video(self):
+        if not fu.ffmpeg_ok():
+            self._warn_ffmpeg()
+            return
+        if self.s.project.duration() <= 0:
+            QMessageBox.information(self, "Export Media", "The timeline is empty.")
+            return
+        self.stop()
+        base = os.path.splitext(os.path.basename(self.s.path))[0] if self.s.path else "video"
+        folder = self.settings.value("export_dir", os.path.join(os.path.expanduser("~"), "Videos"))
+        pm = QPixmap.fromImage(self.program.view.image) if self.program.view.image is not None else None
+        d = ExportDialog(self.s.project, folder, base, pm, self)
+        d.queued.connect(self._queue_export)
+        d.exec()
+
+    def _queue_export(self, settings):
+        self.settings.setValue("export_dir", os.path.dirname(settings["out"]))
+        self.queue.add(self.s.project, settings)
+        self.show_panel("queue")
+        self.statusBar().showMessage("Added to the export queue — you can keep editing.", 5000)
+
+    def export_frame(self):
+        pr = self.s.project
+        base = os.path.splitext(self.s.path)[0] if self.s.path else os.path.expanduser("~/khunghinh")
+        p, _ = QFileDialog.getSaveFileName(self, "Export Frame", f"{base}_{fmt_tc(self.s.playhead, pr.fps).replace(':', '-')}.png",
+                                           "PNG (*.png);;JPEG (*.jpg)")
+        if not p:
+            return
+        r = Renderer(export=True)
+        try:
+            img, _ = r.render(pr, self.s.playhead, pr.width, pr.height)
+            img.save(p)
+            self.statusBar().showMessage(f"Saved {p}", 4000)
+        finally:
+            r.clear()
+
+    def youtube_chapters(self):
+        ms = sorted(self.s.project.markers, key=lambda m: m["t"])
+        if not ms:
+            QMessageBox.information(self, "YouTube Chapters", "Add a marker (M) at the start of each chapter, name it, then run "
+                                                            "this command again.")
+            return
+        lines = []
+        if ms[0]["t"] > 0.5:
+            lines.append("00:00 Intro")
+        for m in ms:
+            t = int(m["t"])
+            stamp = f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60:02d}:{t % 60:02d}"
+            lines.append(f"{stamp} {m['name']}")
+        txt = "\n".join(lines)
+        QApplication.clipboard().setText(txt)
+        QMessageBox.information(self, "YouTube Chapters", "Copied. Paste this into your video description:\n\n" + txt)
+
+    def measure_loudness(self):
+        out = os.path.join(self.tmp, "loud.wav")
+        args = fu.build_audio_mix_command(self.s.project, out, self.tmp)
+        self.statusBar().showMessage("Measuring loudness…")
+        r = fu.run(args)
+        v = fu.measure_loudness(out) if r.returncode == 0 else None
+        self.essential_sound.lufs.setText(f"{v:.1f} LUFS" if v is not None else "Measurement failed")
+        self.statusBar().clearMessage()
+
+    def show_shortcuts(self):
+        QMessageBox.information(self, "Keyboard Shortcuts", """
+Playback: Space • J / K / L (reverse / stop / forward, press repeatedly to go faster)
+Frames: ← / → (Shift: 5 frames) • ↑ / ↓ previous / next edit point • Home / End
+Marking: I / O mark in / out • Shift+I / Shift+O go to in / out • Ctrl+Shift+X clear • M marker
+Tools: V selection • B ripple edit • N rolling edit • R rate stretch • C razor • Y slip • U slide • H hand • T type
+Editing: Ctrl+K add edit • Ctrl+Shift+K add edit to all tracks • Q / W ripple trim previous / next
+Delete: Delete • Shift+Delete ripple delete
+Source: , insert • . overwrite
+Edit: Ctrl+Z / Ctrl+Shift+Z • Ctrl+C / Ctrl+V • Ctrl+Alt+V paste attributes • Ctrl+L link
+Clip: Ctrl+R speed / duration • Ctrl+D video transition • Ctrl+Shift+D audio transition
+Graphics: Ctrl+T new text layer
+Timeline: = / - zoom in / out • \\ zoom to sequence • S toggle snapping • Alt+wheel zoom
+Interface: ` maximize panel • Alt+Shift+1…7 switch workspace
+File: Ctrl+I import • Ctrl+S save • Ctrl+M export media • Ctrl+Shift+E export frame""".strip())

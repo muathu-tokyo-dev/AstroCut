@@ -1,0 +1,391 @@
+"""Bộ dựng hình: giải mã khung hình, ghép track, keyframe, chuyển cảnh, Lumetri, lớp điều chỉnh.
+Dùng chung cho màn hình Program và khi xuất video, nên xem trước và thành phẩm giống nhau."""
+from __future__ import annotations
+
+import os
+import subprocess
+from collections import OrderedDict
+
+import cv2
+import numpy as np
+from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtGui import QColor, QImage, QPainter, QPolygonF, QTransform
+
+from . import ffmpeg_utils as fu
+from . import graphics
+from .color import apply_lumetri, is_identity
+from .model import Clip, Project
+
+PREVIEW_DECODE_W = 960
+
+
+def cv_path(path: str) -> str:
+    """OpenCV trên Windows không mở được đường dẫn có dấu -> dùng tên ngắn 8.3."""
+    if os.name != "nt":
+        return path
+    try:
+        path.encode("ascii")
+        return path
+    except UnicodeEncodeError:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(1024)
+        if ctypes.windll.kernel32.GetShortPathNameW(path, buf, 1024):
+            return buf.value
+        return path
+
+
+class CvReader:
+    """Đọc ngẫu nhiên (tua nhanh) cho xem trước."""
+
+    def __init__(self, path: str, fps: float, max_w: int | None):
+        self.cap = cv2.VideoCapture(cv_path(path))
+        if not self.cap.isOpened():
+            raise IOError("OpenCV could not open")
+        f = self.cap.get(cv2.CAP_PROP_FPS)
+        self.fps = f if f and f > 1 else fps
+        self.max_w = max_w
+        self.next_idx = 0
+        self.last_idx = -1
+        self.last = None
+
+    def frame_at(self, t: float):
+        idx = max(0, int(t * self.fps + 1e-4))
+        if idx == self.last_idx:
+            return self.last
+        if idx < self.next_idx or idx > self.next_idx + int(self.fps * 2):
+            self.cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+            self.next_idx = idx
+        while self.next_idx < idx:
+            if not self.cap.grab():
+                break
+            self.next_idx += 1
+        ok, frame = self.cap.read()
+        if ok:
+            self.next_idx += 1
+            if self.max_w and frame.shape[1] > self.max_w:
+                h = int(frame.shape[0] * self.max_w / frame.shape[1])
+                frame = cv2.resize(frame, (self.max_w, h), interpolation=cv2.INTER_AREA)
+            self.last, self.last_idx = frame, idx
+        return self.last
+
+    def close(self):
+        self.cap.release()
+
+
+class PipeReader:
+    """Đọc tuần tự qua FFmpeg (dùng khi xuất, hoặc khi OpenCV không mở được file)."""
+
+    def __init__(self, path: str, w: int, h: int, rate: float, max_w: int | None):
+        self.path = path
+        sc = min(1.0, (max_w or w) / max(1, w))
+        self.w = max(2, int(w * sc) // 2 * 2)
+        self.h = max(2, int(h * sc) // 2 * 2)
+        self.rate = rate or 30.0
+        self.proc = None
+        self.t0 = 0.0
+        self.cur = -1
+        self.last = None
+
+    def _start(self, t: float):
+        self.close()
+        self.t0 = max(0.0, t)
+        self.proc = subprocess.Popen(
+            [fu.FFMPEG, "-v", "error", "-ss", f"{self.t0:.4f}", "-i", self.path, "-an", "-sn",
+             "-vf", f"fps={self.rate},scale={self.w}:{self.h}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=fu.NO_WINDOW, bufsize=10 ** 7)
+        self.cur = -1
+
+    def frame_at(self, t: float):
+        k = int(round((t - self.t0) * self.rate))
+        if self.proc is None or k < self.cur or k > self.cur + int(self.rate * 2) + 1:
+            self._start(t)
+            k = 0
+        if k == self.cur and self.last is not None:
+            return self.last
+        size = self.w * self.h * 3
+        while self.cur < k:
+            buf = self.proc.stdout.read(size)
+            if len(buf) < size:
+                break
+            self.cur += 1
+            self.last = np.frombuffer(buf, np.uint8).reshape(self.h, self.w, 3)
+        return self.last
+
+    def close(self):
+        if self.proc:
+            try:
+                self.proc.kill()
+                self.proc.wait(timeout=2)
+            except Exception:
+                pass
+            self.proc = None
+
+
+def np_to_qimage(arr: np.ndarray) -> QImage:
+    h, w = arr.shape[:2]
+    if arr.ndim == 3 and arr.shape[2] == 4:
+        q = QImage(arr.data, w, h, arr.strides[0], QImage.Format.Format_ARGB32)
+    else:
+        q = QImage(arr.data, w, h, arr.strides[0], QImage.Format.Format_BGR888)
+    q._keep = arr
+    return q
+
+
+def image_view(img: QImage) -> np.ndarray:
+    """Mảng numpy dùng chung bộ nhớ với QImage 32-bit (thứ tự B, G, R, A)."""
+    ptr = img.bits()
+    ptr.setsize(img.sizeInBytes())
+    a = np.frombuffer(ptr, np.uint8).reshape(img.height(), img.bytesPerLine() // 4, 4)
+    return a[:, : img.width()]
+
+
+def _smooth(p):
+    p = max(0.0, min(1.0, p))
+    return p * p * (3 - 2 * p)
+
+
+class Mods:
+    __slots__ = ("opacity", "overlay", "overlay_color", "dx", "scale", "wipe")
+
+    def __init__(self):
+        self.opacity = 1.0
+        self.overlay = 0.0
+        self.overlay_color = QColor(0, 0, 0)
+        self.dx = 0.0
+        self.scale = 1.0
+        self.wipe = None   # (from, to) theo tỉ lệ chiều ngang
+
+
+def transition_mods(project: Project, c: Clip, t: float):
+    """Trả về (có hiển thị không, Mods) cho clip tại thời điểm t, tính cả vùng chuyển cảnh."""
+    prev, nxt = project.neighbors(c)
+    m = Mods()
+    vis_start, vis_end = c.start, c.end
+    tin = c.trans_in if c.kind != "audio" else None
+    nin = nxt.trans_in if (nxt is not None and nxt.trans_in) else None
+    if tin and prev is not None:
+        vis_start = c.start - tin["dur"] / 2
+    if nin:
+        vis_end = c.end + nin["dur"] / 2
+    if not (vis_start <= t < vis_end):
+        return False, m
+
+    def apply(kind, p, role, paired):
+        if kind == "cross":
+            if role == "in":
+                m.opacity *= p
+            elif not paired:
+                m.opacity *= 1 - p
+        elif kind in ("dip_black", "dip_white"):
+            m.overlay_color = QColor(0, 0, 0) if kind == "dip_black" else QColor(255, 255, 255)
+            if paired:
+                if role == "in":
+                    if p < 0.5:
+                        m.opacity = 0.0
+                    else:
+                        m.overlay = max(m.overlay, 1 - (p - 0.5) * 2)
+                else:
+                    if p >= 0.5:
+                        m.opacity = 0.0
+                    else:
+                        m.overlay = max(m.overlay, p * 2)
+            else:
+                m.overlay = max(m.overlay, 1 - p if role == "in" else p)
+        elif kind == "push":
+            m.dx += (1 - _smooth(p)) if role == "in" else -_smooth(p)
+        elif kind == "wipe":
+            if role == "in":
+                m.wipe = (0.0, _smooth(p))
+            elif not paired:
+                m.wipe = (_smooth(p), 1.0)
+        elif kind == "zoom":
+            if role == "in":
+                m.scale *= 0.6 + 0.4 * _smooth(p)
+                m.opacity *= p
+            else:
+                m.scale *= 1 + 0.5 * _smooth(p)
+                if not paired:
+                    m.opacity *= 1 - p
+
+    if tin:
+        d = max(1e-3, tin["dur"])
+        w0 = c.start - d / 2 if prev is not None else c.start
+        if w0 <= t < w0 + d:
+            apply(tin["type"], (t - w0) / d, "in", prev is not None)
+    if nin:
+        d = max(1e-3, nin["dur"])
+        w0 = c.end - d / 2
+        if w0 <= t < w0 + d:
+            apply(nin["type"], (t - w0) / d, "out", True)
+    elif c.trans_out:
+        d = max(1e-3, c.trans_out["dur"])
+        w0 = c.end - d
+        if w0 <= t < c.end:
+            apply(c.trans_out["type"], (t - w0) / d, "out", False)
+    return True, m
+
+
+class Renderer:
+    def __init__(self, export: bool = False):
+        self.export = export
+        self.use_proxy = False
+        self.readers: OrderedDict = OrderedDict()
+        self.images: dict = {}
+        self.lumetri_images: OrderedDict = OrderedDict()
+        self.boxes: dict[str, QPolygonF] = {}
+
+    def clear(self):
+        for r in self.readers.values():
+            r.close()
+        self.readers.clear()
+        self.images.clear()
+        self.lumetri_images.clear()
+
+    # ------------------------------------------------ nguồn hình
+    def _reader(self, project: Project, clip: Clip):
+        m = project.media.get(clip.path)
+        path = clip.path
+        if not self.export and self.use_proxy and m and m.proxy and os.path.exists(m.proxy):
+            path = m.proxy
+        key = clip.id if self.export else path
+        r = self.readers.get(key)
+        if r is not None:
+            self.readers.move_to_end(key)
+            return r
+        fps = m.fps if m else 30.0
+        w, h = (m.width, m.height) if m else (1280, 720)
+        if self.export:
+            r = PipeReader(path, w, h, project.fps * clip.speed, None)
+        else:
+            try:
+                r = CvReader(path, fps, PREVIEW_DECODE_W)
+            except Exception:
+                r = PipeReader(path, w, h, fps, PREVIEW_DECODE_W)
+        self.readers[key] = r
+        limit = 64 if self.export else 10
+        while len(self.readers) > limit:
+            _, old = self.readers.popitem(last=False)
+            old.close()
+        return r
+
+    def _image(self, path: str):
+        img = self.images.get(path)
+        if img is None:
+            data = np.fromfile(path, dtype=np.uint8)
+            img = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
+            if img is None:
+                return None
+            if img.ndim == 2:
+                img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+            if img.dtype != np.uint8:
+                img = (img / 256).astype(np.uint8)
+            limit = 3840 if self.export else 1920
+            if max(img.shape[:2]) > limit:
+                s = limit / max(img.shape[:2])
+                img = cv2.resize(img, (int(img.shape[1] * s), int(img.shape[0] * s)), interpolation=cv2.INTER_AREA)
+            self.images[path] = img
+        return img
+
+    def _still_with_lumetri(self, clip: Clip):
+        base = self._image(clip.path)
+        if base is None or is_identity(clip.lumetri):
+            return base
+        key = (clip.path, repr(sorted(clip.lumetri.items())))
+        out = self.lumetri_images.get(key)
+        if out is None:
+            out = apply_lumetri(base, clip.lumetri)
+            self.lumetri_images[key] = out
+            while len(self.lumetri_images) > 20:
+                self.lumetri_images.popitem(last=False)
+        return out
+
+    def source_time(self, project: Project, clip: Clip, t: float) -> float:
+        src = clip.in_point + (t - clip.start) * clip.speed
+        m = project.media.get(clip.path)
+        hi = (m.duration - 1.0 / max(1.0, m.fps)) if m and m.duration > 0 else src
+        return max(0.0, min(src, hi))
+
+    # ------------------------------------------------ dựng khung hình
+    def render(self, project: Project, t: float, W: int, H: int) -> tuple[QImage, np.ndarray]:
+        canvas = QImage(W, H, QImage.Format.Format_RGB32)
+        canvas.fill(QColor(0, 0, 0))
+        arr = image_view(canvas)
+        p = QPainter(canvas)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        self.boxes = {}
+        for tr in project.visual_tracks_bottom_up():
+            if tr.hidden:
+                continue
+            for c in project.clips_on(tr.id):
+                if c.kind == "audio":
+                    continue
+                visible, mods = transition_mods(project, c, t)
+                if not visible:
+                    continue
+                tk = min(max(t, c.start), c.end - 1e-4)
+                opacity = max(0.0, min(1.0, c.value("opacity", tk))) * mods.opacity
+                if c.kind == "adjust":
+                    if opacity > 0.001 and not is_identity(c.lumetri):
+                        p.end()
+                        rgb = np.ascontiguousarray(arr[:, :, :3])
+                        arr[:, :, :3] = apply_lumetri(rgb, c.lumetri, strength=opacity)
+                        p.begin(canvas)
+                        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                    continue
+                if opacity <= 0.001:
+                    continue
+                self._draw_clip(p, project, c, t, tk, W, H, opacity, mods)
+        p.end()
+        return canvas, arr
+
+    def _draw_clip(self, p: QPainter, project: Project, c: Clip, t: float, tk: float, W: int, H: int,
+                   opacity: float, mods: Mods):
+        if c.kind == "color":
+            p.save()
+            p.setOpacity(opacity)
+            p.fillRect(QRectF(mods.dx * W, 0, W, H), QColor(c.fill))
+            p.restore()
+            self.boxes[c.id] = QPolygonF(QRectF(0, 0, W, H))
+            return
+        if c.kind == "video":
+            frame = self._reader(project, c).frame_at(self.source_time(project, c, t))
+            if frame is None:
+                return
+            if not is_identity(c.lumetri):
+                frame = apply_lumetri(frame, c.lumetri)
+            img = np_to_qimage(frame)
+            fit = min(W / img.width(), H / img.height())
+        elif c.kind == "image":
+            frame = self._still_with_lumetri(c)
+            if frame is None:
+                return
+            img = np_to_qimage(frame)
+            fit = min(W / img.width(), H / img.height())
+        else:  # text / shape
+            img = graphics.layer(c, W, H)
+            if img is None:
+                return
+            fit = 1.0
+        s = c.value("scale", tk) * mods.scale
+        w, h = img.width() * fit, img.height() * fit
+        p.save()
+        if mods.wipe is not None:
+            a, b = mods.wipe
+            p.setClipRect(QRectF(a * W, 0, (b - a) * W, H))
+        p.translate(c.value("pos_x", tk) * W + mods.dx * W, c.value("pos_y", tk) * H)
+        rot = c.value("rotation", tk)
+        if abs(rot) > 1e-6:
+            p.rotate(rot)
+        p.scale(s, s)
+        target = QRectF(-w / 2, -h / 2, w, h)
+        p.setOpacity(opacity)
+        p.drawImage(target, img)
+        if mods.overlay > 0.001:
+            col = QColor(mods.overlay_color)
+            col.setAlphaF(min(1.0, mods.overlay))
+            if c.kind in ("video", "image"):
+                p.fillRect(target, col)
+        self.boxes[c.id] = p.transform().map(QPolygonF(target))
+        p.restore()

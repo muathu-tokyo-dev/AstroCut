@@ -1,0 +1,74 @@
+# AstroCut – trình dựng video kiểu Premiere Pro
+
+Viết bằng Python, dùng PyQt6 cho giao diện và FFmpeg để xử lý video. Giao diện tông tối, chia thành các panel và workspace giống Premiere Pro 2021.
+
+## Cài đặt (Windows)
+
+1. Cài **Python 3.10 trở lên** từ python.org. Khi cài, nhớ tick “Add Python to PATH”.
+2. Cài **FFmpeg 5 trở lên**: mở PowerShell, chạy `winget install Gyan.FFmpeg`, rồi mở lại PowerShell.
+   Cách khác: chép `ffmpeg.exe` và `ffprobe.exe` vào thư mục `ffmpeg\bin` nằm cạnh `main.py`.
+3. Cài thư viện: mở terminal trong thư mục AstroCut, chạy `pip install -r requirements.txt`.
+4. *(Không bắt buộc)* Để dùng tính năng tạo phụ đề tự động, chạy thêm `pip install faster-whisper`.
+5. Chạy chương trình: `python main.py`, hoặc nháy đúp `run.bat`.
+
+## Giao diện
+
+**Workspace** nằm ở thanh trên cùng. Bấm vào tên workspace (hoặc nhấn Alt+Shift+1…7) để bố trí lại các panel:
+Lắp ghép · Dựng phim · Màu sắc · Hiệu ứng · Âm thanh · Đồ họa · Phụ đề.
+Panel có thể kéo, ghép tab, tách ra cửa sổ riêng. Nhấn ` để phóng to panel đang làm việc.
+
+| Panel | Chức năng |
+|---|---|
+| Project | Kho media, có Bin (thư mục), xem dạng lưới hoặc danh sách, tìm kiếm, tạo proxy, tạo mục mới (nền màu, lớp điều chỉnh, chữ, hình khối) |
+| Source | Xem file gốc. Đặt điểm vào/ra (I/O), rồi chèn (,), ghi đè (.) hoặc kéo xuống timeline |
+| Program | Kết quả dựng. Kéo hình để di chuyển, kéo góc để đổi cỡ, vùng an toàn, xuất khung hình, chọn chất lượng xem trước, bật proxy |
+| Timeline | Track V/A/Phụ đề với khóa, ẩn/hiện, M/S. Có thanh công cụ, marker, In/Out, hút cạnh, đồng hồ âm thanh |
+| Effect Controls | Vị trí, tỉ lệ, xoay, độ mờ, âm lượng, cân bằng kênh, **keyframe** (đồng hồ bấm giờ, ◀ ◆ ▶), chuyển cảnh, tốc độ |
+| Effects | Preset màu, hiệu ứng âm thanh, chuyển cảnh hình (Cross Dissolve, Dip to Black/White, Push, Wipe, Zoom) và chuyển cảnh âm thanh. Kéo thả lên clip |
+| Lumetri Color | Nhiệt độ màu, sắc độ, phơi sáng, tương phản, vùng sáng/tối, trắng/đen, bão hòa, độ rực, LUT `.cube`, vignette, preset có ảnh xem trước, nút Tự động |
+| Lumetri Scopes | Waveform, RGB Parade, Histogram, Vectorscope |
+| Essential Sound | Phân loại âm thanh (Lời thoại / Nhạc / SFX / Nền). Giảm tạp âm, làm rõ giọng, **tự giảm nhạc khi có lời (Auto Ducking)**, đo độ lớn LUFS |
+| Audio Track Mixer | Fader, cân bằng trái/phải, M/S cho từng track, đồng hồ Master |
+| Essential Graphics | Chữ có chuyển sắc, viền, nền tự co giãn, **nhiều lớp bóng đổ**; hình chữ nhật/elip |
+| Phụ đề | Track phụ đề riêng nằm trên cùng. Sửa dạng bảng, nhập/xuất `.srt`, **Speech to Text** (chạy Whisper ngay trên máy) |
+| Hàng đợi xuất | Xuất chạy nền giống Media Encoder, vẫn dựng tiếp được trong lúc xuất |
+
+## Công cụ & phím tắt (giống Premiere)
+
+| Phím | Tác dụng |
+|---|---|
+| V / B / N / R / C / Y / U / H / T | Chọn / Ripple / Rolling / Rate Stretch / Razor / Slip / Slide / Hand / Type |
+| Space, J / K / L | Phát/dừng; phát lùi / dừng / phát tới (nhấn nhiều lần để nhanh hơn) |
+| ← / → (Shift: 5 khung), ↑ / ↓ | Đi từng khung hình; nhảy đến điểm nối trước/sau |
+| I / O, Shift+I / Shift+O | Đặt điểm vào/ra; đi đến điểm vào/ra |
+| , / . | Chèn / ghi đè từ Source |
+| Ctrl+K, Ctrl+Shift+K | Cắt tại đầu phát; cắt mọi track |
+| Q / W | Cắt phần trước/sau đầu phát và tự dồn khoảng trống |
+| Delete / Shift+Delete | Xóa / xóa và dồn khoảng trống |
+| Ctrl+D / Ctrl+Shift+D | Thêm chuyển cảnh hình / âm thanh mặc định |
+| Ctrl+R, Ctrl+L | Đổi tốc độ & thời lượng; liên kết/bỏ liên kết hình với tiếng |
+| Ctrl+C / Ctrl+V / Ctrl+Alt+V | Sao chép / dán / dán thuộc tính |
+| M, Shift+M | Thêm marker; đến marker tiếp theo |
+| S, = / - / \ | Bật/tắt hút cạnh; phóng to / thu nhỏ / vừa khung timeline |
+| Ctrl+T | Thêm chữ mới |
+| Ctrl+M, Ctrl+Shift+E | Xuất video; xuất khung hình |
+| Alt + nhấp | Chọn riêng phần hình hoặc phần tiếng của clip đã liên kết |
+| Ctrl + thả file | Chèn file (đẩy các clip phía sau ra) thay vì ghi đè |
+
+## Xuất
+
+Các định dạng hỗ trợ: MP4 H.264, MP4 H.265/HEVC, MOV ProRes 422 HQ, GIF, MP3, WAV.
+
+- Preset sẵn cho YouTube 1080p/4K/720p, Shorts/TikTok (khung dọc) và khung vuông.
+- Xuất được toàn bộ timeline hoặc chỉ vùng In–Out.
+- Tăng tốc bằng NVENC, Quick Sync hoặc AMF nếu máy và bản FFmpeg hỗ trợ.
+- Có thể chuẩn hóa âm lượng về −14 LUFS và xuất kèm file `.srt`.
+
+Ngoài ra, menu **Tệp → Sao chép chương YouTube** tạo danh sách mốc thời gian từ các marker, sẵn để dán vào phần mô tả video.
+
+## Ghi chú
+
+- Phần xem trước và phần xuất dùng chung một bộ dựng hình, nên video xuất ra giống hệt những gì bạn thấy trong Program.
+- Khi phát mà bị giật: hạ chất lượng xem trước xuống 1/2 hoặc 1/4, hoặc tạo proxy rồi bật nút **Proxy**.
+- Chương trình tự lưu bản sao `*.autosave.hcproj` mỗi 3 phút (chỉ khi dự án đã được lưu ít nhất một lần).
+- Mở được dự án HuyCut 1: tiếng trong video được tự tách thành clip âm thanh liên kết.

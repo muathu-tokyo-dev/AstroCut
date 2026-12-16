@@ -1,0 +1,390 @@
+"""Essential Graphics (chữ, hình khối) và Captions (phụ đề)."""
+from __future__ import annotations
+
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QFont
+from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFontComboBox,
+                             QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QPlainTextEdit, QPushButton,
+                             QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
+
+from .. import theme
+from ..model import Clip
+from ..session import Session
+from ..timeline import fmt_tc
+
+
+def color_button(get, set_, parent=None):
+    b = QPushButton(parent)
+    b.setFixedSize(46, 22)
+
+    def paint():
+        c = get()
+        b.setStyleSheet(f"background:{c}; border:1px solid #555;")
+        b.setToolTip(c)
+
+    def pick():
+        c = QColorDialog.getColor(QColor(get()), b, "Pick Color")
+        if c.isValid():
+            set_(c.name())
+            paint()
+    paint()
+    b.clicked.connect(pick)
+    b.repaint_color = paint
+    return b
+
+
+class EssentialGraphics(QScrollArea):
+    newGraphic = pyqtSignal(str)
+
+    def __init__(self, session: Session):
+        super().__init__()
+        self.s = session
+        self.setWidgetResizable(True)
+        session.selectionChanged.connect(self.rebuild)
+        session.projectReset.connect(self.rebuild)
+        self.rebuild()
+
+    def targets(self, kind=None):
+        return [c for c in self.s.selected_clips() if c.kind in ((kind,) if kind else ("text", "shape"))]
+
+    def _apply(self, attr, val):
+        c0 = self.s.primary()
+        for c in self.targets(c0.kind if c0 else None):
+            setattr(c, attr, val)
+        self.s.live()
+
+    def rebuild(self):
+        body = QWidget()
+        v = QVBoxLayout(body)
+        v.setContentsMargins(10, 8, 10, 10)
+        row = QHBoxLayout()
+        for key, txt in (("text", "T  New Text"), ("rect", "▭  Rectangle"), ("ellipse", "◯  Ellipse")):
+            b = QPushButton(txt)
+            b.clicked.connect(lambda _, k=key: self.newGraphic.emit(k))
+            row.addWidget(b)
+        v.addLayout(row)
+        c = self.s.primary()
+        if c is None or c.kind not in ("text", "shape"):
+            lab = QLabel("Select a text or shape layer in the timeline to edit its style.\n\n"
+                         "Tip: choose the Type tool (T) and click in the Program monitor to type directly.")
+            lab.setWordWrap(True)
+            lab.setObjectName("Dim")
+            v.addWidget(lab)
+            v.addStretch(1)
+            self.setWidget(body)
+            return
+        f = QFormLayout()
+        f.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        v.addLayout(f)
+        if c.kind == "text":
+            te = QPlainTextEdit(c.text)
+            te.setFixedHeight(64)
+            te.textChanged.connect(lambda: self._apply("text", te.toPlainText()))
+            f.addRow("Text", te)
+            fc = QFontComboBox()
+            fc.setCurrentFont(QFont(c.font_family))
+            fc.currentFontChanged.connect(lambda font: self._apply("font_family", font.family()))
+            f.addRow("Font", fc)
+            row = QHBoxLayout()
+            sz = QSpinBox()
+            sz.setRange(6, 600)
+            sz.setValue(c.font_size)
+            sz.setKeyboardTracking(False)
+            sz.valueChanged.connect(lambda x: self._apply("font_size", x))
+            row.addWidget(sz)
+            for attr, txt in (("bold", "B"), ("italic", "I")):
+                b = QToolButton()
+                b.setText(txt)
+                b.setCheckable(True)
+                b.setChecked(getattr(c, attr))
+                fnt = b.font()
+                fnt.setBold(attr == "bold")
+                fnt.setItalic(attr == "italic")
+                b.setFont(fnt)
+                b.toggled.connect(lambda x, a=attr: self._apply(a, x))
+                row.addWidget(b)
+            row.addStretch(1)
+            f.addRow("Font Size", row)
+            v.addWidget(self._sec("Appearance"))
+            g = QGridLayout()
+            v.addLayout(g)
+            g.addWidget(QLabel("Fill"), 0, 0)
+            g.addWidget(color_button(lambda: self.s.primary().color, lambda x: self._apply("color", x)), 0, 1)
+            gr = QCheckBox("Gradient")
+            gr.setChecked(c.gradient)
+            gr.toggled.connect(lambda x: self._apply("gradient", x))
+            g.addWidget(gr, 0, 2)
+            g.addWidget(color_button(lambda: self.s.primary().color2, lambda x: self._apply("color2", x)), 0, 3)
+            g.addWidget(QLabel("Stroke"), 1, 0)
+            g.addWidget(color_button(lambda: self.s.primary().outline_color, lambda x: self._apply("outline_color", x)), 1, 1)
+            ow = QDoubleSpinBox()
+            ow.setRange(0, 30)
+            ow.setSingleStep(0.5)
+            ow.setValue(c.outline_width)
+            ow.setKeyboardTracking(False)
+            ow.valueChanged.connect(lambda x: self._apply("outline_width", x))
+            g.addWidget(ow, 1, 2, 1, 2)
+            bgc = QCheckBox("Background")
+            bgc.setChecked(c.bg_enabled)
+            bgc.toggled.connect(lambda x: self._apply("bg_enabled", x))
+            g.addWidget(bgc, 2, 0)
+            g.addWidget(color_button(lambda: self.s.primary().bg_color, lambda x: self._apply("bg_color", x)), 2, 1)
+            bo = QSpinBox()
+            bo.setRange(0, 100)
+            bo.setSuffix(" %")
+            bo.setValue(int(c.bg_opacity * 100))
+            bo.valueChanged.connect(lambda x: self._apply("bg_opacity", x / 100))
+            g.addWidget(bo, 2, 2, 1, 2)
+            v.addWidget(self._sec("Shadows"))
+            for i, sh in enumerate(c.shadows):
+                v.addLayout(self._shadow_row(i, sh))
+            add = QPushButton("+ Add Shadow")
+            add.clicked.connect(self._add_shadow)
+            v.addWidget(add)
+        else:
+            cb = QComboBox()
+            cb.addItem("Rectangle", "rect")
+            cb.addItem("Ellipse", "ellipse")
+            cb.setCurrentIndex(0 if c.shape == "rect" else 1)
+            cb.currentIndexChanged.connect(lambda _: self._apply("shape", cb.currentData()))
+            f.addRow("Shape", cb)
+            for attr, lab, lo, hi, fac in (("shape_w", "Width", 1, 300, 100), ("shape_h", "Height", 1, 300, 100),
+                                           ("radius", "Corner Radius", 0, 500, 1), ("stroke_width", "Stroke", 0, 50, 1)):
+                sp = QDoubleSpinBox()
+                sp.setRange(lo, hi)
+                sp.setValue(getattr(c, attr) * fac)
+                sp.setSuffix(" %" if fac == 100 else " px")
+                sp.setKeyboardTracking(False)
+                sp.valueChanged.connect(lambda x, a=attr, fa=fac: self._apply(a, x / fa))
+                f.addRow(lab, sp)
+            f.addRow("Fill Color", color_button(lambda: self.s.primary().fill, lambda x: self._apply("fill", x)))
+            f.addRow("Stroke Color", color_button(lambda: self.s.primary().stroke_color,
+                                              lambda x: self._apply("stroke_color", x)))
+        v.addStretch(1)
+        self.setWidget(body)
+
+    def _sec(self, t):
+        lab = QLabel(t)
+        lab.setObjectName("SubHeader")
+        return lab
+
+    def _shadow_row(self, i, sh):
+        row = QHBoxLayout()
+        c = self.s.primary()
+
+        def setk(k, x):
+            for cc in self.targets("text"):
+                if i < len(cc.shadows):
+                    cc.shadows = [dict(s) for s in cc.shadows]
+                    cc.shadows[i][k] = x
+            self.s.live()
+        row.addWidget(color_button(lambda: self.s.primary().shadows[i]["color"], lambda x: setk("color", x)))
+        for k, lab, lo, hi, st in (("dx", "X", -50, 50, 1), ("dy", "Y", -50, 50, 1), ("blur", "Blur", 0, 40, 1),
+                                   ("opacity", "Opacity", 0, 1, 0.05)):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setSingleStep(st)
+            sp.setDecimals(2 if k == "opacity" else 0)
+            sp.setPrefix(lab + " ")
+            sp.setValue(sh.get(k, 0))
+            sp.setKeyboardTracking(False)
+            sp.valueChanged.connect(lambda x, k=k: setk(k, x))
+            row.addWidget(sp)
+        rm = QToolButton()
+        rm.setText("✕")
+        rm.clicked.connect(lambda: self._remove_shadow(i))
+        row.addWidget(rm)
+        return row
+
+    def _add_shadow(self):
+        for c in self.targets("text"):
+            c.shadows = list(c.shadows) + [{"color": "#000000", "dx": 4.0, "dy": 4.0, "blur": 6.0, "opacity": 0.75}]
+        self.s.commit()
+        self.rebuild()
+
+    def _remove_shadow(self, i):
+        for c in self.targets("text"):
+            c.shadows = [s for j, s in enumerate(c.shadows) if j != i]
+        self.s.commit()
+        self.rebuild()
+
+
+class CaptionsPanel(QWidget):
+    importSrt = pyqtSignal()
+    exportSrt = pyqtSignal()
+    transcribe = pyqtSignal()
+
+    def __init__(self, session: Session):
+        super().__init__()
+        self.s = session
+        self._lock = False
+        v = QVBoxLayout(self)
+        v.setContentsMargins(6, 6, 6, 6)
+        top = QHBoxLayout()
+        for txt, fn in (("Speech to Text", self.transcribe.emit),
+                        ("Import .srt", self.importSrt.emit), ("Export .srt", self.exportSrt.emit)):
+            b = QPushButton(txt)
+            b.clicked.connect(fn)
+            top.addWidget(b)
+        top.addStretch(1)
+        v.addLayout(top)
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Start", "End", "Text"])
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setAlternatingRowColors(True)
+        self.table.itemChanged.connect(self._edited)
+        self.table.currentCellChanged.connect(self._goto)
+        v.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        b = QPushButton("+ Add Caption at Playhead")
+        b.clicked.connect(self.add)
+        row.addWidget(b)
+        b = QPushButton("Delete Caption")
+        b.clicked.connect(self.remove)
+        row.addWidget(b)
+        row.addStretch(1)
+        v.addLayout(row)
+        st = QHBoxLayout()
+        st.addWidget(QLabel("Style for all captions:"))
+        self.font = QFontComboBox()
+        self.font.setCurrentFont(QFont("Arial"))
+        st.addWidget(self.font, 1)
+        self.size = QSpinBox()
+        self.size.setRange(10, 200)
+        self.size.setValue(52)
+        st.addWidget(self.size)
+        self._color = "#ffffff"
+        self.cbtn = color_button(lambda: self._color, lambda x: setattr(self, "_color", x))
+        st.addWidget(self.cbtn)
+        self.bg = QCheckBox("Background")
+        self.bg.setChecked(True)
+        st.addWidget(self.bg)
+        self.ypos = QSpinBox()
+        self.ypos.setRange(5, 95)
+        self.ypos.setValue(88)
+        self.ypos.setPrefix("Y ")
+        self.ypos.setSuffix(" %")
+        st.addWidget(self.ypos)
+        b = QPushButton("Apply")
+        b.clicked.connect(self.apply_style)
+        st.addWidget(b)
+        v.addLayout(st)
+        for sig in (session.projectReset, session.structureChanged):
+            sig.connect(self.reload)
+        session.changed.connect(self._maybe_reload)
+        self._count = -1
+        self.reload()
+
+    def captions(self) -> list[Clip]:
+        ids = {t.id for t in self.s.project.tracks_of("caption")}
+        return sorted((c for c in self.s.project.clips if c.track_id in ids), key=lambda c: c.start)
+
+    def _maybe_reload(self):
+        caps = self.captions()
+        sig = sum(hash((c.id, round(c.start, 3), round(c.duration, 3), c.text)) for c in caps)
+        if sig != self._count:
+            self.reload()
+
+    def reload(self):
+        caps = self.captions()
+        self._count = sum(hash((c.id, round(c.start, 3), round(c.duration, 3), c.text)) for c in caps)
+        self._lock = True
+        self.table.setRowCount(len(caps))
+        fps = self.s.project.fps
+        for i, c in enumerate(caps):
+            for j, val in enumerate((fmt_tc(c.start, fps), fmt_tc(c.end, fps), c.text)):
+                it = QTableWidgetItem(val)
+                it.setData(Qt.ItemDataRole.UserRole, c.id)
+                self.table.setItem(i, j, it)
+        self._lock = False
+
+    def _parse(self, s: str) -> float | None:
+        try:
+            parts = [float(x) for x in s.replace(",", ".").split(":")]
+            fps = self.s.project.fps
+            if len(parts) == 4:
+                return parts[0] * 3600 + parts[1] * 60 + parts[2] + parts[3] / fps
+            if len(parts) == 3:
+                return parts[0] * 3600 + parts[1] * 60 + parts[2]
+            if len(parts) == 2:
+                return parts[0] * 60 + parts[1]
+            return parts[0]
+        except ValueError:
+            return None
+
+    def _edited(self, it: QTableWidgetItem):
+        if self._lock:
+            return
+        c = self.s.project.clip(it.data(Qt.ItemDataRole.UserRole))
+        if c is None:
+            return
+        if it.column() == 2:
+            c.text = it.text()
+        else:
+            t = self._parse(it.text())
+            if t is not None:
+                if it.column() == 0 and t < c.end - 0.05:
+                    c.duration = c.end - t
+                    c.start = t
+                elif it.column() == 1 and t > c.start + 0.05:
+                    c.duration = t - c.start
+        self.s.commit()
+
+    def _goto(self, row, col, *_):
+        if self._lock or row < 0:
+            return
+        it = self.table.item(row, 0)
+        if it is None:
+            return
+        c = self.s.project.clip(it.data(Qt.ItemDataRole.UserRole))
+        if c:
+            self.s.set_playhead(c.start + 0.01)
+            self.s.select([c.id])
+
+    def caption_track(self):
+        trs = self.s.project.tracks_of("caption")
+        if trs:
+            return trs[0]
+        from ..model import Track
+        t = Track("caption", "Captions")
+        self.s.project.tracks.insert(0, t)
+        return t
+
+    def new_caption(self, start, dur, text) -> Clip:
+        tr = self.caption_track()
+        return Clip("text", tr.id, start, dur, text=text, font_family=self.font.currentFont().family(),
+                    font_size=self.size.value(), color=self._color, bg_enabled=self.bg.isChecked(),
+                    pos_y=self.ypos.value() / 100, outline_width=0 if self.bg.isChecked() else 2.5)
+
+    def add(self):
+        t = self.s.playhead
+        tr = self.caption_track()
+        if not self.s.project.is_free(tr.id, t, 2.0):
+            nxt = min((c.start for c in self.captions() if c.start > t), default=t + 2.0)
+            if nxt - t < 0.3:
+                self.s.message.emit("There is already a caption here.", 2500)
+                return
+        c = self.new_caption(t, 2.0, "Caption text")
+        nxt = min((x.start for x in self.captions() if x.start > t), default=None)
+        if nxt is not None:
+            c.duration = min(c.duration, nxt - t)
+        self.s.project.clips.append(c)
+        self.s.select([c.id])
+        self.s.structure()
+
+    def remove(self):
+        rows = sorted({i.row() for i in self.table.selectedItems()})
+        ids = [self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) for r in rows]
+        self.s.delete(ids)
+
+    def apply_style(self):
+        for c in self.captions():
+            c.font_family = self.font.currentFont().family()
+            c.font_size = self.size.value()
+            c.color = self._color
+            c.bg_enabled = self.bg.isChecked()
+            c.outline_width = 0 if c.bg_enabled else 2.5
+            c.pos_y = self.ypos.value() / 100
+        self.s.commit()

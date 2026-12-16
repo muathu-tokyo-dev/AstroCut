@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.autosave.hcproj
+AstroCut Proxies/
+ffmpeg/
+*.pyc
+*.mp4
+*.mov
+*.wav

@@ -1,0 +1,552 @@
+"""Dark NLE theme: palette, stylesheet and icons drawn in code."""
+from __future__ import annotations
+
+import os
+import tempfile
+
+from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF
+
+# ------------------------------------------------------------------ palette
+GUTTER = "#121212"       # space between panels
+BG = "#232323"           # panel body
+PANEL = "#232323"
+PANEL_HEAD = "#282828"   # section headers
+FIELD = "#1b1b1b"        # input fields
+BORDER = "#121212"
+LINE = "#343434"         # subtle separators inside panels
+TEXT = "#c4c4c4"
+TEXT_DIM = "#8b8b8b"
+TEXT_BRIGHT = "#ececec"
+ACCENT = "#2d8ceb"
+ACCENT_2 = "#4da1ff"
+PLAYHEAD = "#3f97f6"
+TIMELINE_BG = "#1d1d1d"
+TRACK_HEAD = "#262626"
+UI_FONT = "Segoe UI"
+
+CLIP_COLORS = {
+    "video": QColor(96, 143, 209),    # cerulean
+    "image": QColor(197, 114, 199),   # magenta
+    "text": QColor(186, 104, 190),
+    "shape": QColor(186, 104, 190),
+    "color": QColor(214, 128, 205),
+    "adjust": QColor(226, 140, 222),
+    "audio": QColor(66, 122, 178),    # deep blue
+    "caption": QColor(214, 122, 52),  # orange
+}
+
+_ASSET_DIR = os.path.join(tempfile.gettempdir(), "astrocut_ui")
+
+
+def _asset(name: str, w: int, h: int, draw) -> str:
+    """Render a tiny PNG once (for stylesheet url()) and return its path with forward slashes."""
+    os.makedirs(_ASSET_DIR, exist_ok=True)
+    path = os.path.join(_ASSET_DIR, name)
+    pm = QPixmap(w * 2, h * 2)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.scale(2, 2)
+    draw(p)
+    p.end()
+    pm.save(path, "PNG")
+    return path.replace("\\", "/")
+
+
+def _check(p: QPainter):
+    pen = QPen(QColor("#1b1b1b"), 2.0)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.drawPolyline(QPolygonF([QPointF(3.2, 7.2), QPointF(5.8, 9.8), QPointF(10.8, 4.2)]))
+
+
+def _chev(color: str, down: bool):
+    def draw(p: QPainter):
+        pen = QPen(QColor(color), 1.5)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        if down:
+            p.drawPolyline(QPolygonF([QPointF(3, 5), QPointF(6, 8), QPointF(9, 5)]))
+        else:
+            p.drawPolyline(QPolygonF([QPointF(5, 3), QPointF(8, 6), QPointF(5, 9)]))
+    return draw
+
+
+def _build_style() -> str:
+    check = _asset("check.png", 14, 14, _check)
+    down = _asset("down.png", 12, 12, _chev("#b0b0b0", True))
+    closed = _asset("branch_closed.png", 12, 12, _chev("#a0a0a0", False))
+    opened = _asset("branch_open.png", 12, 12, _chev("#a0a0a0", True))
+    up = _asset("up.png", 12, 12, lambda p: (p.setPen(QPen(QColor("#b0b0b0"), 1.5)),
+                                              p.drawPolyline(QPolygonF([QPointF(3, 7), QPointF(6, 4),
+                                                                        QPointF(9, 7)]))))
+    return f"""
+* {{ font-family: '{UI_FONT}'; font-size: 12px; color: {TEXT}; }}
+QMainWindow {{ background: {GUTTER}; }}
+QWidget {{ background: {PANEL}; }}
+QMainWindow::separator {{ background: {GUTTER}; width: 5px; height: 5px; }}
+QMainWindow::separator:hover {{ background: #2a4a70; }}
+QDockWidget {{ border: none; }}
+QDockWidget > QWidget {{ background: {PANEL}; border: none; }}
+QLabel {{ background: transparent; }}
+
+/* ---------- panel tabs */
+QTabBar {{ background: {GUTTER}; qproperty-drawBase: 0; }}
+QTabBar::tab {{ background: #1c1c1c; color: {TEXT_DIM}; padding: 6px 14px 5px 14px; margin-right: 1px;
+               border: none; border-bottom: 2px solid transparent; border-top-left-radius: 4px;
+               border-top-right-radius: 4px; }}
+QTabBar::tab:selected {{ background: {PANEL}; color: {TEXT_BRIGHT}; border-bottom: 2px solid #d8d8d8; }}
+QTabBar::tab:hover:!selected {{ color: #e0e0e0; background: #202020; }}
+QTabWidget::pane {{ border: none; }}
+#PanelTitle {{ background: {PANEL}; border-bottom: 1px solid #1a1a1a; border-top-left-radius: 4px;
+              border-top-right-radius: 4px; }}
+#PanelTitleLabel {{ color: {TEXT_BRIGHT}; padding: 6px 4px 4px 12px; border-bottom: 2px solid #d8d8d8; }}
+#PanelMenu {{ background: transparent; border: none; padding: 0 6px 0 2px; }}
+#PanelMenu::menu-indicator {{ image: none; width: 0; }}
+
+/* ---------- top bars */
+QMenuBar {{ background: {GUTTER}; padding: 1px 4px; }}
+QMenuBar::item {{ padding: 4px 9px; background: transparent; color: #b8b8b8; border-radius: 3px; }}
+QMenuBar::item:selected {{ background: #2e2e2e; color: white; }}
+QToolBar {{ background: {GUTTER}; border: none; spacing: 0; }}
+#WorkspaceBar {{ background: {GUTTER}; }}
+#Logo {{ background: transparent; }}
+#WsButton {{ background: transparent; border: none; color: {TEXT_DIM}; padding: 6px 12px; font-size: 13px;
+            border-radius: 0; }}
+#WsButton:hover {{ color: #ffffff; background: transparent; }}
+#WsButton:checked {{ color: {ACCENT_2}; background: transparent; }}
+#WsMenuGlyph {{ color: {ACCENT_2}; }}
+
+QMenu {{ background: #262626; border: 1px solid #3a3a3a; padding: 4px 0; }}
+QMenu::item {{ padding: 5px 28px 5px 22px; background: transparent; }}
+QMenu::item:selected {{ background: {ACCENT}; color: white; }}
+QMenu::item:disabled {{ color: #5f5f5f; }}
+QMenu::separator {{ height: 1px; background: #383838; margin: 4px 10px; }}
+QMenu::indicator {{ width: 12px; height: 12px; left: 6px; }}
+QMenu::indicator:checked {{ image: url({check}); background: #d8d8d8; border-radius: 2px; }}
+QToolTip {{ background: #2a2a2a; color: #eeeeee; border: 1px solid #454545; padding: 4px 6px; }}
+
+/* ---------- buttons */
+QPushButton {{ background: transparent; border: 1px solid #6b6b6b; border-radius: 11px; padding: 3px 14px;
+              color: #d6d6d6; min-height: 16px; }}
+QPushButton:hover {{ border-color: #a8a8a8; color: #ffffff; }}
+QPushButton:pressed {{ background: #3a3a3a; }}
+QPushButton:checked {{ background: {ACCENT}; border-color: {ACCENT}; color: white; }}
+QPushButton:disabled {{ color: #5a5a5a; border-color: #3a3a3a; }}
+QPushButton:default, QPushButton#Primary {{ background: {ACCENT}; border-color: {ACCENT}; color: white; }}
+QPushButton#Primary:hover {{ background: #4198f0; border-color: #4198f0; }}
+QToolButton {{ background: transparent; border: 1px solid transparent; border-radius: 3px; padding: 2px; }}
+QToolButton:hover {{ background: #333333; }}
+QToolButton:pressed {{ background: #3b3b3b; }}
+QToolButton:checked {{ background: transparent; }}
+QToolButton:checked:hover {{ background: #333333; }}
+QToolButton#LookThumb {{ border: 1px solid #333333; border-radius: 4px; color: {TEXT_DIM}; padding-top: 4px; }}
+QToolButton#LookThumb:hover {{ border-color: #7a7a7a; color: {TEXT_BRIGHT}; background: #2a2a2a; }}
+QToolButton#Toggle {{ border: 1px solid #4a4a4a; padding: 2px 8px; color: {TEXT_DIM}; }}
+QToolButton#Toggle:checked {{ color: {ACCENT_2}; border-color: {ACCENT}; }}
+
+/* ---------- fields */
+QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
+    background: {FIELD}; border: 1px solid #3c3c3c; border-radius: 3px; padding: 3px 6px;
+    selection-background-color: {ACCENT}; }}
+QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus,
+QComboBox:focus {{ border-color: {ACCENT}; }}
+QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {{ border-color: #555555; }}
+QLineEdit#Search {{ border-radius: 12px; padding-left: 10px; }}
+QComboBox {{ padding-right: 22px; }}
+QComboBox::drop-down {{ border: none; width: 20px; }}
+QComboBox::down-arrow {{ image: url({down}); width: 12px; height: 12px; }}
+QComboBox QAbstractItemView {{ background: #262626; border: 1px solid #3a3a3a; outline: 0;
+    selection-background-color: {ACCENT}; selection-color: white; padding: 2px; }}
+QSpinBox, QDoubleSpinBox {{ color: {ACCENT_2}; padding-right: 16px; }}
+QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    border: none; width: 14px; background: transparent; }}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url({up}); width: 10px; height: 10px; }}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url({down}); width: 10px; height: 10px; }}
+QDoubleSpinBox#Value, QSpinBox#Value {{ background: transparent; border: 1px solid transparent; padding: 1px 2px;
+    color: {ACCENT_2}; }}
+QDoubleSpinBox#Value:hover, QSpinBox#Value:hover {{ border-color: #3c3c3c; }}
+QDoubleSpinBox#Value:focus, QSpinBox#Value:focus {{ border-color: {ACCENT}; background: {FIELD}; }}
+QDoubleSpinBox#Value::up-button, QDoubleSpinBox#Value::down-button,
+QSpinBox#Value::up-button, QSpinBox#Value::down-button {{ width: 0; border: none; }}
+QDoubleSpinBox#Value::up-arrow, QDoubleSpinBox#Value::down-arrow,
+QSpinBox#Value::up-arrow, QSpinBox#Value::down-arrow {{ image: none; width: 0; height: 0; }}
+
+QCheckBox, QRadioButton {{ spacing: 8px; background: transparent; }}
+QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid #8a8a8a; background: transparent;
+                       border-radius: 2px; }}
+QCheckBox::indicator:hover {{ border-color: #c8c8c8; }}
+QCheckBox::indicator:checked {{ background: #d8d8d8; border-color: #d8d8d8; image: url({check}); }}
+QCheckBox::indicator:disabled {{ border-color: #4a4a4a; }}
+QRadioButton::indicator {{ width: 13px; height: 13px; border: 1px solid #8a8a8a; border-radius: 7px; }}
+QRadioButton::indicator:checked {{ background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5,
+    stop:0 #e0e0e0, stop:0.45 #e0e0e0, stop:0.55 transparent); border-color: #d8d8d8; }}
+
+QSlider {{ background: transparent; min-height: 18px; }}
+QSlider::groove:horizontal {{ height: 2px; background: #4a4a4a; border-radius: 1px; }}
+QSlider::sub-page:horizontal {{ background: #4a4a4a; border-radius: 1px; }}
+QSlider::handle:horizontal {{ background: {PANEL}; border: 2px solid #cfcfcf; width: 8px; height: 8px;
+                             margin: -6px 0; border-radius: 6px; }}
+QSlider::handle:horizontal:hover {{ border-color: #ffffff; }}
+QSlider::handle:horizontal:disabled {{ border-color: #555555; }}
+QSlider::groove:vertical {{ width: 3px; background: #3a3a3a; border-radius: 1px; }}
+QSlider::handle:vertical {{ background: #d8d8d8; height: 8px; width: 18px; margin: 0 -8px; border-radius: 2px; }}
+
+QScrollBar:horizontal {{ height: 12px; background: {PANEL}; margin: 0; }}
+QScrollBar:vertical {{ width: 12px; background: {PANEL}; margin: 0; }}
+QScrollBar::handle {{ background: #464646; border-radius: 4px; border: 2px solid {PANEL}; min-width: 24px;
+                     min-height: 24px; }}
+QScrollBar::handle:hover {{ background: #5e5e5e; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none; background: none; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+QAbstractScrollArea {{ border: none; }}
+QScrollArea {{ background: {PANEL}; }}
+
+/* ---------- lists */
+QTreeWidget, QTreeView, QListWidget, QListView, QTableWidget {{ background: {PANEL}; border: none;
+    alternate-background-color: #272727; outline: 0; }}
+QTreeView::item, QListView::item {{ padding: 3px 2px; }}
+QTreeView::item:hover, QListView::item:hover, QTableWidget::item:hover {{ background: #2c2c2c; }}
+QTreeView::item:selected, QListView::item:selected, QTableWidget::item:selected {{ background: #34506f;
+    color: white; }}
+QTreeView::branch {{ background: transparent; }}
+QTreeView::branch:has-children:closed {{ image: url({closed}); }}
+QTreeView::branch:has-children:open {{ image: url({opened}); }}
+QHeaderView {{ background: {PANEL}; }}
+QHeaderView::section {{ background: {PANEL}; color: {TEXT_DIM}; border: none; border-right: 1px solid #1a1a1a;
+    border-bottom: 1px solid #1a1a1a; padding: 4px 8px; }}
+
+QGroupBox {{ border: none; border-top: 1px solid {LINE}; margin-top: 16px; padding-top: 6px; font-weight: 600; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 0; padding: 0 6px 0 0; color: {TEXT_BRIGHT}; }}
+QProgressBar {{ background: {FIELD}; border: none; border-radius: 3px; text-align: center; height: 6px;
+               color: transparent; }}
+QProgressBar::chunk {{ background: {ACCENT}; border-radius: 3px; }}
+QStatusBar {{ background: {GUTTER}; color: {TEXT_DIM}; }}
+QStatusBar::item {{ border: none; }}
+QSplitter::handle {{ background: {GUTTER}; }}
+QDialog {{ background: {PANEL}; }}
+
+/* ---------- sections & labels */
+#SectionHeader {{ background: transparent; border-top: 1px solid #1a1a1a; }}
+#SectionHeader:hover {{ background: #282828; }}
+#SectionTitle {{ color: {TEXT_BRIGHT}; font-weight: 600; background: transparent; }}
+#SubHeader {{ background: #2b2b2b; color: {TEXT_BRIGHT}; padding: 4px 8px; font-weight: 600; }}
+#Timecode {{ color: {ACCENT_2}; font-size: 17px; background: transparent; }}
+#TimecodeSmall {{ color: {ACCENT_2}; font-size: 12px; background: transparent; }}
+#Duration {{ color: #d8d8d8; font-size: 14px; background: transparent; }}
+#Value {{ color: {ACCENT_2}; background: transparent; }}
+#Dim {{ color: {TEXT_DIM}; background: transparent; }}
+"""
+
+
+def apply_theme(app):
+    app.setStyle("Fusion")
+    pal = QPalette()
+    for role, col in [
+        (QPalette.ColorRole.Window, PANEL), (QPalette.ColorRole.WindowText, TEXT),
+        (QPalette.ColorRole.Base, FIELD), (QPalette.ColorRole.AlternateBase, "#272727"),
+        (QPalette.ColorRole.Text, TEXT), (QPalette.ColorRole.Button, "#2e2e2e"),
+        (QPalette.ColorRole.ButtonText, TEXT), (QPalette.ColorRole.Highlight, ACCENT),
+        (QPalette.ColorRole.HighlightedText, "#fff"), (QPalette.ColorRole.ToolTipBase, "#2a2a2a"),
+        (QPalette.ColorRole.ToolTipText, "#eee"), (QPalette.ColorRole.PlaceholderText, "#6f6f6f"),
+        (QPalette.ColorRole.Link, ACCENT_2), (QPalette.ColorRole.Mid, "#3a3a3a"),
+        (QPalette.ColorRole.Dark, GUTTER), (QPalette.ColorRole.Light, "#3a3a3a"),
+    ]:
+        pal.setColor(role, QColor(col))
+    app.setPalette(pal)
+    app.setStyleSheet(_build_style())
+    f = QFont(UI_FONT, 9)
+    f.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    app.setFont(f)
+
+
+# ------------------------------------------------------------------ icons
+def icon(name: str, size: int = 20, color: str = "#c8c8c8", on_color: str | None = None) -> QIcon:
+    """Line icon drawn with QPainter. on_color: colour used when a checkable button is checked."""
+    ic = QIcon()
+    ic.addPixmap(_icon_pixmap(name, size, color), QIcon.Mode.Normal, QIcon.State.Off)
+    ic.addPixmap(_icon_pixmap(name, size, "#5a5a5a"), QIcon.Mode.Disabled, QIcon.State.Off)
+    ic.addPixmap(_icon_pixmap(name, size, on_color or color), QIcon.Mode.Normal, QIcon.State.On)
+    return ic
+
+
+def _icon_pixmap(name: str, size: int, color: str) -> QPixmap:
+    pm = QPixmap(size * 2, size * 2)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.scale(size * 2 / 20, size * 2 / 20)
+    col = QColor(color)
+    pen = QPen(col, 1.4)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+
+    def poly(pts, fill=False):
+        if fill:
+            p.setBrush(col)
+        p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in pts]))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
+    def line(x1, y1, x2, y2):
+        p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+
+    def bar(x, y1=5, y2=15, w=1.8):
+        p.fillRect(QRectF(x - w / 2, y1, w, y2 - y1), col)
+
+    if name == "select":
+        poly([(5, 3), (5, 16), (8.5, 12.5), (11, 17.5), (13, 16.5), (10.5, 11.5), (15, 11.5)], fill=True)
+    elif name == "ripple":
+        line(5, 3, 5, 17)
+        poly([(7, 10), (14, 5), (14, 15)], fill=True)
+        line(15.5, 4, 15.5, 16)
+    elif name == "rolling":
+        line(10, 3, 10, 17)
+        poly([(8.5, 10), (3, 6), (3, 14)], fill=True)
+        poly([(11.5, 10), (17, 6), (17, 14)], fill=True)
+    elif name == "rate":
+        line(3, 10, 17, 10)
+        poly([(3, 10), (7, 7), (7, 13)], fill=True)
+        poly([(17, 10), (13, 7), (13, 13)], fill=True)
+        line(3, 4, 3, 16)
+        line(17, 4, 17, 16)
+    elif name == "razor":
+        p.drawEllipse(QRectF(2.5, 11.5, 5, 5))
+        p.drawEllipse(QRectF(12.5, 11.5, 5, 5))
+        line(6.5, 12, 14, 3)
+        line(13.5, 12, 6, 3)
+    elif name == "slip":
+        p.drawRect(QRectF(5, 6, 10, 8))
+        line(1.5, 10, 4, 10)
+        line(16, 10, 18.5, 10)
+        poly([(1.5, 10), (3.5, 8.5), (3.5, 11.5)], fill=True)
+        poly([(18.5, 10), (16.5, 8.5), (16.5, 11.5)], fill=True)
+    elif name == "slide":
+        p.drawRect(QRectF(2, 7, 4, 6))
+        p.drawRect(QRectF(14, 7, 4, 6))
+        p.setBrush(col)
+        p.drawRect(QRectF(7.5, 6, 5, 8))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+    elif name == "hand":
+        path = QPainterPath()
+        path.moveTo(6, 17)
+        path.lineTo(4, 11)
+        path.quadTo(4, 9.5, 5.5, 10)
+        path.lineTo(7, 12)
+        path.lineTo(7, 4)
+        path.quadTo(8, 2.8, 9, 4)
+        path.lineTo(9, 9)
+        path.lineTo(9, 3)
+        path.quadTo(10, 1.8, 11, 3)
+        path.lineTo(11, 9)
+        path.lineTo(11, 4)
+        path.quadTo(12, 2.8, 13, 4)
+        path.lineTo(13, 9.5)
+        path.lineTo(13, 6)
+        path.quadTo(14, 4.8, 15, 6)
+        path.lineTo(15, 13)
+        path.quadTo(15, 17, 12, 17)
+        path.closeSubpath()
+        p.drawPath(path)
+    elif name == "type":
+        f = QFont("Times New Roman")
+        f.setPixelSize(17)
+        f.setBold(True)
+        p.setFont(f)
+        p.drawText(QRectF(0, 0, 20, 20), Qt.AlignmentFlag.AlignCenter, "T")
+    elif name == "pen":
+        poly([(4, 16), (6, 10), (13, 3), (17, 7), (10, 14)])
+        line(4, 16, 8, 12)
+    elif name == "audio":
+        poly([(3, 8), (7, 8), (11, 4), (11, 16), (7, 12), (3, 12)], fill=True)
+        path = QPainterPath()
+        path.moveTo(13.5, 7)
+        path.quadTo(15.5, 10, 13.5, 13)
+        p.drawPath(path)
+        path = QPainterPath()
+        path.moveTo(15.5, 5)
+        path.quadTo(19, 10, 15.5, 15)
+        p.drawPath(path)
+    elif name == "lock":
+        p.drawRoundedRect(QRectF(5, 9, 10, 8), 1.5, 1.5)
+        path = QPainterPath()
+        path.moveTo(7, 9)
+        path.lineTo(7, 6.5)
+        path.arcTo(QRectF(7, 3.5, 6, 6), 180, -180)
+        path.lineTo(13, 9)
+        p.drawPath(path)
+    elif name == "unlock":
+        p.drawRoundedRect(QRectF(5, 9, 10, 8), 1.5, 1.5)
+        path = QPainterPath()
+        path.moveTo(7, 9)
+        path.lineTo(7, 6.5)
+        path.arcTo(QRectF(7, 3.5, 6, 6), 180, -150)
+        p.drawPath(path)
+    elif name == "eye":
+        path = QPainterPath()
+        path.moveTo(2, 10)
+        path.quadTo(10, 2, 18, 10)
+        path.quadTo(10, 18, 2, 10)
+        p.drawPath(path)
+        p.setBrush(col)
+        p.drawEllipse(QPointF(10, 10), 2.6, 2.6)
+    elif name == "eye_off":
+        path = QPainterPath()
+        path.moveTo(2, 10)
+        path.quadTo(10, 2, 18, 10)
+        path.quadTo(10, 18, 2, 10)
+        p.drawPath(path)
+        line(4, 16, 16, 4)
+    elif name == "filmstrip":
+        p.drawRoundedRect(QRectF(3, 5, 14, 10), 1.5, 1.5)
+        for x in (6, 10, 14):
+            line(x, 5, x, 6.5)
+            line(x, 13.5, x, 15)
+    elif name == "mic":
+        p.drawRoundedRect(QRectF(8, 3, 4, 8.5), 2, 2)
+        path = QPainterPath()
+        path.moveTo(5.5, 9.5)
+        path.quadTo(5.5, 14.5, 10, 14.5)
+        path.quadTo(14.5, 14.5, 14.5, 9.5)
+        p.drawPath(path)
+        line(10, 14.5, 10, 17)
+    elif name == "stopwatch":
+        p.drawEllipse(QRectF(4, 5, 12, 12))
+        line(10, 11, 10, 7.5)
+        line(8, 3, 12, 3)
+        line(10, 3, 10, 5)
+    elif name == "diamond":
+        poly([(10, 3), (17, 10), (10, 17), (3, 10)], fill=True)
+    elif name == "prev":
+        poly([(13, 4), (6, 10), (13, 16)], fill=True)
+    elif name == "next":
+        poly([(7, 4), (14, 10), (7, 16)], fill=True)
+    elif name == "marker":
+        poly([(5, 3), (15, 3), (15, 12), (10, 17), (5, 12)], fill=True)
+    elif name == "in":
+        line(7.5, 3.5, 7.5, 16.5)
+        line(7.5, 3.5, 12.5, 3.5)
+        line(7.5, 16.5, 12.5, 16.5)
+    elif name == "out":
+        line(12.5, 3.5, 12.5, 16.5)
+        line(12.5, 3.5, 7.5, 3.5)
+        line(12.5, 16.5, 7.5, 16.5)
+    elif name == "play":
+        poly([(6.5, 4), (16, 10), (6.5, 16)], fill=True)
+    elif name == "pause":
+        p.fillRect(QRectF(5.5, 4.5, 3, 11), col)
+        p.fillRect(QRectF(11.5, 4.5, 3, 11), col)
+    elif name == "step_back":
+        bar(5.5)
+        poly([(15, 5), (8, 10), (15, 15)], fill=True)
+    elif name == "step_fwd":
+        bar(14.5)
+        poly([(5, 5), (12, 10), (5, 15)], fill=True)
+    elif name == "to_in":
+        line(4, 4, 4, 16)
+        line(4, 4, 6.5, 4)
+        line(4, 16, 6.5, 16)
+        poly([(16, 5), (9, 10), (16, 15)], fill=True)
+    elif name == "to_out":
+        line(16, 4, 16, 16)
+        line(16, 4, 13.5, 4)
+        line(16, 16, 13.5, 16)
+        poly([(4, 5), (11, 10), (4, 15)], fill=True)
+    elif name == "prev_edit":
+        bar(4)
+        poly([(11, 5), (5.5, 10), (11, 15)], fill=True)
+        poly([(17, 5), (11.5, 10), (17, 15)], fill=True)
+    elif name == "next_edit":
+        bar(16)
+        poly([(3, 5), (8.5, 10), (3, 15)], fill=True)
+        poly([(9, 5), (14.5, 10), (9, 15)], fill=True)
+    elif name == "lift":
+        p.drawRect(QRectF(2.5, 12, 15, 5))
+        poly([(10, 2.5), (6, 7), (14, 7)], fill=True)
+        line(10, 7, 10, 10)
+    elif name == "insert":
+        p.drawRect(QRectF(2.5, 12, 6, 5))
+        p.drawRect(QRectF(11.5, 12, 6, 5))
+        poly([(10, 11), (6.5, 5), (13.5, 5)], fill=True)
+        line(10, 2.5, 10, 6)
+    elif name == "overwrite":
+        p.drawRect(QRectF(2.5, 12, 15, 5))
+        p.fillRect(QRectF(7, 12, 6, 5), col)
+        poly([(10, 10.5), (6.5, 5), (13.5, 5)], fill=True)
+        line(10, 2.5, 10, 6)
+    elif name == "snap":
+        path = QPainterPath()
+        path.moveTo(5, 3)
+        path.lineTo(5, 11)
+        path.arcTo(QRectF(5, 6, 10, 10), 180, 180)
+        path.lineTo(15, 3)
+        p.drawPath(path)
+        line(3, 5, 7, 5)
+        line(13, 5, 17, 5)
+    elif name == "link":
+        p.drawRoundedRect(QRectF(2, 7, 9, 6), 3, 3)
+        p.drawRoundedRect(QRectF(9, 7, 9, 6), 3, 3)
+    elif name == "wrench":
+        path = QPainterPath()
+        path.moveTo(4, 16)
+        path.lineTo(10.5, 9.5)
+        p.drawPath(path)
+        p.drawArc(QRectF(9.5, 3, 7.5, 7.5), 200 * 16, 290 * 16)
+    elif name == "export":
+        p.drawRoundedRect(QRectF(3, 8, 14, 9), 1.5, 1.5)
+        line(10, 2.5, 10, 12)
+        poly([(10, 2), (7, 5.5), (13, 5.5)], fill=True)
+    elif name == "folder":
+        poly([(2, 5), (8, 5), (10, 7), (18, 7), (18, 16), (2, 16)])
+    elif name == "new":
+        p.drawRect(QRectF(4, 3, 12, 14))
+        line(10, 7, 10, 13)
+        line(7, 10, 13, 10)
+    elif name == "trash":
+        p.drawRect(QRectF(5, 6, 10, 11))
+        line(3, 6, 17, 6)
+        line(8, 3.5, 12, 3.5)
+    elif name == "safe":
+        p.drawRect(QRectF(2.5, 4, 15, 12))
+        p.drawRect(QRectF(5, 6, 10, 8))
+    elif name == "camera":
+        p.drawRoundedRect(QRectF(2, 6, 16, 11), 2, 2)
+        p.drawEllipse(QPointF(10, 11.5), 3.3, 3.3)
+        line(7, 6, 8, 4)
+        line(8, 4, 12, 4)
+        line(12, 4, 13, 6)
+    elif name == "list":
+        for y in (5, 10, 15):
+            line(3, y, 17, y)
+    elif name == "menu":
+        for y in (6, 10, 14):
+            line(4, y, 16, y)
+    elif name == "grid":
+        for x in (3, 11):
+            for y in (3, 11):
+                p.drawRect(QRectF(x, y, 6, 6))
+    elif name == "reset":
+        p.drawArc(QRectF(4, 4, 12, 12), 90 * 16, 270 * 16)
+        poly([(10, 1.5), (13.5, 4), (10, 6.5)], fill=True)
+    elif name == "search":
+        p.drawEllipse(QRectF(3.5, 3.5, 9, 9))
+        line(11.2, 11.2, 16.5, 16.5)
+    elif name == "home":
+        poly([(3, 10), (10, 3.5), (17, 10)])
+        p.drawRect(QRectF(5.5, 9, 9, 8))
+    elif name == "fx":
+        f = QFont("Times New Roman")
+        f.setPixelSize(15)
+        f.setItalic(True)
+        f.setBold(True)
+        p.setFont(f)
+        p.drawText(QRectF(0, 0, 20, 19), Qt.AlignmentFlag.AlignCenter, "fx")
+    elif name == "plus":
+        line(10, 4, 10, 16)
+        line(4, 10, 16, 10)
+    p.end()
+    return pm
