@@ -73,6 +73,8 @@ class Track:
     solo: bool = False
     hidden: bool = False
     locked: bool = False
+    targeted: bool = True      # track targeting: Add Edit, Lift/Extract, edit-point navigation
+    sync_lock: bool = True     # follows ripple edits (insert / extract / ripple delete) on other tracks
     volume: float = 1.0    # bộ trộn âm theo track
     pan: float = 0.0
 
@@ -243,6 +245,9 @@ class Project:
     markers: list = field(default_factory=list)   # {"t":, "name":, "color":}
     in_point: float = -1.0
     out_point: float = -1.0
+    # source patching: track id the Source monitor's video / audio go to; "" = default (V1 / A1), "off" = none
+    patch_video: str = ""
+    patch_audio: str = ""
 
     def track(self, track_id: str) -> Track | None:
         return next((t for t in self.tracks if t.id == track_id), None)
@@ -308,9 +313,26 @@ class Project:
                 nxt = c
         return prev, nxt
 
-    def edit_points(self) -> list[float]:
+    def patched(self, kind: str) -> Track | None:
+        """Track that source video/audio is patched to (None when disconnected)."""
+        val = self.patch_video if kind == "video" else self.patch_audio
+        if val == "off":
+            return None
+        tr = self.track(val) if val else None
+        if tr is None or tr.kind != kind:
+            cands = self.tracks_of(kind)
+            tr = (cands[-1] if kind == "video" else cands[0]) if cands else None   # V1 / A1
+        return tr
+
+    def targeted_ids(self) -> set[str]:
+        ids = {t.id for t in self.tracks if t.targeted}
+        return ids or {t.id for t in self.tracks}
+
+    def edit_points(self, track_ids=None) -> list[float]:
         pts = {0.0}
         for c in self.clips:
+            if track_ids is not None and c.track_id not in track_ids:
+                continue
             pts.add(round(c.start, 4))
             pts.add(round(c.end, 4))
         return sorted(pts)
@@ -325,6 +347,7 @@ class Project:
             "media": {k: asdict(v) for k, v in self.media.items()},
             "bins": list(self.bins), "markers": copy.deepcopy(self.markers),
             "in_point": self.in_point, "out_point": self.out_point,
+            "patch_video": self.patch_video, "patch_audio": self.patch_audio,
         }
 
     @classmethod
@@ -346,6 +369,8 @@ class Project:
         p.markers = d.get("markers", [])
         p.in_point = d.get("in_point", -1.0)
         p.out_point = d.get("out_point", -1.0)
+        p.patch_video = d.get("patch_video", "")
+        p.patch_audio = d.get("patch_audio", "")
         if d.get("version", 1) < 2:
             p._migrate_v1(d)
         return p

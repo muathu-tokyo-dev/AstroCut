@@ -8,7 +8,7 @@ Marking: I / O mark in / out • Shift+I / Shift+O go to in / out • Ctrl+Shift
 Tools: V selection • B ripple edit • N rolling edit • R rate stretch • C razor • Y slip • U slide • H hand • T type
 Editing: Ctrl+K add edit • Ctrl+Shift+K add edit to all tracks • Q / W ripple trim previous / next
 Delete: Delete • Shift+Delete ripple delete
-Source: , insert • . overwrite
+Source: , insert • . overwrite (to patched tracks) • Program: ; lift • ' extract (In–Out on targeted tracks)
 Edit: Ctrl+Z / Ctrl+Shift+Z • Ctrl+C / Ctrl+V • Ctrl+Alt+V paste attributes • Ctrl+L link
 Clip: Ctrl+R speed / duration • Ctrl+D video transition • Ctrl+Shift+D audio transition
 Graphics: Ctrl+T new text layer

@@ -416,6 +416,8 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         act(m, "Insert", lambda: self.source.send("insert"), ",")
         act(m, "Overwrite", lambda: self.source.send("overwrite"), ".")
+        act(m, "Lift", self.lift, ";")
+        act(m, "Extract", self.extract, "'")
         m.addSeparator()
         act(m, "Mark In", lambda: self.mark("in"), "I")
         act(m, "Mark Out", lambda: self.mark("out"), "O")
@@ -797,8 +799,22 @@ class MainWindow(QMainWindow):
             self.show_panel("graphics")
 
     def _source_insert(self, path, a, b, mode):
-        self._fit_if_first(not self.s.project.clips)
-        made = self.s.place_media(path, self.s.playhead, None, a, b if b > a else None, mode=mode)
+        pr = self.s.project
+        vt, at = pr.patched("video"), pr.patched("audio")
+        m = pr.media.get(path)
+        want_v = m is None or m.kind in ("video", "image")
+        want_a = m is None or m.has_audio
+        if (not want_v or vt is None) and (not want_a or at is None):
+            self.statusBar().showMessage("No source track is patched — click the source column (left of V1/A1) "
+                                         "in the timeline header.", 6000)
+            return
+        if (vt is not None and vt.locked and want_v) or (at is not None and at.locked and want_a):
+            self.statusBar().showMessage("The patched track is locked.", 4000)
+            return
+        self._fit_if_first(not pr.clips)
+        made = self.s.place_media(path, self.s.playhead, None, a, b if b > a else None, mode=mode,
+                                  video=vt is not None, audio=at is not None,
+                                  vtrack=vt.id if vt else None, atrack=at.id if at else None)
         if made:
             self.s.select([c.id for c in made], linked=False)
             self.s.set_playhead(max(c.end for c in made))
@@ -1043,8 +1059,16 @@ class MainWindow(QMainWindow):
         self.s.project.in_point = self.s.project.out_point = -1.0
         self.s.commit()
 
+    def lift(self):
+        self.stop()
+        self.s.lift()
+
+    def extract(self):
+        self.stop()
+        self.s.extract()
+
     def jump_edit(self, direction):
-        pts = self.s.project.edit_points()
+        pts = self.s.project.edit_points(self.s.project.targeted_ids())
         t = self.s.playhead
         if direction > 0:
             nxt = [p for p in pts if p > t + 1e-3]

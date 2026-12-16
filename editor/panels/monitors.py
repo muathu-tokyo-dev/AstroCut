@@ -505,6 +505,8 @@ class ProgramMonitor(QWidget):
             ("step_fwd", "Step Forward 1 Frame (→)", lambda: self.ctl.step(1)),
             ("next_edit", "Go to Next Edit Point (↓)", lambda: self.ctl.jump_edit(1)),
             None,
+            ("lift", "Lift (;) — remove In–Out from targeted tracks, leave a gap", lambda: self.ctl.lift()),
+            ("extract", "Extract (') — remove In–Out and close the gap", lambda: self.ctl.extract()),
             ("camera", "Export Frame (Ctrl+Shift+E)", lambda: self.ctl.export_frame()),
             ("safe", "Safe Margins", self._toggle_safe),
         ])

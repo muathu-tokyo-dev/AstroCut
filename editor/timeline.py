@@ -5,16 +5,16 @@ import copy
 import math
 
 import numpy as np
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QPolygonF
-from PyQt6.QtWidgets import (QButtonGroup, QHBoxLayout, QInputDialog, QLabel, QMenu, QScrollArea, QScrollBar,
+from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QHBoxLayout, QInputDialog, QLabel, QMenu, QScrollArea, QScrollBar,
                              QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget)
 
 from . import theme
 from .model import MIN_CLIP, TRANSITIONS, Clip, Track
 from .session import Session
 
-HEADER_W = 172
+HEADER_W = 220
 RULER_H = 28
 TRACK_H = {"video": 54, "audio": 50, "caption": 30}
 EDGE_PX = 7
@@ -230,11 +230,22 @@ class TimelineCanvas(QWidget):
         p.restore()
         p.fillRect(QRectF(0, RULER_H - 1, W, 1), QColor(20, 20, 20))
 
+    HEADER_TIPS = {
+        "patch": "Source patching: click to send Source monitor {kind} to this track (click again to disconnect)",
+        "target": "Track targeting: Add Edit, Lift / Extract, Paste and ↑ / ↓ edit points use targeted tracks",
+        "sync": "Sync Lock: when on, this track shifts with insert, extract and ripple edits on other tracks",
+        "lock": "Lock track", "eye": "Toggle track output", "mute": "Mute track", "solo": "Solo track",
+    }
+
     def _header_buttons(self, tr: Track, ty, h):
         """[(key, rect, bật?)]"""
         out = []
         cy = ty + (h - 18) / 2
-        out.append(("lock", QRectF(38, cy, 18, 18), tr.locked))
+        if tr.kind in ("video", "audio"):
+            out.append(("patch", QRectF(6, ty + (h - 20) / 2, 24, 20), self.pr.patched(tr.kind) is tr))
+        out.append(("target", QRectF(36, ty + (h - 20) / 2, 26, 20), tr.targeted))
+        out.append(("sync", QRectF(68, cy, 18, 18), tr.sync_lock))
+        out.append(("lock", QRectF(90, cy, 18, 18), tr.locked))
         if tr.kind == "audio":
             out.append(("mute", QRectF(HEADER_W - 50, cy, 20, 18), tr.muted))
             out.append(("solo", QRectF(HEADER_W - 27, cy, 20, 18), tr.solo))
@@ -261,23 +272,43 @@ class TimelineCanvas(QWidget):
             p.fillRect(QRectF(0, ty + h - 1, HEADER_W, 1), QColor(24, 24, 24))
             p.fillRect(QRectF(HEADER_W - 1, ty, 1, h), QColor(18, 18, 18))
             code, long_name = self._track_label(tr)
-            # ô target (giống nút target của Premiere)
-            r = QRectF(8, ty + (h - 20) / 2, 26, 20)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(theme.CLIP_COLORS["caption"]).darker(115) if tr.kind == "caption"
-                       else QColor(41, 108, 186))
-            p.drawRoundedRect(r, 3, 3)
-            p.setPen(QColor(255, 255, 255))
+            p.fillRect(QRectF(33, ty + 4, 1, h - 8), QColor(52, 52, 52))   # source | target divider
             p.setFont(small)
-            p.drawText(r, Qt.AlignmentFlag.AlignCenter, code[:3])
             btns = self._header_buttons(tr, ty, h)
-            right = min(b[1].left() for b in btns if b[0] != "lock") - 6
-            if h >= 30 and right - 62 > 20:
+            left_keys = ("patch", "target", "sync", "lock")
+            right = min((b[1].left() for b in btns if b[0] not in left_keys), default=HEADER_W - 8) - 6
+            nx = 114
+            if h >= 30 and right - nx > 20:
                 p.setPen(QColor(150, 150, 150))
-                txt = p.fontMetrics().elidedText(long_name, Qt.TextElideMode.ElideRight, int(right - 62))
-                p.drawText(QRectF(62, ty, right - 62, h), Qt.AlignmentFlag.AlignVCenter, txt)
+                txt = p.fontMetrics().elidedText(long_name, Qt.TextElideMode.ElideRight, int(right - nx))
+                p.drawText(QRectF(nx, ty, right - nx, h), Qt.AlignmentFlag.AlignVCenter, txt)
             for key, rect, on in btns:
-                if key == "lock":
+                if key == "patch":
+                    # Source indicator: lit only on the track the Source monitor is patched to
+                    if on:
+                        p.setPen(Qt.PenStyle.NoPen)
+                        p.setBrush(QColor(41, 108, 186))
+                        p.drawRoundedRect(rect, 3, 3)
+                        p.setPen(QColor(255, 255, 255))
+                        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, "V1" if tr.kind == "video" else "A1")
+                    else:
+                        p.setPen(QPen(QColor(58, 58, 58), 1, Qt.PenStyle.DashLine))
+                        p.setBrush(Qt.BrushStyle.NoBrush)
+                        p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
+                elif key == "target":
+                    if tr.kind == "caption":
+                        base = QColor(theme.CLIP_COLORS["caption"]).darker(115)
+                    else:
+                        base = QColor(41, 108, 186)
+                    p.setPen(Qt.PenStyle.NoPen if on else QPen(QColor(70, 70, 70), 1))
+                    p.setBrush(base if on else QColor(44, 44, 44))
+                    p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
+                    p.setPen(QColor(255, 255, 255) if on else QColor(130, 130, 130))
+                    p.drawText(rect, Qt.AlignmentFlag.AlignCenter, code[:3])
+                elif key == "sync":
+                    ic = theme.icon("sync" if on else "sync_off", 18, "#b4b4b4" if on else "#5c5c5c")
+                    ic.paint(p, rect.toRect())
+                elif key == "lock":
                     ic = theme.icon("lock" if on else "unlock", 18, "#e6a23c" if on else "#7a7a7a")
                     ic.paint(p, rect.toRect())
                 elif key == "eye":
@@ -536,13 +567,40 @@ class TimelineCanvas(QWidget):
                         if abs((x.start if edge == "l" else x.end) - et) < 1e-3]
         self._drag = d
 
+    def event(self, e):
+        if e.type() == QEvent.Type.ToolTip:
+            pos = QPointF(e.pos())
+            tr, ty, h = self.track_at(pos.y()) if pos.x() < HEADER_W else (None, 0, 0)
+            if tr is not None:
+                for key, rect, on in self._header_buttons(tr, ty, h):
+                    if rect.contains(pos):
+                        QToolTip.showText(e.globalPos(), self.HEADER_TIPS[key].format(kind=tr.kind), self)
+                        return True
+            QToolTip.hideText()
+            e.ignore()
+            return True
+        return super().event(e)
+
+    def _set_all(self, attr, value, only=None):
+        for t in self.pr.tracks:
+            setattr(t, attr, value if only is None else (t is only))
+        self.s.commit()
+        self.update()
+
     def _header_click(self, pos):
         tr, ty, h = self.track_at(pos.y())
         if tr is None:
             return
         for key, rect, on in self._header_buttons(tr, ty, h):
             if rect.contains(pos):
-                if key == "lock":
+                if key == "patch":
+                    attr = "patch_video" if tr.kind == "video" else "patch_audio"
+                    setattr(self.pr, attr, "off" if on else tr.id)
+                elif key == "target":
+                    tr.targeted = not tr.targeted
+                elif key == "sync":
+                    tr.sync_lock = not tr.sync_lock
+                elif key == "lock":
                     tr.locked = not tr.locked
                 elif key == "eye":
                     tr.hidden = not tr.hidden
@@ -840,6 +898,12 @@ class TimelineCanvas(QWidget):
             if tr is None:
                 return
             m.addAction("Rename Track…", lambda: self._rename_track(tr))
+            m.addSeparator()
+            m.addAction("Target This Track Only", lambda: self._set_all("targeted", True, only=tr))
+            m.addAction("Target All Tracks", lambda: self._set_all("targeted", True))
+            m.addAction("Sync Lock All Tracks", lambda: self._set_all("sync_lock", True))
+            m.addAction("Sync Lock Off on All Tracks", lambda: self._set_all("sync_lock", False))
+            m.addSeparator()
             m.addAction("Add Video Track", lambda: self.window().add_track("video"))
             m.addAction("Add Audio Track", lambda: self.window().add_track("audio"))
             if not any(c.track_id == tr.id for c in self.pr.clips) and len(self.pr.tracks_of(tr.kind)) > 1:

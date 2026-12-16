@@ -189,7 +189,8 @@ class Session(QObject):
         return auds[i]
 
     def place_media(self, path: str, t: float, track_id: str | None = None, in_point: float = 0.0,
-                    out_point: float | None = None, mode: str = "overwrite", video=True, audio=True) -> list[Clip]:
+                    out_point: float | None = None, mode: str = "overwrite", video=True, audio=True,
+                    vtrack: str | None = None, atrack: str | None = None) -> list[Clip]:
         """Đặt media lên timeline. mode: overwrite (ghi đè) | insert (chèn, đẩy các clip phía sau)."""
         m = self.ensure_media(path)
         if m is None:
@@ -206,8 +207,12 @@ class Session(QObject):
         want_a = m.has_audio and audio
         vt = at = None
         if want_v:
-            vt = self._pick_track("image" if m.kind == "image" else "video", track_id, t, dur)
-        if want_a:
+            vt = pr.track(vtrack) if vtrack else None
+            if vt is None:
+                vt = self._pick_track("image" if m.kind == "image" else "video", track_id, t, dur)
+        if want_a and atrack and pr.track(atrack) is not None:
+            at = pr.track(atrack)
+        elif want_a:
             tr_pref = pr.track(track_id) if track_id else None
             if vt is not None:
                 at = self._audio_partner_track(vt)
@@ -265,10 +270,19 @@ class Session(QObject):
             keys = [k for k in keys if -1e-6 <= k[0] <= c.duration + 1e-6] or [[0.0, keys[0][1]]]
             c.keyframes[attr] = keys
 
+    def ripple_tracks(self, edited=None) -> set[str]:
+        """Tracks that move in a ripple edit: the edited ones plus every sync-locked track (never locked ones)."""
+        pr = self.project
+        if edited is None:
+            return {t.id for t in pr.tracks if not t.locked}
+        edited = set(edited)
+        return {t.id for t in pr.tracks if not t.locked and (t.id in edited or t.sync_lock)}
+
     def ripple_insert_space(self, t: float, dur: float, track_ids=None):
-        """Đẩy mọi clip từ thời điểm t về sau một khoảng dur (chèn)."""
+        """Đẩy clip từ thời điểm t về sau một khoảng dur (chèn) trên track được sửa và track bật sync lock."""
+        moving = self.ripple_tracks(track_ids)
         for c in list(self.project.clips):
-            if self.track_locked(c.track_id):
+            if c.track_id not in moving:
                 continue
             if c.start >= t - 1e-6:
                 c.start += dur
@@ -310,7 +324,9 @@ class Session(QObject):
                 clips = [c for c in pr.clips if not self.track_locked(c.track_id)]
             else:
                 sel = [c for c in self.selected_clips() if c.start < t < c.end]
-                clips = sel if sel else [c for c in pr.clips if not self.track_locked(c.track_id)]
+                tgt = pr.targeted_ids()
+                clips = sel if sel else [c for c in pr.clips
+                                         if c.track_id in tgt and not self.track_locked(c.track_id)]
         link_map: dict = {}
         n = 0
         for c in list(clips):
@@ -335,9 +351,10 @@ class Session(QObject):
             tracks = {c.track_id for c in victims}
             gap = b - a
             # chỉ dồn khi khoảng trống không còn clip nào trên các track liên quan
-            if all(pr.is_free(tid, a, gap) for tid in tracks):
+            moving = self.ripple_tracks(tracks)
+            if all(pr.is_free(tid, a, gap) for tid in moving):
                 for c in pr.clips:
-                    if c.start >= b - 1e-6 and not self.track_locked(c.track_id):
+                    if c.start >= b - 1e-6 and c.track_id in moving:
                         c.start -= gap
         self.selected = [s for s in self.selected if pr.clip(s)]
         self.selectionChanged.emit()
@@ -353,19 +370,21 @@ class Session(QObject):
         if which == "prev":
             a = min(c.start for c in under)
             gap = t - a
+            moving = self.ripple_tracks({c.track_id for c in under})
             for c in under:
                 self._trim_start(c, t)
             for c in pr.clips:
-                if c.start >= t - 1e-6 and not self.track_locked(c.track_id):
+                if c.start >= t - 1e-6 and c.track_id in moving:
                     c.start -= gap
             self.set_playhead(a)
         else:
             b = max(c.end for c in under)
             gap = b - t
+            moving = self.ripple_tracks({c.track_id for c in under})
             for c in under:
                 self._trim_end(c, t)
             for c in pr.clips:
-                if c.start >= b - 1e-6 and not self.track_locked(c.track_id):
+                if c.start >= b - 1e-6 and c.track_id in moving:
                     c.start -= gap
         self.structure()
 
@@ -377,9 +396,62 @@ class Session(QObject):
         if nxt is None or nxt - prev_end < 1e-4:
             return
         gap = nxt - prev_end
+        moving = self.ripple_tracks({track_id})
+        if not all(pr.is_free(tid, prev_end, gap) for tid in moving):
+            self.message.emit("Can't close the gap: a sync-locked track has clips in that range.", 4000)
+            return
         for c in pr.clips:
-            if c.start >= nxt - 1e-6 and not self.track_locked(c.track_id):
+            if c.start >= nxt - 1e-6 and c.track_id in moving:
                 c.start -= gap
+        self.structure()
+
+    # ------------------------------------------------ lift / extract (Program monitor)
+    def _io_range(self):
+        pr = self.project
+        a, b = pr.in_point, pr.out_point
+        if a < 0 and b < 0:
+            return None
+        a = max(0.0, a)
+        b = b if b >= 0 else pr.duration()
+        return (a, b) if b - a > 1e-4 else None
+
+    def lift(self) -> bool:
+        """Remove the In–Out range from targeted tracks, leaving a gap."""
+        rng = self._io_range()
+        if rng is None:
+            self.message.emit("Mark In and Out first (I / O) to lift a range.", 4000)
+            return False
+        a, b = rng
+        tracks = [t for t in self.project.tracks if t.targeted and not t.locked]
+        for tr in tracks:
+            self.clear_range(tr.id, a, b)
+        self._after_range_edit()
+        return True
+
+    def extract(self) -> bool:
+        """Remove the In–Out range from targeted tracks and close the gap (sync-locked tracks follow)."""
+        rng = self._io_range()
+        if rng is None:
+            self.message.emit("Mark In and Out first (I / O) to extract a range.", 4000)
+            return False
+        a, b = rng
+        pr = self.project
+        edited = [t.id for t in pr.tracks if t.targeted and not t.locked]
+        moving = self.ripple_tracks(edited)
+        for tid in moving:            # sync-locked tracks lose the range too, or they'd drift out of sync
+            self.clear_range(tid, a, b)
+        gap = b - a
+        for c in pr.clips:
+            if c.track_id in moving and c.start >= b - 1e-6:
+                c.start -= gap
+        pr.in_point = pr.out_point = -1.0
+        self.set_playhead(a)
+        self._after_range_edit()
+        return True
+
+    def _after_range_edit(self):
+        self.selected = [s for s in self.selected if self.project.clip(s)]
+        self.selectionChanged.emit()
         self.structure()
 
     # ------------------------------------------------ sao chép
