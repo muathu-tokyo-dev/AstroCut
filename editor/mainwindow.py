@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, Q
                              QToolButton, QWidget)
 
 from . import ffmpeg_utils as fu
-from . import theme
+from . import recent, shortcuts, theme
 from .color import PRESETS
 from .model import (DEFAULT_STILL, MIN_CLIP, TRANSITIONS, Clip, Project, Track, make_srt, parse_srt)
 from .panels.audio_panels import AudioMeter, AudioMixer, EssentialSound
@@ -40,11 +40,12 @@ METER_RATE = 50   # mức âm mỗi giây
 
 class MainWindow(QMainWindow):
     mixReady = pyqtSignal(str, int, object)
+    backToStart = pyqtSignal()
     transcribeDone = pyqtSignal(object, str)
 
     def __init__(self):
         super().__init__()
-        self.settings = QSettings("AstroCut", "AstroCut")
+        self.settings = recent.settings()
         self.s = Session()
         self.assets = Assets()
         self.renderer = Renderer()
@@ -373,6 +374,7 @@ class MainWindow(QMainWindow):
         self._fill_recent()
         act(m, "Save", self.save_project, "Ctrl+S")
         act(m, "Save As…", lambda: self.save_project(True), "Ctrl+Shift+S")
+        act(m, "Back to Start Screen", self.back_to_start, "Ctrl+Shift+W")
         m.addSeparator()
         act(m, "Import Media…", self.import_dialog, "Ctrl+I")
         act(m, "Import Captions (.srt)…", self.import_srt)
@@ -489,13 +491,43 @@ class MainWindow(QMainWindow):
 
     def _fill_recent(self):
         self.recent_menu.clear()
-        for p in (self.settings.value("recent", []) or [])[:8]:
-            self.recent_menu.addAction(p, lambda p=p: self.open_project(p))
+        for e in recent.load()[:10]:
+            p = e["path"]
+            a = self.recent_menu.addAction(("📌 " if e.get("pinned") else "") + p,
+                                           lambda p=p: self.open_project(p))
+            a.setEnabled(os.path.exists(p))
 
-    def _add_recent(self, p):
-        rec = [x for x in (self.settings.value("recent", []) or []) if x != p]
-        self.settings.setValue("recent", [p] + rec[:9])
+    def _project_meta(self) -> dict:
+        pr = self.s.project
+        return {"duration": pr.duration(), "width": pr.width, "height": pr.height, "fps": pr.fps}
+
+    def _add_recent(self, p, thumb=False):
+        meta = self._project_meta()
+        if thumb:
+            meta["thumb"] = self._save_thumbnail(p)
+        recent.touch(p, **meta)
         self._fill_recent()
+
+    def _save_thumbnail(self, path) -> str:
+        """Render a 320 px frame (at the playhead, or 1 s in) into the thumbnail cache."""
+        pr = self.s.project
+        out = recent.thumb_path(path)
+        if not pr.clips:
+            if os.path.exists(out):
+                os.remove(out)
+            return ""
+        dur = pr.duration()
+        t = self.s.playhead if 0 < self.s.playhead < dur else min(1.0, dur / 2)
+        W = 320
+        H = max(2, int(W * pr.height / max(1, pr.width)) // 2 * 2)
+        if H > 320:
+            H = 320
+            W = max(2, int(H * pr.width / max(1, pr.height)) // 2 * 2)
+        try:
+            img, _ = self.renderer.render(pr, t, W, H)
+            return out if img.save(out, "PNG") else ""
+        except Exception:
+            return ""
 
     # ================================================================ tín hiệu
     def _connect(self):
@@ -575,28 +607,65 @@ class MainWindow(QMainWindow):
 
     def new_project(self):
         if self._confirm_discard():
+            self.stop()
             self.s.reset(Project(), None)
 
-    def open_project(self, path=None):
-        if not self._confirm_discard():
-            return
+    def open_project(self, path=None, load_from=None, confirm=True) -> bool:
+        """Open a project. load_from: read the contents from another file (autosave recovery)."""
+        if confirm and not self._confirm_discard():
+            return False
         if not path:
             path, _ = QFileDialog.getOpenFileName(self, "Open Project", self.settings.value("last_dir", ""),
                                                   PROJECT_FILTER)
         if not path:
-            return
+            return False
         try:
-            pr = Project.load(path)
+            pr = Project.load(load_from or path)
         except Exception as ex:
             QMessageBox.critical(self, "Error", f"Could not open project:\n{ex}")
-            return
+            return False
+        self.stop()
         self.settings.setValue("last_dir", os.path.dirname(path))
-        self._add_recent(path)
         self.s.reset(pr, path)
+        self._add_recent(path)
+        if load_from:
+            self.s.dirty = True
+            self._update_title()
+            self.statusBar().showMessage("Recovered from autosave — save to keep these changes.", 8000)
         missing = [m for m in pr.media if not os.path.exists(m)]
         if missing:
             QMessageBox.warning(self, "Missing Media", "Could not find (it may have been moved):\n\n" +
                                 "\n".join(missing[:15]))
+        return True
+
+    def start_with_media(self, paths, place=True):
+        """Import media into the current project, optionally laying it out on the timeline in order."""
+        paths = [p for p in paths if os.path.isfile(p)]
+        if not paths:
+            return 0
+        n = self.s.import_files(paths)
+        if place:
+            t = 0.0
+            for p in paths:
+                made = self.s.place_media(p, t)
+                if made:
+                    t = max(c.end for c in made)
+            self.s.structure()
+            self.s.commit()
+        return n
+
+    def back_to_start(self):
+        if self.queue.busy():
+            QMessageBox.information(self, "AstroCut", "Wait for the export queue to finish first.")
+            return
+        if not self._confirm_discard():
+            return
+        self.stop()
+        self.player.setSource(QUrl())
+        self.source.player.setSource(QUrl())
+        self.s.reset(Project(), None)
+        self.hide()
+        self.backToStart.emit()
 
     def save_project(self, save_as=False) -> bool:
         path = self.s.path
@@ -615,7 +684,11 @@ class MainWindow(QMainWindow):
         self.s.path = path
         self.s.dirty = False
         self.settings.setValue("last_dir", os.path.dirname(path))
-        self._add_recent(path)
+        self._add_recent(path, thumb=True)
+        try:
+            os.remove(recent.autosave_path(path))   # the saved project is now the newest copy
+        except OSError:
+            pass
         self._update_title()
         self.statusBar().showMessage(f"Saved {path}", 4000)
         return True
@@ -623,7 +696,7 @@ class MainWindow(QMainWindow):
     def _autosave(self):
         if self.s.dirty and self.s.path:
             try:
-                self.s.project.save(os.path.splitext(self.s.path)[0] + ".autosave.hcproj")
+                self.s.project.save(recent.autosave_path(self.s.path))
             except Exception:
                 pass
 
@@ -1380,17 +1453,4 @@ class MainWindow(QMainWindow):
         self.statusBar().clearMessage()
 
     def show_shortcuts(self):
-        QMessageBox.information(self, "Keyboard Shortcuts", """
-Playback: Space • J / K / L (reverse / stop / forward, press repeatedly to go faster)
-Frames: ← / → (Shift: 5 frames) • ↑ / ↓ previous / next edit point • Home / End
-Marking: I / O mark in / out • Shift+I / Shift+O go to in / out • Ctrl+Shift+X clear • M marker
-Tools: V selection • B ripple edit • N rolling edit • R rate stretch • C razor • Y slip • U slide • H hand • T type
-Editing: Ctrl+K add edit • Ctrl+Shift+K add edit to all tracks • Q / W ripple trim previous / next
-Delete: Delete • Shift+Delete ripple delete
-Source: , insert • . overwrite
-Edit: Ctrl+Z / Ctrl+Shift+Z • Ctrl+C / Ctrl+V • Ctrl+Alt+V paste attributes • Ctrl+L link
-Clip: Ctrl+R speed / duration • Ctrl+D video transition • Ctrl+Shift+D audio transition
-Graphics: Ctrl+T new text layer
-Timeline: = / - zoom in / out • \\ zoom to sequence • S toggle snapping • Alt+wheel zoom
-Interface: ` maximize panel • Alt+Shift+1…7 switch workspace
-File: Ctrl+I import • Ctrl+S save • Ctrl+M export media • Ctrl+Shift+E export frame""".strip())
+        shortcuts.show(self)

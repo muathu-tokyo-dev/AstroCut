@@ -239,6 +239,21 @@ QDialog {{ background: {PANEL}; }}
 #Duration {{ color: #d8d8d8; font-size: 14px; background: transparent; }}
 #Value {{ color: {ACCENT_2}; background: transparent; }}
 #Dim {{ color: {TEXT_DIM}; background: transparent; }}
+
+/* ---------- home screen */
+#HomeSide {{ background: {GUTTER}; border-right: 1px solid #0c0c0c; }}
+#HomeSide QLabel {{ background: transparent; }}
+#HomeBrand {{ color: {TEXT_BRIGHT}; font-size: 20px; font-weight: 600; }}
+#HomeTitle {{ color: {TEXT_BRIGHT}; font-size: 18px; font-weight: 600; background: transparent; }}
+QPushButton#HomeAction {{ text-align: left; padding: 7px 12px; border-radius: 4px; }}
+QPushButton#HomeLink {{ background: transparent; border: none; color: {ACCENT_2}; text-align: left; padding: 2px 0; }}
+QPushButton#HomeLink:hover {{ text-decoration: underline; }}
+#RecoveryBar {{ background: #3a3220; border: 1px solid #6b5a2a; border-radius: 4px; }}
+#RecoveryBar QLabel {{ color: #f0d79a; background: transparent; }}
+QListView#Recent {{ background: {PANEL}; border: none; outline: none; }}
+#DropZone {{ border: 1px dashed #555; border-radius: 6px; background: {FIELD}; }}
+#DropZone[hover="true"] {{ border-color: {ACCENT}; background: #1d2633; }}
+#ErrorText {{ color: #ff7b72; background: transparent; }}
 """
 
 
@@ -548,5 +563,17 @@ def _icon_pixmap(name: str, size: int, color: str) -> QPixmap:
     elif name == "plus":
         line(10, 4, 10, 16)
         line(4, 10, 16, 10)
+    elif name == "import":
+        p.drawRoundedRect(QRectF(3, 11, 14, 6), 1.5, 1.5)
+        line(10, 2.5, 10, 12)
+        poly([(10, 13), (7, 9.5), (13, 9.5)], fill=True)
+    elif name in ("pin", "pin_on"):
+        poly([(7, 3), (13, 3), (12, 9), (15, 12), (5, 12), (8, 9)], fill=(name == "pin_on"))
+        line(10, 12, 10, 18)
+    elif name == "dots":
+        for y in (5, 10, 15):
+            p.setBrush(col)
+            p.drawEllipse(QPointF(10, y), 1.3, 1.3)
+        p.setBrush(Qt.BrushStyle.NoBrush)
     p.end()
     return pm

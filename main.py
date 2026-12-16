@@ -8,7 +8,7 @@ import sys
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication
 
-from editor.mainwindow import MainWindow
+from editor.app import AppController
 from editor.theme import apply_theme
 
 
@@ -27,10 +27,8 @@ def main():
     app.setApplicationName("AstroCut")
     app.setWindowIcon(QIcon(ICON))
     apply_theme(app)
-    w = MainWindow()
-    w.show()
-    if len(sys.argv) > 1 and sys.argv[1].lower().endswith(".hcproj"):
-        w.open_project(sys.argv[1])
+    ctl = AppController()
+    ctl.start(sys.argv)   # Home screen, or straight to the editor when a .hcproj is passed
     sys.exit(app.exec())
 
 
