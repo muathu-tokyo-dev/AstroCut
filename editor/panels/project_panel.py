@@ -123,10 +123,19 @@ class _FileDrop:
             self.on_files(dropped_files(e.mimeData()))
 
 
+def _drag_line(project, key: str) -> str:
+    """MEDIA_MIME line for a Project item: a file path, or "path|in|out" for a subclip ("sub:<id>")."""
+    sc = project.subclip(key) if project is not None and key.startswith("sub:") else None
+    return f"{sc['path']}|{sc['in']}|{sc['out']}" if sc else key
+
+
 class _Tree(_FileDrop, QTreeWidget):
+    project = None      # callable returning the Project (set by ProjectPanel)
+
     def mimeData(self, items):
         md = QMimeData()
-        paths = [i.data(0, ROLE_PATH) for i in items if i.data(0, ROLE_PATH)]
+        pr = self.project() if self.project else None
+        paths = [_drag_line(pr, i.data(0, ROLE_PATH)) for i in items if i.data(0, ROLE_PATH)]
         md.setData(MEDIA_MIME, "\n".join(paths).encode("utf-8"))
         return md
 
@@ -135,9 +144,12 @@ class _Tree(_FileDrop, QTreeWidget):
 
 
 class _Grid(_FileDrop, QListWidget):
+    project = None
+
     def mimeData(self, items):
         md = QMimeData()
-        md.setData(MEDIA_MIME, "\n".join(i.data(ROLE_PATH) for i in items).encode("utf-8"))
+        pr = self.project() if self.project else None
+        md.setData(MEDIA_MIME, "\n".join(_drag_line(pr, i.data(ROLE_PATH)) for i in items).encode("utf-8"))
         return md
 
     def mimeTypes(self):
@@ -172,6 +184,7 @@ class ProjectPanel(QWidget):
         v.addWidget(top)
 
         self.tree = _Tree()
+        self.tree.project = lambda: self.s.project
         self.tree.setHeaderLabels(["Name", "Type", "Duration", "Frame Size", "FPS"])
         self.tree.setColumnWidth(0, 200)
         self.tree.setAlternatingRowColors(True)
@@ -186,6 +199,7 @@ class ProjectPanel(QWidget):
         self.tree.customContextMenuRequested.connect(self._menu)
 
         self.grid = _Grid()
+        self.grid.project = lambda: self.s.project
         self.grid.setViewMode(QListWidget.ViewMode.IconMode)
         self.grid.setIconSize(QSize(150, 84))
         self.grid.setGridSize(QSize(166, 124))
@@ -288,6 +302,28 @@ class ProjectPanel(QWidget):
             g.setData(ROLE_PATH, m.path)
             g.setToolTip(m.path)
             self.grid.addItem(g)
+        for sc in sorted(pr.subclips, key=lambda x: x["name"].lower()):
+            m = pr.media.get(sc["path"])
+            if m is None or (q and q not in sc["name"].lower()):
+                continue
+            n += 1
+            key = "sub:" + sc["id"]
+            dur = fmt_tc(sc["out"] - sc["in"], pr.fps)
+            tip = f"Subclip of {m.name}: {fmt_tc(sc['in'], pr.fps)} – {fmt_tc(sc['out'], pr.fps)}"
+            res = f"{m.width}×{m.height}" if m.width else ""
+            it = QTreeWidgetItem([sc["name"], "Subclip", dur, res, f"{m.fps:.2f}" if m.kind == "video" else ""])
+            it.setData(0, ROLE_PATH, key)
+            it.setIcon(0, self._icon(m))
+            it.setToolTip(0, tip)
+            parent = bins.get(sc.get("bin", ""))
+            if parent is not None:
+                parent.addChild(it)
+            else:
+                self.tree.addTopLevelItem(it)
+            g = QListWidgetItem(self._icon(m), f"{sc['name']}\n{dur}")
+            g.setData(ROLE_PATH, key)
+            g.setToolTip(tip)
+            self.grid.addItem(g)
         self.count.setText(f"{n} item" if n == 1 else f"{n} items")
 
     def _refresh_icon(self, path):
@@ -295,8 +331,9 @@ class ProjectPanel(QWidget):
         if m is None:
             return
         ic = self._icon(m)
+        keys = {path} | {"sub:" + x["id"] for x in self.s.project.subclips if x["path"] == path}
         for i in range(self.grid.count()):
-            if self.grid.item(i).data(ROLE_PATH) == path:
+            if self.grid.item(i).data(ROLE_PATH) in keys:
                 self.grid.item(i).setIcon(ic)
         it = self.tree.invisibleRootItem()
         stack = [it]
@@ -304,7 +341,7 @@ class ProjectPanel(QWidget):
             node = stack.pop()
             for k in range(node.childCount()):
                 ch = node.child(k)
-                if ch.data(0, ROLE_PATH) == path:
+                if ch.data(0, ROLE_PATH) in keys:
                     ch.setIcon(0, ic)
                 stack.append(ch)
 
@@ -336,8 +373,9 @@ class ProjectPanel(QWidget):
             for b in [""] + self.s.project.bins:
                 mv.addAction(b or "(Root)", lambda b=b: self._move_to_bin(paths, b))
             m.addAction("Create Proxies", lambda: self._proxy(paths))
+            real = self._real(paths[0])
             m.addAction("Reveal in Explorer", lambda: QDesktopServices.openUrl(
-                QUrl.fromLocalFile(os.path.dirname(paths[0]))))
+                QUrl.fromLocalFile(os.path.dirname(real))))
             m.addSeparator()
             m.addAction("Remove from Project", self.remove_selected)
         else:
@@ -345,9 +383,16 @@ class ProjectPanel(QWidget):
             m.addAction("New Bin", self.new_bin)
         m.exec(self.sender().viewport().mapToGlobal(pos))
 
+    def _real(self, key: str) -> str:
+        sc = self.s.project.subclip(key) if key.startswith("sub:") else None
+        return sc["path"] if sc else key
+
     def _move_to_bin(self, paths, b):
         for p in paths:
-            if p in self.s.project.media:
+            sc = self.s.project.subclip(p) if p.startswith("sub:") else None
+            if sc is not None:
+                sc["bin"] = b
+            elif p in self.s.project.media:
                 self.s.project.media[p].bin = b
         self.s.dirty = True
         self.rebuild()
@@ -365,7 +410,12 @@ class ProjectPanel(QWidget):
 
     def remove_selected(self):
         paths = self.selected_paths()
-        used = {c.path for c in self.s.project.clips}
+        subs = {p[4:] for p in paths if p.startswith("sub:")}
+        if subs:    # a subclip is only a saved range: removing it never touches the timeline
+            self.s.project.subclips = [x for x in self.s.project.subclips if x["id"] not in subs]
+            self.s.commit()
+            paths = [p for p in paths if not p.startswith("sub:")]
+        used = {c.path for c in self.s.project.clips} | {x["path"] for x in self.s.project.subclips}
         busy = [p for p in paths if p in used]
         if busy:
             QMessageBox.information(self, "Project", "Cannot remove media that is used in the timeline:\n" +

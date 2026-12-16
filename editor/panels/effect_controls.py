@@ -654,7 +654,7 @@ class EffectControls(QWidget):
             self.blend.currentIndexChanged.connect(self._set_blend)
             g.addWidget(self.blend, 1, 2, 1, 2)
             self._mask_rows(g, 2, c)
-            if c.kind == "video":
+            if c.kind in ("video", "nest"):
                 g = section("Time Remapping")
                 self._row(g, 0, "Speed", "remap", 0, 1000, 5, 1, factor=100, suffix=" %")
                 note = QLabel("Keyframe Speed to ramp or freeze (0 %). Video only — audio keeps the clip speed.")
@@ -703,7 +703,7 @@ class EffectControls(QWidget):
             self._plain(g, 0, "Fade In", "audio_fade_in", 0, 30, 0.25, 2, suffix=" s", audio=True)
             self._plain(g, 1, "Fade Out", "audio_fade_out", 0, 30, 0.25, 2, suffix=" s", audio=True)
 
-        if c.kind in ("video", "audio"):
+        if c.kind in ("video", "audio", "nest"):
             g = section("Speed / Duration")
             info = QLabel(f"Speed {c.speed * 100:g}%  •  Duration {c.duration:.2f}s")
             info.setObjectName("Dim")

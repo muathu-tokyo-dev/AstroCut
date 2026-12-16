@@ -19,8 +19,8 @@ from . import ffmpeg_utils as fu
 from . import recent, shortcuts, theme
 from .color import PRESETS
 from .effects import EFFECT_DEFS, new_effect
-from .model import (DEFAULT_STILL, MASK_DEFAULT, MIN_CLIP, TRANSITIONS, Clip, Project, Track, make_srt, new_id,
-                    parse_srt)
+from .model import (DEFAULT_STILL, MASK_DEFAULT, MIN_CLIP, TIMED_KINDS, TRANSITIONS, Clip, Project, Track, make_srt,
+                    new_id, parse_srt)
 from .panels.audio_panels import AudioMeter, AudioMixer, EssentialSound
 from .panels.color_fx import EffectsPanel, LumetriPanel, ScopesPanel
 from .panels.effect_controls import EffectControls
@@ -44,7 +44,7 @@ WORKSPACES = ["Assembly", "Editing", "Color", "Effects", "Audio", "Graphics", "C
 METER_RATE = 50   # mức âm mỗi giây
 
 
-VFX_KINDS = ("video", "image", "text", "shape", "adjust")   # clip kinds that take video effects
+VFX_KINDS = ("video", "image", "text", "shape", "adjust", "nest")   # clip kinds that take video effects
 
 class MainWindow(QMainWindow):
     mixReady = pyqtSignal(str, int, object)
@@ -425,6 +425,12 @@ class MainWindow(QMainWindow):
         act(m, "Apply Audio Transition", lambda: self.default_transition(True), "Ctrl+Shift+D")
         act(m, "Mute / Unmute Clip", self.timeline._toggle_mute)
         act(m, "Enable / Disable Clip", lambda: s.toggle_enabled(), "Shift+E")
+        m.addSeparator()
+        act(m, "Make Subclip…", self.make_subclip, "Ctrl+U")
+        act(m, "Group", s.group_selected, "Ctrl+G")
+        act(m, "Ungroup", s.ungroup_selected, "Ctrl+Shift+G")
+        act(m, "Nest…", self.nest)
+        act(m, "Un-nest", lambda: s.unnest())
 
         m = mb.addMenu("&Sequence")
         act(m, "Add Edit", lambda: s.razor(s.playhead), "Ctrl+K")
@@ -806,7 +812,11 @@ class MainWindow(QMainWindow):
         t = self.s.playhead
         ids = []
         for p in paths:
-            made = self.s.place_media(p, t, None, mode=mode)
+            sc = self.s.project.subclip(p) if p.startswith("sub:") else None
+            if sc is not None:
+                made = self.s.place_media(sc["path"], t, None, sc["in"], sc["out"], mode=mode)
+            else:
+                made = self.s.place_media(p, t, None, mode=mode)
             if made:
                 t = max(c.end for c in made)
                 ids += [c.id for c in made]
@@ -821,7 +831,59 @@ class MainWindow(QMainWindow):
         if d is not None and not d.isHidden():
             d.raise_()
 
+    def subclip_range(self) -> tuple | None:
+        """What Make Subclip uses: the Source Monitor's In/Out (unless the timeline has focus),
+        else the selected timeline clip's source range, else the whole clip in the Source Monitor."""
+        fw = QApplication.focusWidget()
+        in_tl = fw is not None and (fw is self.timeline or self.timeline.isAncestorOf(fw))
+        src = self.source
+        m = src.media
+        if m is not None and m.kind != "image" and not in_tl and (src.in_pt >= 0 or src.out_pt >= 0):
+            a = max(0.0, src.in_pt)
+            b = src.out_pt if src.out_pt > a else m.duration
+            return m.path, a, b
+        c = self.s.primary()
+        if c is not None and c.kind in ("video", "audio"):
+            return c.path, c.in_point, c.in_point + c.source_duration
+        if m is not None and m.kind != "image":
+            return m.path, 0.0, m.duration
+        return None
+
+    def make_subclip(self, name: str | None = None):
+        rng = self.subclip_range()
+        if rng is None:
+            self.s.message.emit("Open a clip in the Source Monitor (with In / Out) or select a clip first.", 5000)
+            return None
+        path, a, b = rng
+        if name is None:
+            m = self.s.project.media.get(path)
+            base = os.path.splitext(m.name)[0] if m else "Subclip"
+            n = sum(1 for x in self.s.project.subclips if x["path"] == path) + 1
+            name, ok = QInputDialog.getText(self, "Make Subclip", "Subclip name:", text=f"{base}.Subclip {n:03d}")
+            if not ok:
+                return None
+        sc = self.s.make_subclip(path, a, b, name)
+        if sc:
+            self.project_panel.rebuild()
+            self.s.message.emit(f"Subclip \"{sc['name']}\" ({fmt_tc(sc['out'] - sc['in'], self.s.project.fps)})"
+                                " added to the Project panel.", 4000)
+        return sc
+
+    def nest(self, name: str | None = None):
+        if not self.s.selected:
+            self.s.message.emit("Select the clips to nest first.", 3000)
+            return None
+        if name is None:
+            n = sum(1 for c in self.s.project.clips if c.kind == "nest") + 1
+            name, ok = QInputDialog.getText(self, "Nested Sequence Name", "Name:", text=f"Nested Sequence {n:02d}")
+            if not ok:
+                return None
+        return self.s.nest_selected(name)
+
     def open_in_source(self, path, in_pt=-1.0, out_pt=-1.0, at=None):
+        sc = self.s.project.subclip(path) if path.startswith("sub:") else None
+        if sc is not None:
+            path, in_pt, out_pt, at = sc["path"], sc["in"], sc["out"], sc["in"]
         m = self.s.ensure_media(path)
         if m is None:
             return
@@ -837,6 +899,8 @@ class MainWindow(QMainWindow):
             self.open_in_source(c.path, c.in_point, c.in_point + c.source_duration, c.in_point)
         elif c.kind in ("text", "shape"):
             self.show_panel("graphics")
+        elif c.kind == "nest":
+            self.s.message.emit("AstroCut has one sequence: use Clip > Un-nest to edit the clips inside.", 5000)
 
     def _source_insert(self, path, a, b, mode):
         pr = self.s.project
@@ -1036,7 +1100,7 @@ class MainWindow(QMainWindow):
         du.setDecimals(2)
         du.setSuffix(" s")
         du.setValue(c0.duration)
-        timed = c0.kind in ("video", "audio")
+        timed = c0.kind in TIMED_KINDS
         sp.setEnabled(timed)
         src = c0.source_duration
 
@@ -1070,7 +1134,7 @@ class MainWindow(QMainWindow):
         pr = self.s.project
         for c in clips:
             old_end = c.end
-            if c.kind in ("video", "audio"):
+            if c.kind in TIMED_KINDS:
                 span = c.source_duration
                 c.speed = sp.value() / 100
                 c.duration = span / c.speed

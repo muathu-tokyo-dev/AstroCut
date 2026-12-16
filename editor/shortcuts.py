@@ -10,7 +10,7 @@ Editing: Ctrl+K add edit • Ctrl+Shift+K add edit to all tracks • Q / W rippl
 Delete: Delete • Shift+Delete ripple delete
 Source: , insert • . overwrite (to patched tracks) • Program: ; lift • ' extract (In–Out on targeted tracks)
 Edit: Ctrl+Z / Ctrl+Shift+Z • Ctrl+C / Ctrl+V • Ctrl+Alt+V paste attributes • Ctrl+L link
-Clip: Ctrl+R speed / duration • Ctrl+D video transition • Ctrl+Shift+D audio transition
+Clip: Ctrl+R speed / duration • Ctrl+D video transition • Ctrl+Shift+D audio transition • Ctrl+U make subclip • Ctrl+G / Ctrl+Shift+G group / ungroup
 Graphics: Ctrl+T new text layer
 Timeline: = / - zoom in / out • \\ zoom to sequence • S toggle snapping • Alt+wheel zoom
 Interface: ` maximize panel • Alt+Shift+1…7 switch workspace

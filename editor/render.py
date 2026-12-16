@@ -335,6 +335,8 @@ class Renderer:
         self.images: dict = {}
         self.lumetri_images: OrderedDict = OrderedDict()
         self.boxes: dict[str, QPolygonF] = {}
+        self._nests: dict = {}      # nest clip id -> (its nested dict, Project built from it)
+        self._depth = 0
 
     def clear(self):
         for r in self.readers.values():
@@ -408,9 +410,22 @@ class Renderer:
         return max(0.0, min(src, hi))
 
     # ------------------------------------------------ dựng khung hình
-    def render(self, project: Project, t: float, W: int, H: int) -> tuple[QImage, np.ndarray]:
-        canvas = QImage(W, H, QImage.Format.Format_RGB32)
-        canvas.fill(QColor(0, 0, 0))
+    def _nest(self, project: Project, c: Clip) -> Project | None:
+        hit = self._nests.get(c.id)
+        if hit is not None and hit[0] is c.nested:
+            return hit[1]
+        sub = project.nest_project(c)
+        self._nests[c.id] = (c.nested, sub)     # keeping the dict alive makes the `is` test safe
+        return sub
+
+    def render(self, project: Project, t: float, W: int, H: int,
+               transparent: bool = False) -> tuple[QImage, np.ndarray]:
+        if transparent:     # a nested sequence: empty areas show the layers below it
+            canvas = QImage(W, H, QImage.Format.Format_ARGB32_Premultiplied)
+            canvas.fill(Qt.GlobalColor.transparent)
+        else:
+            canvas = QImage(W, H, QImage.Format.Format_RGB32)
+            canvas.fill(QColor(0, 0, 0))
         arr = image_view(canvas)
         p = QPainter(canvas)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -474,6 +489,19 @@ class Renderer:
                 return
             img = np_to_qimage(frame)
             fit = min(W / img.width(), H / img.height())
+        elif c.kind == "nest":
+            sub = self._nest(project, c)
+            if sub is None or self._depth > 8:
+                return
+            boxes = self.boxes
+            self._depth += 1
+            try:
+                img, _ = self.render(sub, c.in_point + c.remap_offset(t - c.start) * c.speed, W, H,
+                                     transparent=True)
+            finally:
+                self._depth -= 1
+                self.boxes = boxes
+            fit = 1.0
         else:  # text / shape
             img = graphics.layer(c, W, H)
             if img is None:

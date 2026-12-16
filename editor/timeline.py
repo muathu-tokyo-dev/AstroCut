@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QFrame, QHBoxLayout, QInput
                              QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget)
 
 from . import theme
-from .model import MIN_CLIP, TRANSITIONS, Clip, Track
+from .model import MIN_CLIP, TIMED_KINDS, TRANSITIONS, Clip, Track
 from .session import Session
 
 HEADER_W = 244
@@ -89,7 +89,7 @@ def fmt_tc(t: float, fps: int = 30) -> str:
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}:{f:02d}"
 
 
-VISUAL_KINDS = ("video", "image", "color", "adjust", "text", "shape")
+VISUAL_KINDS = ("video", "image", "color", "adjust", "text", "shape", "nest")
 RENDER_COLORS = {0: QColor(70, 185, 95), 1: QColor(222, 190, 48), 2: QColor(222, 64, 52)}
 
 
@@ -106,7 +106,7 @@ def clip_cost(c: Clip) -> int:
         cost += 1
     if abs(c.speed - 1.0) > 1e-6:
         cost += 1
-    if c.kind == "adjust":
+    if c.kind in ("adjust", "nest"):
         cost += 1
     cost += sum(1 for e in c.effects if e.get("on", True))
     if c.trans_in or c.trans_out:
@@ -466,6 +466,25 @@ class TimelineCanvas(QWidget):
             p.setFont(self.font())
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
 
+    def _paint_nest(self, p: QPainter, c: Clip, area: QRectF):
+        inner = c.nested.get("clips", [])
+        order = [t["id"] for t in c.nested.get("tracks", [])]
+        if not inner or not order:
+            return
+        rows = max(1, len(order))
+        rh = max(2.0, min(6.0, (area.height() - rows) / rows))
+        ns = max(1e-6, c.speed)
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        for d in inner:
+            row = order.index(d["track_id"]) if d["track_id"] in order else 0
+            x0 = area.x() + (d["start"] - c.in_point) / ns * self.pps
+            x1 = area.x() + (d["start"] + d["duration"] - c.in_point) / ns * self.pps
+            col = QColor(theme.CLIP_COLORS.get(d["kind"], theme.CLIP_COLORS["video"])).lighter(130)
+            col.setAlpha(200)
+            p.fillRect(QRectF(x0, area.y() + row * (rh + 1), max(1.0, x1 - x0 - 1), rh), col)
+        p.restore()
+
     def _paint_clip(self, p: QPainter, c: Clip, tr: Track, ty, h, selected: bool):
         r = self.clip_rect(c, ty, h)
         if r.right() < HEADER_W or r.left() > self.width():
@@ -505,6 +524,9 @@ class TimelineCanvas(QWidget):
                 for x in xs:
                     p.drawPixmap(QRectF(x, r.y() + name_h + 1, tw, th), pm, QRectF(pm.rect()))
                 p.setOpacity(1.0)
+        # nested sequence: its clips as thin bars (picture above, sound below)
+        if c.kind == "nest" and c.nested and r.height() > 24:
+            self._paint_nest(p, c, QRectF(r.x(), r.y() + name_h + 2, r.width(), r.height() - name_h - 4))
         # dạng sóng
         if c.kind == "audio" and self.assets is not None:
             wave = self.assets.waves.get(wave_key(c.path, c.stream))
@@ -522,6 +544,8 @@ class TimelineCanvas(QWidget):
             badges.append("muted")
         if not c.enabled:
             badges.append("disabled")
+        if c.group_id:
+            badges.append("group")
         txt = (" ".join(f"[{b}]" for b in badges) + " " + label).strip()
         fx = bool(c.keyframes) or c.has_lumetri() or bool(c.effects) or (c.kind == "audio" and (c.role or c.denoise or c.enhance))
         x0 = r.x() + 4
@@ -699,7 +723,7 @@ class TimelineCanvas(QWidget):
         edge = self._edge_at(c, r, pos)
         was_selected = c.id in self.s.selected and len(self.s.selected) > len(self.pr.linked(c))
         if c.id not in self.s.selected or shift:
-            self.s.select([c.id], add=shift, linked=not alt)
+            self.s.select([c.id], add=shift, linked=not alt, grouped=not alt)
         snap_all = {x.id: copy.deepcopy(x) for x in self.pr.clips}
         group = self.s.selected_clips()
         d = {"x0": pos.x(), "y0": pos.y(), "clip": c.id, "orig": snap_all, "moved": False,
@@ -887,7 +911,7 @@ class TimelineCanvas(QWidget):
         if edge == "l":
             new_start = self._snap(max(0.0, o.start + dt), ignore)
             delta = new_start - o.start
-            if c.kind in ("video", "audio"):
+            if c.kind in TIMED_KINDS:
                 delta = max(delta, -o.in_point / o.speed)
             delta = min(delta, o.duration - MIN_CLIP)
             left = max((x.end for x in pr.clips_on(c.track_id) if x.id not in ignore and x.end <= o.start + 1e-4),
@@ -895,7 +919,7 @@ class TimelineCanvas(QWidget):
             delta = max(delta, left - o.start)
             c.start = o.start + delta
             c.duration = o.duration - delta
-            if c.kind in ("video", "audio"):
+            if c.kind in TIMED_KINDS:
                 c.in_point = o.in_point + delta * o.speed
             if c.keyframes:
                 self.s._shift_keys(c, -delta)
@@ -929,7 +953,7 @@ class TimelineCanvas(QWidget):
         if edge == "l":
             c.start = o.start + delta
             c.duration = o.duration - delta
-            if c.kind in ("video", "audio"):
+            if c.kind in TIMED_KINDS:
                 c.in_point = o.in_point + delta * o.speed
             if c.keyframes:
                 self.s._shift_keys(c, -delta)
@@ -951,12 +975,12 @@ class TimelineCanvas(QWidget):
                 c.duration = max(MIN_CLIP, o.duration + delta)
             pivot = o0.end
         else:
-            delta_in = min(max(dt, -o0.in_point / o0.speed if o0.kind in ("video", "audio") else -1e9),
+            delta_in = min(max(dt, -o0.in_point / o0.speed if o0.kind in TIMED_KINDS else -1e9),
                            o0.duration - MIN_CLIP)
             for i in ids:
                 c, o = pr.clip(i), d["orig"][i]
                 c.duration = o.duration - delta_in
-                if c.kind in ("video", "audio"):
+                if c.kind in TIMED_KINDS:
                     c.in_point = o.in_point + delta_in * o.speed
                 if c.keyframes:
                     self.s._shift_keys(c, -delta_in)
@@ -979,19 +1003,19 @@ class TimelineCanvas(QWidget):
         delta = max(delta, -(oa.duration - MIN_CLIP))
         delta = min(delta, ob.duration - MIN_CLIP)
         delta = min(delta, pr.max_duration(oa) - oa.duration)
-        if ob.kind in ("video", "audio"):
+        if ob.kind in TIMED_KINDS:
             delta = max(delta, -ob.in_point / ob.speed)
         a.duration = oa.duration + delta
         b.start = ob.start + delta
         b.duration = ob.duration - delta
-        if b.kind in ("video", "audio"):
+        if b.kind in TIMED_KINDS:
             b.in_point = ob.in_point + delta * ob.speed
 
     def _do_rate(self, d, dt, pos):
         pr = self.pr
         for i in d["ids"]:
             c, o = pr.clip(i), d["orig"][i]
-            if c.kind not in ("video", "audio"):
+            if c.kind not in TIMED_KINDS:
                 if d["edge"] == "r":
                     c.duration = max(MIN_CLIP, o.duration + dt)
                 continue
@@ -1011,7 +1035,7 @@ class TimelineCanvas(QWidget):
         pr = self.pr
         for i in d["ids"]:
             c, o = pr.clip(i), d["orig"][i]
-            if c.kind not in ("video", "audio"):
+            if c.kind not in TIMED_KINDS:
                 continue
             m = pr.media.get(c.path)
             hi = (m.duration - o.source_duration) if m and m.duration > 0 else o.in_point
@@ -1024,9 +1048,9 @@ class TimelineCanvas(QWidget):
         prev, nxt = pr.neighbors(o)
         lo = -(prev.duration - MIN_CLIP) if prev else -o.start
         hi = (nxt.duration - MIN_CLIP) if nxt else 1e9
-        if prev and prev.kind in ("video", "audio"):
+        if prev and prev.kind in TIMED_KINDS:
             hi = min(hi, pr.max_duration(prev) - prev.duration)
-        if nxt and nxt.kind in ("video", "audio"):
+        if nxt and nxt.kind in TIMED_KINDS:
             lo = max(lo, -nxt.in_point / nxt.speed)
         delta = max(lo, min(hi, dt))
         c.start = o.start + delta
@@ -1038,7 +1062,7 @@ class TimelineCanvas(QWidget):
             on = d["orig"][nxt.id]
             nc.start = on.start + delta
             nc.duration = on.duration - delta
-            if nc.kind in ("video", "audio"):
+            if nc.kind in TIMED_KINDS:
                 nc.in_point = on.in_point + delta * on.speed
 
     def mouseReleaseEvent(self, e):
@@ -1066,7 +1090,7 @@ class TimelineCanvas(QWidget):
         if not d["moved"]:
             if d.get("was_selected"):
                 alt = bool(e.modifiers() & Qt.KeyboardModifier.AltModifier)
-                self.s.select([d["clip"]], linked=not alt)
+                self.s.select([d["clip"]], linked=not alt, grouped=not alt)
             return
         if d.get("invalid"):
             self._restore(d)
@@ -1179,6 +1203,15 @@ class TimelineCanvas(QWidget):
             m.addAction("Unlink", self.s.unlink_selected)
         elif len(self.s.selected) > 1:
             m.addAction("Link", self.s.link_selected)
+        if c.group_id:
+            m.addAction("Ungroup (Ctrl+Shift+G)", self.s.ungroup_selected)
+        elif len(self.s.selected) > 1:
+            m.addAction("Group (Ctrl+G)", self.s.group_selected)
+        m.addAction("Nest…", lambda: win.nest())
+        if c.kind == "nest":
+            m.addAction("Un-nest", lambda: self.s.unnest(c))
+        if c.kind in ("video", "audio"):
+            m.addAction("Make Subclip… (Ctrl+U)", lambda: win.make_subclip())
         m.addAction("Copy (Ctrl+C)", self.s.copy_selection)
         m.addAction("Paste Attributes (Ctrl+Alt+V)", self.s.paste_attributes)
         m.addAction("Rename…", lambda: self._rename_clip(c))

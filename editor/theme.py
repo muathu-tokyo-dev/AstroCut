@@ -32,6 +32,7 @@ CLIP_COLORS = {
     "shape": QColor(186, 104, 190),
     "color": QColor(214, 128, 205),
     "adjust": QColor(226, 140, 222),
+    "nest": QColor(176, 168, 72),     # nested sequence: olive
     "audio": QColor(48, 112, 72),     # green
     "caption": QColor(214, 122, 52),  # orange
 }

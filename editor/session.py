@@ -8,8 +8,10 @@ import re
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 from . import ffmpeg_utils as fu
-from .model import (DEFAULT_STILL, MIN_CLIP, Clip, History, MediaInfo, Project, Track, media_kind_from_ext,
-                    new_id)
+from dataclasses import asdict
+
+from .model import (DEFAULT_STILL, MIN_CLIP, TIMED_KINDS, Clip, History, MediaInfo, Project, Track,
+                    media_kind_from_ext, new_id)
 
 
 class Session(QObject):
@@ -104,9 +106,13 @@ class Session(QObject):
     def selected_clips(self) -> list[Clip]:
         return [c for c in (self.project.clip(i) for i in self.selected) if c]
 
-    def select(self, ids, add=False, linked=None):
+    def select(self, ids, add=False, linked=None, grouped=True):
         linked = self.linked_selection if linked is None else linked
         ids = [i for i in ids if i]
+        if grouped:     # a grouped clip brings the whole group (Alt+click picks one clip)
+            gids = {c.group_id for c in (self.project.clip(i) for i in ids) if c and c.group_id}
+            if gids:
+                ids = [c.id for c in self.project.clips if c.group_id in gids and c.id not in ids] + ids
         if linked:
             more = []
             for i in ids:
@@ -290,7 +296,7 @@ class Session(QObject):
         src = c.remap_offset(d)
         c.start = new_start
         c.duration = max(MIN_CLIP, c.duration - d)
-        if c.kind in ("video", "audio"):
+        if c.kind in TIMED_KINDS:
             c.in_point += src * c.speed
         self._shift_keys(c, -d)
 
@@ -333,7 +339,7 @@ class Session(QObject):
         left_dur = t - c.start
         right.start = t
         right.duration = c.end - t
-        if c.kind in ("video", "audio"):
+        if c.kind in TIMED_KINDS:
             right.in_point = c.in_point + c.remap_offset(left_dur) * c.speed
         c.duration = left_dur
         right.keyframes = {}
@@ -539,6 +545,8 @@ class Session(QObject):
             c.start = t + d["start"]
             if c.link_id:
                 c.link_id = link_map.setdefault(c.link_id, new_id())
+            if c.group_id:
+                c.group_id = link_map.setdefault("g" + c.group_id, new_id())
             if not pr.track(c.track_id):
                 c.track_id = self._pick_track(c.kind, None, c.start, c.duration).id
             pr.clips.append(c)
@@ -637,6 +645,134 @@ class Session(QObject):
         for c in self.selected_clips():
             c.link_id = ""
         self.commit()
+
+    # ------------------------------------------------ group / subclip / nest (Clip menu)
+    def group_selected(self) -> bool:
+        clips = self.selected_clips()
+        if len(clips) < 2:
+            self.message.emit("Select two or more clips to group.", 3000)
+            return False
+        gid = new_id()
+        for c in clips:
+            c.group_id = gid
+        self.commit()
+        return True
+
+    def ungroup_selected(self) -> bool:
+        clips = [c for c in self.selected_clips() if c.group_id]
+        if not clips:
+            return False
+        gids = {c.group_id for c in clips}
+        for c in self.project.clips:
+            if c.group_id in gids:
+                c.group_id = ""
+        self.commit()
+        return True
+
+    def make_subclip(self, path: str, a: float, b: float, name: str = "") -> dict | None:
+        """Save a range of a media file as its own Project item."""
+        m = self.project.media.get(path)
+        if m is None or m.kind == "image" or b - a < MIN_CLIP:
+            return None
+        base = os.path.splitext(m.name)[0]
+        n = sum(1 for x in self.project.subclips if x["path"] == path) + 1
+        sc = {"id": new_id(), "name": name.strip() or f"{base}.Subclip {n:03d}", "path": path,
+              "in": round(max(0.0, a), 4), "out": round(min(m.duration, b), 4), "bin": m.bin}
+        self.project.subclips.append(sc)
+        self.commit()
+        return sc
+
+    def _free_track(self, kind: str, start: float, dur: float, prefer: str | None = None) -> Track:
+        """A track for `kind` with room at [start, start + dur): `prefer` if free, else any, else a new one."""
+        pr = self.project
+        tr = pr.track(prefer) if prefer else None
+        if tr is not None and tr.accepts(kind) and not tr.locked and pr.is_free(tr.id, start, dur):
+            return tr
+        tk = "audio" if kind == "audio" else ("caption" if tr is not None and tr.kind == "caption" else "video")
+        cands = [t for t in pr.tracks if t.kind == tk and not t.locked]
+        if tk == "video":
+            cands.reverse()                 # V1 first
+        for t in cands:
+            if pr.is_free(t.id, start, dur):
+                return t
+        t = Track(tk, f"{tk[0].upper()}{len(pr.tracks_of(tk)) + 1}" if tk != "caption" else "Captions")
+        if tk == "audio":
+            pr.tracks.append(t)
+        else:
+            idx = next((i for i, x in enumerate(pr.tracks) if x.kind == "video"), len(pr.tracks))
+            pr.tracks.insert(idx, t)
+        self._renumber_video_tracks()
+        return t
+
+    def nest_selected(self, name: str = "") -> Clip | None:
+        """Clip > Nest: replace the selected clips with one nested-sequence clip (its picture and its sound)."""
+        pr = self.project
+        clips = [c for c in self.selected_clips() if not self.track_locked(c.track_id)]
+        visual = [c for c in clips if c.kind != "audio" and pr.track(c.track_id).kind == "video"]
+        if not visual:
+            self.message.emit("Nest needs at least one video or graphic clip.", 4000)
+            return None
+        t0 = min(c.start for c in clips)
+        t1 = max(c.end for c in clips)
+        used = {c.track_id for c in clips}
+        ids = {c.id for c in clips}
+        tracks = [asdict(t) for t in pr.tracks if t.id in used]
+        inner = []
+        for c in clips:
+            d = asdict(c)
+            d["start"] = round(c.start - t0, 6)
+            d["group_id"] = ""
+            inner.append(d)
+        # the nest goes on the lowest video track of the selection (the one nearest V1)
+        order = [t.id for t in pr.tracks]
+        home = max((c.track_id for c in visual), key=order.index)
+        pr.clips = [c for c in pr.clips if c.id not in ids]
+        tr = self._free_track("video", t0, t1 - t0, home)
+        n = sum(1 for c in pr.clips if c.kind == "nest") + 1
+        nest = Clip("nest", tr.id, t0, t1 - t0, label=name.strip() or f"Nested Sequence {n:02d}",
+                    nested={"tracks": tracks, "clips": inner})
+        pr.clips.append(nest)
+        self.select([nest.id], linked=False)
+        self.structure()
+        return nest
+
+    def unnest(self, nest: Clip | None = None) -> list[Clip]:
+        """Put a nest's clips back on the timeline (the part the nest clip shows). Its own effects are dropped."""
+        pr = self.project
+        nest = nest or self.primary()
+        if nest is None or nest.kind != "nest":
+            return []
+        if abs(nest.speed - 1) > 1e-6 or nest.remap != 1.0 or "remap" in nest.keyframes:
+            self.message.emit("Set the nested clip's speed to 100% (no Time Remapping) before un-nesting.", 5000)
+            return []
+        sub = pr.nest_project(nest)
+        a, b = nest.in_point, nest.in_point + nest.duration
+        shift = nest.start - a
+        pr.clips = [c for c in pr.clips if c.id != nest.id]
+        made, link_map = [], {}
+        for c in sorted(sub.clips, key=lambda x: x.start):
+            if c.end <= a + 1e-6 or c.start >= b - 1e-6:
+                continue
+            c = copy.deepcopy(c)
+            if c.start < a:
+                self._trim_start(c, a)
+            if c.end > b:
+                self._trim_end(c, b)
+            c.start += shift
+            c.id = new_id()
+            if c.link_id:
+                c.link_id = link_map.setdefault(c.link_id, new_id())
+            itr = sub.track(c.track_id)
+            prefer = c.track_id if pr.track(c.track_id) else None
+            kind = "audio" if c.kind == "audio" else c.kind
+            if prefer is None and itr is not None and itr.kind == "caption":
+                prefer = next((t.id for t in pr.tracks if t.kind == "caption"), None)
+            c.track_id = self._free_track(kind, c.start, c.duration, prefer).id
+            pr.clips.append(c)
+            made.append(c)
+        self.select([c.id for c in made], linked=False, grouped=False)
+        self.structure()
+        return made
 
     # ------------------------------------------------ marker
     def add_marker(self, name: str = ""):

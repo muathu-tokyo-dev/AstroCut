@@ -16,7 +16,8 @@ MIN_CLIP = 1 / 30
 DEFAULT_STILL = 5.0
 INF = float("inf")
 
-VISUAL_KINDS = ("video", "image", "text", "shape", "color", "adjust")
+VISUAL_KINDS = ("video", "image", "text", "shape", "color", "adjust", "nest")
+TIMED_KINDS = ("video", "audio", "nest")    # clips with an in point into a timed source
 ANIMATABLE = ("pos_x", "pos_y", "scale", "rotation", "anchor_x", "anchor_y", "opacity", "volume", "remap")
 # opacity mask (fractions of the layer): shape ellipse | rect | path
 # ("path" = Pen mask: "pts" is a list of [x, y] layer fractions; x/y/w/h are unused)
@@ -175,6 +176,9 @@ class Clip:
     stream: int = 0            # audio stream of the source file (multi-track recordings)
     label: str = ""
     enabled: bool = True       # Clip > Enable (Shift+E): a disabled clip is neither shown nor heard
+    group_id: str = ""         # Clip > Group: grouped clips are selected and moved together
+    # kind "nest" (Clip > Nest): the nested sequence {"tracks": [...], "clips": [...]}, times from 0
+    nested: dict | None = None
     # chuyển động
     pos_x: float = 0.5
     pos_y: float = 0.5
@@ -250,6 +254,8 @@ class Clip:
             return "Color Matte"
         if self.kind == "adjust":
             return "Adjustment Layer"
+        if self.kind == "nest":
+            return "Nested Sequence"
         return os.path.basename(self.path)
 
     # ------------------------------------------------ keyframe
@@ -405,6 +411,22 @@ class Project:
     patch_audio: str = ""
     # Text-Based Editing transcript (see transcript.py): [{"s", "e", "words": [[s, e, w], ...]}, ...]
     transcript: list = field(default_factory=list)
+    # Clip > Make Subclip: {"id", "name", "path", "in", "out", "bin"} (a range of a media file)
+    subclips: list = field(default_factory=list)
+
+    def subclip(self, key: str) -> dict | None:
+        """A subclip by id, or by its Project panel key "sub:<id>"."""
+        sid = key[4:] if key.startswith("sub:") else key
+        return next((x for x in self.subclips if x["id"] == sid), None)
+
+    def nest_project(self, clip: "Clip") -> "Project | None":
+        """The sequence inside a nest clip, sharing this project's media."""
+        if not clip.nested:
+            return None
+        sub = Project.from_dict({**clip.nested, "version": 2, "width": self.width, "height": self.height,
+                                 "fps": self.fps})
+        sub.media = self.media
+        return sub
 
     def track(self, track_id: str) -> Track | None:
         return next((t for t in self.tracks if t.id == track_id), None)
@@ -434,6 +456,11 @@ class Project:
         return [c for c in self.clips if c.link_id == clip.link_id]
 
     def max_duration(self, clip: Clip, in_point: float | None = None, speed: float | None = None) -> float:
+        if clip.kind == "nest":
+            end = max((c["start"] + c["duration"] for c in (clip.nested or {}).get("clips", [])), default=0.0)
+            ip = clip.in_point if in_point is None else in_point
+            sp = clip.speed if speed is None else speed
+            return max(0.0, (end - ip) / sp)
         if clip.kind not in ("video", "audio"):
             return INF
         m = self.media.get(clip.path)
@@ -505,7 +532,7 @@ class Project:
             "bins": list(self.bins), "markers": copy.deepcopy(self.markers),
             "in_point": self.in_point, "out_point": self.out_point,
             "patch_video": self.patch_video, "patch_audio": self.patch_audio,
-            "transcript": copy.deepcopy(self.transcript),
+            "transcript": copy.deepcopy(self.transcript), "subclips": copy.deepcopy(self.subclips),
         }
 
     @classmethod
@@ -530,6 +557,7 @@ class Project:
         p.patch_video = d.get("patch_video", "")
         p.patch_audio = d.get("patch_audio", "")
         p.transcript = copy.deepcopy(d.get("transcript", []))
+        p.subclips = copy.deepcopy(d.get("subclips", []))
         if d.get("version", 1) < 2:
             p._migrate_v1(d)
         return p
@@ -597,7 +625,8 @@ _FIELD_LABELS = (
       "outline_width", "bg_enabled", "bg_color", "bg_opacity", "shadows"), "Edit Text"),
     (("shape", "shape_w", "shape_h", "fill", "stroke_color", "stroke_width", "radius"), "Edit Shape"),
 )
-_KIND_NAMES = {"text": "Text", "shape": "Shape", "color": "Color Matte", "adjust": "Adjustment Layer"}
+_KIND_NAMES = {"text": "Text", "shape": "Shape", "color": "Color Matte", "adjust": "Adjustment Layer",
+               "nest": "Nested Sequence"}
 
 
 def describe_change(prev: dict | None, cur: dict) -> str:
@@ -625,6 +654,10 @@ def describe_change(prev: dict | None, cur: dict) -> str:
         moved = any(a.get("start") != b.get("start") for a, b in changed)
         return f"{'Ripple Delete' if moved else 'Delete'} {noun(removed)}"
     if added and removed:
+        if any(c["kind"] == "nest" for c in added):
+            return "Nest"
+        if any(c["kind"] == "nest" for c in removed):
+            return "Un-nest"
         return "Edit Clips"
     if changed:
         keys = set()
@@ -635,7 +668,7 @@ def describe_change(prev: dict | None, cur: dict) -> str:
                 return label
         return "Edit Clip"
     for key, label in (("markers", "Marker"), ("tracks", "Track"), ("transcript", "Transcript"),
-                       ("bins", "Bin"), ("media", "Project Item")):
+                       ("bins", "Bin"), ("media", "Project Item"), ("subclips", "Subclip")):
         if prev.get(key) != cur.get(key):
             return label
     if (prev.get("in_point"), prev.get("out_point")) != (cur.get("in_point"), cur.get("out_point")):

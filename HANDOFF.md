@@ -47,6 +47,7 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | h3_test.py | Mask, Time Remapping |
 | h4_test.py | Voice-over (dùng bộ ghi giả) |
 | m1_test.py | Drag Video Only / Drag Audio Only từ Source Monitor |
+| l2_test.py | Group / Ungroup (chọn cả nhóm, Alt chọn lẻ, dán thành nhóm mới), Make Subclip (từ Source In/Out hoặc clip đang chọn, hiện ở Project panel, kéo/Overwrite dùng đúng đoạn, xóa, undo), Nest / Un-nest (hình và tiếng giống hệt trước khi lồng, cắt đầu, Motion và hiệu ứng trên nest, tốc độ, trong suốt chỗ trống, nest lồng nest, lưu/mở) |
 | l1_test.py | Panel Markers (sửa tên/In/Duration/Comment, lọc màu, đổi màu, xóa, undo), History (nhãn từng bước, bấm để nhảy, Step Backward/Forward), Info |
 | m6_test.py | Text-Based Editing: transcript, chọn chữ → In/Out, bấm chữ → tua, Delete → Extract, Lift, tìm kiếm, From Captions, luồng Speech to Text, undo, lưu/mở |
 | m5_test.py | Essential Graphics > Layers: thứ tự, chọn, ẩn/hiện (Shift+E), đổi thứ tự (đổi track / thêm track), đổi tên, clip tắt không render/không mix |
@@ -104,7 +105,12 @@ Các mục còn lại trong bảng gap của PDF. Mở PDF để đối chiếu.
    - History: `History.labels` lưu nhãn mỗi bước (`describe_change` so sánh hai trạng thái), `History.goto(i)`; bấm một dòng → `Session.goto_history(i)`. Bước đã undo hiện màu xám.
    - Info: clip đang chọn, sequence, các clip dưới playhead.
    - Ba panel nằm chung tab với Project trong workspace Editing; menu Markers có "Markers Panel".
-2. Menu Clip: Group, Make Subclip, Nest.
+2. ~~Menu Clip: Group, Make Subclip, Nest~~ (xong):
+   - Group (Ctrl+G) / Ungroup (Ctrl+Shift+G): `Clip.group_id`. `Session.select(..., grouped=True)` thêm cả nhóm; Alt+click chọn một clip. Dán tạo nhóm mới. Timeline hiện huy hiệu `[group]`.
+   - Make Subclip (Ctrl+U): `Project.subclips` = `{"id", "name", "path", "in", "out", "bin"}`. `MainWindow.subclip_range()` lấy In/Out của Source Monitor (khi timeline không giữ focus), nếu không thì đoạn nguồn của clip đang chọn. Project panel hiện subclip với khóa `sub:<id>`; kéo thả mang theo `path|in|out`; mở trong Source thì đặt In/Out.
+   - Nest: clip `kind="nest"`, `Clip.nested` = `{"tracks", "clips"}` (thời gian tính từ 0). `Project.nest_project(c)` dựng lại sequence bên trong (dùng chung media). Render: `Renderer.render(..., transparent=True)` cho sequence con rồi vẽ như một layer (Motion, Opacity, mask, hiệu ứng, Time Remapping đều dùng được). Tiếng: `ffmpeg_utils._nest_audio` chuyển các clip tiếng bên trong ra thời gian ngoài (cắt theo in/out, nhân tốc độ nest); âm lượng/pan của track bên trong nằm ở `clip._tr`. `TIMED_KINDS` = video, audio, nest (có in point, cắt/slip được).
+   - Un-nest (thêm, Premiere không có): trả các clip về timeline, chỉ phần nest đang hiện; hiệu ứng của chính clip nest bị bỏ. Không cho un-nest khi nest đổi tốc độ hoặc có Time Remapping.
+   - Giới hạn: AstroCut chỉ có một sequence nên không "mở" nest để sửa tại chỗ (double-click chỉ nhắc dùng Un-nest). Nest không có clip tiếng riêng trên track audio; tiếng bên trong không hiện trên Audio Track Mixer và không có dạng sóng. Time Remapping trên nest chỉ tác động lên hình.
 3. Essential Sound: preset, DeHum, DeEss, Reverb.
 4. Audio Track Mixer: rack hiệu ứng theo track, automation (ghi lại thao tác fader thành keyframe).
 5. Project panel: hover scrub ở Icon View, cột metadata sửa được, Freeform View.

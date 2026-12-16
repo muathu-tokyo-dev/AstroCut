@@ -1,6 +1,7 @@
 """FFmpeg: tìm chương trình, đọc thông tin file, dạng sóng, proxy, trộn âm thanh, mã hóa."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .model import Clip, MediaInfo, Project, media_kind_from_ext
+from .model import Clip, MediaInfo, Project, Track, media_kind_from_ext
 
 APP_DIR = Path(__file__).resolve().parent.parent
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
@@ -173,11 +174,52 @@ def _keyframe_expr(keys: list, mul: float) -> str:
     return f"if(lt(t,{_n(keys[0][0])}),{_n(keys[0][1] * mul)},{expr})"
 
 
-def audible_clips(project: Project) -> list[Clip]:
+def _nest_audio(project: Project, n: Clip, depth: int = 0) -> list[Clip]:
+    """The sound inside a nest clip, as copies placed in the outer sequence's time. Each copy carries its
+    inner track's volume / pan in `_tr` (the inner tracks are not part of the outer sequence)."""
+    sub = project.nest_project(n)
+    if sub is None or depth > 8:
+        return []
+    ns = max(1e-6, n.speed)
+    a, b = n.in_point, n.in_point + n.duration * ns         # visible window, in nested time
+    out = []
+    for c in audible_clips(sub, depth + 1):
+        if c.end <= a + 1e-6 or c.start >= b - 1e-6:
+            continue
+        tr = getattr(c, "_tr", None) or sub.track(c.track_id)
+        c = copy.deepcopy(c)
+        c._tr = Track("audio", "", volume=tr.volume, pan=tr.pan)
+        if c.start < a:                                     # cut the head off
+            cut = a - c.start
+            c.in_point += cut * c.speed
+            c.duration -= cut
+            c.start = a
+            c.audio_fade_in = max(0.0, c.audio_fade_in - cut)
+            c.keyframes = {k: [[kk[0] - cut] + list(kk[1:]) for kk in v] for k, v in c.keyframes.items()}
+        if c.end > b:
+            c.audio_fade_out = max(0.0, c.audio_fade_out - (c.end - b))
+            c.duration = b - c.start
+        # nested time -> outer time (the nest's speed applies to everything inside)
+        c.start = n.start + (c.start - a) / ns
+        c.duration /= ns
+        c.speed *= ns
+        c.audio_fade_in /= ns
+        c.audio_fade_out /= ns
+        c.keyframes = {k: [[kk[0] / ns] + list(kk[1:]) for kk in v] for k, v in c.keyframes.items()}
+        c.volume *= n.volume
+        out.append(c)
+    return out
+
+
+def audible_clips(project: Project, depth: int = 0) -> list[Clip]:
     tracks = {t.id: t for t in project.tracks if t.kind == "audio"}
     solo = any(t.solo for t in tracks.values())
     out = []
     for c in project.clips:
+        if c.kind == "nest":
+            if c.enabled and not c.muted:
+                out += _nest_audio(project, c, depth)
+            continue
         tr = tracks.get(c.track_id)
         if tr is None or c.kind != "audio" or c.muted or not c.enabled or tr.muted or (solo and not tr.solo):
             continue
@@ -222,8 +264,8 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
     groups: dict[str, list[str]] = {"dialogue": [], "duck": [], "other": []}
     duck_amount = 0.0
     for i, c in enumerate(audible_clips(project)):
-        tr = project.track(c.track_id)
-        idx = g.add(c.id, ["-ss", _n(c.in_point), "-t", _n(c.source_duration), "-i", c.path])
+        tr = getattr(c, "_tr", None) or project.track(c.track_id)
+        idx = g.add((c.id, c.in_point, c.source_duration), ["-ss", _n(c.in_point), "-t", _n(c.source_duration), "-i", c.path])
         ch = ["asetpts=PTS-STARTPTS", *atempo_chain(c.speed),
               "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"]
         if c.role == "dialogue":

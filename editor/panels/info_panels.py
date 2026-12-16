@@ -280,7 +280,8 @@ class InfoPanel(QWidget):
             head(_esc(c.name))
             tr = pr.track(c.track_id)
             row("Type", {"video": "Movie", "audio": "Audio", "image": "Still Image", "text": "Graphic (Text)",
-                         "shape": "Graphic (Shape)", "color": "Color Matte", "adjust": "Adjustment Layer"}
+                         "shape": "Graphic (Shape)", "color": "Color Matte", "adjust": "Adjustment Layer",
+                         "nest": "Nested Sequence"}
                 .get(c.kind, c.kind) + (" (disabled)" if not c.enabled else ""))
             if tr is not None:
                 row("Track", _esc(tr.name))
