@@ -10,7 +10,12 @@ LUMETRI_DEFAULTS = {
     "temperature": 0.0, "tint": 0.0, "exposure": 0.0, "contrast": 0.0,
     "highlights": 0.0, "shadows": 0.0, "whites": 0.0, "blacks": 0.0,
     "saturation": 100.0, "vibrance": 0.0, "vignette": 0.0, "lut": "", "lut_intensity": 100.0,
+    # HSL Secondary: key (hue centre / width in degrees, min saturation %, luma range %, softness %) + correction
+    "hsl_hue": 30.0, "hsl_width": 0.0, "hsl_sat_min": 15.0, "hsl_lum_min": 0.0, "hsl_lum_max": 100.0,
+    "hsl_soft": 50.0, "hsl_hue_shift": 0.0, "hsl_saturation": 100.0, "hsl_exposure": 0.0, "hsl_show_mask": 0.0,
 }
+HSL_KEY_PARAMS = ("hsl_hue", "hsl_width", "hsl_sat_min", "hsl_lum_min", "hsl_lum_max", "hsl_soft")
+HSL_CORRECTIONS = ("hsl_hue_shift", "hsl_saturation", "hsl_exposure", "hsl_show_mask")
 
 PRESETS = {
     "Original": {},
@@ -110,6 +115,74 @@ def grade_lut(d: dict) -> np.ndarray | None:
     return np.clip(np.stack([b, g, r], axis=-1) * 255.0 + 0.5, 0, 255).astype(np.uint8).reshape(256, 1, 3)
 
 
+def hsl_active(p: dict) -> bool:
+    if float(p["hsl_width"]) <= 0:
+        return False
+    return any(abs(float(p[k]) - float(LUMETRI_DEFAULTS[k])) > 1e-6 for k in HSL_CORRECTIONS)
+
+
+def _ramp(x, a, b):
+    """0 below a, 1 above b, smooth in between (a == b gives a hard step)."""
+    if b - a < 1e-6:
+        return (x >= a).astype(np.float32)
+    t = np.clip((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def hsl_mask(bgr: np.ndarray, p: dict) -> np.ndarray:
+    """Float mask 0..1 of the pixels selected by the HSL Secondary key."""
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV_FULL).astype(np.float32)
+    hue = hsv[:, :, 0] * (360.0 / 256.0)
+    sat = hsv[:, :, 1] / 255.0
+    lum = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
+    half = float(p["hsl_width"]) / 2.0
+    soft = max(0.0, float(p["hsl_soft"]) / 100.0)
+    dist = np.abs((hue - float(p["hsl_hue"]) + 180.0) % 360.0 - 180.0)
+    fall = max(1.0, half * soft)
+    mh = 1.0 - _ramp(dist, half, half + fall)
+    smin = float(p["hsl_sat_min"]) / 100.0
+    ms = _ramp(sat, smin - 0.08 * soft, smin + 0.08 * soft)
+    lo, hi = float(p["hsl_lum_min"]) / 100.0, float(p["hsl_lum_max"]) / 100.0
+    e = 0.06 * soft
+    ml = _ramp(lum, lo - e, lo + e) * (1.0 - _ramp(lum, hi - e, hi + e))
+    return mh * ms * ml
+
+
+def apply_hsl_secondary(bgr: np.ndarray, p: dict) -> np.ndarray:
+    m = hsl_mask(bgr, p)
+    if float(p["hsl_show_mask"]) >= 0.5:      # key preview: selected = white
+        g = np.clip(m * 255.0 + 0.5, 0, 255).astype(np.uint8)
+        return cv2.merge([g, g, g])
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV_FULL).astype(np.float32)
+    shift = float(p["hsl_hue_shift"]) * 256.0 / 360.0
+    hsv[:, :, 0] = (hsv[:, :, 0] + shift * m) % 256.0
+    hsv[:, :, 1] = hsv[:, :, 1] * (1.0 + (float(p["hsl_saturation"]) / 100.0 - 1.0) * m)
+    hsv[:, :, 2] = hsv[:, :, 2] * np.power(2.0, float(p["hsl_exposure"]) * m)
+    hsv = np.clip(hsv, 0, 255).astype(np.uint8)
+    fixed = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR_FULL).astype(np.float32)
+    # blend by the mask so unselected pixels stay bit-exact (the HSV round trip alone would shift them)
+    m3 = m[:, :, None]
+    return np.clip(bgr.astype(np.float32) * (1.0 - m3) + fixed * m3 + 0.5, 0, 255).astype(np.uint8)
+
+
+def match_curves(cur_bgr: np.ndarray, ref_bgr: np.ndarray, existing: dict) -> dict:
+    """Color Match: per-channel mean/std transfer from the reference, folded into the R/G/B curves."""
+    out = {}
+    xs = np.linspace(0.0, 1.0, 256)
+    for ch, key in ((2, "curve_red"), (1, "curve_green"), (0, "curve_blue")):
+        c = cur_bgr[:, :, ch].astype(np.float32) / 255.0
+        r = ref_bgr[:, :, ch].astype(np.float32) / 255.0
+        gain = float(np.clip(r.std() / max(c.std(), 1e-3), 0.5, 2.0))
+        off = float(r.mean() - gain * c.mean())
+        old = curve_values(existing.get(key))
+        pts = []
+        for x in (0.0, 0.25, 0.5, 0.75, 1.0):
+            y = float(np.interp(x, xs, old))
+            pts.append([x, round(float(np.clip(gain * y + off, 0.0, 1.0)), 4)])
+        out[key] = None if curve_is_identity(pts) else pts
+    return out
+
+
 def lumetri_params(d: dict) -> dict:
     p = dict(LUMETRI_DEFAULTS)
     p.update({k: v for k, v in (d or {}).items() if k in LUMETRI_DEFAULTS})
@@ -119,7 +192,7 @@ def lumetri_params(d: dict) -> dict:
 def is_identity(d: dict) -> bool:
     p = lumetri_params(d)
     for k, v in LUMETRI_DEFAULTS.items():
-        if k in ("lut_intensity",):
+        if k in ("lut_intensity",) or k in HSL_KEY_PARAMS or k in HSL_CORRECTIONS:
             continue
         if k == "lut":
             if p["lut"]:
@@ -127,6 +200,8 @@ def is_identity(d: dict) -> bool:
             continue
         if abs(float(p[k]) - float(v)) > 1e-6:
             return False
+    if hsl_active(p):
+        return False
     d = d or {}
     return all(curve_is_identity(d.get(k)) for k in CURVE_KEYS) and \
         all(wheel_is_identity(d.get(k)) for k in WHEEL_KEYS)
@@ -257,6 +332,8 @@ def apply_lumetri(img: np.ndarray, d: dict, strength: float = 1.0) -> np.ndarray
     grade = grade_lut(d)
     if grade is not None:        # Curves, then Color Wheels (Lumetri order: after Creative, before Vignette)
         out = cv2.LUT(np.ascontiguousarray(out), grade)
+    if hsl_active(p):            # HSL Secondary comes after Curves / Color Wheels
+        out = apply_hsl_secondary(np.ascontiguousarray(out), p)
     if abs(p["vignette"]) > 1e-6:
         h, w = out.shape[:2]
         out = cv2.multiply(out.astype(np.float32), _vignette_mask(w, h, float(p["vignette"])))

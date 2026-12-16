@@ -9,10 +9,10 @@ from PyQt6.QtCore import QMimeData, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap
 from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
                              QLineEdit, QPushButton, QScrollArea, QSlider, QToolButton, QTreeWidget, QTreeWidgetItem,
-                             QVBoxLayout, QWidget)
+                             QVBoxLayout, QWidget, QCheckBox)
 
 from .. import theme
-from ..color import LUMETRI_DEFAULTS, PRESETS, apply_lumetri, lumetri_params
+from ..color import LUMETRI_DEFAULTS, PRESETS, apply_lumetri, lumetri_params, match_curves
 from ..model import TRANSITIONS
 from ..session import Session
 from ..timeline import EFFECT_MIME
@@ -247,6 +247,54 @@ class LumetriPanel(QScrollArea):
             self.wheels[key] = (wheel, lum)
         sec.body.addLayout(row)
 
+        # ---- HSL Secondary
+        sec = Section("HSL Secondary", key="lumetri.hsl")
+        v.addWidget(sec)
+        sec.body.addWidget(sub_label("Key"))
+        g = grid()
+        sec.body.addLayout(g)
+        self._slider(g, 0, "hsl_hue", "Hue", 0, 360)
+        self._slider(g, 1, "hsl_width", "Hue Range", 0, 180)
+        self._slider(g, 2, "hsl_sat_min", "Min Saturation", 0, 100)
+        self._slider(g, 3, "hsl_lum_min", "Luma Min", 0, 100)
+        self._slider(g, 4, "hsl_lum_max", "Luma Max", 0, 100)
+        self._slider(g, 5, "hsl_soft", "Softness", 0, 100)
+        self.hsl_mask = QCheckBox("Show Mask")
+        self.hsl_mask.setToolTip("Show the selected range as white on black while you set the key")
+        self.hsl_mask.toggled.connect(lambda on: None if self._lock else self._set("hsl_show_mask", 1.0 if on else 0.0))
+        g.addWidget(self.hsl_mask, 6, 1)
+        sec.body.addWidget(sub_label("Correction"))
+        g = grid()
+        sec.body.addLayout(g)
+        self._slider(g, 0, "hsl_hue_shift", "Hue Shift", -180, 180)
+        self._slider(g, 1, "hsl_saturation", "Saturation", 0, 200)
+        self._slider(g, 2, "hsl_exposure", "Exposure", -3, 3)
+        hint = QLabel("Hue Range 0 turns the key off.")
+        hint.setObjectName("Dim")
+        hint.setContentsMargins(10, 2, 10, 6)
+        sec.body.addWidget(hint)
+
+        # ---- Color Match
+        sec = Section("Color Match", key="lumetri.match")
+        v.addWidget(sec)
+        row = QHBoxLayout()
+        row.setContentsMargins(10, 4, 10, 8)
+        self.btn_compare = QPushButton("Comparison View")
+        self.btn_compare.setToolTip("Show a reference frame next to the current one in the Program monitor")
+        self.btn_match = QPushButton("Apply Match")
+        self.btn_match.setObjectName("Primary")
+        self.btn_match.setToolTip("Match this clip's colour to the reference frame (adjusts the R/G/B curves)")
+        self.btn_match.clicked.connect(self.color_match)
+        row.addWidget(self.btn_compare)
+        row.addWidget(self.btn_match)
+        sec.body.addLayout(row)
+        self.match_info = QLabel("Turn on Comparison View, pick a reference shot, then Apply Match.")
+        self.match_info.setObjectName("Dim")
+        self.match_info.setWordWrap(True)
+        self.match_info.setContentsMargins(10, 0, 10, 8)
+        sec.body.addWidget(self.match_info)
+        self.ref_provider = lambda: None     # set by MainWindow: reference frame (BGR) or None
+
         sec = Section("Vignette", key="lumetri.vignette")
         v.addWidget(sec)
         g = grid()
@@ -264,7 +312,7 @@ class LumetriPanel(QScrollArea):
         self.load()
 
     def _slider(self, g, row, key, name, lo, hi):
-        scale = 100 if key == "exposure" else 1
+        scale = 100 if key.endswith("exposure") else 1
         lab = QLabel(name)
         sl = QSlider(Qt.Orientation.Horizontal)
         sl.setRange(int(lo * scale), int(hi * scale))
@@ -301,6 +349,7 @@ class LumetriPanel(QScrollArea):
             sl.setValue(int(round(p[key] * scale)))
             val.setText(f"{p[key]:.1f}" if scale != 1 else str(int(round(p[key]))))
         self.lut_name.setText(os.path.basename(p["lut"]) if p["lut"] else "None")
+        self.hsl_mask.setChecked(p["hsl_show_mask"] >= 0.5)
         d = c.lumetri if c else {}
         self.curves.set_curves({ch: d.get("curve_" + ch) for ch in CHANNEL_COLORS})
         for key, (wheel, lum) in self.wheels.items():
@@ -321,6 +370,27 @@ class LumetriPanel(QScrollArea):
         if key == "lut":
             self.lut_name.setText(os.path.basename(value) if value else "None")
         self.s.live()
+
+    def color_match(self):
+        ref = self.ref_provider()
+        cur = self.frame_provider()
+        if ref is None or cur is None:
+            self.match_info.setText("Turn on Comparison View in the Program monitor first, "
+                                    "with the shot you want to match as the reference.")
+            return
+        cur = np.ascontiguousarray(cur[:, :, :3])
+        ref = np.ascontiguousarray(ref[:, :, :3])
+        for c in self.targets():
+            d = dict(c.lumetri)
+            for k, pts in match_curves(cur, ref, d).items():
+                if pts is None:
+                    d.pop(k, None)
+                else:
+                    d[k] = pts
+            c.lumetri = d
+        self.s.commit()
+        self.load()
+        self.match_info.setText("Matched — fine-tune with the R/G/B curves, or Undo (Ctrl+Z).")
 
     def _set_live(self, key, value):
         """Like _set, but None removes the key (neutral curve / wheel)."""

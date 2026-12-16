@@ -552,6 +552,9 @@ class MainWindow(QMainWindow):
         self.program.view.transformEdited.connect(lambda: self.s.live())
         self.program.view.transformDone.connect(self.s.commit)
         self.program.compareChanged.connect(self.request_render)
+        self.ref_frame = None
+        self.lumetri.ref_provider = lambda: self.ref_frame if self.program.view.compare else None
+        self.lumetri.btn_compare.clicked.connect(self.program.toggle_compare)
         self.program.view.typeClick.connect(self._type_click)
         self.program.quality.currentIndexChanged.connect(lambda _: self.request_render())
         self.program.proxy.toggled.connect(self._toggle_proxy)
