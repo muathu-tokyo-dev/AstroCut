@@ -45,6 +45,7 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | h2_test.py | HSL Secondary, Color Match |
 | h3_test.py | Mask, Time Remapping |
 | h4_test.py | Voice-over (dùng bộ ghi giả) |
+| m1_test.py | Drag Video Only / Drag Audio Only từ Source Monitor |
 | shot.py | Chụp ảnh UI theo workspace |
 
 Lần chạy cuối, tất cả đều in `FAILS: 0`, `OK`, và registry không đổi.
@@ -53,10 +54,7 @@ Lần chạy cuối, tất cả đều in `FAILS: 0`, `OK`, và registry không 
 
 ### Ưu tiên Trung bình
 
-1. **Source Monitor: kéo riêng hình hoặc tiếng.** Thêm hai nút "Drag Video Only" và "Drag Audio Only" (biểu tượng phim và sóng âm) dưới Source Monitor.
-   - `session.place_media` đã có sẵn tham số `video=` và `audio=`, chỉ cần truyền qua MIME/drop.
-   - Kéo thả vào timeline xử lý ở `timeline.py` (`dropEvent`, `MEDIA_MIME`).
-   - Nút insert/overwrite gọi `MainWindow._source_insert`.
+1. ~~**Source Monitor: kéo riêng hình hoặc tiếng.**~~ **Đã xong.** `DragHandle` trong `monitors.py`; MEDIA_MIME giờ là `path|in|out|part` (part `v`/`a`/rỗng, dạng 3 trường cũ vẫn đọc được).
 2. **Timeline: thanh zoom hai đầu và thanh render.**
    - Thay thanh cuộn ngang bằng thanh có hai tay kéo ở hai đầu để zoom.
    - Thêm render bar dưới ruler: xanh lá = nhẹ, vàng = hiệu ứng nặng (lumetri/mask/blend), đỏ = cần render.

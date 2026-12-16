@@ -1013,6 +1013,11 @@ class TimelineCanvas(QWidget):
                     a = float(first[1]) if len(first) > 1 else 0.0
                     b = float(first[2]) if len(first) > 2 and float(first[2]) > a else m.duration
                     dur = (b - a) if m.kind != "image" else 5.0
+                part = first[3] if len(first) > 3 else ""
+                want = {"v": "video", "a": "audio"}.get(part)
+                if tr is not None and want and tr.kind != want:
+                    same = self.pr.tracks_of(want)
+                    tr = (same[-1] if want == "video" else same[0]) if same else None
             self._drop_hint = (tr.id, t, dur) if tr else None
         self.update()
         e.acceptProposedAction()
@@ -1041,16 +1046,18 @@ class TimelineCanvas(QWidget):
                 parts = line.split("|")
                 if parts[0]:
                     items.append((parts[0], float(parts[1]) if len(parts) > 1 else 0.0,
-                                  float(parts[2]) if len(parts) > 2 else -1.0))
+                                  float(parts[2]) if len(parts) > 2 else -1.0,
+                                  parts[3] if len(parts) > 3 else ""))
         elif md.hasUrls():
             for u in md.urls():
                 if u.isLocalFile():
-                    items.append((u.toLocalFile(), 0.0, -1.0))
+                    items.append((u.toLocalFile(), 0.0, -1.0, ""))
         insert = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
         made_ids = []
-        for path, a, b in items:
+        for path, a, b, part in items:
             made = self.s.place_media(path, t, tr.id if tr else None, a, b if b > a else None,
-                                      mode="insert" if insert else "overwrite")
+                                      mode="insert" if insert else "overwrite",
+                                      video=part != "a", audio=part != "v")
             if made:
                 t = max(c.end for c in made)
                 made_ids += [c.id for c in made]

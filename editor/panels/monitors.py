@@ -207,14 +207,38 @@ class SourceView(FrameView):
         if (e.position() - self._press).manhattanLength() < 8:
             return
         self._press = None
-        mon = self.monitor
-        md = QMimeData()
-        md.setData(MEDIA_MIME, f"{mon.media.path}|{max(0.0, mon.in_pt)}|{mon.out_pt}".encode("utf-8"))
-        drag = QDrag(self)
-        drag.setMimeData(md)
-        if self.image is not None:
-            drag.setPixmap(QPixmap.fromImage(self.image).scaledToWidth(140))
-        drag.exec(Qt.DropAction.CopyAction)
+        self.monitor.start_drag(self, "")
+
+
+class DragHandle(QToolButton):
+    """Nút kéo dưới Source Monitor: kéo riêng hình ("v") hoặc riêng tiếng ("a") xuống timeline."""
+
+    def __init__(self, monitor, part: str):
+        super().__init__()
+        self.monitor = monitor
+        self.part = part
+        self.setObjectName("DragOnly")
+        name, tip = ("filmstrip", "Drag Video Only") if part == "v" else ("audio", "Drag Audio Only")
+        self.setIcon(theme.icon(name, 16, "#b4b4b4"))
+        self.setIconSize(QSize(16, 16))
+        self.setFixedSize(24, 22)
+        self.setToolTip(tip + " — drag to the timeline")
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self._press = None
+
+    def mousePressEvent(self, e):
+        self._press = e.position()
+
+    def mouseReleaseEvent(self, e):
+        self._press = None
+
+    def mouseMoveEvent(self, e):
+        if self._press is None or not self.isEnabled() or self.monitor.media is None:
+            return
+        if (e.position() - self._press).manhattanLength() < 6:
+            return
+        self._press = None
+        self.monitor.start_drag(self, self.part)
 
 
 class SourceMonitor(QWidget):
@@ -250,7 +274,11 @@ class SourceMonitor(QWidget):
         self.name.setObjectName("Dim")
         self.dur = QLabel("")
         self.dur.setObjectName("Duration")
-        v.addLayout(_info_row(self.tc, None, self.name, None, self.dur))
+        self.drag_v = DragHandle(self, "v")
+        self.drag_a = DragHandle(self, "a")
+        for b in (self.drag_v, self.drag_a):
+            b.setEnabled(False)
+        v.addLayout(_info_row(self.tc, None, self.drag_v, self.drag_a, self.name, None, self.dur))
         self.scrub = Scrubber()
         self.scrub.seek.connect(self.seek)
         v.addWidget(self.scrub)
@@ -273,6 +301,23 @@ class SourceMonitor(QWidget):
     def _dur(self):
         return self.media.duration if self.media and self.media.kind != "image" else 0.0
 
+    def drag_mime(self, part: str = "") -> QMimeData:
+        """MIME cho kéo thả: path|in|out|part — part "v" chỉ hình, "a" chỉ tiếng, "" cả hai."""
+        md = QMimeData()
+        md.setData(MEDIA_MIME, f"{self.media.path}|{max(0.0, self.in_pt)}|{self.out_pt}|{part}".encode("utf-8"))
+        return md
+
+    def start_drag(self, src: QWidget, part: str = ""):
+        if self.media is None:
+            return
+        drag = QDrag(src)
+        drag.setMimeData(self.drag_mime(part))
+        if part == "a" or self.view.image is None:
+            drag.setPixmap(theme.icon("audio" if part == "a" else "filmstrip", 32, "#d0d0d0").pixmap(32, 32))
+        else:
+            drag.setPixmap(QPixmap.fromImage(self.view.image).scaledToWidth(140))
+        drag.exec(Qt.DropAction.CopyAction)
+
     def load(self, m: MediaInfo, in_pt: float = -1.0, out_pt: float = -1.0, at: float | None = None):
         self.stop()
         if self.reader:
@@ -281,6 +326,8 @@ class SourceMonitor(QWidget):
         self.media = m
         self.in_pt, self.out_pt = in_pt, out_pt
         self.name.setText(m.name)
+        self.drag_v.setEnabled(m.kind in ("video", "image"))
+        self.drag_a.setEnabled(bool(m.has_audio))
         self.view.aspect = (m.width / m.height) if m.width and m.height else 16 / 9
         if m.kind == "video":
             try:
