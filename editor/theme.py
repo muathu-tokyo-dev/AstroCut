@@ -234,9 +234,9 @@ QDialog {{ background: {PANEL}; }}
 #SectionHeader:hover {{ background: #282828; }}
 #SectionTitle {{ color: {TEXT_BRIGHT}; font-weight: 600; background: transparent; }}
 #SubHeader {{ background: #2b2b2b; color: {TEXT_BRIGHT}; padding: 4px 8px; font-weight: 600; }}
-#Timecode {{ color: {ACCENT_2}; font-size: 17px; background: transparent; }}
-#TimecodeSmall {{ color: {ACCENT_2}; font-size: 12px; background: transparent; }}
-#Duration {{ color: #d8d8d8; font-size: 14px; background: transparent; }}
+#Timecode {{ color: {ACCENT_2}; font-size: 18px; font-weight: 700; background: transparent; }}
+#TimecodeSmall {{ color: {ACCENT_2}; font-size: 12px; font-weight: 700; background: transparent; }}
+#Duration {{ color: #e4e4e4; font-size: 14px; font-weight: 700; background: transparent; }}
 #Value {{ color: {ACCENT_2}; background: transparent; }}
 #Dim {{ color: {TEXT_DIM}; background: transparent; }}
 

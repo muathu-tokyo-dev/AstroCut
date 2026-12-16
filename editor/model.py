@@ -37,6 +37,40 @@ def key_interp(k) -> str:
     return k[2] if len(k) > 2 and k[2] in INTERPOLATIONS else "bezier"
 
 
+def key_infl(k) -> dict:
+    """Custom curve of a key (4th item): {"o": out influence, "i": in influence}, each 0..1 of the segment."""
+    return k[3] if len(k) > 3 and isinstance(k[3], dict) else {}
+
+
+def _bezier_y(u: float, x1: float, y1: float, x2: float, y2: float) -> float:
+    """CSS-style cubic-bezier timing curve: y at x = u."""
+    def bx(s):
+        return 3 * (1 - s) ** 2 * s * x1 + 3 * (1 - s) * s * s * x2 + s ** 3
+    lo, hi = 0.0, 1.0
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        if bx(mid) < u:
+            lo = mid
+        else:
+            hi = mid
+    s = (lo + hi) / 2
+    return 3 * (1 - s) ** 2 * s * y1 + 3 * (1 - s) * s * s * y2 + s ** 3
+
+
+def seg_ease(u: float, k0, k1) -> float:
+    """Progress 0..1 between two keys. Without custom influence this is the classic ease();
+    with it (set by dragging handles in the value graph) a cubic-bezier curve is used."""
+    m0, m1 = key_interp(k0), key_interp(k1)
+    o, i = key_infl(k0).get("o"), key_infl(k1).get("i")
+    if o is None and i is None:
+        return ease(u, m0, m1)
+    slow_start = m0 in ("bezier", "ease_out")
+    slow_end = m1 in ("bezier", "ease_in")
+    x1, y1 = ((o if o is not None else 1 / 3), 0.0) if slow_start else (1 / 3, 1 / 3)
+    x2, y2 = (1 - (i if i is not None else 1 / 3), 1.0) if slow_end else (2 / 3, 2 / 3)
+    return _bezier_y(max(0.0, min(1.0, u)), x1, y1, x2, y2)
+
+
 def ease(u: float, out_mode: str, in_mode: str) -> float:
     """Shape of the segment between two keys: out_mode of the first key, in_mode of the second."""
     slow_start = out_mode in ("bezier", "ease_out")
@@ -235,7 +269,7 @@ class Clip:
                 m0 = key_interp(k0)
                 if m0 == "hold":
                     return v1 if t >= t1 else v0
-                u = ease((t - t0) / (t1 - t0), m0, key_interp(k1))
+                u = seg_ease((t - t0) / (t1 - t0), k0, k1)
                 return v0 + (v1 - v0) * u
         return keys[-1][1]
 
@@ -266,10 +300,23 @@ class Clip:
         k = self.key_at(attr, t_rel)
         if k is None or mode not in INTERPOLATIONS:
             return False
+        infl = key_infl(k)
         del k[2:]
-        if mode != "bezier":
+        if mode != "bezier" or infl:
             k.append(mode)
+        if infl:
+            k.append(infl)
         return True
+
+    @staticmethod
+    def set_influence(k, side: str, value: float) -> None:
+        """side "o" (leaving the key) or "i" (arriving); value 0.02..1 of the segment length."""
+        if len(k) < 3:
+            k.append(key_interp(k))
+        if len(k) < 4 or not isinstance(k[3], dict):
+            del k[3:]
+            k.append({})
+        k[3][side] = round(max(0.02, min(1.0, value)), 4)
 
     def set_value(self, attr: str, t_abs: float, v: float) -> None:
         keys = self.keyframes.get(attr)

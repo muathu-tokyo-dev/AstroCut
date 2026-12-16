@@ -1,168 +1,612 @@
-"""Effect Controls: chuyển động, độ mờ, âm lượng có keyframe; chuyển cảnh; tốc độ."""
+"""Effect Controls: thuộc tính bên trái, một timeline keyframe chung bên phải (như Premiere)."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QActionGroup, QColor, QPainter, QPolygonF
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtGui import QActionGroup, QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu,
-                             QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget)
+                             QPushButton, QScrollArea, QSizePolicy, QSplitter, QToolButton, QVBoxLayout, QWidget)
 
 from .. import theme
-from ..model import BLEND_MODES, INTERPOLATIONS, MASK_DEFAULT, TRANSITIONS, Clip, key_interp
+from ..model import BLEND_MODES, INTERPOLATIONS, MASK_DEFAULT, TRANSITIONS, Clip, key_infl, key_interp
 from ..session import Session
 from ..widgets import ScrubSpin, Section
 
+GRAPH_H = 130          # height of an expanded value graph
+LANE_PAD = 10          # px margin left / right of the clip span in the keyframe area
 
-class KeyStrip(QWidget):
-    """Dải keyframe nhỏ của một thuộc tính (bấm để nhảy đến keyframe)."""
-    jump = pyqtSignal(float)
 
-    def __init__(self, session: Session, attr: str):
-        super().__init__()
-        self.s = session
-        self.attr = attr
-        self.setFixedHeight(20)
-        self.setMinimumWidth(120)
+def draw_key(p: QPainter, x: float, y: float, mode: str):
+    """Keyframe glyph: ◆ linear, ● bezier, ■ hold, half-round for ease in / ease out."""
+    if mode == "linear":
+        p.drawPolygon(QPolygonF([QPointF(x, y - 6), QPointF(x + 5, y), QPointF(x, y + 6), QPointF(x - 5, y)]))
+    elif mode == "hold":
+        p.drawRect(QRectF(x - 4, y - 5, 8, 10))
+    elif mode == "bezier":
+        p.drawEllipse(QPointF(x, y), 5, 5)
+    else:  # ease in: round on the left (arrival); ease out: round on the right (departure)
+        left_round = mode == "ease_in"
+        p.drawChord(QRectF(x - 5, y - 5, 10, 10), (90 if left_round else -90) * 16, 180 * 16)
+        sx = 1 if left_round else -1
+        p.drawPolygon(QPolygonF([QPointF(x, y - 5), QPointF(x + 5 * sx, y), QPointF(x, y + 5)]))
 
-    def _x(self, c: Clip, t_rel):
-        return 6 + (self.width() - 12) * (t_rel / max(1e-6, c.duration))
 
-    def paintEvent(self, e):
-        p = QPainter(self)
-        p.fillRect(self.rect(), QColor(24, 24, 24))
-        c = self.s.primary()
-        if c is None:
-            return
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        keys = c.keyframes.get(self.attr, [])
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(210, 210, 210))
-        for k in keys:
-            self.draw_key(p, self._x(c, k[0]), 10, key_interp(k))
-        t = self.s.playhead - c.start
-        if 0 <= t <= c.duration:
-            x = self._x(c, t)
-            p.setPen(QColor(theme.ACCENT))
-            p.drawLine(QPointF(x, 0), QPointF(x, 20))
-        p.end()
+class _AttrKeys:
+    """Per-property handle kept in EffectControls.rows[attr][2] (menu actions for one property)."""
 
-    @staticmethod
-    def draw_key(p: QPainter, x: float, y: float, mode: str):
-        """Keyframe glyph: ◆ linear, ● bezier, ■ hold, half-round for ease in / ease out."""
-        if mode == "linear":
-            p.drawPolygon(QPolygonF([QPointF(x, y - 6), QPointF(x + 5, y), QPointF(x, y + 6), QPointF(x - 5, y)]))
-        elif mode == "hold":
-            p.drawRect(QRectF(x - 4, y - 5, 8, 10))
-        elif mode == "bezier":
-            p.drawEllipse(QPointF(x, y), 5, 5)
-        else:  # ease in: round on the left (arrival); ease out: round on the right (departure)
-            left_round = mode == "ease_in"
-            p.drawChord(QRectF(x - 5, y - 5, 10, 10), (90 if left_round else -90) * 16, 180 * 16)
-            sx = 1 if left_round else -1
-            p.drawPolygon(QPolygonF([QPointF(x, y - 5), QPointF(x + 5 * sx, y), QPointF(x, y + 5)]))
-
-    def _key_near(self, c: Clip, px: float):
-        keys = c.keyframes.get(self.attr, [])
-        best = min(keys, key=lambda k: abs(self._x(c, k[0]) - px), default=None)
-        return best if best is not None and abs(self._x(c, best[0]) - px) < 8 else None
-
-    def contextMenuEvent(self, e):
-        c = self.s.primary()
-        if c is None:
-            return
-        k = self._key_near(c, e.pos().x())
-        if k is None:
-            return
-        self.jump.emit(c.start + k[0])
-        m = QMenu(self)
-        grp = QActionGroup(m)
-        cur = key_interp(k)
-        for mode, label in INTERPOLATIONS.items():
-            a = m.addAction(label)
-            a.setCheckable(True)
-            a.setChecked(mode == cur)
-            grp.addAction(a)
-            a.triggered.connect(lambda _=False, mode=mode, t=k[0]: self._set_interp(t, mode))
-        m.addSeparator()
-        m.addAction("Apply to All Keyframes", lambda: self._set_interp(None, cur))
-        m.addAction("Delete Keyframe", lambda: self._delete(k[0]))
-        m.exec(e.globalPos())
+    def __init__(self, lanes: "KeyLanes", attr: str):
+        self.lanes, self.attr = lanes, attr
 
     def _set_interp(self, t_rel, mode):
-        c = self.s.primary()
+        c = self.lanes.s.primary()
         if c is None:
             return
         keys = c.keyframes.get(self.attr, [])
         for k in (keys if t_rel is None else [c.key_at(self.attr, t_rel)]):
             if k is not None:
                 c.set_interp(self.attr, k[0], mode)
-        self.s.commit()
-        self.update()
+        self.lanes.s.commit()
+        self.lanes.update()
 
-    def _delete(self, t_rel):
-        c = self.s.primary()
-        keys = c.keyframes.get(self.attr, []) if c else []
-        k = c.key_at(self.attr, t_rel) if c else None
-        if k is None:
+    def update(self):
+        self.lanes.update()
+
+
+class EcRuler(QWidget):
+    """Time ruler above the keyframe area: click / drag to move the playhead smoothly."""
+
+    def __init__(self, lanes: "KeyLanes"):
+        super().__init__()
+        self.lanes = lanes
+        self.setFixedHeight(26)
+        self.setMouseTracking(False)
+        self._drag = False
+
+    def _dx(self) -> float:
+        return self.lanes.mapToGlobal(QPoint(0, 0)).x() - self.mapToGlobal(QPoint(0, 0)).x()
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(theme.PANEL))
+        c = self.lanes.s.primary()
+        L = self.lanes
+        if c is None or not L.isVisible():
+            p.end()
             return
-        if len(keys) > 1:
-            keys.remove(k)
-        else:   # last key: stop animating, keep its value
-            c.toggle_animation(self.attr, c.start + k[0])
-        self.s.commit()
+        dx = self._dx()
+        x0, x1 = L.x_of(0) + dx, L.x_of(c.duration) + dx
+        p.fillRect(QRectF(x0, 16, x1 - x0, 9), QColor(58, 138, 150) if c.kind != "audio" else QColor(48, 112, 72))
+        f = QFont(theme.UI_FONT)
+        f.setPixelSize(9)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor(235, 235, 235))
+        p.drawText(QRectF(x0 + 4, 15, max(0.0, x1 - x0 - 8), 11), Qt.AlignmentFlag.AlignVCenter, c.name)
+        fps = self.lanes.s.project.fps
+        step = next((s for s in (1 / fps, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60) if s * L.pps() >= 70), 120)
+        p.setPen(QColor(150, 150, 150))
+        t = 0.0
+        n = 0
+        while t <= c.duration + 1e-6 and n < 400:
+            x = L.x_of(t) + dx
+            p.drawLine(QPointF(x, 10), QPointF(x, 15))
+            sec = c.start + t
+            lab = f"{int(sec // 60):02d}:{int(sec % 60):02d}:{int(round((sec % 1) * fps)) % fps:02d}"
+            p.drawText(QPointF(x + 2, 9), lab)
+            t += step
+            n += 1
+        ph = self.lanes.s.playhead - c.start
+        if -1e-6 <= ph <= c.duration + 1e-6:
+            x = L.x_of(ph) + dx
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            p.setBrush(QColor(theme.PLAYHEAD))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawPolygon(QPolygonF([QPointF(x - 5, 0), QPointF(x + 6, 0), QPointF(x + 0.5, 9)]))
+            p.setPen(QPen(QColor(theme.PLAYHEAD), 1))
+            p.drawLine(QPointF(x + 0.5, 0), QPointF(x + 0.5, self.height()))
+        p.end()
+
+    def _seek(self, x):
+        c = self.lanes.s.primary()
+        if c is not None:
+            t = self.lanes.t_of(x - self._dx())
+            self.lanes.s.set_playhead(c.start + max(0.0, min(c.duration, t)))
 
     def mousePressEvent(self, e):
-        if e.button() != Qt.MouseButton.LeftButton:
+        if e.button() == Qt.MouseButton.LeftButton:
+            win = self.window()
+            if getattr(win, "playing", False):
+                win.stop()
+            self._drag = True
+            self._seek(e.position().x())
+
+    def mouseMoveEvent(self, e):
+        if self._drag:
+            self._seek(e.position().x())
+
+    def mouseReleaseEvent(self, e):
+        self._drag = False
+
+
+class KeyLanes(QWidget):
+    """Shared keyframe timeline: one lane per animatable property (aligned with its row on the left).
+    Click a key to select it (Shift / Ctrl add), drag on empty space for a selection box, drag keys to
+    move them, right-click for interpolation. Expanded properties (▸) also show a value graph: drag a
+    point up / down to change its value, drag the round handles to shape the curve."""
+
+    def __init__(self, ec: "EffectControls"):
+        super().__init__()
+        self.ec = ec
+        self.s = ec.s
+        self.sel: set[int] = set()            # id() of selected key lists
+        self._drag = None
+        self.setMinimumWidth(160)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+
+    # ---- geometry
+    def pps(self) -> float:
+        c = self.s.primary()
+        return (self.width() - 2 * LANE_PAD) / max(1e-6, c.duration if c else 1.0)
+
+    def x_of(self, t_rel: float) -> float:
+        return LANE_PAD + t_rel * self.pps()
+
+    def t_of(self, x: float) -> float:
+        return (x - LANE_PAD) / max(1e-6, self.pps())
+
+    def lanes(self):
+        """(attr, lane rect, graph rect or None) for each visible property row."""
+        out = []
+        for attr, (sp, factor, _, sw) in self.ec.rows.items():
+            if attr.startswith("plain:") or sp is None or not sp.isVisible():
+                continue
+            box = self.ec.row_boxes.get(attr)
+            top = sp.mapTo(self.ec.body, QPoint(0, 0)).y() - self.mapTo(self.ec.body, QPoint(0, 0)).y()
+            lane = QRectF(0, top, self.width(), sp.height())
+            graph = None
+            if attr in self.ec.expanded and box is not None:
+                bt = box.mapTo(self.ec.body, QPoint(0, 0)).y() - self.mapTo(self.ec.body, QPoint(0, 0)).y()
+                gtop = lane.bottom() + 4
+                graph = QRectF(LANE_PAD, gtop, self.width() - 2 * LANE_PAD, max(30.0, bt + box.height() - gtop - 4))
+            out.append((attr, lane, graph))
+        return out
+
+    def _range(self, c: Clip, attr: str):
+        vals = [k[1] for k in c.keyframes.get(attr, [])] or [getattr(c, attr)]
+        lo, hi = min(vals), max(vals)
+        if hi - lo < 1e-6:
+            pad = max(abs(hi) * 0.25, 0.1)
+        else:
+            pad = (hi - lo) * 0.15
+        return lo - pad, hi + pad
+
+    def _gy(self, g: QRectF, v, lo, hi) -> float:
+        return g.bottom() - (v - lo) / max(1e-9, hi - lo) * g.height()
+
+    def _handles(self, c: Clip, attr: str, g: QRectF):
+        """Curve handles in the graph: (key, side, QPointF of handle, QPointF of key)."""
+        keys = c.keyframes.get(attr, [])
+        lo, hi = self._range(c, attr)
+        out = []
+        for i, k in enumerate(keys):
+            m = key_interp(k)
+            kp = QPointF(self.x_of(k[0]), self._gy(g, k[1], lo, hi))
+            inf = key_infl(k)
+            if i < len(keys) - 1 and m in ("bezier", "ease_out"):
+                ht = k[0] + inf.get("o", 1 / 3) * (keys[i + 1][0] - k[0])
+                out.append((k, "o", QPointF(self.x_of(ht), kp.y()), kp))
+            if i > 0 and m in ("bezier", "ease_in"):
+                ht = k[0] - inf.get("i", 1 / 3) * (k[0] - keys[i - 1][0])
+                out.append((k, "i", QPointF(self.x_of(ht), kp.y()), kp))
+        return out
+
+    def key_points(self, c: Clip):
+        """(attr, key, QPointF) for every keyframe glyph: in its lane and, if expanded, in its graph."""
+        pts = []
+        for attr, lane, g in self.lanes():
+            keys = c.keyframes.get(attr, [])
+            lo, hi = self._range(c, attr)
+            for k in keys:
+                pts.append((attr, k, QPointF(self.x_of(k[0]), lane.center().y()), "lane"))
+                if g is not None:
+                    pts.append((attr, k, QPointF(self.x_of(k[0]), self._gy(g, k[1], lo, hi)), "graph"))
+        return pts
+
+    def all_keys(self, c: Clip):
+        return [(attr, k) for attr, _, _ in self.lanes() for k in c.keyframes.get(attr, [])]
+
+    # ---- painting
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(30, 30, 30))
+        c = self.s.primary()
+        if c is None:
+            p.end()
             return
+        x0, x1 = self.x_of(0), self.x_of(c.duration)
+        p.fillRect(QRectF(x0, 0, x1 - x0, self.height()), QColor(36, 36, 36))
+        for attr, lane, g in self.lanes():
+            p.fillRect(QRectF(0, lane.bottom(), self.width(), 1), QColor(44, 44, 44))
+            if g is not None:
+                self._paint_graph(p, c, attr, g)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        for attr, k, pt, where in self.key_points(c):
+            on = id(k) in self.sel
+            p.setPen(QPen(QColor(255, 255, 255), 1) if on else Qt.PenStyle.NoPen)
+            p.setBrush(QColor(theme.ACCENT_2) if on else QColor(205, 205, 205))
+            draw_key(p, pt.x(), pt.y(), key_interp(k))
+        d = self._drag
+        if d and d["mode"] == "marquee" and d.get("rect") is not None:
+            p.setPen(QPen(QColor(theme.ACCENT_2), 1, Qt.PenStyle.DashLine))
+            p.setBrush(QColor(77, 161, 255, 40))
+            p.drawRect(d["rect"])
+        ph = self.s.playhead - c.start
+        if -1e-6 <= ph <= c.duration + 1e-6:
+            x = self.x_of(ph)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            p.setPen(QPen(QColor(theme.PLAYHEAD), 1))
+            p.drawLine(QPointF(x + 0.5, 0), QPointF(x + 0.5, self.height()))
+        p.end()
+
+    def _paint_graph(self, p: QPainter, c: Clip, attr: str, g: QRectF):
+        p.fillRect(g, QColor(24, 24, 24))
+        p.setPen(QColor(48, 48, 48))
+        for i in range(1, 4):
+            y = g.top() + g.height() * i / 4
+            p.drawLine(QPointF(g.left(), y), QPointF(g.right(), y))
+        lo, hi = self._range(c, attr)
+        f = QFont(theme.UI_FONT)
+        f.setPixelSize(9)
+        p.setFont(f)
+        p.setPen(QColor(120, 120, 120))
+        factor = self.ec.rows[attr][1]
+        p.drawText(QPointF(g.left() + 3, g.top() + 10), f"{hi * factor:.1f}")
+        p.drawText(QPointF(g.left() + 3, g.bottom() - 3), f"{lo * factor:.1f}")
+        path = QPainterPath()
+        n = max(2, int(g.width() / 2))
+        for i in range(n + 1):
+            t = c.duration * i / n
+            pt = QPointF(self.x_of(t), self._gy(g, c.value(attr, c.start + t), lo, hi))
+            path.lineTo(pt) if i else path.moveTo(pt)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(QPen(QColor(theme.ACCENT_2), 1.6))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(path)
+        for k, side, hp, kp in self._handles(c, attr, g):
+            p.setPen(QPen(QColor(200, 200, 200, 170), 1))
+            p.drawLine(kp, hp)
+            p.setBrush(QColor(240, 240, 240))
+            p.drawEllipse(hp, 3.5, 3.5)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+
+    # ---- hit tests
+    def _hit_key(self, c: Clip, pos: QPointF):
+        best, bd = None, 8.0
+        for attr, k, pt, where in self.key_points(c):
+            d = abs(pt.x() - pos.x()) + abs(pt.y() - pos.y()) * 0.8
+            if d < bd:
+                best, bd = (attr, k, where), d
+        return best
+
+    def _hit_handle(self, c: Clip, pos: QPointF):
+        for attr, lane, g in self.lanes():
+            if g is None or not g.adjusted(-6, -6, 6, 6).contains(pos):
+                continue
+            for k, side, hp, kp in self._handles(c, attr, g):
+                if abs(hp.x() - pos.x()) < 6 and abs(hp.y() - pos.y()) < 6:
+                    return attr, k, side, g
+        return None
+
+    # ---- mouse
+    def mousePressEvent(self, e):
+        c = self.s.primary()
+        if c is None or e.button() != Qt.MouseButton.LeftButton:
+            return
+        pos = e.position()
+        mods = e.modifiers()
+        add = bool(mods & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier))
+        h = self._hit_handle(c, pos)
+        if h is not None:
+            attr, k, side, g = h
+            self._drag = {"mode": "handle", "attr": attr, "k": k, "side": side, "moved": False}
+            return
+        hit = self._hit_key(c, pos)
+        if hit is not None:
+            attr, k, where = hit
+            if add:
+                self.sel ^= {id(k)}
+            elif id(k) not in self.sel:
+                self.sel = {id(k)}
+            grabbed = [(a, kk, kk[0], kk[1]) for a, kk in self.all_keys(c) if id(kk) in self.sel]
+            g = next((gr for a, ln, gr in self.lanes() if a == attr), None)
+            self._drag = {"mode": "move", "x0": pos.x(), "y0": pos.y(), "keys": grabbed, "moved": False,
+                          "grab": (attr, k, k[0], k[1]), "graph": g if where == "graph" else None}
+            self.update()
+            return
+        if not add:
+            self.sel = set()
+        self._drag = {"mode": "marquee", "p0": pos, "rect": None, "base": set(self.sel), "moved": False}
+        self.update()
+
+    def mouseMoveEvent(self, e):
+        d = self._drag
+        c = self.s.primary()
+        if d is None or c is None:
+            return
+        pos = e.position()
+        if d["mode"] == "marquee":
+            r = QRectF(d["p0"], pos).normalized()
+            if r.width() + r.height() < 4 and not d["moved"]:
+                return
+            d["moved"] = True
+            d["rect"] = r
+            self.sel = set(d["base"]) | {id(k) for _, k, pt, _ in self.key_points(c) if r.contains(pt)}
+            self.update()
+            return
+        if d["mode"] == "handle":
+            attr, k, side = d["attr"], d["k"], d["side"]
+            keys = c.keyframes.get(attr, [])
+            i = next((j for j, kk in enumerate(keys) if kk is k), None)
+            if i is None:
+                return
+            t = self.t_of(pos.x())
+            if side == "o" and i < len(keys) - 1:
+                Clip.set_influence(k, "o", (t - k[0]) / max(1e-6, keys[i + 1][0] - k[0]))
+            elif side == "i" and i > 0:
+                Clip.set_influence(k, "i", (k[0] - t) / max(1e-6, k[0] - keys[i - 1][0]))
+            d["moved"] = True
+            self.s.live(audio=attr == "volume")
+            self.update()
+            return
+        if d["mode"] == "move":
+            if not d["moved"] and abs(pos.x() - d["x0"]) < 3 and abs(pos.y() - d["y0"]) < 3:
+                return
+            d["moved"] = True
+            dt = (pos.x() - d["x0"]) / max(1e-6, self.pps())
+            ga, gk, gt0, gv0 = d["grab"]
+            # snap the grabbed key to the playhead
+            ph = self.s.playhead - c.start
+            if abs((gt0 + dt - ph) * self.pps()) < 6:
+                dt = ph - gt0
+            touched = set()
+            for attr, k, t0, v0 in d["keys"]:
+                k[0] = round(max(0.0, min(c.duration, t0 + dt)), 4)
+                touched.add(attr)
+            g = d["graph"]
+            if g is not None:          # dragging in the value graph also changes the value
+                lo, hi = self._range_fixed(d, c, ga)
+                gk[1] = gv0 - (pos.y() - d["y0"]) / max(1.0, g.height()) * (hi - lo)
+            for attr in touched:
+                c.keyframes[attr].sort(key=lambda kk: kk[0])
+            self.s.live(audio="volume" in touched)
+            self.update()
+
+    def _range_fixed(self, d, c, attr):
+        if "range" not in d:
+            d["range"] = self._range(c, attr)
+        return d["range"]
+
+    def mouseReleaseEvent(self, e):
+        d = self._drag
+        self._drag = None
+        c = self.s.primary()
+        if d is None or c is None:
+            return
+        if d["mode"] in ("move", "handle") and d["moved"]:
+            self.s.commit()
+        elif d["mode"] == "move":                     # plain click on a key: jump to it
+            self.s.set_playhead(c.start + d["grab"][1][0])
+        elif d["mode"] == "marquee" and not d["moved"]:   # click on empty space: move the playhead
+            t = max(0.0, min(c.duration, self.t_of(e.position().x())))
+            self.s.set_playhead(c.start + t)
+        self.update()
+
+    def mouseDoubleClickEvent(self, e):
         c = self.s.primary()
         if c is None:
             return
-        t = (e.position().x() - 6) / max(1, self.width() - 12) * c.duration
-        keys = c.keyframes.get(self.attr, [])
-        best = self._key_near(c, e.position().x())
-        if best is not None:
-            t = best[0]
-        self.jump.emit(c.start + max(0.0, min(c.duration, t)))
+        for attr, lane, g in self.lanes():          # double-click a lane: add a keyframe there
+            if lane.contains(e.position()) and c.animated(attr):
+                t = max(0.0, min(c.duration, self.t_of(e.position().x())))
+                c.set_value(attr, c.start + t, c.value(attr, c.start + t))
+                self.s.commit()
+                return
+
+    def contextMenuEvent(self, e):
+        c = self.s.primary()
+        if c is None:
+            return
+        hit = self._hit_key(c, QPointF(e.pos()))
+        if hit is not None and id(hit[1]) not in self.sel:
+            self.sel = {id(hit[1])}
+            self.update()
+        chosen = [(a, k) for a, k in self.all_keys(c) if id(k) in self.sel]
+        m = QMenu(self)
+        if chosen:
+            cur = key_interp(chosen[0][1])
+            grp = QActionGroup(m)
+            sub = m.addMenu(f"Interpolation ({len(chosen)} keyframe{'s' if len(chosen) > 1 else ''})")
+            for mode, label in INTERPOLATIONS.items():
+                a = sub.addAction(label)
+                a.setCheckable(True)
+                a.setChecked(all(key_interp(k) == mode for _, k in chosen))
+                grp.addAction(a)
+                a.triggered.connect(lambda _=False, mode=mode: self.set_interp_selected(mode))
+            m.addAction("Reset Curve Handles", self.reset_curves)
+            m.addSeparator()
+            m.addAction("Delete", self.delete_selected)
+        m.addAction("Select All Keyframes (Ctrl+A)", self.select_all)
+        m.exec(e.globalPos())
+
+    def event(self, e):
+        # Delete / Ctrl+A here act on keyframes, not on the app's shortcuts (Delete would remove the clip)
+        if e.type() == QEvent.Type.ShortcutOverride:
+            if (e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.sel) or \
+                    (e.key() == Qt.Key.Key_A and e.modifiers() & Qt.KeyboardModifier.ControlModifier):
+                e.accept()
+                return True
+        return super().event(e)
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            self.delete_selected()
+        elif e.key() == Qt.Key.Key_A and e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.select_all()
+        else:
+            super().keyPressEvent(e)
+
+    # ---- actions
+    def select_all(self):
+        c = self.s.primary()
+        if c is not None:
+            self.sel = {id(k) for _, k in self.all_keys(c)}
+            self.update()
+
+    def set_interp_selected(self, mode):
+        c = self.s.primary()
+        if c is None:
+            return
+        for attr, k in self.all_keys(c):
+            if id(k) in self.sel:
+                c.set_interp(attr, k[0], mode)
+        self.s.commit()
+        self.update()
+
+    def reset_curves(self):
+        c = self.s.primary()
+        for attr, k in (self.all_keys(c) if c else []):
+            if id(k) in self.sel and len(k) > 3:
+                del k[3:]
+        self.s.commit()
+        self.update()
+
+    def delete_selected(self):
+        c = self.s.primary()
+        if c is None or not self.sel:
+            return
+        for attr in list(c.keyframes):
+            keys = c.keyframes[attr]
+            gone = [k for k in keys if id(k) in self.sel]
+            if not gone:
+                continue
+            if len(gone) == len(keys):       # all keys of the property: stop animating, keep the value here
+                c.toggle_animation(attr, self.s.playhead)
+            else:
+                for k in gone:
+                    keys.remove(k)
+        self.sel = set()
+        self.s.commit()
 
 
-class EffectControls(QScrollArea):
+class EffectControls(QWidget):
+    """Left: properties (collapsible sections). Right: one keyframe timeline shared by all of them."""
+
     def __init__(self, session: Session, controller):
         super().__init__()
         self.s = session
         self.ctl = controller
-        self.setWidgetResizable(True)
         self.rows: dict[str, tuple] = {}
+        self.row_boxes: dict[str, QWidget] = {}
+        self.expanded: set[str] = set()
         self._building = False
-        session.selectionChanged.connect(self.rebuild)
-        session.projectReset.connect(self.rebuild)
+        self._trash = QWidget()                  # holds rebuilt-away widgets until deleteLater runs
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        self.split = QSplitter(Qt.Orientation.Horizontal)
+        self.split.setChildrenCollapsible(False)
+        self.split.setHandleWidth(4)
+        # top row: clip name | ruler
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(0)
+        self.head = QLabel("")
+        self.head.setContentsMargins(10, 4, 10, 4)
+        self.lanes = KeyLanes(self)
+        self.ruler = EcRuler(self.lanes)
+        top.addWidget(self.head, 0)
+        top.addWidget(self.ruler, 1)
+        v.addLayout(top)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.body = QWidget()
+        bl = QHBoxLayout(self.body)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(0)
+        self.left = QWidget()
+        self.left_layout = QVBoxLayout(self.left)
+        self.left_layout.setContentsMargins(0, 0, 0, 8)
+        self.left_layout.setSpacing(0)
+        self.split.addWidget(self.left)
+        self.split.addWidget(self.lanes)
+        self.split.setStretchFactor(0, 0)
+        self.split.setStretchFactor(1, 1)
+        self.split.setSizes([360, 400])
+        self.split.splitterMoved.connect(lambda *_: self._sync())
+        bl.addWidget(self.split)
+        self.scroll.setWidget(self.body)
+        self.scroll.verticalScrollBar().valueChanged.connect(lambda _: self.lanes.update())
+        v.addWidget(self.scroll, 1)
+        session.selectionChanged.connect(self._on_selection)
+        session.projectReset.connect(self._on_selection)
         session.structureChanged.connect(self.rebuild)
         session.changed.connect(self.refresh)
         session.playheadChanged.connect(lambda _: self.refresh())
         self.rebuild()
 
+    def widget(self) -> QWidget:
+        """Content widget (same call as when this panel was a QScrollArea)."""
+        return self.body
+
+    def _on_selection(self):
+        self.lanes.sel = set()
+        self.rebuild()
+
+    def _sync(self):
+        self.head.setFixedWidth(self.left.width())
+        self.lanes.update()
+        self.ruler.update()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._sync()
+
+    def eventFilter(self, obj, e):
+        if e.type() in (QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide):
+            self.lanes.update()
+        return False
+
     # ------------------------------------------------ dựng
     def rebuild(self):
         self._building = True
-        body = QWidget()
-        v = QVBoxLayout(body)
-        v.setContentsMargins(0, 0, 0, 8)
-        v.setSpacing(0)
+        v = self.left_layout
+        while v.count():
+            it = v.takeAt(0)
+            old = it.widget()
+            if old is not None:
+                old.hide()
+                old.setParent(self._trash)       # out of the panel now; Qt deletes it later
+                old.deleteLater()
         self.rows = {}
+        self.row_boxes = {}
         c = self.s.primary()
+        self.lanes.setVisible(c is not None)
+        self.ruler.setVisible(c is not None)
         if c is None:
+            self.head.setText("")
             lab = QLabel("(no clip selected)\n\nSelect a clip in the timeline to edit\nmotion, opacity, volume and keyframes.")
             lab.setObjectName("Dim")
             lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
             v.addStretch(1)
             v.addWidget(lab)
             v.addStretch(2)
-            self.setWidget(body)
             self._building = False
             return
-        head = QLabel(f"<span style='color:#8b8b8b'>Source •</span> {c.name}"
-                      f"&nbsp;&nbsp;<span style='color:#8b8b8b'>›</span>&nbsp;&nbsp;"
-                      f"<span style='color:{theme.ACCENT_2}'>Sequence • {c.name}</span>")
-        head.setContentsMargins(10, 7, 10, 7)
-        v.addWidget(head)
+        self.head.setText(f"<span style='color:#8b8b8b'>Source •</span> {c.name}"
+                          f"&nbsp;&nbsp;<span style='color:#8b8b8b'>›</span>&nbsp;&nbsp;"
+                          f"<span style='color:{theme.ACCENT_2}'>Sequence • {c.name}</span>")
+        self.head.setTextFormat(Qt.TextFormat.RichText)
         self.grid = None
         pr = self.s.project
 
@@ -183,7 +627,7 @@ class EffectControls(QScrollArea):
             g.setHorizontalSpacing(4)
             g.setVerticalSpacing(1)
             sec = Section(title, key="ec." + title, fx=True, right=right, layout=g)
-            g.setContentsMargins(8, 2, 6, 6)
+            g.setContentsMargins(4, 2, 6, 6)
             v.addWidget(sec)
             return g
 
@@ -271,16 +715,42 @@ class EffectControls(QScrollArea):
             b2.clicked.connect(self._clear_lumetri)
             g.addWidget(b2, 0, 2)
         v.addStretch(1)
-        self.setWidget(body)
         self._building = False
+        for attr, (sp, *_rest) in self.rows.items():
+            if sp is not None:
+                sp.installEventFilter(self)
+        self._sync()
+
+    def toggle_graph(self, attr):
+        if attr in self.expanded:
+            self.expanded.discard(attr)
+        else:
+            self.expanded.add(attr)
+        self.rebuild()
 
     def _row(self, g, r, label, attr, lo, hi, step, dec, factor=1.0, suffix=""):
         c = self.s.primary()
+        top = Qt.AlignmentFlag.AlignTop
+        arrow = QToolButton()
+        arrow.setObjectName("Twisty")
+        open_ = attr in self.expanded
+        arrow.setText("▾" if open_ else "▸")
+        arrow.setToolTip("Show / hide the value graph (shape the curve between keyframes)")
+        arrow.setFixedSize(16, 20)
+        arrow.setStyleSheet("QToolButton { border:none; color:#b8b8b8; font-size:11px; }")
+        arrow.clicked.connect(lambda: self.toggle_graph(attr))
         sw = QToolButton()
         sw.setIcon(theme.icon("stopwatch", 16, "#9a9a9a", theme.ACCENT_2))
         sw.setToolTip("Toggle animation")
         sw.setCheckable(True)
         sw.setChecked(c.animated(attr))
+        sw.setFixedSize(22, 22)
+        lead = QWidget()
+        ll = QHBoxLayout(lead)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setSpacing(0)
+        ll.addWidget(arrow)
+        ll.addWidget(sw)
         sp = ScrubSpin()
         sp.setToolTip("Drag left / right to change (Shift: faster, Ctrl: finer) • click to type")
         sp.setRange(lo, hi)
@@ -299,8 +769,6 @@ class EffectControls(QScrollArea):
         nxt = QToolButton()
         nxt.setIcon(theme.icon("next", 12))
         nxt.setToolTip("Go to Next Keyframe")
-        strip = KeyStrip(self.s, attr)
-        strip.jump.connect(self.s.set_playhead)
         nav = QHBoxLayout()
         nav.setSpacing(0)
         for b in (prev, add, nxt):
@@ -309,13 +777,23 @@ class EffectControls(QScrollArea):
         navw = QWidget()
         navw.setLayout(nav)
         nav.setContentsMargins(0, 0, 0, 0)
-        g.addWidget(sw, r, 0)
+        # label cell grows by the graph height when the property is expanded
+        box = QWidget()
+        bv = QVBoxLayout(box)
+        bv.setContentsMargins(0, 0, 0, 0)
+        bv.setSpacing(0)
         lab = QLabel(label)
-        g.addWidget(lab, r, 1)
-        g.addWidget(sp, r, 2)
-        g.addWidget(navw, r, 3)
-        g.addWidget(strip, r, 4)
-        g.setColumnStretch(4, 1)
+        lab.setMinimumHeight(sp.sizeHint().height())
+        bv.addWidget(lab)
+        if open_:
+            spacer = QWidget()
+            spacer.setFixedHeight(GRAPH_H)
+            bv.addWidget(spacer)
+        g.addWidget(lead, r, 0, top)
+        g.addWidget(box, r, 1, top)
+        g.addWidget(sp, r, 2, top)
+        g.addWidget(navw, r, 3, top)
+        self.row_boxes[attr] = box
 
         def on_val(v):
             if self._building:
@@ -364,7 +842,7 @@ class EffectControls(QScrollArea):
         add.clicked.connect(on_add)
         prev.clicked.connect(lambda: on_nav(-1))
         nxt.clicked.connect(lambda: on_nav(1))
-        self.rows[attr] = (sp, factor, strip, sw)
+        self.rows[attr] = (sp, factor, _AttrKeys(self.lanes, attr), sw)
 
     def _plain(self, g, r, label, attr, lo, hi, step, dec, factor=1.0, suffix="", audio=False):
         c = self.s.primary()
@@ -407,6 +885,8 @@ class EffectControls(QScrollArea):
             if strip is not None:
                 strip.update()
         self._building = False
+        self.lanes.update()
+        self.ruler.update()
 
     def _reset_motion(self):
         for c in self.s.selected_clips():

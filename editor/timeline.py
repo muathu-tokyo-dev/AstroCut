@@ -117,6 +117,7 @@ class TimelineCanvas(QWidget):
     clipDoubleClicked = pyqtSignal(str)
     requestSpeedDialog = pyqtSignal()
     viewChanged = pyqtSignal()
+    pressed = pyqtSignal()          # any left click in the timeline (MainWindow shows Effect Controls)
 
     def __init__(self, session: Session, assets, parent=None):
         super().__init__(parent)
@@ -234,22 +235,38 @@ class TimelineCanvas(QWidget):
             if tr.locked:
                 p.fillRect(QRectF(HEADER_W, ty, W - HEADER_W, h), QColor(0, 0, 0, 90))
         if self._drop_hint:
-            tid, t0, dur = self._drop_hint
+            tid, t0, dur = self._drop_hint[:3]
+            label = self._drop_hint[3] if len(self._drop_hint) > 3 else ""
             for tr, ty, h in self.rows():
                 if tr.id == tid:
                     r = QRectF(self.x_of(t0), ty + 1, max(4.0, dur * self.pps), h - 2)
-                    p.fillRect(r, QColor(255, 255, 255, 35))
-                    p.setPen(QPen(QColor(255, 255, 255, 170), 1, Qt.PenStyle.DashLine))
+                    p.fillRect(r, QColor(77, 161, 255, 70) if label else QColor(255, 255, 255, 35))
+                    p.setPen(QPen(QColor(255, 255, 255, 200), 1.5 if label else 1, Qt.PenStyle.DashLine))
                     p.drawRect(r)
+                    if label:
+                        f = QFont(theme.UI_FONT)
+                        f.setPixelSize(11)
+                        f.setBold(True)
+                        p.setFont(f)
+                        tw = p.fontMetrics().horizontalAdvance(label) + 12
+                        tag = QRectF(r.center().x() - tw / 2, ty + 2, tw, 16)
+                        p.fillRect(tag, QColor(20, 20, 20, 230))
+                        p.setPen(QColor(255, 255, 255))
+                        p.drawText(tag, Qt.AlignmentFlag.AlignCenter, label)
         p.restore()
         self._paint_headers(p)
+        vy = self.ruler_y()
+        p.save()
+        p.translate(0, vy)          # the ruler stays at the top while the tracks scroll
         self._paint_ruler(p)
+        p.restore()
         # đầu phát
         x = self.x_of(self.s.playhead)
         if x >= HEADER_W:
             p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             p.setPen(QPen(QColor(theme.PLAYHEAD), 1))
-            p.drawLine(QPointF(x + 0.5, RULER_H - 6), QPointF(x + 0.5, H))
+            p.drawLine(QPointF(x + 0.5, vy + RULER_H - 6), QPointF(x + 0.5, H))
+            p.translate(0, vy)
             p.setBrush(QColor(theme.PLAYHEAD))
             p.setPen(Qt.PenStyle.NoPen)
             head = QPainterPath()
@@ -257,6 +274,10 @@ class TimelineCanvas(QWidget):
             head.addPolygon(QPolygonF([QPointF(x - 6, 12), QPointF(x + 7, 12), QPointF(x + 0.5, RULER_H - 5)]))
             p.drawPath(head.simplified())
         p.end()
+
+    def ruler_y(self) -> float:
+        """Top of the visible area (the canvas sits in a scroll area): where the sticky ruler is drawn."""
+        return float(max(0, -self.y())) if self.parentWidget() is not None else 0.0
 
     def _paint_ruler(self, p: QPainter):
         W = self.width()
@@ -280,6 +301,7 @@ class TimelineCanvas(QWidget):
         end_t = self.t_of(W)
         f = QFont(theme.UI_FONT)
         f.setPixelSize(10)
+        f.setBold(True)
         p.setFont(f)
         while t <= end_t:
             x = int(self.x_of(t)) + 0.5
@@ -593,7 +615,13 @@ class TimelineCanvas(QWidget):
             return
         if e.button() != Qt.MouseButton.LeftButton:
             return
-        if pos.y() < RULER_H and pos.x() >= HEADER_W:
+        self.pressed.emit()
+        win = self.window()
+        if getattr(win, "playing", False) and pos.x() >= HEADER_W:
+            win.stop()                       # clicking while playing pauses and jumps there
+            if tool == "select":
+                self.s.set_playhead(self.t_of(pos.x()))
+        if pos.y() < self.ruler_y() + RULER_H and pos.x() >= HEADER_W:
             self._drag = {"mode": "playhead"}
             self.s.set_playhead(self._snap(self.t_of(pos.x())) if e.modifiers() & Qt.KeyboardModifier.ShiftModifier
                                 else self.t_of(pos.x()))
@@ -980,7 +1008,7 @@ class TimelineCanvas(QWidget):
 
     def mouseDoubleClickEvent(self, e):
         pos = e.position()
-        if pos.x() < HEADER_W and pos.y() >= RULER_H:
+        if pos.x() < HEADER_W and pos.y() >= self.ruler_y() + RULER_H:
             tr, ty, h = self.track_at(pos.y())
             if tr is not None and not any(rect.contains(pos) for _, rect, _ in self._header_buttons(tr, ty, h)):
                 self.toggle_track_size(tr)
@@ -988,7 +1016,7 @@ class TimelineCanvas(QWidget):
         c, r, tr = self.clip_at(e.position())
         if c is not None:
             self.clipDoubleClicked.emit(c.id)
-        elif e.position().y() < RULER_H:
+        elif e.position().y() < self.ruler_y() + RULER_H:
             self.zoom_fit()
 
     def _update_cursor(self, pos):
@@ -1120,7 +1148,12 @@ class TimelineCanvas(QWidget):
         md = e.mimeData()
         if md.hasFormat(EFFECT_MIME):
             c, r, tr = self.clip_at(e.position())
-            self._drop_hint = (c.track_id, c.start, c.duration) if c else None
+            eff = bytes(md.data(EFFECT_MIME)).decode("utf-8")
+            if c is not None and eff.startswith(("trans:", "afade")):
+                tgt, at_start, label, t0, dur = self.transition_spot(c, r, e.position().x(), eff)
+                self._drop_hint = (c.track_id, t0, dur, label)
+            else:
+                self._drop_hint = (c.track_id, c.start, c.duration) if c else None
         else:
             tr, t = self._drop_pos(e)
             dur = 3.0
@@ -1140,6 +1173,21 @@ class TimelineCanvas(QWidget):
         self.update()
         e.acceptProposedAction()
 
+    def transition_spot(self, c: Clip, r: QRectF, x: float, eff: str, dur: float = 1.0):
+        """Where a dropped transition goes: (clip, at_start, label, hint start, hint length).
+        Left half -> start of the clip, right half -> end; at a cut between two touching clips
+        it is centred on the cut ("Between clips"), like a Cross Dissolve between two shots."""
+        left = (x - r.left()) < r.width() / 2
+        prev, nxt = self.pr.neighbors(c)
+        between_ok = eff.startswith("trans:") and c.kind != "audio"
+        if left:
+            if between_ok and prev is not None and prev.kind != "audio":
+                return c, True, "Between clips", c.start - dur / 2, dur
+            return c, True, "Clip start", c.start, min(dur, c.duration)
+        if between_ok and nxt is not None and nxt.kind != "audio":
+            return nxt, True, "Between clips", c.end - dur / 2, dur
+        return c, False, "Clip end", c.end - min(dur, c.duration), min(dur, c.duration)
+
     def dragLeaveEvent(self, e):
         self._drop_hint = None
         self.update()
@@ -1152,8 +1200,11 @@ class TimelineCanvas(QWidget):
             c, r, tr = self.clip_at(e.position())
             if c is not None:
                 eff = bytes(md.data(EFFECT_MIME)).decode("utf-8")
-                at_start = (e.position().x() - r.left()) < r.width() / 2
-                win.apply_effect_to(c, eff, at_start)
+                if eff.startswith(("trans:", "afade")):
+                    tgt, at_start, _, _, _ = self.transition_spot(c, r, e.position().x(), eff)
+                    win.apply_effect_to(tgt, eff, at_start)
+                else:
+                    win.apply_effect_to(c, eff, (e.position().x() - r.left()) < r.width() / 2)
             e.acceptProposedAction()
             self.update()
             return
@@ -1278,6 +1329,7 @@ class TimelinePanel(QWidget):
         sa.setWidgetResizable(True)
         sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         sa.setWidget(self.canvas)
+        sa.verticalScrollBar().valueChanged.connect(lambda _: self.canvas.update())   # sticky ruler
         mv.addWidget(sa, 1)
         self.hbar = QScrollBar(Qt.Orientation.Horizontal)
         mv.addWidget(self.hbar)

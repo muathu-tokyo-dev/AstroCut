@@ -14,6 +14,7 @@ Công việc đang làm là hiện thực file đặc tả *"Giao diện Premier
 - **Cài đặt (QSettings)**: mặc định ghi vào registry thật `HKCU\Software\AstroCut`. Mọi chỗ đọc/ghi cài đặt đều qua `editor/recent.settings()`.
   - Khi chạy test, **luôn** đặt biến môi trường `ASTROCUT_SETTINGS=<file .ini tạm>`. Các test trong `tests/manual` đã tự làm việc này.
   - Sau khi chạy test, so `reg query` trước và sau để chắc registry không đổi.
+- **Kiểm tra mã thoát của test**, đừng chỉ grep chữ FAIL: tiến trình bị abort thì không in gì cả, grep sẽ trông như "đạt".
 - **Chạy test với `python -u`**. Trong PyQt6, một exception xảy ra trong `paintEvent` sẽ làm **cả tiến trình bị abort** (thường thấy mã thoát 127) và mất toàn bộ output đang nằm trong bộ đệm.
   - Widget mới phải được hiển thị và vẽ thật trong test.
   - Mảng numpy lấy từ `image_view(QImage)` dùng chung bộ nhớ với ảnh: phải `.copy()` mảng **trước khi** ảnh bị giải phóng, nếu không sẽ segfault.
@@ -46,6 +47,7 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | h3_test.py | Mask, Time Remapping |
 | h4_test.py | Voice-over (dùng bộ ghi giả) |
 | m1_test.py | Drag Video Only / Drag Audio Only từ Source Monitor |
+| ui4_test.py | Timecode đậm, ruler cố định, bấm khi đang phát thì dừng, vị trí transition, Effect Controls mới (chọn/kéo keyframe, khung chọn, đồ thị, scrub) |
 | ui3_test.py | File nhiều track âm thanh, kéo đổi chiều cao track, dạng sóng, khử trùng đường dẫn |
 | ui2_test.py | Thả file từ Explorer vào Project, chiều cao tối thiểu Timeline, zoom monitor, bấm chỗ trống để dời playhead, render bar |
 | shot.py | Chụp ảnh UI theo workspace |
@@ -101,6 +103,10 @@ Các mục còn lại trong bảng gap của PDF. Mở PDF để đối chiếu.
   - Color Match: `match_curves`.
   - Thứ tự áp dụng: Basic → Creative LUT → Curves và Wheels → HSL → Vignette.
 - `editor/widgets.py`: `ScrubSpin` (ô số kéo ngang được), `Section`.
+- `editor/panels/effect_controls.py` (viết lại): trái là thuộc tính, phải là `KeyLanes` (timeline keyframe chung) + `EcRuler` (scrub). Lane căn theo vị trí ô số của từng dòng (`lanes()`). Chọn keyframe lưu bằng `id()` của list key. Nút ▸ mở đồ thị giá trị; tay cầm đổi `key_infl` (phần tử thứ 4 của key: `{"o", "i"}`), `model.seg_ease` dùng cubic-bezier khi có tay cầm, không có thì giữ `ease()` cũ.
+  - Khi rebuild, widget cũ được chuyển sang `self._trash` rồi `deleteLater()`. Đừng `setParent(None)`: Python xoá ngay và làm sập app nếu widget đang trong signal của chính nó.
+  - `KeyLanes.event` nhận `ShortcutOverride` cho Delete/Ctrl+A, nếu không phím Delete sẽ xoá cả clip.
+- `timeline.py`: ruler vẽ ở `ruler_y()` (đỉnh vùng đang nhìn) nên luôn hiện khi cuộn; `transition_spot()` quyết định Clip start / Clip end / Between clips.
 - `editor/panels/color_widgets.py`: `CurveEditor`, `ColorWheel`.
 - `editor/panels/monitors.py`: trong `ProgramView` có tay xoay, Comparison View và vẽ viền mask.
 - `editor/voiceover.py`: `MicRecorder` (QMediaRecorder ghi WAV) và `VoiceOver`.

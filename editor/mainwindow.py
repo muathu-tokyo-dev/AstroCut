@@ -539,6 +539,8 @@ class MainWindow(QMainWindow):
         s.projectReset.connect(self._on_reset)
         s.playheadChanged.connect(self._on_playhead)
         s.selectionChanged.connect(self.request_render)
+        s.selectionChanged.connect(lambda: self.show_effect_controls() if self.s.primary() is not None else None)
+        self.timeline.pressed.connect(self.show_effect_controls)
         s.message.connect(lambda m, ms: self.statusBar().showMessage(m, ms))
         s.mediaAdded.connect(lambda m: self.timeline.update())
         self.assets.updated.connect(lambda _: self.timeline.update())
@@ -790,6 +792,12 @@ class MainWindow(QMainWindow):
             self.s.select(ids, linked=False)
             self.s.structure()
             self._fit_if_first(was_empty)
+
+    def show_effect_controls(self):
+        """Working in the timeline brings Effect Controls to the front (it shares a tab group with Source)."""
+        d = self.docks.get("effect_controls")
+        if d is not None and not d.isHidden():
+            d.raise_()
 
     def open_in_source(self, path, in_pt=-1.0, out_pt=-1.0, at=None):
         m = self.s.ensure_media(path)
