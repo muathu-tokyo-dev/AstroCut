@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGrid
                              QPushButton, QScrollArea, QSizePolicy, QSplitter, QToolButton, QVBoxLayout, QWidget)
 
 from .. import theme
+from ..effects import EFFECT_DEFS, fx_attr
 from ..model import BLEND_MODES, INTERPOLATIONS, MASK_DEFAULT, TRANSITIONS, Clip, key_infl, key_interp
 from ..session import Session
 from ..widgets import ScrubSpin, Section
@@ -172,7 +173,7 @@ class KeyLanes(QWidget):
         return out
 
     def _range(self, c: Clip, attr: str):
-        vals = [k[1] for k in c.keyframes.get(attr, [])] or [getattr(c, attr)]
+        vals = [k[1] for k in c.keyframes.get(attr, [])] or [c.base_value(attr)]
         lo, hi = min(vals), max(vals)
         if hi - lo < 1e-6:
             pad = max(abs(hi) * 0.25, 0.1)
@@ -615,8 +616,8 @@ class EffectControls(QWidget):
             lab.setObjectName("SubHeader")
             v.addWidget(lab)
 
-        def section(title, reset=None):
-            right = []
+        def section(title, reset=None, extra=(), key=None):
+            right = list(extra)
             if reset is not None:
                 rb = QToolButton()
                 rb.setIcon(theme.icon("reset", 14, "#a8a8a8"))
@@ -626,7 +627,7 @@ class EffectControls(QWidget):
             g = QGridLayout()
             g.setHorizontalSpacing(4)
             g.setVerticalSpacing(1)
-            sec = Section(title, key="ec." + title, fx=True, right=right, layout=g)
+            sec = Section(title, key="ec." + (key or title), fx=True, right=right, layout=g)
             g.setContentsMargins(4, 2, 6, 6)
             v.addWidget(sec)
             return g
@@ -660,6 +661,10 @@ class EffectControls(QWidget):
                 note.setObjectName("Dim")
                 note.setWordWrap(True)
                 g.addWidget(note, 1, 1, 1, 4)
+
+            for e in list(c.effects):
+                if e.get("type") in EFFECT_DEFS:
+                    self._effect_section(section, c, e)
 
             g = section("Transitions")
             for i, (attr, lab) in enumerate((("trans_in", "Clip Start"), ("trans_out", "Clip End"))):
@@ -720,6 +725,129 @@ class EffectControls(QWidget):
             if sp is not None:
                 sp.installEventFilter(self)
         self._sync()
+
+    # ------------------------------------------------ video effects (Clip.effects)
+    def _effect_section(self, section, c, e):
+        d = EFFECT_DEFS[e["type"]]
+        fid = e["id"]
+        idx = c.effects.index(e)
+        on = QToolButton()
+        on.setText("fx")
+        on.setCheckable(True)
+        on.setChecked(e.get("on", True))
+        on.setToolTip("Toggle the effect on / off")
+        on.setObjectName("FxToggle")
+        on.setStyleSheet("QToolButton { border:1px solid #555; border-radius:3px; color:#777; padding:0 3px; "
+                         "font-weight:700; } QToolButton:checked { color:%s; border-color:%s; }"
+                         % (theme.ACCENT_2, theme.ACCENT_2))
+        on.toggled.connect(lambda v: self.fx_enable(fid, v))
+        extra = [on]
+        for ic, tip, step, ok in (("up", "Move effect up (effects run top to bottom)", -1, idx > 0),
+                                  ("down", "Move effect down", 1, idx < len(c.effects) - 1)):
+            b = QToolButton()
+            b.setIcon(theme.icon(ic, 12, "#a8a8a8"))
+            b.setToolTip(tip)
+            b.setEnabled(ok)
+            b.clicked.connect(lambda _, st=step: self.fx_move(fid, st))
+            extra.append(b)
+        dl = QToolButton()
+        dl.setIcon(theme.icon("trash", 14, "#a8a8a8"))
+        dl.setToolTip("Remove effect")
+        dl.clicked.connect(lambda: self.fx_remove(fid))
+        extra.append(dl)
+        g = section(d["name"], reset=lambda: self.fx_reset(fid), extra=extra, key="fx." + fid)
+        row = 0
+        for p in d["params"]:
+            if p["kind"] == "num":
+                self._row(g, row, p["label"], fx_attr(e, p["key"]), p["lo"], p["hi"], p["step"], p["dec"],
+                          suffix=p["suffix"])
+            elif p["kind"] == "bool":
+                cb = QCheckBox(p["label"])
+                cb.setChecked(bool(e["params"].get(p["key"], p["default"])))
+                cb.toggled.connect(lambda v, k=p["key"]: self.fx_set(fid, k, bool(v)))
+                g.addWidget(cb, row, 1, 1, 3)
+            elif p["kind"] == "choice":
+                g.addWidget(QLabel(p["label"]), row, 1)
+                cbx = QComboBox()
+                for val, name in p["choices"]:
+                    cbx.addItem(name, val)
+                cbx.setCurrentIndex(max(0, cbx.findData(e["params"].get(p["key"], p["default"]))))
+                cbx.currentIndexChanged.connect(lambda _, k=p["key"], w=cbx: self.fx_set(fid, k, w.currentData()))
+                g.addWidget(cbx, row, 2, 1, 2)
+            elif p["kind"] == "color":
+                g.addWidget(QLabel(p["label"]), row, 1)
+                col = e["params"].get(p["key"], p["default"])
+                sw_ = QPushButton()
+                sw_.setObjectName("ColorSwatch")
+                sw_.setFixedSize(44, 18)
+                sw_.setToolTip(f"{col} — click to pick a color")
+                sw_.setStyleSheet(f"QPushButton {{ background:{col}; border:1px solid #666; border-radius:2px; }}")
+                sw_.clicked.connect(lambda _, k=p["key"], cur=col: self._fx_pick_color(fid, k, cur))
+                g.addWidget(sw_, row, 2, Qt.AlignmentFlag.AlignLeft)
+            row += 1
+        if not d["params"]:
+            lab = QLabel("No settings — turns the clip black and white.")
+            lab.setObjectName("Dim")
+            g.addWidget(lab, 0, 1, 1, 3)
+
+    def _fx_pick_color(self, fid, key, cur):
+        from PyQt6.QtWidgets import QColorDialog
+        col = QColorDialog.getColor(QColor(cur), self, "Pick Color")
+        if col.isValid():
+            self.fx_set(fid, key, col.name())
+
+    def _fx_target(self, fid):
+        c = self.s.primary()
+        return (c, c.effect(fid)) if c is not None and c.effect(fid) is not None else (None, None)
+
+    def fx_set(self, fid, key, value):
+        """Set a non-keyframed effect setting (checkbox / list / color)."""
+        if self._building:
+            return
+        c, e = self._fx_target(fid)
+        if e is not None:
+            e["params"][key] = value
+            self.s.commit()
+            self.rebuild()
+
+    def fx_enable(self, fid, on):
+        if self._building:
+            return
+        c, e = self._fx_target(fid)
+        if e is not None:
+            e["on"] = bool(on)
+            self.s.commit()
+
+    def fx_move(self, fid, step):
+        c, e = self._fx_target(fid)
+        if e is None:
+            return
+        i = c.effects.index(e)
+        j = max(0, min(len(c.effects) - 1, i + step))
+        if i != j:
+            c.effects.insert(j, c.effects.pop(i))
+            self.s.commit()
+            self.rebuild()
+
+    def fx_remove(self, fid):
+        c, e = self._fx_target(fid)
+        if e is None:
+            return
+        c.effects.remove(e)
+        for a in [a for a in c.keyframes if a.startswith(f"fx:{fid}:")]:
+            c.keyframes.pop(a, None)
+        self.s.commit()
+        self.rebuild()
+
+    def fx_reset(self, fid):
+        c, e = self._fx_target(fid)
+        if e is None:
+            return
+        for p in EFFECT_DEFS[e["type"]]["params"]:
+            e["params"][p["key"]] = p["default"]
+            c.keyframes.pop(fx_attr(e, p["key"]), None)
+        self.s.commit()
+        self.rebuild()
 
     def toggle_graph(self, attr):
         if attr in self.expanded:

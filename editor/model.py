@@ -191,6 +191,8 @@ class Clip:
     trans_out: dict | None = None
     # màu Lumetri
     lumetri: dict = field(default_factory=dict)
+    # video effects stack (see effects.py): [{"id", "type", "on", "params": {...}}, ...]
+    effects: list = field(default_factory=list)
     # âm thanh
     volume: float = 1.0
     pan: float = 0.0
@@ -253,10 +255,36 @@ class Clip:
     def animated(self, attr: str) -> bool:
         return bool(self.keyframes.get(attr))
 
+    def effect(self, fid: str) -> dict | None:
+        return next((e for e in self.effects if e.get("id") == fid), None)
+
+    def base_value(self, attr: str):
+        """Un-keyframed value of a property; "fx:<id>:<param>" names an effect parameter."""
+        if attr.startswith("fx:"):
+            _, fid, key = attr.split(":", 2)
+            e = self.effect(fid)
+            if e is None:
+                return 0.0
+            if key not in e["params"]:
+                from .effects import param_spec
+                spec = param_spec(e["type"], key)
+                return spec["default"] if spec else 0.0
+            return e["params"][key]
+        return getattr(self, attr)
+
+    def set_base(self, attr: str, v) -> None:
+        if attr.startswith("fx:"):
+            _, fid, key = attr.split(":", 2)
+            e = self.effect(fid)
+            if e is not None:
+                e["params"][key] = v
+            return
+        setattr(self, attr, v)
+
     def value(self, attr: str, t_abs: float) -> float:
         keys = self.keyframes.get(attr)
         if not keys:
-            return getattr(self, attr)
+            return self.base_value(attr)
         t = t_abs - self.start
         if t <= keys[0][0]:
             return keys[0][1]
@@ -322,7 +350,7 @@ class Clip:
     def set_value(self, attr: str, t_abs: float, v: float) -> None:
         keys = self.keyframes.get(attr)
         if not keys:
-            setattr(self, attr, v)
+            self.set_base(attr, v)
             return
         t = round(max(0.0, min(self.duration, t_abs - self.start)), 4)
         for k in keys:
@@ -335,11 +363,11 @@ class Clip:
 
     def toggle_animation(self, attr: str, t_abs: float) -> None:
         if self.animated(attr):
-            setattr(self, attr, self.value(attr, t_abs))
+            self.set_base(attr, self.value(attr, t_abs))
             self.keyframes.pop(attr, None)
         else:
             t = round(max(0.0, min(self.duration, t_abs - self.start)), 4)
-            self.keyframes[attr] = [[t, getattr(self, attr)]]
+            self.keyframes[attr] = [[t, self.base_value(attr)]]
 
     def has_lumetri(self) -> bool:
         return any(abs(v) > 1e-6 for k, v in self.lumetri.items() if isinstance(v, (int, float))

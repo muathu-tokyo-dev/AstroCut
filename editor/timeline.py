@@ -108,6 +108,7 @@ def clip_cost(c: Clip) -> int:
         cost += 1
     if c.kind == "adjust":
         cost += 1
+    cost += sum(1 for e in c.effects if e.get("on", True))
     if c.trans_in or c.trans_out:
         cost += 1
     return cost
@@ -516,7 +517,7 @@ class TimelineCanvas(QWidget):
         if c.muted:
             badges.append("muted")
         txt = (" ".join(f"[{b}]" for b in badges) + " " + label).strip()
-        fx = bool(c.keyframes) or c.has_lumetri() or (c.kind == "audio" and (c.role or c.denoise or c.enhance))
+        fx = bool(c.keyframes) or c.has_lumetri() or bool(c.effects) or (c.kind == "audio" and (c.role or c.denoise or c.enhance))
         x0 = r.x() + 4
         f = QFont(theme.UI_FONT)
         f.setPixelSize(11)

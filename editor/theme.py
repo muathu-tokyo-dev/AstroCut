@@ -373,6 +373,10 @@ def _icon_pixmap(name: str, size: int, color: str) -> QPixmap:
         f.setBold(True)
         p.setFont(f)
         p.drawText(QRectF(0, 0, 20, 20), Qt.AlignmentFlag.AlignCenter, "T")
+    elif name == "up":
+        poly([(10, 6), (15.5, 13), (4.5, 13)], fill=True)
+    elif name == "down":
+        poly([(10, 14), (15.5, 7), (4.5, 7)], fill=True)
     elif name == "track_fwd":
         bar(3.5, 4, 16, 1.6)
         poly([(6, 10), (11, 5.5), (11, 14.5)], fill=True)

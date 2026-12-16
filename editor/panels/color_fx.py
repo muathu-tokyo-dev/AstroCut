@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QGridLay
 
 from .. import theme
 from ..color import LUMETRI_DEFAULTS, PRESETS, apply_lumetri, lumetri_params, match_curves
+from ..effects import EFFECT_CATEGORIES, EFFECT_DEFS
 from ..model import TRANSITIONS
 from ..session import Session
 from ..timeline import EFFECT_MIME
@@ -25,6 +26,8 @@ EFFECT_TREE = [
                            ("audio:denoise", "DeNoise"),
                            ("audio:music_duck", "Music – Auto Ducking")]),
     ("Audio Transitions", [("afade", "Constant Power")]),
+    *[(f"Video Effects › {cat}", [(f"vfx:{k}", d["name"]) for k, d in EFFECT_DEFS.items() if d["cat"] == cat])
+      for cat in EFFECT_CATEGORIES],
     ("Video Transitions", [(f"trans:{k}", v) for k, v in TRANSITIONS.items()]),
 ]
 

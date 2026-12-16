@@ -8,6 +8,8 @@ from collections import OrderedDict
 
 import cv2
 import numpy as np
+
+from . import effects
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter, QPolygonF, QTransform
 
@@ -187,15 +189,38 @@ def _shape_alpha(w: int, h: int, m: dict) -> np.ndarray:
     return t * t * (3 - 2 * t)
 
 
-def apply_mask(img: QImage, m: dict) -> QImage:
+def apply_mask(img: QImage, m: dict, pad: int = 0) -> QImage:
+    """Opacity mask; `pad` = transparent margin added around the layer (blur room), outside the mask's frame."""
     out = img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
-    a = mask_alpha(out.width(), out.height(), m)
+    a = mask_alpha(out.width() - 2 * pad, out.height() - 2 * pad, m)
+    if pad:
+        from .model import MASK_DEFAULT
+        mm = {**MASK_DEFAULT, **m}
+        full = np.full((out.height(), out.width()), int(255 * float(mm["opacity"])) if mm["invert"] else 0, np.uint8)
+        full[pad:pad + a.shape[0], pad:pad + a.shape[1]] = a
+        a = np.ascontiguousarray(full)
     mq = QImage(a.data, a.shape[1], a.shape[0], a.strides[0], QImage.Format.Format_Alpha8)
     p = QPainter(out)
     p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
     p.drawImage(0, 0, mq)
     p.end()
     return out
+
+
+def apply_effects(img: QImage, c, tk: float, k: float, pad: int = 0) -> QImage:
+    """Run the clip's effect stack on its layer image (premultiplied), with an optional transparent margin."""
+    if pad:
+        out = QImage(img.width() + 2 * pad, img.height() + 2 * pad, QImage.Format.Format_ARGB32_Premultiplied)
+        out.fill(Qt.GlobalColor.transparent)
+        q = QPainter(out)
+        q.drawImage(pad, pad, img)
+        q.end()
+    else:
+        out = img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+    a = effects.apply_stack(np.array(image_view(out)), c, tk, k)
+    res = QImage(a.data, a.shape[1], a.shape[0], a.strides[0], QImage.Format.Format_ARGB32_Premultiplied)
+    res._keep = a
+    return res
 
 
 def np_to_qimage(arr: np.ndarray) -> QImage:
@@ -403,10 +428,19 @@ class Renderer:
                 tk = min(max(t, c.start), c.end - 1e-4)
                 opacity = max(0.0, min(1.0, c.value("opacity", tk))) * mods.opacity
                 if c.kind == "adjust":
-                    if opacity > 0.001 and not is_identity(c.lumetri):
+                    has_fx = bool(effects.active(c))
+                    if opacity > 0.001 and (not is_identity(c.lumetri) or has_fx):
                         p.end()
-                        rgb = np.ascontiguousarray(arr[:, :, :3])
-                        arr[:, :, :3] = apply_lumetri(rgb, c.lumetri, strength=opacity)
+                        if not is_identity(c.lumetri):
+                            rgb = np.ascontiguousarray(arr[:, :, :3])
+                            arr[:, :, :3] = apply_lumetri(rgb, c.lumetri, strength=opacity)
+                        if has_fx:     # effects on an adjustment layer change everything below it
+                            src = np.ascontiguousarray(arr)
+                            res = effects.apply_stack(src, c, tk, H / max(1, project.height))
+                            if opacity < 0.999:
+                                res = (src.astype(np.float32) * (1 - opacity) + res.astype(np.float32) * opacity
+                                       + 0.5).astype(np.uint8)
+                            arr[:, :, :3] = res[:, :, :3]
                         p.begin(canvas)
                         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
                         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -445,10 +479,17 @@ class Renderer:
             if img is None:
                 return
             fit = 1.0
+        pad = 0
+        if effects.active(c):
+            k = (H / max(1, project.height)) / fit          # sequence px -> layer image px
+            if c.kind in ("text", "shape"):
+                pad = effects.blur_pad(c, tk, k)            # room for a blur to spread past tight bounds
+            img = apply_effects(img, c, tk, k, pad)
         if c.mask:
-            img = apply_mask(img, c.mask)
+            img = apply_mask(img, c.mask, pad)
         s = c.value("scale", tk) * mods.scale
-        w, h = img.width() * fit, img.height() * fit
+        w, h = (img.width() - 2 * pad) * fit, (img.height() - 2 * pad) * fit
+        pf = pad * fit
         p.save()
         if mods.wipe is not None:
             a, b = mods.wipe
@@ -460,11 +501,12 @@ class Renderer:
         p.scale(s, s)
         # the anchor point (in layer space) sits at Position; scale / rotation pivot around it
         target = QRectF(-c.value("anchor_x", tk) * w, -c.value("anchor_y", tk) * h, w, h)
+        drawn = target.adjusted(-pf, -pf, pf, pf)
         p.setOpacity(opacity)
         mode = BLEND_QT.get(c.blend)
         if mode is not None:
             p.setCompositionMode(mode)
-        p.drawImage(target, img)
+        p.drawImage(drawn, img)
         p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         if mods.overlay > 0.001:
             col = QColor(mods.overlay_color)

@@ -525,7 +525,7 @@ class Session(QObject):
             return
         src = self.clipboard[-1]
         vis = ("scale", "rotation", "opacity", "pos_x", "pos_y", "anchor_x", "anchor_y", "blend", "mask", "lumetri",
-               "keyframes")
+               "effects", "keyframes")
         aud = ("volume", "pan", "role", "denoise", "enhance", "duck", "duck_amount")
         for c in self.selected_clips():
             for k in (aud if c.kind == "audio" else vis):

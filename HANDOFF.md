@@ -47,6 +47,7 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | h3_test.py | Mask, Time Remapping |
 | h4_test.py | Voice-over (dùng bộ ghi giả) |
 | m1_test.py | Drag Video Only / Drag Audio Only từ Source Monitor |
+| m4_test.py | Hiệu ứng video: xử lý từng hiệu ứng, render, keyframe tham số, Effect Controls (bật/tắt, đổi thứ tự, xóa, reset), undo, lưu/mở, adjustment layer |
 | m3_test.py | Track Select Forward, Zoom tool, Rectangle/Ellipse, Pen mask (vẽ, đóng, kéo điểm, Enter/Esc/Backspace, render) |
 | m2_test.py | Thanh zoom hai đầu dưới Timeline (kéo thân, kéo hai đầu, bấm nhảy, nhấp đúp vừa khít) |
 | ui4_test.py | Timecode đậm, ruler cố định, bấm khi đang phát thì dừng, vị trí transition, Effect Controls mới (chọn/kéo keyframe, khung chọn, đồ thị, scrub) |
@@ -72,9 +73,12 @@ Chạy với `PYTHONIOENCODING=utf-8` (ui4 và e2e in ký tự ngoài cp1252). L
    - Pen (P): bấm các điểm lên clip đang chọn (tọa độ theo layer, qua `layer_pts`/`to_layer`/`from_layer`, nên đúng cả khi clip bị xoay/scale). Bấm điểm đầu hoặc Enter để đóng; Backspace bỏ điểm cuối; Esc hủy; đổi công cụ/clip thì hủy. Đóng → `maskDrawn` → `_mask_drawn` đặt `mask = {"shape": "path", "pts": [[x, y], ...]}`. Khi đang dùng Pen, kéo một điểm của mask path để di chuyển nó (có undo).
    - Render: `render._path_alpha` (cv2.fillPoly có khử răng cưa; expansion = dilate/erode theo tỉ lệ bề rộng; feather = Gaussian blur). Effect Controls có mục "Free Draw (Pen)" (tạo path 4 điểm mặc định và chuyển sang Pen), ẩn Center/Size khi là path.
    - Chưa có: Pen vẽ hình (shape layer dạng path) khi không chọn clip; đường cong Bezier cho điểm Pen; keyframe cho mask path.
-4. **Thêm hiệu ứng.** `EffectsPanel` nằm trong `panels/color_fx.py`, kéo hiệu ứng lên clip qua `EFFECT_MIME`. Các ứng viên: Gaussian Blur, Sharpen, Crop, Mirror, Black & White, Tint, Lens Distortion.
-   - Mỗi hiệu ứng nên xử lý ở `render._draw_clip`, trên ảnh numpy trước khi vẽ.
-   - Cần thêm cấu trúc lưu danh sách hiệu ứng, ví dụ `Clip.effects: list[dict]`, và các mục tương ứng trong Effect Controls.
+4. ~~**Thêm hiệu ứng.**~~ **Đã xong.** Gaussian Blur, Sharpen, Crop, Mirror, Lens Distortion, Black & White, Tint.
+   - `editor/effects.py`: `EFFECT_DEFS` (tên, nhóm, tham số kiểu `num`/`bool`/`choice`/`color`), `PROCESS` (hàm xử lý trên mảng BGRA premultiplied), `apply_stack`. Thêm hiệu ứng mới = thêm một mục vào `EFFECT_DEFS` + một hàm vào `PROCESS`; panel Effects và Effect Controls tự hiện.
+   - `Clip.effects = [{"id", "type", "on", "params"}]`. Tham số số đặt keyframe được qua tên thuộc tính `fx:<id>:<param>`; `Clip.base_value`/`set_base` xử lý tên này, nên `value`/`set_value`/`toggle_animation` và lanes keyframe dùng chung.
+   - Render (`render._draw_clip`): chạy hiệu ứng trước mask và Motion (như Premiere). Tham số tính bằng pixel sequence, đổi sang pixel ảnh bằng `k = (H / project.height) / fit`. Layer chữ/hình được thêm lề trong suốt (`effects.blur_pad`) để blur lan ra ngoài; khung transform vẫn giữ kích thước cũ. Adjustment layer: hiệu ứng áp lên toàn bộ ảnh bên dưới, trộn theo opacity.
+   - Áp hiệu ứng: key `vfx:<type>` trong `apply_effect_to` (thả lên nửa audio thì gắn vào clip video liên kết). Effect Controls: mỗi hiệu ứng một section với nút fx bật/tắt, lên/xuống, xóa (xóa luôn keyframe), reset. Paste Attributes chép cả `effects`.
+   - Chưa có: kéo thả để đổi thứ tự; preset hiệu ứng; mask riêng cho từng hiệu ứng.
 5. **Graphics: danh sách layer.** Panel Graphics (`panels/text_panels.py`, `EssentialGraphics`) chưa có danh sách layer (chữ/hình) để chọn, đổi thứ tự, ẩn/hiện.
 6. **Text-Based Editing.** Dùng transcript (đã có `transcribeDone` và caption) để hiện văn bản; bôi đen một đoạn chữ thì đặt In/Out, xóa chữ thì Extract đoạn tương ứng. Có thể dùng lại `session.extract()`.
 

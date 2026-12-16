@@ -18,7 +18,9 @@ from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, Q
 from . import ffmpeg_utils as fu
 from . import recent, shortcuts, theme
 from .color import PRESETS
-from .model import (DEFAULT_STILL, MASK_DEFAULT, MIN_CLIP, TRANSITIONS, Clip, Project, Track, make_srt, parse_srt)
+from .effects import EFFECT_DEFS, new_effect
+from .model import (DEFAULT_STILL, MASK_DEFAULT, MIN_CLIP, TRANSITIONS, Clip, Project, Track, make_srt, new_id,
+                    parse_srt)
 from .panels.audio_panels import AudioMeter, AudioMixer, EssentialSound
 from .panels.color_fx import EffectsPanel, LumetriPanel, ScopesPanel
 from .panels.effect_controls import EffectControls
@@ -38,6 +40,8 @@ PROJECT_FILTER = "AstroCut Project (*.hcproj)"
 WORKSPACES = ["Assembly", "Editing", "Color", "Effects", "Audio", "Graphics", "Captions"]
 METER_RATE = 50   # mức âm mỗi giây
 
+
+VFX_KINDS = ("video", "image", "text", "shape", "adjust")   # clip kinds that take video effects
 
 class MainWindow(QMainWindow):
     mixReady = pyqtSignal(str, int, object)
@@ -924,6 +928,14 @@ class MainWindow(QMainWindow):
         elif key == "afade":
             for a in (targets_audio if c.kind != "audio" else [c]):
                 setattr(a, "audio_fade_in" if at_start else "audio_fade_out", 1.0)
+        elif key.startswith("vfx:"):
+            k = key.split(":", 1)[1]
+            tgt = c if c.kind != "audio" else next((x for x in self.s.project.linked(c) if x.kind != "audio"), None)
+            if k not in EFFECT_DEFS or tgt is None or tgt.kind not in VFX_KINDS:
+                self.statusBar().showMessage("Video effects go on video, image, text, shape or adjustment layers.",
+                                             4000)
+                return
+            tgt.effects.append(new_effect(k, new_id()))
         elif key.startswith("lumetri:"):
             if c.kind in ("video", "image", "adjust"):
                 c.lumetri = dict(PRESETS[key.split(":", 1)[1]])
@@ -947,6 +959,8 @@ class MainWindow(QMainWindow):
             return
         seen = set()
         for c in clips:
+            if key.startswith("vfx:") and c.kind == "audio" and any(x.kind != "audio" for x in clips):
+                continue                       # the linked video clip gets it
             if key.startswith(("audio:", "afade")) and c.link_id:
                 if c.link_id in seen:
                     continue
