@@ -1,6 +1,7 @@
 """Source Monitor và Program Monitor."""
 from __future__ import annotations
 
+import math
 import os
 
 from PyQt6.QtCore import QElapsedTimer, QMimeData, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
@@ -380,10 +381,61 @@ class ProgramView(FrameView):
         super().__init__()
         self.monitor = monitor
         self.box: QPolygonF | None = None   # theo toạ độ ảnh dựng
+        self.pivot: QPointF | None = None   # anchor point of the selected clip (render coords)
         self.render_size = (1, 1)
         self.safe = False
+        self.compare = ""                   # "" | "side" (side by side) | "split" (left half = reference)
+        self.ref_image: QImage | None = None
         self._drag = None
         self.setMouseTracking(True)
+
+    # ---- comparison view
+    def _fit(self, area: QRectF) -> QRectF:
+        w, h = area.width(), area.height()
+        if w / max(1.0, h) > self.aspect:
+            th, tw = h, h * self.aspect
+        else:
+            tw, th = w, w / self.aspect
+        return QRectF(area.x() + (w - tw) / 2, area.y() + (h - th) / 2, tw, th)
+
+    def target_rect(self) -> QRectF:
+        if self.compare == "side":
+            return self._fit(QRectF(self.width() / 2 + 2, 4, self.width() / 2 - 6, self.height() - 24))
+        return super().target_rect()
+
+    def ref_rect(self) -> QRectF:
+        if self.compare == "side":
+            return self._fit(QRectF(4, 4, self.width() / 2 - 6, self.height() - 24))
+        return self.target_rect()
+
+    def paint_base(self, p: QPainter):
+        if not self.compare:
+            return super().paint_base(p)
+        p.fillRect(self.rect(), QColor(theme.PANEL))
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        r, rr = self.target_rect(), self.ref_rect()
+        for img, rect in ((self.image, r), (self.ref_image, rr)):
+            if self.compare == "split" and img is self.ref_image:
+                p.save()
+                p.setClipRect(QRectF(rect.x(), rect.y(), rect.width() / 2, rect.height()))
+            if img is not None:
+                p.drawImage(rect, img)
+            else:
+                p.fillRect(rect, QColor(0, 0, 0))
+            if self.compare == "split" and img is self.ref_image:
+                p.restore()
+        p.setPen(QColor(theme.TEXT_DIM))
+        if self.compare == "side":
+            p.drawText(QRectF(rr.x(), rr.bottom() + 2, rr.width(), 16), Qt.AlignmentFlag.AlignCenter, "Reference")
+            p.drawText(QRectF(r.x(), r.bottom() + 2, r.width(), 16), Qt.AlignmentFlag.AlignCenter, "Current")
+        else:
+            x = r.center().x()
+            p.setPen(QPen(QColor(255, 255, 255, 200), 1))
+            p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
+            p.setPen(QColor(theme.TEXT_DIM))
+            p.drawText(QRectF(r.x(), r.bottom() + 2, r.width() / 2, 16), Qt.AlignmentFlag.AlignCenter, "Reference")
+            p.drawText(QRectF(x, r.bottom() + 2, r.width() / 2, 16), Qt.AlignmentFlag.AlignCenter, "Current")
+        return r
 
     def _to_view(self, pt: QPointF, r: QRectF) -> QPointF:
         w, h = self.render_size
@@ -407,10 +459,43 @@ class ProgramView(FrameView):
             p.setBrush(QColor(255, 255, 255))
             for q in pts:
                 p.drawRect(QRectF(q.x() - 4, q.y() - 4, 8, 8))
-            ctr = QPointF(sum(q.x() for q in pts) / 4, sum(q.y() for q in pts) / 4)
+            a, b = self._rot_handle(pts)
+            p.drawLine(a, b)
+            p.drawEllipse(b, 4.5, 4.5)
+            pv = self._pivot_view(pts, r)
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawEllipse(ctr, 5, 5)
+            p.drawEllipse(pv, 5, 5)
+            p.drawLine(QPointF(pv.x() - 8, pv.y()), QPointF(pv.x() + 8, pv.y()))
+            p.drawLine(QPointF(pv.x(), pv.y() - 8), QPointF(pv.x(), pv.y() + 8))
         p.end()
+
+    @staticmethod
+    def _rot_handle(pts):
+        """(top-edge midpoint, rotate handle) — handle sits 24 px outside the top edge."""
+        ctr = QPointF(sum(q.x() for q in pts) / 4, sum(q.y() for q in pts) / 4)
+        mid = (pts[0] + pts[1]) / 2
+        dx, dy = mid.x() - ctr.x(), mid.y() - ctr.y()
+        n = math.hypot(dx, dy) or 1.0
+        return mid, QPointF(mid.x() + dx / n * 24, mid.y() + dy / n * 24)
+
+    def _pivot_view(self, pts, r):
+        if self.pivot is not None:
+            return self._to_view(self.pivot, r)
+        return QPointF(sum(q.x() for q in pts) / 4, sum(q.y() for q in pts) / 4)
+
+    def _hit_mode(self, pos, pts):
+        _, hnd = self._rot_handle(pts)
+        if abs(hnd.x() - pos.x()) < 9 and abs(hnd.y() - pos.y()) < 9:
+            return "rotate"
+        for q in pts:
+            d = math.hypot(q.x() - pos.x(), q.y() - pos.y())
+            if d < 9:
+                return "scale"
+            if d < 26 and not QPolygonF(pts).containsPoint(pos, Qt.FillRule.OddEvenFill):
+                return "rotate"          # just outside a corner, like Premiere
+        if QPolygonF(pts).containsPoint(pos, Qt.FillRule.OddEvenFill):
+            return "move"
+        return None
 
     def mousePressEvent(self, e):
         mon = self.monitor
@@ -423,24 +508,29 @@ class ProgramView(FrameView):
         if c is None or self.box is None or c.kind == "audio":
             return
         pts = [self._to_view(self.box[i], r) for i in range(4)]
-        ctr = QPointF(sum(q.x() for q in pts) / 4, sum(q.y() for q in pts) / 4)
-        mode = "move"
-        for q in pts:
-            if abs(q.x() - pos.x()) < 9 and abs(q.y() - pos.y()) < 9:
-                mode = "scale"
-        if mode == "move" and not QPolygonF(pts).containsPoint(pos, Qt.FillRule.OddEvenFill):
+        ctr = self._pivot_view(pts, r)
+        mode = self._hit_mode(pos, pts)
+        if mode is None:
             return
         t = mon.session.playhead
         self._drag = {"mode": mode, "p0": pos, "ctr": ctr, "x0": c.value("pos_x", t), "y0": c.value("pos_y", t),
                       "s0": c.value("scale", t), "d0": max(1.0, ((pos.x() - ctr.x()) ** 2 + (pos.y() - ctr.y()) ** 2) ** 0.5),
-                      "r": r}
+                      "rot0": c.value("rotation", t),
+                      "a0": math.degrees(math.atan2(pos.y() - ctr.y(), pos.x() - ctr.x())), "r": r}
 
     def mouseMoveEvent(self, e):
         d = self._drag
         pos = e.position()
         if d is None:
-            self.setCursor(Qt.CursorShape.IBeamCursor if self.monitor.session.tool == "type"
-                           else Qt.CursorShape.ArrowCursor)
+            cur = Qt.CursorShape.ArrowCursor
+            if self.monitor.session.tool == "type":
+                cur = Qt.CursorShape.IBeamCursor
+            elif self.box is not None and len(self.box) >= 4 and self.monitor.session.primary() is not None:
+                r = self.target_rect()
+                mode = self._hit_mode(pos, [self._to_view(self.box[i], r) for i in range(4)])
+                cur = {"rotate": Qt.CursorShape.CrossCursor, "scale": Qt.CursorShape.SizeFDiagCursor,
+                       "move": Qt.CursorShape.SizeAllCursor}.get(mode, cur)
+            self.setCursor(cur)
             return
         c = self.monitor.session.primary()
         if c is None:
@@ -456,6 +546,14 @@ class ProgramView(FrameView):
                 ny = 0.5
             c.set_value("pos_x", t, round(nx, 4))
             c.set_value("pos_y", t, round(ny, 4))
+        elif d["mode"] == "rotate":
+            ang = math.degrees(math.atan2(pos.y() - d["ctr"].y(), pos.x() - d["ctr"].x()))
+            d["acc"] = d.get("acc", 0.0) + (ang - d["a0"] + 180) % 360 - 180   # can spin past ±180°
+            d["a0"] = ang
+            rot = d["rot0"] + d["acc"]
+            if e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                rot = round(rot / 15) * 15        # Shift: 15° steps
+            c.set_value("rotation", t, round(rot, 2))
         else:
             dist = ((pos.x() - d["ctr"].x()) ** 2 + (pos.y() - d["ctr"].y()) ** 2) ** 0.5
             c.set_value("scale", t, round(max(0.02, d["s0"] * dist / d["d0"]), 4))
@@ -491,6 +589,36 @@ class ProgramMonitor(QWidget):
         self.dur = QLabel("00:00:00:00")
         self.dur.setObjectName("Duration")
         v.addLayout(_info_row(self.tc, None, self.quality, self.proxy, self.dur))
+        # Comparison View bar (shown while comparing)
+        self.ref_t = 0.0
+        self.compare_bar = QWidget()
+        cb = QHBoxLayout(self.compare_bar)
+        cb.setContentsMargins(10, 2, 10, 0)
+        cb.setSpacing(4)
+        lab = QLabel("Reference")
+        lab.setObjectName("Dim")
+        self.ref_tc = QLabel("00:00:00:00")
+        self.ref_tc.setObjectName("TimecodeSmall")
+        cb.addWidget(lab)
+        cb.addWidget(self.ref_tc)
+        for ic, tip, fn in (("prev_edit", "Previous shot as reference", lambda: self._ref_step(-1)),
+                            ("next_edit", "Next shot as reference", lambda: self._ref_step(1))):
+            b = _tbtn(ic, tip)
+            b.clicked.connect(fn)
+            cb.addWidget(b)
+        here = QToolButton()
+        here.setText("Set to Playhead")
+        here.setObjectName("Toggle")
+        here.clicked.connect(lambda: self.set_ref(self.session.playhead))
+        cb.addWidget(here)
+        cb.addStretch(1)
+        self.compare_mode = QComboBox()
+        self.compare_mode.addItem("Side by Side", "side")
+        self.compare_mode.addItem("Vertical Split", "split")
+        self.compare_mode.currentIndexChanged.connect(self._compare_mode_changed)
+        cb.addWidget(self.compare_mode)
+        self.compare_bar.hide()
+        v.addWidget(self.compare_bar)
         self.scrub = Scrubber()
         self.scrub.seek.connect(lambda t: self.ctl.seek(t))
         v.addWidget(self.scrub)
@@ -509,12 +637,55 @@ class ProgramMonitor(QWidget):
             ("extract", "Extract (') — remove In–Out and close the gap", lambda: self.ctl.extract()),
             ("camera", "Export Frame (Ctrl+Shift+E)", lambda: self.ctl.export_frame()),
             ("safe", "Safe Margins", self._toggle_safe),
+            ("compare", "Comparison View — compare with a reference frame (for shot matching)", self.toggle_compare),
         ])
+        self.btn_compare = btns["compare"]
+        self.btn_compare.setCheckable(True)
+        self.btn_compare.setIcon(theme.icon("compare", 18, "#b4b4b4", theme.ACCENT_2))
         self.btn_play = btns["play"]
         self.btn_safe = btns["safe"]
         self.btn_safe.setCheckable(True)
         self.btn_safe.setIcon(theme.icon("safe", 18, "#b4b4b4", theme.ACCENT_2))
         v.addLayout(ctr)
+
+    compareChanged = pyqtSignal()
+
+    def toggle_compare(self):
+        on = not self.view.compare
+        self.view.compare = self.compare_mode.currentData() if on else ""
+        self.btn_compare.setChecked(on)
+        self.compare_bar.setVisible(on)
+        if on:
+            self._ref_step(-1, from_t=self.session.playhead)   # default: the previous shot
+        self.view.ref_image = None if not on else self.view.ref_image
+        self.compareChanged.emit()
+        self.view.update()
+
+    def _compare_mode_changed(self):
+        if self.view.compare:
+            self.view.compare = self.compare_mode.currentData()
+            self.compareChanged.emit()
+            self.view.update()
+
+    def set_ref(self, t: float):
+        self.ref_t = max(0.0, t)
+        self.ref_tc.setText(fmt_tc(self.ref_t, self.session.project.fps))
+        self.compareChanged.emit()
+
+    def _ref_step(self, direction, from_t=None):
+        """Move the reference to the middle of the previous / next shot (clip on the top-most video track)."""
+        pr = self.session.project
+        t = self.ref_t if from_t is None else from_t
+        shots = sorted({(round(c.start, 4), round(c.end, 4)) for c in pr.clips
+                        if c.kind in ("video", "image", "color")})
+        cur = next((s for s in shots if s[0] <= t < s[1]), None)
+        if direction < 0:
+            cands = [s for s in shots if s[1] <= (cur[0] if cur else t) + 1e-6]
+            pick = cands[-1] if cands else (cur or (shots[0] if shots else None))
+        else:
+            cands = [s for s in shots if s[0] >= (cur[1] if cur else t) - 1e-6]
+            pick = cands[0] if cands else (cur or (shots[-1] if shots else None))
+        self.set_ref((pick[0] + pick[1]) / 2 if pick else t)
 
     def _toggle_safe(self):
         self.view.safe = not self.view.safe

@@ -483,6 +483,10 @@ def _icon_pixmap(name: str, size: int, color: str) -> QPixmap:
         p.drawRect(QRectF(2.5, 12, 15, 5))
         poly([(10, 2.5), (6, 7), (14, 7)], fill=True)
         line(10, 7, 10, 10)
+    elif name == "compare":
+        p.drawRect(QRectF(2, 5, 7, 10))
+        p.drawRect(QRectF(11, 5, 7, 10))
+        line(10, 3, 10, 17)
     elif name == "extract":
         p.drawRect(QRectF(2.5, 12, 6, 5))
         p.drawRect(QRectF(11.5, 12, 6, 5))

@@ -7,7 +7,7 @@ import threading
 import wave
 
 import numpy as np
-from PyQt6.QtCore import QElapsedTimer, QSettings, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QElapsedTimer, QPointF, QSettings, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QAction, QActionGroup, QKeySequence, QPixmap
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
@@ -551,6 +551,7 @@ class MainWindow(QMainWindow):
         self.timeline.viewChanged.connect(self.timeline_panel.sync_scroll)
         self.program.view.transformEdited.connect(lambda: self.s.live())
         self.program.view.transformDone.connect(self.s.commit)
+        self.program.compareChanged.connect(self.request_render)
         self.program.view.typeClick.connect(self._type_click)
         self.program.quality.currentIndexChanged.connect(lambda _: self.request_render())
         self.program.proxy.toggled.connect(self._toggle_proxy)
@@ -1129,6 +1130,21 @@ class MainWindow(QMainWindow):
         view.render_size = (W, H)
         c = self.s.primary()
         view.box = self.renderer.boxes.get(c.id) if c is not None and not self.playing else None
+        view.pivot = None
+        if view.box is not None and c is not None:
+            tk = min(max(t, c.start), c.end - 1e-4)
+            view.pivot = QPointF(c.value("pos_x", tk) * W, c.value("pos_y", tk) * H)
+        if view.compare:
+            key = (round(self.program.ref_t, 4), W, H, self.s.history.index, len(self.s.history.states))
+            if getattr(self, "_ref_key", None) != key or view.ref_image is None:
+                try:
+                    ref_img, ref_arr = self.renderer.render(pr, self.program.ref_t, W, H)
+                    self.ref_frame = ref_arr.copy()     # ref_arr views ref_img's memory: copy before it is freed
+                    view.ref_image = ref_img.copy()
+                    self._ref_key = key
+                    self.renderer.render(pr, t, W, H)    # restore hit boxes for the current frame
+                except Exception:
+                    view.ref_image = None
         view.update()
         self.last_frame = arr.copy()
         if self.docks["scopes"].isVisible():
