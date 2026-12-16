@@ -171,8 +171,15 @@ class MainWindow(QMainWindow):
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(10, 0, 10, 0)
         bl.setSpacing(0)
-        logo = QLabel("<span style='color:#4da1ff; font-weight:700; font-size:15px'>✦</span>"
-                      "<span style='color:#e6e6e6; font-size:13px; font-weight:600'>&nbsp;Astro</span>"
+        icon_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icon.png")
+        if os.path.exists(icon_path):
+            mark = QLabel()
+            mark.setObjectName("Logo")
+            mark.setPixmap(QPixmap(icon_path).scaled(22, 22, Qt.AspectRatioMode.KeepAspectRatio,
+                                                     Qt.TransformationMode.SmoothTransformation))
+            bl.addWidget(mark)
+            bl.addSpacing(6)
+        logo = QLabel("<span style='color:#e6e6e6; font-size:13px; font-weight:600'>Astro</span>"
                       "<span style='color:#9a9a9a; font-size:13px'>Cut</span>")
         logo.setObjectName("Logo")
         bl.addWidget(logo)
