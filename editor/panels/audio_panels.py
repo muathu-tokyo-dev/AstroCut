@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import math
 
-from PyQt6.QtCore import QRectF, Qt
+from PyQt6.QtCore import QRectF, Qt, QTimer
 from PyQt6.QtGui import QColor, QLinearGradient, QPainter
-from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDial, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-                             QScrollArea, QSlider, QToolButton, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDial, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
+                             QMenu, QPushButton, QScrollArea, QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget)
 
 from .. import sound, theme
-from ..model import AUDIO_ROLES
+from ..model import AUDIO_ROLES, new_id
 from ..session import Session
 
 
@@ -326,11 +326,22 @@ class EssentialSound(QScrollArea):
 
 
 class AudioMixer(QWidget):
-    """Audio Track Mixer: fader, cân bằng, M/S theo từng track + Master."""
+    """Audio Track Mixer: per track an automation mode, an effect rack (5 slots), pan, M/S and a fader; + Master.
+
+    Automation: in Write / Touch / Latch the fader and pan moves made while playing are recorded as
+    keyframes on the track (sequence time); Read plays them back (the fader follows). Off ignores them."""
+
+    STRIP_W = 112
 
     def __init__(self, session: Session):
         super().__init__()
         self.s = session
+        self.ctl = None                 # MainWindow: knows whether we are playing (set by it)
+        self._w: dict = {}              # track id -> its strip widgets
+        self._touch: set = set()        # (track id, param) held down right now
+        self._latched: set = set()      # (track id, param) touched during this pass (Latch)
+        self._rec_last: dict = {}       # (track id, param) -> time of the last point written this pass
+        self._orig: dict = {}           # (track id, param) -> automation as it was when the pass started
         self.lay = QHBoxLayout(self)
         self.lay.setContentsMargins(8, 8, 8, 8)
         self.lay.setSpacing(6)
@@ -350,41 +361,73 @@ class AudioMixer(QWidget):
         self.lay.addWidget(box)
         session.projectReset.connect(self.build)
         session.structureChanged.connect(self.build)
+        session.playheadChanged.connect(self._on_playhead)
         self.build()
 
+    # ------------------------------------------------ strips
     def build(self):
         while self.strips.count():
             it = self.strips.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
+        self._w = {}
         for tr in self.s.project.tracks_of("audio"):
             self.strips.addWidget(self._strip(tr))
 
+    def _track(self, tid):
+        return self.s.project.track(tid)
+
     def _strip(self, tr):
+        tid = tr.id
         w = QWidget()
         w.setObjectName("MixerStrip")
-        w.setFixedWidth(84)
+        w.setFixedWidth(self.STRIP_W)
         w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         w.setStyleSheet("#MixerStrip { background:#2a2a2a; border-radius:4px; } "
                         "QWidget { background: transparent; }")
         v = QVBoxLayout(w)
         v.setContentsMargins(4, 4, 4, 4)
         v.setSpacing(3)
+        refs = {}
+        mode = QComboBox()
+        for k, n in sound.AUTO_MODES.items():
+            mode.addItem(n, k)
+        mode.setCurrentIndex(max(0, mode.findData(tr.auto_mode)))
+        mode.setToolTip("Automation: Read plays recorded moves; Write / Touch / Latch record fader and pan "
+                        "moves while playing; Off ignores them")
+        mode.currentIndexChanged.connect(lambda i: self.set_mode(tid, mode.itemData(i)))
+        v.addWidget(mode)
+        refs["mode"] = mode
+        rack = QVBoxLayout()
+        rack.setSpacing(1)
+        for e in tr.effects:
+            rack.addWidget(self._fx_button(tid, e))
+        if len(tr.effects) < sound.TRACK_FX_SLOTS:
+            add = QToolButton()
+            add.setText("+ Effect")
+            add.setObjectName("FxAdd")
+            add.setToolTip("Add a track effect (applies to every clip on this track, before the fader)")
+            add.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            add.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            m = QMenu(add)
+            for k, d in sound.TRACK_FX.items():
+                m.addAction(d[0], lambda k=k: self.add_fx(tid, k))
+            add.setMenu(m)
+            rack.addWidget(add)
+            refs["add"] = add
+        v.addLayout(rack)
         dial = QDial()
         dial.setRange(-100, 100)
-        dial.setValue(int(tr.pan * 100))
+        dial.setValue(int(round(tr.pan * 100)))
         dial.setFixedSize(44, 44)
         dial.setNotchesVisible(True)
         dial.setToolTip("Pan left / right")
         pan_lab = QLabel(self._pan_text(tr.pan))
         pan_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
         pan_lab.setObjectName("Dim")
-
-        def on_pan(x):
-            tr.pan = x / 100
-            pan_lab.setText(self._pan_text(tr.pan))
-            self.s.live(audio=True)
-        dial.valueChanged.connect(on_pan)
+        dial.valueChanged.connect(lambda x: self._moved(tid, "pan", x / 100))
+        dial.sliderPressed.connect(lambda: self._press(tid, "pan"))
+        dial.sliderReleased.connect(lambda: self._release(tid, "pan"))
         v.addWidget(dial, 0, Qt.AlignmentFlag.AlignHCenter)
         v.addWidget(pan_lab)
         row = QHBoxLayout()
@@ -395,28 +438,262 @@ class AudioMixer(QWidget):
             b.setChecked(getattr(tr, key))
             b.setFixedSize(26, 22)
             b.setStyleSheet("QToolButton:checked{background:%s;color:#111;}" % ("#3caa5a" if key == "muted" else "#e1be32"))
-            b.toggled.connect(lambda x, k=key: (setattr(tr, k, x), self.s.commit()))
+            b.toggled.connect(lambda x, k=key: (setattr(self._track(tid), k, x), self.s.commit()))
             row.addWidget(b)
         v.addLayout(row)
         fader = QSlider(Qt.Orientation.Vertical)
         fader.setRange(0, 200)
-        fader.setValue(int(tr.volume * 100))
+        fader.setValue(int(round(tr.volume * 100)))
         fader.setMinimumHeight(90)
         db = QLabel(f"{to_db(tr.volume):+.1f} dB")
         db.setAlignment(Qt.AlignmentFlag.AlignCenter)
         db.setObjectName("TimecodeSmall")
-
-        def on_vol(x):
-            tr.volume = x / 100
-            db.setText(f"{to_db(tr.volume):+.1f} dB")
-            self.s.live(audio=True)
-        fader.valueChanged.connect(on_vol)
+        fader.valueChanged.connect(lambda x: self._moved(tid, "volume", x / 100))
+        fader.sliderPressed.connect(lambda: self._press(tid, "volume"))
+        fader.sliderReleased.connect(lambda: self._release(tid, "volume"))
         v.addWidget(fader, 1, Qt.AlignmentFlag.AlignHCenter)
         v.addWidget(db)
-        name = QLabel(f"<b>{tr.name}</b>")
-        name.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        v.addWidget(name)
+        auto = QLabel("")
+        auto.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        auto.setObjectName("Dim")
+        v.addWidget(auto)
+        name = QToolButton()
+        name.setText(tr.name)
+        name.setStyleSheet("font-weight:bold;")
+        name.setToolTip("Track menu: clear automation")
+        name.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        nm = QMenu(name)
+        nm.addAction("Clear Volume Automation", lambda: self.clear_auto(tid, "volume"))
+        nm.addAction("Clear Pan Automation", lambda: self.clear_auto(tid, "pan"))
+        name.setMenu(nm)
+        v.addWidget(name, 0, Qt.AlignmentFlag.AlignHCenter)
+        refs.update(dial=dial, pan_lab=pan_lab, fader=fader, db=db, auto=auto, strip=w)
+        self._w[tid] = refs
+        self._show_auto(tr)
         return w
+
+    def _fx_button(self, tid, e):
+        d = sound.TRACK_FX[e["type"]]
+        b = QToolButton()
+        b.setObjectName("FxSlot")
+        b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        b.setText(d[0])
+        on = e.get("on", True)
+        b.setStyleSheet("QToolButton{text-align:left;padding:1px 4px;background:%s;color:%s;border-radius:3px;}"
+                        % (("#3a4a5a", "#e6e6e6") if on else ("#333", "#777")))
+        b.setToolTip(f"{d[0]}: {d[1]} {e.get('v', d[2]):g}{d[5]}" + ("" if on else " (bypassed)"))
+        b.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        m = QMenu(b)
+        m.addAction(f"{d[1]}: {e.get('v', d[2]):g}{d[5]}…", lambda: self._edit_fx(tid, e["id"]))
+        m.addAction("Bypass" if on else "Turn On", lambda: self.toggle_fx(tid, e["id"]))
+        m.addAction("Move Up", lambda: self.move_fx(tid, e["id"], -1))
+        m.addAction("Move Down", lambda: self.move_fx(tid, e["id"], 1))
+        m.addSeparator()
+        m.addAction("Remove", lambda: self.remove_fx(tid, e["id"]))
+        b.setMenu(m)
+        return b
+
+    # ------------------------------------------------ track effects
+    def _fx(self, tid, fid):
+        tr = self._track(tid)
+        return tr, next((e for e in tr.effects if e["id"] == fid), None) if tr else None
+
+    def add_fx(self, tid, kind):
+        tr = self._track(tid)
+        if tr is None or len(tr.effects) >= sound.TRACK_FX_SLOTS or kind not in sound.TRACK_FX:
+            return None
+        e = sound.new_track_fx(kind, new_id())
+        tr.effects.append(e)
+        self._fx_changed()
+        return e
+
+    def set_fx_value(self, tid, fid, v):
+        tr, e = self._fx(tid, fid)
+        if e is None:
+            return
+        d = sound.TRACK_FX[e["type"]]
+        e["v"] = max(d[3], min(d[4], float(v)))
+        self._fx_changed()
+
+    def _edit_fx(self, tid, fid):
+        tr, e = self._fx(tid, fid)
+        if e is None:
+            return
+        d = sound.TRACK_FX[e["type"]]
+        v, ok = QInputDialog.getDouble(self, d[0], f"{d[1]} ({d[5].strip()}):", e.get("v", d[2]), d[3], d[4], 1)
+        if ok:
+            self.set_fx_value(tid, fid, v)
+
+    def toggle_fx(self, tid, fid):
+        tr, e = self._fx(tid, fid)
+        if e is not None:
+            e["on"] = not e.get("on", True)
+            self._fx_changed()
+
+    def move_fx(self, tid, fid, step):
+        tr, e = self._fx(tid, fid)
+        if e is None:
+            return
+        i = tr.effects.index(e)
+        j = max(0, min(len(tr.effects) - 1, i + step))
+        if i != j:
+            tr.effects.insert(j, tr.effects.pop(i))
+            self._fx_changed()
+
+    def remove_fx(self, tid, fid):
+        tr, e = self._fx(tid, fid)
+        if e is not None:
+            tr.effects.remove(e)
+            self._fx_changed()
+
+    def _fx_changed(self):
+        self.s.commit()
+        QTimer.singleShot(0, self.build)    # rebuild after the menu that triggered this has closed
+
+    # ------------------------------------------------ automation
+    def set_mode(self, tid, mode):
+        tr = self._track(tid)
+        if tr is None or tr.auto_mode == mode:
+            return
+        tr.auto_mode = mode
+        self.s.commit()
+        self._show_auto(tr)
+
+    def clear_auto(self, tid, param):
+        tr = self._track(tid)
+        if tr is not None and tr.automation.pop(param, None) is not None:
+            self.s.commit()
+            self._show_auto(tr)
+
+    def _playing(self) -> bool:
+        c = self.ctl
+        return bool(c is not None and c.playing and getattr(c, "shuttle", 1.0) == 1.0)
+
+    def recording(self, tr, param) -> bool:
+        m = tr.auto_mode
+        key = (tr.id, param)
+        return self._playing() and (m == "write" or (m == "touch" and key in self._touch)
+                                    or (m == "latch" and (key in self._touch or key in self._latched)))
+
+    AUTOMATCH = 0.25    # s: after a Touch segment ends, the value glides back to the earlier automation
+
+    def _press(self, tid, param):
+        self._touch.add((tid, param))
+        self._latched.add((tid, param))
+
+    def _release(self, tid, param):
+        self._touch.discard((tid, param))
+        tr = self._track(tid)
+        if tr is not None and tr.auto_mode == "touch":
+            self._end_segment(tr, param)
+
+    def _orig_value(self, tr, param, t):
+        orig = self._orig.get((tr.id, param))
+        return sound.auto_value(orig, t) if orig else getattr(tr, param)
+
+    def _end_segment(self, tr, param):
+        """Close a recorded stretch: glide back to what was there before (or the static level)."""
+        key = (tr.id, param)
+        last = self._rec_last.pop(key, None)
+        if last is None:
+            return
+        keys = tr.automation.setdefault(param, [])
+        t_end = last + self.AUTOMATCH
+        if self._orig.get(key):     # nothing recorded before: the new value simply holds
+            sound.write_auto(keys, last, t_end, self._orig_value(tr, param, t_end))
+
+    def _moved(self, tid, param, v):
+        tr = self._track(tid)
+        if tr is None:
+            return
+        refs = self._w.get(tid, {})
+        if param == "volume" and "db" in refs:
+            refs["db"].setText(f"{to_db(v):+.1f} dB")
+        if param == "pan" and "pan_lab" in refs:
+            refs["pan_lab"].setText(self._pan_text(v))
+        if self.recording(tr, param):
+            return          # the next playback tick writes it (heard on the next pass)
+        setattr(tr, param, v)
+        self.s.live(audio=True)
+
+    def _record(self, tr, param, t, v):
+        key = (tr.id, param)
+        keys = tr.automation.setdefault(param, [])
+        if key not in self._orig:
+            self._orig[key] = [list(k) for k in keys]
+        if key not in self._rec_last and keys and t > 1e-3:
+            # start of a stretch: hold the earlier curve up to here instead of ramping into the new value
+            sound.write_auto(keys, None, t - 1e-3, self._orig_value(tr, param, t - 1e-3))
+        sound.write_auto(keys, self._rec_last.get(key), t, v)
+        self._rec_last[key] = t
+        self._show_auto(tr)
+
+    def _value_of(self, tid, param):
+        refs = self._w.get(tid, {})
+        if param == "volume":
+            return refs["fader"].value() / 100 if "fader" in refs else None
+        return refs["dial"].value() / 100 if "dial" in refs else None
+
+    def _on_playhead(self, t):
+        if not self._playing():
+            return
+        for tr in self.s.project.tracks_of("audio"):
+            for param in ("volume", "pan"):
+                if self.recording(tr, param):
+                    v = self._value_of(tr.id, param)
+                    if v is not None:
+                        self._record(tr, param, t, v)
+                else:
+                    keys = sound.track_auto(tr, param)
+                    if keys:
+                        self._follow(tr.id, param, sound.auto_value(keys, t))
+
+    def _follow(self, tid, param, v):
+        """Read: the fader / knob shows the automated value as it plays."""
+        refs = self._w.get(tid)
+        if not refs:
+            return
+        wdg = refs["fader"] if param == "volume" else refs["dial"]
+        wdg.blockSignals(True)
+        wdg.setValue(int(round(v * 100)))
+        wdg.blockSignals(False)
+        if param == "volume":
+            refs["db"].setText(f"{to_db(v):+.1f} dB")
+        else:
+            refs["pan_lab"].setText(self._pan_text(v))
+
+    def playback_stopped(self):
+        """End of a pass: tidy what was recorded, make it one undo step; Write becomes Touch (as in Premiere)."""
+        recorded = {tid for tid, _ in self._orig}
+        for tid, param in list(self._rec_last):
+            tr = self._track(tid)
+            if tr is not None:
+                self._end_segment(tr, param)
+        self._rec_last.clear()
+        self._orig.clear()
+        self._latched.clear()
+        if not recorded:
+            return
+        for tid in recorded:
+            tr = self._track(tid)
+            if tr is None:
+                continue
+            for param, keys in tr.automation.items():
+                tr.automation[param] = sound.thin_auto(keys, 0.01 if param == "volume" else 0.02)
+            if tr.auto_mode == "write":
+                tr.auto_mode = "touch"
+        self.s.commit()
+        self.build()
+
+    def _show_auto(self, tr):
+        refs = self._w.get(tr.id)
+        if not refs:
+            return
+        n = sum(len(k) for k in tr.automation.values())
+        parts = [p for p in ("volume", "pan") if tr.automation.get(p)]
+        refs["auto"].setText(("◆ " + " + ".join("Vol" if p == "volume" else "Pan" for p in parts)
+                              + ("" if tr.auto_mode != "off" else " (off)")) if n else "")
+        refs["auto"].setToolTip(f"{n} automation keyframes" if n else "")
 
     @staticmethod
     def _pan_text(p):

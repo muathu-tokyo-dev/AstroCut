@@ -101,3 +101,78 @@ def clip_filters(c) -> list[str]:
     if c.role and c.reverb > 0:
         ch.append(reverb_filter(c.reverb, c.reverb_type))
     return ch
+
+
+# ------------------------------------------------------------------ Audio Track Mixer: track effects + automation
+# type -> (label, parameter, default, min, max, suffix, FFmpeg filter for a value)
+TRACK_FX = {
+    "lowcut": ("Low Cut", "Frequency", 100.0, 20.0, 2000.0, " Hz", lambda v: f"highpass=f={_n(v)}"),
+    "highcut": ("High Cut", "Frequency", 8000.0, 500.0, 20000.0, " Hz", lambda v: f"lowpass=f={_n(v)}"),
+    "bass": ("Bass", "Gain", 6.0, -20.0, 20.0, " dB", lambda v: f"bass=g={_n(v)}"),
+    "treble": ("Treble", "Gain", 4.0, -20.0, 20.0, " dB", lambda v: f"treble=g={_n(v)}"),
+    "compressor": ("Compressor", "Threshold", -18.0, -60.0, 0.0, " dB",
+                   lambda v: f"acompressor=threshold={_n(10 ** (v / 20))}:ratio=4:attack=10:release=150"),
+    "limiter": ("Hard Limiter", "Ceiling", -1.0, -24.0, 0.0, " dB",
+                lambda v: f"alimiter=limit={_n(10 ** (v / 20))}:level=0"),
+    "reverb": ("Reverb", "Amount", 30.0, 0.0, 100.0, " %", lambda v: reverb_filter(v / 100, "room")),
+}
+TRACK_FX_SLOTS = 5
+AUTO_MODES = {"off": "Off", "read": "Read", "write": "Write", "touch": "Touch", "latch": "Latch"}
+
+
+def new_track_fx(kind: str, fid: str) -> dict:
+    return {"id": fid, "type": kind, "on": True, "v": TRACK_FX[kind][2]}
+
+
+def track_filters(tr) -> list[str]:
+    """The track's effect rack (pre-fader), in slot order, skipping bypassed slots."""
+    out = []
+    for e in getattr(tr, "effects", None) or []:
+        d = TRACK_FX.get(e.get("type"))
+        if d and e.get("on", True):
+            out.append(d[6](max(d[3], min(d[4], float(e.get("v", d[2]))))))
+    return out
+
+
+def track_auto(tr, param: str) -> list | None:
+    """Automation keys [[t, v], ...] (sequence time) the mix follows, or None (mode Off / nothing recorded)."""
+    if getattr(tr, "auto_mode", "off") == "off":
+        return None
+    keys = (getattr(tr, "automation", None) or {}).get(param)
+    return keys or None
+
+
+def auto_value(keys: list, t: float) -> float:
+    """Linear interpolation of automation keys at time t (held flat before the first / after the last)."""
+    if t <= keys[0][0]:
+        return keys[0][1]
+    for (t0, v0, *_), (t1, v1, *_) in zip(keys, keys[1:]):
+        if t <= t1:
+            return v0 if t1 - t0 < 1e-9 else v0 + (v1 - v0) * (t - t0) / (t1 - t0)
+    return keys[-1][1]
+
+
+def write_auto(keys: list, t_from: float | None, t: float, v: float) -> None:
+    """Record one automation point at t, replacing what was there since the previous point of this pass."""
+    if t_from is not None:
+        keys[:] = [k for k in keys if not (t_from < k[0] <= t + 1e-9)]
+    else:
+        keys[:] = [k for k in keys if abs(k[0] - t) > 1e-9]
+    keys.append([round(t, 4), round(v, 4)])
+    keys.sort(key=lambda k: k[0])
+
+
+def thin_auto(keys: list, tol: float = 0.01) -> list:
+    """Drop points that lie on the line between their neighbours (recorded automation is dense)."""
+    if len(keys) < 3:
+        return keys
+    out = [keys[0]]
+    for i in range(1, len(keys) - 1):
+        a, b, c = out[-1], keys[i], keys[i + 1]
+        if c[0] - a[0] < 1e-9:
+            continue
+        guess = a[1] + (c[1] - a[1]) * (b[0] - a[0]) / (c[0] - a[0])
+        if abs(guess - b[1]) > tol:
+            out.append(b)
+    out.append(keys[-1])
+    return out

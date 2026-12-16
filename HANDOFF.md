@@ -47,6 +47,7 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | h3_test.py | Mask, Time Remapping |
 | h4_test.py | Voice-over (dùng bộ ghi giả) |
 | m1_test.py | Drag Video Only / Drag Audio Only từ Source Monitor |
+| l4_test.py | Audio Track Mixer: rack hiệu ứng track (thêm, giới hạn 5 ô, bypass, đổi thứ tự, xóa, undo; đo High Cut, Compressor), automation (đo mix theo keyframe âm lượng / pan, Off bỏ qua; ghi bằng Write, Touch, Latch khi phát giả lập; Read cho fader chạy theo; tỉa điểm; lưu/mở; xóa automation) |
 | l3_test.py | Essential Sound: preset theo loại âm thanh, DeHum (đo FFT: 50 Hz và hài giảm > 15 dB, 1 kHz không đổi), DeEss (đo ở 7 kHz), Reverb (đuôi vang, mức gần như giữ nguyên), panel (Custom, undo, lưu/mở, Paste Attributes, tự làm mới) |
 | l2_test.py | Group / Ungroup (chọn cả nhóm, Alt chọn lẻ, dán thành nhóm mới), Make Subclip (từ Source In/Out hoặc clip đang chọn, hiện ở Project panel, kéo/Overwrite dùng đúng đoạn, xóa, undo), Nest / Un-nest (hình và tiếng giống hệt trước khi lồng, cắt đầu, Motion và hiệu ứng trên nest, tốc độ, trong suốt chỗ trống, nest lồng nest, lưu/mở) |
 | l1_test.py | Panel Markers (sửa tên/In/Duration/Comment, lọc màu, đổi màu, xóa, undo), History (nhãn từng bước, bấm để nhảy, Step Backward/Forward), Info |
@@ -118,7 +119,12 @@ Các mục còn lại trong bảng gap của PDF. Mở PDF để đối chiếu.
    - Preset: `sound.PRESETS` theo loại âm thanh. Mỗi preset đặt đủ mọi trường của loại đó (`_BASE`), nên chọn preset khác sẽ thay hẳn preset cũ. Combo tự hiện "(Custom)" khi giá trị lệch preset.
    - Panel tự làm mới khi dự án đổi từ nơi khác (Paste Attributes…) và khi được hiện lại.
    - Giới hạn: Reverb là tiếng vang mô phỏng bằng `aecho`, không phải convolution reverb. DeEss không có ô chọn tần số. Chưa có Reduce Rumble, Reduce Reverb, Dynamics, EQ preset riêng.
-4. Audio Track Mixer: rack hiệu ứng theo track, automation (ghi lại thao tác fader thành keyframe).
+4. ~~Audio Track Mixer: rack hiệu ứng theo track, automation~~ (xong):
+   - `Track.effects` = `[{"id", "type", "on", "v"}]` (tối đa `sound.TRACK_FX_SLOTS` = 5): Low Cut, High Cut, Bass, Treble, Compressor, Hard Limiter, Reverb. Mỗi loại có một tham số (`sound.TRACK_FX`). Ô hiệu ứng trên strip: bấm để sửa giá trị, Bypass, Move Up/Down, Remove.
+   - `Track.automation` = `{"volume" | "pan": [[t, v], ...]}` theo thời gian sequence, và `Track.auto_mode` = off | read | write | touch | latch.
+   - Mix: track có hiệu ứng hoặc automation thì xử lý sau chuỗi riêng của clip (sau `adelay`, nên `t` là thời gian sequence). Thứ tự: hiệu ứng (pre-fader) → âm lượng track (biểu thức `_keyframe_expr`) → pan. Pan automation tách hai kênh, mỗi kênh một `volume` theo biểu thức, rồi `join`. Track không có hiệu ứng/automation thì chuỗi lọc giữ nguyên như cũ.
+   - Ghi: `AudioMixer.ctl` = MainWindow; ghi ở mỗi tick `playheadChanged` khi đang phát tốc độ 1×. Write ghi cả lượt; Touch ghi khi đang giữ fader hoặc núm pan; Latch ghi từ lúc chạm đến khi dừng. Đầu mỗi đoạn có điểm neo giữ đường cũ; cuối đoạn trượt về đường cũ sau 0,25 s (`AUTOMATCH`). Khi dừng (`MainWindow.stop` → `playback_stopped`): tỉa điểm (`sound.thin_auto`), một bước undo "Track Automation", Write chuyển thành Touch. Read: fader và núm chạy theo automation khi phát.
+   - Giới hạn: bản xem trước là file mix dựng sẵn nên khi đang ghi không nghe được thay đổi; nghe ở lượt phát sau. Hiệu ứng track chạy riêng trên từng clip của track, không phải trên bus: hiệu ứng tuyến tính thì như nhau, Compressor/Limiter thì khác một chút khi các clip chồng nhau. Chưa có automation cho tham số hiệu ứng, chưa vẽ automation trên timeline, chưa có send/submix.
 5. Project panel: hover scrub ở Icon View, cột metadata sửa được, Freeform View.
 
 ### Phần cao đã làm nhưng còn giới hạn

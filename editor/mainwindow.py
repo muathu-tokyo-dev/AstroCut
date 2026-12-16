@@ -152,6 +152,7 @@ class MainWindow(QMainWindow):
         self.scopes = ScopesPanel()
         self.essential_sound = EssentialSound(s, self)
         self.mixer = AudioMixer(s)
+        self.mixer.ctl = self
         self.graphics_panel = EssentialGraphics(s)
         self.captions = CaptionsPanel(s)
         self.text_panel = TranscriptPanel(s, self)
@@ -1457,6 +1458,7 @@ class MainWindow(QMainWindow):
         self.program.set_playing(False)
         self.meter.reset()
         self.mixer.master.reset()
+        self.mixer.playback_stopped()
         self.request_render()
 
     # ================================================================ phụ đề

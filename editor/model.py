@@ -149,6 +149,11 @@ class Track:
     volume: float = 1.0    # bộ trộn âm theo track
     pan: float = 0.0
     height: int = 0        # px in the timeline; 0 = default for the kind
+    # Audio Track Mixer: effect rack [{"id", "type", "on", "v"}] (sound.TRACK_FX), automation
+    # {"volume" | "pan": [[t, v], ...]} in sequence time, and the automation mode (sound.AUTO_MODES)
+    effects: list = field(default_factory=list)
+    automation: dict = field(default_factory=dict)
+    auto_mode: str = "read"
 
     def accepts(self, clip_kind: str) -> bool:
         if self.kind == "video":
@@ -672,6 +677,13 @@ def describe_change(prev: dict | None, cur: dict) -> str:
             if keys & set(fields_):
                 return label
         return "Edit Clip"
+    pt = {t["id"]: t for t in prev.get("tracks", [])}
+    for t in cur.get("tracks", []):
+        o = pt.get(t["id"])
+        if o is not None and o.get("automation") != t.get("automation"):
+            return "Track Automation"
+        if o is not None and o.get("effects") != t.get("effects"):
+            return "Track Effect"
     for key, label in (("markers", "Marker"), ("tracks", "Track"), ("transcript", "Transcript"),
                        ("bins", "Bin"), ("media", "Project Item"), ("subclips", "Subclip")):
         if prev.get(key) != cur.get(key):

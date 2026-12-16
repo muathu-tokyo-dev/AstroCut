@@ -189,7 +189,7 @@ def _nest_audio(project: Project, n: Clip, depth: int = 0) -> list[Clip]:
             continue
         tr = getattr(c, "_tr", None) or sub.track(c.track_id)
         c = copy.deepcopy(c)
-        c._tr = Track("audio", "", volume=tr.volume, pan=tr.pan)
+        c._tr = Track("audio", "", volume=tr.volume, pan=tr.pan, effects=copy.deepcopy(tr.effects))
         if c.start < a:                                     # cut the head off
             cut = a - c.start
             c.in_point += cut * c.speed
@@ -270,12 +270,15 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
         ch = ["asetpts=PTS-STARTPTS", *atempo_chain(c.speed),
               "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"]
         ch += sound.clip_filters(c)          # Essential Sound: repair, clarity, reverb
-        gain = tr.volume
+        auto_v, auto_p = sound.track_auto(tr, "volume"), sound.track_auto(tr, "pan")
+        fx = sound.track_filters(tr)
+        bus = bool(fx or auto_v or auto_p)  # track processing runs after the clip's own chain
+        gain = 1.0 if bus else tr.volume
         if c.animated("volume"):
             ch.append(f"volume='{_keyframe_expr(c.keyframes['volume'], gain)}':eval=frame")
         elif abs(c.volume * gain - 1) > 1e-3:
             ch.append(f"volume={_n(c.volume * gain)}")
-        pan = max(-1.0, min(1.0, c.pan + tr.pan))
+        pan = max(-1.0, min(1.0, c.pan + (0.0 if bus else tr.pan)))
         if abs(pan) > 1e-3:
             ch.append(f"pan=stereo|c0={_n(min(1, 1 - pan))}*c0|c1={_n(min(1, 1 + pan))}*c1")
         if c.audio_fade_in > 0:
@@ -287,7 +290,24 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
         if ms > 0:
             ch.append(f"adelay={ms}:all=1")
         lab = f"a{i}"
-        g.filters.append(f"[{idx}:a:{int(c.stream)}]{','.join(ch)}[{lab}]")
+        if bus:     # from here on t is sequence time, which is what track automation is keyed to
+            ch += fx
+            if auto_v:
+                ch.append(f"volume='{_keyframe_expr(auto_v, 1.0)}':eval=frame")
+            elif abs(tr.volume - 1) > 1e-3:
+                ch.append(f"volume={_n(tr.volume)}")
+            if not auto_p and abs(tr.pan) > 1e-3:
+                p_ = max(-1.0, min(1.0, tr.pan))
+                ch.append(f"pan=stereo|c0={_n(min(1, 1 - p_))}*c0|c1={_n(min(1, 1 + p_))}*c1")
+        if auto_p:  # pan automation: one gain curve per channel
+            P = _keyframe_expr(auto_p, 1.0)
+            g.filters.append(f"[{idx}:a:{int(c.stream)}]{','.join(ch)},channelsplit=channel_layout=stereo"
+                             f"[{lab}l][{lab}r]")
+            g.filters.append(f"[{lab}l]volume='min(1,1-({P}))':eval=frame[{lab}l2]")
+            g.filters.append(f"[{lab}r]volume='min(1,1+({P}))':eval=frame[{lab}r2]")
+            g.filters.append(f"[{lab}l2][{lab}r2]join=inputs=2:channel_layout=stereo[{lab}]")
+        else:
+            g.filters.append(f"[{idx}:a:{int(c.stream)}]{','.join(ch)}[{lab}]")
         if c.role == "dialogue":
             groups["dialogue"].append(f"[{lab}]")
         elif c.role == "music" and c.duck:
