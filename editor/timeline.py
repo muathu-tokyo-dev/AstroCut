@@ -7,7 +7,7 @@ import math
 import numpy as np
 from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QPolygonF
-from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu, QScrollArea, QScrollBar,
+from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu, QScrollArea,
                              QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget)
 
 from . import theme
@@ -1236,6 +1236,122 @@ class TimelineCanvas(QWidget):
         e.acceptProposedAction()
 
 
+class ZoomScrollBar(QWidget):
+    """Thanh cuộn ngang có hai tay kéo ở hai đầu (kiểu Premiere).
+
+    Kéo thân thanh = cuộn; kéo một đầu = đổi khoảng nhìn thấy (zoom);
+    bấm ngoài thanh = nhảy tới đó; nhấp đúp = vừa khít (zoom fit)."""
+    rangeChanged = pyqtSignal(float, float)      # start, end (giây)
+    fitRequested = pyqtSignal()
+    H, KNOB, MIN_W = 14, 9, 22
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(self.H)
+        self.setMouseTracking(True)
+        self.total, self.start, self.end = 60.0, 0.0, 60.0
+        self._drag = None          # (mode, x0, start0, end0, total0)
+
+    def set_view(self, total, start, end):
+        self.total = max(1e-6, float(total))
+        self.start, self.end = float(start), float(end)
+        self.update()
+
+    # ---- hình học
+    def _span(self):
+        return max(1.0, self.width() - 2.0)
+
+    def thumb_rect(self):
+        w = self._span()
+        x0 = 1 + self.start / self.total * w
+        x1 = 1 + min(self.total, self.end) / self.total * w
+        if x1 - x0 < self.MIN_W:                     # giữ thanh đủ to để kéo
+            mid = (x0 + x1) / 2
+            x0, x1 = mid - self.MIN_W / 2, mid + self.MIN_W / 2
+            if x0 < 1:
+                x0, x1 = 1, 1 + self.MIN_W
+            if x1 > 1 + w:
+                x0, x1 = 1 + w - self.MIN_W, 1 + w
+        return QRectF(x0, 2, x1 - x0, self.H - 4)
+
+    def hit(self, x):
+        r = self.thumb_rect()
+        if abs(x - r.left()) <= self.KNOB / 2 + 2:
+            return "left"
+        if abs(x - r.right()) <= self.KNOB / 2 + 2:
+            return "right"
+        if r.left() < x < r.right():
+            return "move"
+        return None
+
+    # ---- vẽ
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(self.rect(), QColor(theme.PANEL))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(38, 38, 38))
+        p.drawRoundedRect(QRectF(1, self.H / 2 - 2, self._span(), 4), 2, 2)
+        r = self.thumb_rect()
+        hot = self._drag is not None or self.underMouse()
+        p.setBrush(QColor(110, 110, 110) if hot else QColor(84, 84, 84))
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        p.setBrush(QColor(215, 215, 215))
+        k = self.KNOB
+        for cx in (r.left() + k / 2, r.right() - k / 2):
+            p.drawEllipse(QPointF(cx, r.center().y()), k / 2 - 0.5, k / 2 - 0.5)
+        p.end()
+
+    # ---- chuột
+    def _cursor_for(self, mode):
+        if mode in ("left", "right"):
+            return Qt.CursorShape.SizeHorCursor
+        return Qt.CursorShape.ArrowCursor
+
+    def mousePressEvent(self, e):
+        if e.button() != Qt.MouseButton.LeftButton:
+            return
+        x = e.position().x()
+        mode = self.hit(x)
+        if mode is None:                               # nhảy: đặt tâm thanh tại chỗ bấm
+            vis = self.end - self.start
+            t = (x - 1) / self._span() * self.total
+            st = max(0.0, min(self.total - vis, t - vis / 2))
+            self.rangeChanged.emit(st, st + vis)
+            mode = "move"
+        self._drag = (mode, x, self.start, self.end, self.total)
+        self.update()
+
+    def mouseMoveEvent(self, e):
+        x = e.position().x()
+        if self._drag is None:
+            self.setCursor(self._cursor_for(self.hit(x)))
+            return
+        mode, x0, s0, e0, tot = self._drag
+        dt = (x - x0) / self._span() * tot
+        min_vis = 0.02
+        if mode == "move":
+            vis = e0 - s0
+            st = max(0.0, min(max(0.0, tot - vis), s0 + dt))
+            self.rangeChanged.emit(st, st + vis)
+        elif mode == "left":
+            st = max(0.0, min(e0 - min_vis, s0 + dt))
+            self.rangeChanged.emit(st, e0)
+        else:
+            en = max(s0 + min_vis, e0 + dt)
+            self.rangeChanged.emit(s0, en)
+
+    def mouseReleaseEvent(self, e):
+        self._drag = None
+        self.update()
+
+    def mouseDoubleClickEvent(self, e):
+        self.fitRequested.emit()
+
+    def leaveEvent(self, e):
+        self.update()
+
+
 class TimelinePanel(QWidget):
     """Panel Timeline: thanh công cụ dọc (Tools) + timeline + đồng hồ âm thanh."""
 
@@ -1331,13 +1447,18 @@ class TimelinePanel(QWidget):
         sa.setWidget(self.canvas)
         sa.verticalScrollBar().valueChanged.connect(lambda _: self.canvas.update())   # sticky ruler
         mv.addWidget(sa, 1)
-        self.hbar = QScrollBar(Qt.Orientation.Horizontal)
-        mv.addWidget(self.hbar)
+        self.hbar = ZoomScrollBar()
+        hrow = QHBoxLayout()
+        hrow.setContentsMargins(HEADER_W, 0, 12, 0)
+        hrow.setSpacing(0)
+        hrow.addWidget(self.hbar)
+        mv.addLayout(hrow)
         lay.addWidget(mid, 1)
         if meter is not None:
             lay.addWidget(meter)
 
-        self.hbar.valueChanged.connect(self._on_hbar)
+        self.hbar.rangeChanged.connect(self._on_hbar)
+        self.hbar.fitRequested.connect(self.canvas.zoom_fit)
         self.canvas.viewChanged.connect(self.sync_scroll)
         self.zoom.valueChanged.connect(self._on_zoom_slider)
         session.changed.connect(self.sync_scroll)
@@ -1361,19 +1482,22 @@ class TimelinePanel(QWidget):
     def sync_scroll(self):
         c = self.canvas
         total = max(self.s.project.duration() + 30, c.visible_seconds())
-        self.hbar.blockSignals(True)
-        self.hbar.setRange(0, int(max(0, (total - c.visible_seconds()) * c.pps)))
-        self.hbar.setPageStep(int(c.visible_seconds() * c.pps))
-        self.hbar.setValue(int(c.offset * c.pps))
-        self.hbar.blockSignals(False)
+        total = max(total, c.offset + c.visible_seconds())
+        self.hbar.set_view(total, c.offset, c.offset + c.visible_seconds())
         self._zoom_lock = True
         self.zoom.setValue(int(1000 * math.log(max(1.0, c.pps)) / math.log(1200.0)))
         self._zoom_lock = False
         c.update()
 
-    def _on_hbar(self, v):
-        self.canvas.offset = v / self.canvas.pps
-        self.canvas.update()
+    def _on_hbar(self, start, end):
+        """Khoảng nhìn thấy mới [start, end] từ thanh zoom → pps + offset."""
+        c = self.canvas
+        w = max(1.0, c.width() - HEADER_W)
+        pps = max(1.0, min(1200.0, w / max(1e-6, end - start)))
+        c.pps = pps
+        c.offset = max(0.0, start)
+        c.viewChanged.emit()
+        c.update()
 
     def resizeEvent(self, e):
         super().resizeEvent(e)

@@ -47,19 +47,20 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | h3_test.py | Mask, Time Remapping |
 | h4_test.py | Voice-over (dùng bộ ghi giả) |
 | m1_test.py | Drag Video Only / Drag Audio Only từ Source Monitor |
+| m2_test.py | Thanh zoom hai đầu dưới Timeline (kéo thân, kéo hai đầu, bấm nhảy, nhấp đúp vừa khít) |
 | ui4_test.py | Timecode đậm, ruler cố định, bấm khi đang phát thì dừng, vị trí transition, Effect Controls mới (chọn/kéo keyframe, khung chọn, đồ thị, scrub) |
 | ui3_test.py | File nhiều track âm thanh, kéo đổi chiều cao track, dạng sóng, khử trùng đường dẫn |
 | ui2_test.py | Thả file từ Explorer vào Project, chiều cao tối thiểu Timeline, zoom monitor, bấm chỗ trống để dời playhead, render bar |
 | shot.py | Chụp ảnh UI theo workspace |
 
-Lần chạy cuối, tất cả đều in `FAILS: 0`, `OK`, và registry không đổi.
+Chạy với `PYTHONIOENCODING=utf-8` (ui4 và e2e in ký tự ngoài cp1252). Lần chạy cuối, tất cả đều in `FAILS: 0`, `OK`, và registry không đổi.
 
 ## 3. Còn lại theo PDF
 
 ### Ưu tiên Trung bình
 
 1. ~~**Source Monitor: kéo riêng hình hoặc tiếng.**~~ **Đã xong.** `DragHandle` trong `monitors.py`; MEDIA_MIME giờ là `path|in|out|part` (part `v`/`a`/rỗng, dạng 3 trường cũ vẫn đọc được).
-2. **Timeline: thanh zoom hai đầu.** Thay thanh cuộn ngang bằng thanh có hai tay kéo ở hai đầu để zoom.
+2. ~~**Timeline: thanh zoom hai đầu.**~~ **Đã xong.** `ZoomScrollBar` trong `timeline.py` (vẫn tên `TimelinePanel.hbar`). Phát `rangeChanged(start, end)` theo giây; `_on_hbar` đổi thành `pps = (width-HEADER_W)/(end-start)` (kẹp 1..1200) và `offset = start`. Kéo thân thanh để cuộn, kéo một đầu để zoom (đầu kia giữ nguyên), bấm ngoài thanh để nhảy tới đó, nhấp đúp để `zoom_fit`. Thanh luôn rộng tối thiểu `MIN_W` px.
    - Render bar đã xong (`timeline.render_segments`, `clip_cost`): xanh = không hiệu ứng, vàng = có hiệu ứng, đỏ = nhiều hiệu ứng/lớp chồng. Chưa có bộ nhớ đệm render nên "xanh" nghĩa là "không cần render".
    - Code liên quan: `TimelineCanvas.pps`, `offset`, `viewChanged`, `sync_scroll`.
 3. **Công cụ mới.**
