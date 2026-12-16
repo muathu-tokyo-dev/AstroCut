@@ -39,6 +39,9 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | interact.py | Hồi quy toàn UI (in ra `errors: 0`, `OK`) |
 | e2e.py | Import, xem trước và xuất H.264 với đường dẫn tiếng Việt |
 | home_test.py | Màn hình Home, danh sách gần đây, New Project, khôi phục autosave |
+| ui2_test.py | Thả file từ Explorer vào Project, chiều cao tối thiểu Timeline, zoom monitor, bấm chỗ trống để dời playhead, render bar |
+| ui3_test.py | File nhiều track âm thanh, kéo đổi chiều cao track, dạng sóng, khử trùng đường dẫn |
+| ui4_test.py | Timecode đậm, ruler cố định, bấm khi đang phát thì dừng, vị trí transition, Effect Controls mới (chọn/kéo keyframe, khung chọn, đồ thị, scrub) |
 | p2_test.py | Source patching, targeting, sync lock, Lift/Extract |
 | p3_test.py | Ô số kéo được, Anchor Point, Blend Mode, nội suy keyframe |
 | p4_test.py | RGB Curves, Color Wheels |
@@ -47,24 +50,38 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | h3_test.py | Mask, Time Remapping |
 | h4_test.py | Voice-over (dùng bộ ghi giả) |
 | m1_test.py | Drag Video Only / Drag Audio Only từ Source Monitor |
-| l5_test.py | Project panel: cột metadata sửa được (Name, Scene, Shot, Description, Log Note; cột khác không sửa được), tìm theo metadata, sắp xếp, ẩn cột, undo, lưu/mở; hover scrub (dải khung hình nền, khung khớp video thật, subclip, di chuột thật, rebuild an toàn); Freeform View (đặt vị trí, giữ qua rebuild/resize, lưu/mở, reset, undo) |
-| l4_test.py | Audio Track Mixer: rack hiệu ứng track (thêm, giới hạn 5 ô, bypass, đổi thứ tự, xóa, undo; đo High Cut, Compressor), automation (đo mix theo keyframe âm lượng / pan, Off bỏ qua; ghi bằng Write, Touch, Latch khi phát giả lập; Read cho fader chạy theo; tỉa điểm; lưu/mở; xóa automation) |
-| l3_test.py | Essential Sound: preset theo loại âm thanh, DeHum (đo FFT: 50 Hz và hài giảm > 15 dB, 1 kHz không đổi), DeEss (đo ở 7 kHz), Reverb (đuôi vang, mức gần như giữ nguyên), panel (Custom, undo, lưu/mở, Paste Attributes, tự làm mới) |
-| l2_test.py | Group / Ungroup (chọn cả nhóm, Alt chọn lẻ, dán thành nhóm mới), Make Subclip (từ Source In/Out hoặc clip đang chọn, hiện ở Project panel, kéo/Overwrite dùng đúng đoạn, xóa, undo), Nest / Un-nest (hình và tiếng giống hệt trước khi lồng, cắt đầu, Motion và hiệu ứng trên nest, tốc độ, trong suốt chỗ trống, nest lồng nest, lưu/mở) |
-| l1_test.py | Panel Markers (sửa tên/In/Duration/Comment, lọc màu, đổi màu, xóa, undo), History (nhãn từng bước, bấm để nhảy, Step Backward/Forward), Info |
-| m6_test.py | Text-Based Editing: transcript, chọn chữ → In/Out, bấm chữ → tua, Delete → Extract, Lift, tìm kiếm, From Captions, luồng Speech to Text, undo, lưu/mở |
-| m5_test.py | Essential Graphics > Layers: thứ tự, chọn, ẩn/hiện (Shift+E), đổi thứ tự (đổi track / thêm track), đổi tên, clip tắt không render/không mix |
-| m4_test.py | Hiệu ứng video: xử lý từng hiệu ứng, render, keyframe tham số, Effect Controls (bật/tắt, đổi thứ tự, xóa, reset), undo, lưu/mở, adjustment layer |
-| m3_test.py | Track Select Forward, Zoom tool, Rectangle/Ellipse, Pen mask (vẽ, đóng, kéo điểm, Enter/Esc/Backspace, render) |
 | m2_test.py | Thanh zoom hai đầu dưới Timeline (kéo thân, kéo hai đầu, bấm nhảy, nhấp đúp vừa khít) |
-| ui4_test.py | Timecode đậm, ruler cố định, bấm khi đang phát thì dừng, vị trí transition, Effect Controls mới (chọn/kéo keyframe, khung chọn, đồ thị, scrub) |
-| ui3_test.py | File nhiều track âm thanh, kéo đổi chiều cao track, dạng sóng, khử trùng đường dẫn |
-| ui2_test.py | Thả file từ Explorer vào Project, chiều cao tối thiểu Timeline, zoom monitor, bấm chỗ trống để dời playhead, render bar |
+| m3_test.py | Track Select Forward, Zoom tool, Rectangle/Ellipse, Pen mask (vẽ, đóng, kéo điểm, Enter/Esc/Backspace, render) |
+| m4_test.py | Hiệu ứng video: xử lý từng hiệu ứng, render, keyframe tham số, Effect Controls (bật/tắt, đổi thứ tự, xóa, reset), undo, lưu/mở, adjustment layer |
+| m5_test.py | Essential Graphics > Layers: thứ tự, chọn, ẩn/hiện (Shift+E), đổi thứ tự (đổi track / thêm track), đổi tên, clip tắt không render/không mix |
+| m6_test.py | Text-Based Editing: transcript, chọn chữ → In/Out, bấm chữ → tua, Delete → Extract, Lift, tìm kiếm, From Captions, luồng Speech to Text, undo, lưu/mở |
+| l1_test.py | Panel Markers (sửa tên/In/Duration/Comment, lọc màu, đổi màu, xóa, undo), History (nhãn từng bước, bấm để nhảy, Step Backward/Forward), Info |
+| l2_test.py | Group / Ungroup (chọn cả nhóm, Alt chọn lẻ, dán thành nhóm mới), Make Subclip (từ Source In/Out hoặc clip đang chọn, hiện ở Project panel, kéo/Overwrite dùng đúng đoạn, xóa, undo), Nest / Un-nest (hình và tiếng giống hệt trước khi lồng, cắt đầu, Motion và hiệu ứng trên nest, tốc độ, trong suốt chỗ trống, nest lồng nest, lưu/mở) |
+| l3_test.py | Essential Sound: preset theo loại âm thanh, DeHum (đo FFT: 50 Hz và hài giảm > 15 dB, 1 kHz không đổi), DeEss (đo ở 7 kHz), Reverb (đuôi vang, mức gần như giữ nguyên), panel (Custom, undo, lưu/mở, Paste Attributes, tự làm mới) |
+| l4_test.py | Audio Track Mixer: rack hiệu ứng track (thêm, giới hạn 5 ô, bypass, đổi thứ tự, xóa, undo; đo High Cut, Compressor), automation (đo mix theo keyframe âm lượng / pan, Off bỏ qua; ghi bằng Write, Touch, Latch khi phát giả lập; Read cho fader chạy theo; tỉa điểm; lưu/mở; xóa automation) |
+| l5_test.py | Project panel: cột metadata sửa được (Name, Scene, Shot, Description, Log Note; cột khác không sửa được), tìm theo metadata, sắp xếp, ẩn cột, undo, lưu/mở; hover scrub (dải khung hình nền, khung khớp video thật, subclip, di chuột thật, rebuild an toàn); Freeform View (đặt vị trí, giữ qua rebuild/resize, lưu/mở, reset, undo) |
 | shot.py | Chụp ảnh UI theo workspace |
 
-Chạy với `PYTHONIOENCODING=utf-8` (ui4 và e2e in ký tự ngoài cp1252). Lần chạy cuối, tất cả đều in `FAILS: 0`, `OK`, và registry không đổi.
+Chạy với `PYTHONIOENCODING=utf-8` (ui4 và e2e in ký tự ngoài cp1252).
 
-## 3. Còn lại theo PDF
+Chạy toàn bộ (24 script, khoảng 6–8 phút) và so registry, trong Git Bash ở thư mục gốc repo, với `SCRW` là đường dẫn Windows của `<SCR>`:
+
+```
+reg query 'HKCU\Software\AstroCut' /s > "$SCR/reg_before.txt" 2>&1
+export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTINGS="$SCRW/out/t.ini"
+for f in e2e interact home_test h1_test h2_test h3_test h4_test m1_test m2_test m3_test m4_test m5_test m6_test \
+         l1_test l2_test l3_test l4_test l5_test p2_test p3_test p4_test ui2_test ui3_test ui4_test; do
+  .venv/Scripts/python.exe -u tests/manual/$f.py "$(pwd -W)" "$SCRW" > "$SCR/out/run_$f.log" 2>&1
+  echo "$f rc=$? $(grep -E 'FAILS|^OK' "$SCR/out/run_$f.log" | tail -1)"
+done
+reg query 'HKCU\Software\AstroCut' /s > "$SCR/reg_after.txt" 2>&1; diff "$SCR/reg_before.txt" "$SCR/reg_after.txt" && echo REG_SAME
+```
+
+`e2e.py` không in dòng `FAILS`/`OK` (in thông tin file xuất), chỉ xem mã thoát. Các test `l*` tự tạo file âm thanh thử bằng `aevalsrc` trong `<SCR>/out/l3`, `l4`, `l5`. Lần chạy cuối (16/12/2026, commit `fb929cb`): cả 24 script mã thoát 0, in `FAILS: 0`/`OK`, registry không đổi.
+
+## 3. Tiến độ theo PDF (đã xong toàn bộ bảng gap)
+
+Mọi mục dưới đây đã làm. Phần "Giới hạn" / "Chưa có" trong từng mục là việc có thể làm tiếp (tổng hợp ở mục 5).
 
 ### Ưu tiên Trung bình
 
@@ -101,8 +118,6 @@ Chạy với `PYTHONIOENCODING=utf-8` (ui4 và e2e in ký tự ngoài cp1252). L
 
 ### Ưu tiên Thấp
 
-Các mục còn lại trong bảng gap của PDF. Mở PDF để đối chiếu.
-
 1. ~~Panel Markers, History, Info~~ (xong, `editor/panels/info_panels.py`):
    - Markers: bảng Name / In / Duration / Comment sửa trực tiếp, lọc theo màu, menu chuột phải đổi màu (`MARKER_COLORS`), bấm dòng → tua. Marker có thêm `dur` và `comment`; marker có độ dài vẽ thành thanh trên thước timeline.
    - History: `History.labels` lưu nhãn mỗi bước (`describe_change` so sánh hai trạng thái), `History.goto(i)`; bấm một dòng → `Session.goto_history(i)`. Bước đã undo hiện màu xám.
@@ -134,7 +149,7 @@ Các mục còn lại trong bảng gap của PDF. Mở PDF để đối chiếu.
 
 ### Phần cao đã làm nhưng còn giới hạn
 
-- **Mask**: chỉ có elip và chữ nhật, chưa có keyframe cho đường mặt nạ, chưa theo dõi chuyển động (tracking), chưa kéo trực tiếp trên Program Monitor (mới vẽ viền).
+- **Mask**: elip, chữ nhật và path vẽ bằng Pen (kéo được từng điểm trên Program Monitor). Chưa có keyframe cho mask, chưa theo dõi chuyển động (tracking), chưa kéo được khung elip/chữ nhật trực tiếp trên Program Monitor (chỉ chỉnh số trong Effect Controls).
 - **Time Remapping**: chỉ tác động lên hình; tiếng giữ tốc độ của clip. Cắt một đoạn có ease thì không giữ chính xác hình dạng đường cong (Linear và Hold thì giữ chính xác).
 - **Nội suy keyframe âm lượng khi xuất**: chỉ có tuyến tính hoặc Hold, các kiểu ease bị xấp xỉ thành tuyến tính (`ffmpeg_utils._keyframe_expr`).
 - **Color Match**: chỉ khớp trung bình và độ tương phản theo từng kênh, chưa nhận diện khuôn mặt.
@@ -168,3 +183,34 @@ Các mục còn lại trong bảng gap của PDF. Mở PDF để đối chiếu.
 - `editor/panels/monitors.py`: trong `ProgramView` có tay xoay, Comparison View và vẽ viền mask.
 - `editor/voiceover.py`: `MicRecorder` (QMediaRecorder ghi WAV) và `VoiceOver`.
 - `editor/shortcuts.py`: bảng phím tắt (F1).
+- `editor/effects.py`: hiệu ứng video (`EFFECT_DEFS`, `PROCESS`, `apply_stack`), xem mục 3 › Trung bình 4.
+- `editor/sound.py`: Essential Sound (`clip_filters`, `PRESETS`, `REVERB_TYPES`) và Audio Track Mixer (`TRACK_FX`, `track_filters`, `track_auto`, `auto_value`, `write_auto`, `thin_auto`).
+- `editor/transcript.py` + `editor/panels/transcript_panel.py`: Text-Based Editing.
+- `editor/panels/info_panels.py`: `MarkersPanel`, `HistoryPanel`, `InfoPanel`, `parse_tc`.
+- `editor/panels/audio_panels.py`: `EssentialSound` (tự làm mới qua `_on_changed`/`showEvent`, sửa của chính nó bọc trong `_edit`), `AudioMixer` (strip dựng lại toàn bộ bằng `build()`; tham chiếu widget trong `self._w[track_id]`).
+- `editor/panels/project_panel.py`: `Assets` (thumbnail, dạng sóng, proxy, dải hover scrub), `_Tree`/`_Grid`/`_Free` (List, Icon, Freeform), khóa mục là đường dẫn media hoặc `sub:<id>`.
+- `editor/model.py` (thêm sau phần trên): `TIMED_KINDS`; `Clip.group_id`, `nested`, `enabled`, `effects`, `dehum`/`deess`/`reverb`/`reverb_type`; `Track.effects`, `automation`, `auto_mode`; `Project.subclips`, `freeform`, `transcript`, `subclip()`, `nest_project()`; `MediaInfo.label`/`scene`/`shot`/`description`/`log_note`; `describe_change` (nhãn History).
+- `editor/ffmpeg_utils.py`: `audible_clips` (bỏ clip tắt, mở rộng tiếng trong nest qua `_nest_audio`), `build_audio_mix_command` (chuỗi lọc từng clip; track có hiệu ứng/automation thì thêm xử lý track sau `adelay`), `scrub_sprite`.
+
+### Bẫy đã gặp (đọc trước khi sửa)
+
+- `MainWindow._on_changed` **dừng phát** khi `Session.audio_version` đổi. Thao tác nào chạy trong lúc phát mà gọi `s.live(audio=True)`/`s.commit()` sẽ làm dừng phát; ghi automation vì vậy sửa model trực tiếp và chỉ `commit` khi đã dừng (`AudioMixer.playback_stopped`).
+- Tiếng khi xem trước là một file WAV trộn sẵn (`_start_mix`), không phải trộn trực tiếp: không thể nghe thay đổi từng track ngay khi đang phát.
+- `QApplication.processEvents()` trong test **không** chạy `deleteLater()`; widget tạo tay trong test phải `hide()` nếu không muốn nó lộ trong ảnh chụp.
+- Panel bị ẩn (dock chưa hiện) vẫn nhận signal; `EssentialSound` bỏ qua cập nhật khi ẩn và nạp lại ở `showEvent`. Test kiểm tra hiển thị nên dùng `isVisibleTo(panel)` hoặc cho dock nổi (`setFloating(True)`) trước khi chụp.
+- Menu bấm từ một nút trên strip mixer mà dựng lại strip ngay sẽ xóa chính nút đó: dùng `QTimer.singleShot(0, self.build)`.
+- `QTreeWidget.itemChanged` cũng bắn khi `setIcon` sau khi item đã vào cây: `ProjectPanel` dùng cờ `_building` để bỏ qua.
+- Khóa input trong `_Graph.add` của audio mix là `(clip.id, in_point, source_duration)` vì clip bên trong hai bản sao của cùng một nest có cùng id.
+
+## 5. Gợi ý cho phiên sau
+
+Bảng gap trong PDF đã hết. Hỏi người dùng muốn làm gì tiếp; các hướng hợp lý (gom từ các mục "Giới hạn"/"Chưa có"):
+
+1. **Nhiều sequence**: hiện chỉ có một sequence. Có nhiều sequence thì nest mở được để sửa tại chỗ (double-click), Project panel hiện sequence như một mục, bỏ được lệnh Un-nest tự chế.
+2. **Trộn tiếng trực tiếp khi phát** (thay file WAV trộn sẵn): cho nghe ngay khi kéo fader/ghi automation, và cho hiệu ứng track chạy trên bus thật.
+3. **Automation trên timeline**: vẽ và sửa keyframe automation của track ngay trên track audio; automation cho tham số hiệu ứng.
+4. **Mask nâng cao**: keyframe cho mask, kéo khung elip/chữ nhật trên Program Monitor, đường cong Bezier cho Pen, tracking.
+5. **Hiệu ứng**: kéo thả đổi thứ tự trong Effect Controls, preset hiệu ứng, thêm hiệu ứng (Ultra Key, Warp Stabilizer…).
+6. **Âm thanh**: Reduce Rumble / Reduce Reverb / Dynamics trong Essential Sound; convolution reverb (`afir`); Source Monitor phát được stream tiếng khác stream đầu.
+7. **Project panel**: thanh trượt cỡ thumbnail, poster frame, nhóm trong Freeform View.
+8. **Voice-over**: thử với micro thật (phải hỏi người dùng trước), thêm đếm ngược và pre-roll.
