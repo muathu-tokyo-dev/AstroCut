@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QSizePolicy, QToolBu
 from .. import theme
 from ..model import MediaInfo
 from ..render import CvReader, PipeReader, np_to_qimage
-from ..timeline import MEDIA_MIME, WAVE_RATE, fmt_tc
+from ..timeline import MEDIA_MIME, WAVE_RATE, fmt_tc, peak_columns, wave_display
 
 
 class Scrubber(QWidget):
@@ -250,10 +250,10 @@ class SourceView(FrameView):
             wave = self.monitor.assets.waves.get(m.path) if self.monitor.assets else None
             if wave is not None and len(wave):
                 p.setPen(QColor(120, 220, 150))
-                n = int(r.width())
-                for i in range(n):
-                    k = int(i / n * len(wave))
-                    a = wave[k] * r.height() / 2 * 0.9
+                n = max(1, int(r.width()))
+                amps = wave_display(peak_columns(wave, [i * len(wave) / n for i in range(n + 1)]))
+                for i, a in enumerate(amps):
+                    a = a * r.height() / 2 * 0.9
                     p.drawLine(QPointF(r.x() + i, r.center().y() - a), QPointF(r.x() + i, r.center().y() + a))
                 x = r.x() + r.width() * (self.monitor.t / max(1e-6, m.duration))
                 p.setPen(QPen(QColor(theme.ACCENT), 1.5))

@@ -46,6 +46,7 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | h3_test.py | Mask, Time Remapping |
 | h4_test.py | Voice-over (dùng bộ ghi giả) |
 | m1_test.py | Drag Video Only / Drag Audio Only từ Source Monitor |
+| ui3_test.py | File nhiều track âm thanh, kéo đổi chiều cao track, dạng sóng, khử trùng đường dẫn |
 | ui2_test.py | Thả file từ Explorer vào Project, chiều cao tối thiểu Timeline, zoom monitor, bấm chỗ trống để dời playhead, render bar |
 | shot.py | Chụp ảnh UI theo workspace |
 
@@ -78,6 +79,9 @@ Các mục còn lại trong bảng gap của PDF. Mở PDF để đối chiếu.
 - **Time Remapping**: chỉ tác động lên hình; tiếng giữ tốc độ của clip. Cắt một đoạn có ease thì không giữ chính xác hình dạng đường cong (Linear và Hold thì giữ chính xác).
 - **Nội suy keyframe âm lượng khi xuất**: chỉ có tuyến tính hoặc Hold, các kiểu ease bị xấp xỉ thành tuyến tính (`ffmpeg_utils._keyframe_expr`).
 - **Color Match**: chỉ khớp trung bình và độ tương phản theo từng kênh, chưa nhận diện khuôn mặt.
+- **Nhiều track âm thanh**: mỗi audio stream thành một clip riêng (`Clip.stream`, `MediaInfo.audio_streams`), xếp xuống A1, A2… Source Monitor vẫn chỉ phát stream đầu tiên.
+- **Dạng sóng**: 200 đỉnh/giây, thang log (sàn -54 dB, `timeline.wave_display`), đỉnh theo từng cột pixel (`peak_columns`). Khóa cache: `wave_key(path, stream)`.
+- **Chiều cao track**: `Track.height` (0 = mặc định), kéo viền dưới ở phần header hoặc double-click header.
 - **Voice-over**: chưa thử với micro thật; chưa có đếm ngược, pre-roll hay ghi đè lần thu (take).
 
 ## 4. Bản đồ code (các phần mới)

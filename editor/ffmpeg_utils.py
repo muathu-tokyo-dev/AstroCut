@@ -85,7 +85,8 @@ def probe(path: str) -> MediaInfo:
         raise ValueError("Could not read file")
     v = next((s for s in streams if s.get("codec_type") == "video"
               and not s.get("disposition", {}).get("attached_pic")), None)
-    a = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    auds = [s for s in streams if s.get("codec_type") == "audio"]
+    a = auds[0] if auds else None
     dur = 0.0
     for src in (data.get("format", {}), v or {}, a or {}):
         try:
@@ -100,6 +101,7 @@ def probe(path: str) -> MediaInfo:
         raise ValueError("File has no audio")
     info = MediaInfo(path=path, kind=kind, duration=0.0 if kind == "image" else dur,
                      has_audio=(a is not None and kind != "image"))
+    info.audio_streams = len(auds) if info.has_audio else 0
     if v is not None:
         info.width, info.height = int(v.get("width", 0)), int(v.get("height", 0))
         info.fps = _rate(v.get("avg_frame_rate")) or _rate(v.get("r_frame_rate")) or 30.0
@@ -113,16 +115,18 @@ def probe(path: str) -> MediaInfo:
     return info
 
 
-def waveform(path: str, per_second: int = 50) -> np.ndarray:
-    sr = 8000
-    r = run([FFMPEG, "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"])
+def waveform(path: str, per_second: int = 200, stream: int = 0) -> np.ndarray:
+    """Peak level (0..1, linear) of one audio stream, per_second values per second."""
+    sr = 16000
+    r = run([FFMPEG, "-v", "error", "-i", path, "-map", f"0:a:{int(stream)}", "-vn", "-ac", "1", "-ar", str(sr),
+             "-f", "s16le", "-"])
     a = np.frombuffer(r.stdout, dtype=np.int16)
     per = sr // per_second
     n = len(a) // per
     if n == 0:
         return np.zeros(0, np.float32)
     peaks = np.abs(a[: n * per].reshape(n, per).astype(np.int32)).max(axis=1) / 32768.0
-    return np.clip(peaks * 1.3, 0, 1).astype(np.float32)
+    return np.clip(peaks, 0, 1).astype(np.float32)
 
 
 def thumbnail(path: str, out_jpg: str, at: float = 1.0, width: int = 192) -> bool:
@@ -245,7 +249,7 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
         if ms > 0:
             ch.append(f"adelay={ms}:all=1")
         lab = f"a{i}"
-        g.filters.append(f"[{idx}:a]{','.join(ch)}[{lab}]")
+        g.filters.append(f"[{idx}:a:{int(c.stream)}]{','.join(ch)}[{lab}]")
         if c.role == "dialogue":
             groups["dialogue"].append(f"[{lab}]")
         elif c.role == "music" and c.duck:

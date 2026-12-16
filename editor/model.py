@@ -86,12 +86,17 @@ class MediaInfo:
     height: int = 0
     fps: float = 30.0
     has_audio: bool = False
+    audio_streams: int = 0  # number of audio streams (0 in old projects = 1 if has_audio)
     bin: str = ""          # thư mục (Bin) trong Project panel
     proxy: str = ""        # bản proxy độ phân giải thấp
 
     @property
     def name(self) -> str:
         return os.path.basename(self.path)
+
+    @property
+    def n_audio(self) -> int:
+        return self.audio_streams or (1 if self.has_audio else 0)
 
 
 @dataclass
@@ -107,6 +112,7 @@ class Track:
     sync_lock: bool = True     # follows ripple edits (insert / extract / ripple delete) on other tracks
     volume: float = 1.0    # bộ trộn âm theo track
     pan: float = 0.0
+    height: int = 0        # px in the timeline; 0 = default for the kind
 
     def accepts(self, clip_kind: str) -> bool:
         if self.kind == "video":
@@ -131,6 +137,7 @@ class Clip:
     in_point: float = 0.0
     speed: float = 1.0
     link_id: str = ""
+    stream: int = 0            # audio stream of the source file (multi-track recordings)
     label: str = ""
     # chuyển động
     pos_x: float = 0.5

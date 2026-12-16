@@ -16,7 +16,7 @@ from .. import ffmpeg_utils as fu
 from .. import theme
 from ..model import MediaInfo, media_kind_from_ext
 from ..session import Session
-from ..timeline import MEDIA_MIME, WAVE_RATE, fmt_tc
+from ..timeline import MEDIA_MIME, WAVE_RATE, fmt_tc, wave_key
 
 ROLE_PATH = Qt.ItemDataRole.UserRole
 ROLE_BIN = Qt.ItemDataRole.UserRole + 1
@@ -49,17 +49,17 @@ class Assets(QObject):
                 self.updated.emit(m.path)
         elif m.kind == "video":
             self.pool.submit(self._thumb_job, m.path, min(1.0, m.duration / 3))
-        if m.has_audio:
-            self.pool.submit(self._wave_job, m.path)
+        for k in range(m.n_audio):
+            self.pool.submit(self._wave_job, m.path, k)
 
     def _thumb_job(self, path, at):
         out = os.path.join(self.tmp, f"{abs(hash(path))}.jpg")
         if fu.thumbnail(path, out, at):
             self._thumb.emit(path, out)
 
-    def _wave_job(self, path):
+    def _wave_job(self, path, stream=0):
         try:
-            self.waves[path] = fu.waveform(path, WAVE_RATE)
+            self.waves[wave_key(path, stream)] = fu.waveform(path, WAVE_RATE, stream)
             self.updated.emit(path)
         except Exception:
             pass

@@ -128,7 +128,18 @@ class Session(QObject):
         return bool(t and t.locked)
 
     # ------------------------------------------------ media
+    def canon(self, path: str) -> str:
+        """The key the project already uses for this file (C:/a/b.mp4 and C:\\a\\b.mp4 are one file)."""
+        if path in self.project.media:
+            return path
+        norm = os.path.normcase(os.path.normpath(path))
+        for k in self.project.media:
+            if os.path.normcase(os.path.normpath(k)) == norm:
+                return k
+        return path
+
     def ensure_media(self, path: str) -> MediaInfo | None:
+        path = self.canon(path)
         m = self.project.media.get(path)
         if m is not None:
             return m
@@ -195,6 +206,7 @@ class Session(QObject):
         m = self.ensure_media(path)
         if m is None:
             return []
+        path = m.path if m.path in self.project.media else self.canon(path)
         pr = self.project
         if m.kind == "image":
             dur = DEFAULT_STILL
@@ -220,18 +232,30 @@ class Session(QObject):
                 at = tr_pref
             else:
                 at = self._pick_track("audio", None, t, dur)
-        targets = [x for x in (vt, at) if x is not None]
+        # multi-track audio (e.g. camera mic + lavalier): one clip per stream on the tracks below
+        ats = [at] if at is not None else []
+        if at is not None and m.n_audio > 1:
+            auds = pr.tracks_of("audio")
+            i = auds.index(at)
+            for k in range(1, m.n_audio):
+                if i + k < len(auds):
+                    ats.append(auds[i + k])
+                else:
+                    t2 = Track("audio", f"A{len(pr.tracks_of('audio')) + 1}")
+                    pr.tracks.append(t2)
+                    ats.append(t2)
+        targets = [x for x in [vt] + ats if x is not None]
         if mode == "insert":
             self.ripple_insert_space(t, dur, [x.id for x in targets])
         else:
             for tr in targets:
                 self.clear_range(tr.id, t, t + dur)
-        link = new_id() if (vt and at) else ""
+        link = new_id() if len(targets) > 1 else ""
         if vt:
             made.append(Clip("image" if m.kind == "image" else "video", vt.id, t, dur, path=path,
                              in_point=in_point if m.kind != "image" else 0.0, link_id=link))
-        if at:
-            made.append(Clip("audio", at.id, t, dur, path=path, in_point=in_point, link_id=link))
+        for k, a_tr in enumerate(ats):
+            made.append(Clip("audio", a_tr.id, t, dur, path=path, in_point=in_point, link_id=link, stream=k))
         pr.clips += made
         return made
 

@@ -21,7 +21,34 @@ EDGE_PX = 7
 SNAP_PX = 10
 MEDIA_MIME = "application/x-astrocut-media"
 EFFECT_MIME = "application/x-astrocut-effect"
-WAVE_RATE = 50
+WAVE_RATE = 200
+TRACK_H_MIN, TRACK_H_MAX = 26, 240
+WAVE_FLOOR_DB = 54.0
+
+
+def track_h(tr) -> int:
+    return int(tr.height) if getattr(tr, "height", 0) else TRACK_H[tr.kind]
+
+
+def wave_key(path: str, stream: int = 0) -> str:
+    return path if not stream else f"{path}#a{stream}"
+
+
+def wave_display(peaks):
+    """Logarithmic (dB) scale like an editor's waveform: quiet parts stay visible, loud parts don't clip."""
+    x = np.maximum(np.asarray(peaks, dtype=np.float64), 1e-6)
+    return np.clip((20 * np.log10(x) + WAVE_FLOOR_DB) / WAVE_FLOOR_DB, 0.0, 1.0)
+
+
+def peak_columns(wave, edges):
+    """Max of wave over each [edges[i], edges[i+1]) range (edges: non-decreasing sample indexes)."""
+    n = len(wave)
+    edges = np.clip(np.asarray(edges, dtype=np.int64), 0, n)
+    lo = np.minimum(edges[:-1], n - 1)
+    if not len(lo) or n == 0:
+        return np.zeros(len(lo))
+    hi = int(min(n, max(edges[-1], lo[-1] + 1)))
+    return np.maximum.reduceat(np.asarray(wave)[:hi], lo)
 
 TOOLS = [
     ("select", "Selection Tool (V)", "V"), ("ripple", "Ripple Edit Tool (B)", "B"),
@@ -117,7 +144,7 @@ class TimelineCanvas(QWidget):
 
     # ------------------------------------------------ hình học
     def update_height(self):
-        h = RULER_H + sum(TRACK_H[t.kind] for t in self.pr.tracks) + 30
+        h = RULER_H + sum(track_h(t) for t in self.pr.tracks) + 30
         self.setFixedHeight(h)
         self.update()
 
@@ -130,7 +157,7 @@ class TimelineCanvas(QWidget):
     def rows(self):
         y = RULER_H
         for tr in self.pr.tracks:
-            h = TRACK_H[tr.kind]
+            h = track_h(tr)
             yield tr, y, h
             y += h
 
@@ -424,7 +451,7 @@ class TimelineCanvas(QWidget):
                 p.setOpacity(1.0)
         # dạng sóng
         if c.kind == "audio" and self.assets is not None:
-            wave = self.assets.waves.get(c.path)
+            wave = self.assets.waves.get(wave_key(c.path, c.stream))
             if wave is not None and len(wave):
                 self._paint_wave(p, c, wave, QRectF(r.x(), r.y() + name_h, r.width(), r.height() - name_h - 1))
         # chữ trong clip phụ đề / đồ họa
@@ -514,11 +541,14 @@ class TimelineCanvas(QWidget):
         if x1 <= x0 or wr.height() < 6:
             return
         xs = np.arange(int(x0), int(x1), 1, dtype=np.float64)
-        src = c.in_point + (xs - wr.left()) / self.pps * c.speed
-        idx = np.clip((src * WAVE_RATE).astype(np.int64), 0, len(wave) - 1)
+        edges_x = np.append(xs, xs[-1] + 1)
+        src = c.in_point + (edges_x - wr.left()) / self.pps * c.speed
+        cols = peak_columns(wave, np.floor(src * WAVE_RATE))
         vol = c.volume if not c.animated("volume") else 1.0
-        amp = np.clip(wave[idx] * min(2.0, vol), 0, 1) * (wr.height() / 2 - 1)
+        amp = wave_display(cols * min(4.0, vol)) * (wr.height() / 2 - 1)
         mid = wr.center().y()
+        p.setPen(QPen(QColor(255, 255, 255, 40), 1))
+        p.drawLine(QPointF(x0, mid), QPointF(x1, mid))
         path = QPainterPath()
         path.moveTo(xs[0], mid)
         for x, a in zip(xs, amp):
@@ -569,6 +599,10 @@ class TimelineCanvas(QWidget):
                                 else self.t_of(pos.x()))
             return
         if pos.x() < HEADER_W:
+            edge_tr = self._track_edge(pos)
+            if edge_tr is not None:
+                self._drag = {"mode": "track_h", "tr": edge_tr.id, "y0": pos.y(), "h0": track_h(edge_tr)}
+                return
             self._header_click(pos)
             return
         c, r, tr = self.clip_at(pos)
@@ -686,6 +720,13 @@ class TimelineCanvas(QWidget):
             self.offset = max(0.0, d["off0"] - (pos.x() - d["x0"]) / self.pps)
             self.viewChanged.emit()
             self.update()
+            return
+        if d["mode"] == "track_h":
+            tr = self.pr.track(d["tr"])
+            if tr is not None:
+                tr.height = int(max(TRACK_H_MIN, min(TRACK_H_MAX, d["h0"] + pos.y() - d["y0"])))
+                d["moved"] = True
+                self.update_height()
             return
         if d["mode"] == "playhead":
             t = self.t_of(pos.x())
@@ -905,6 +946,10 @@ class TimelineCanvas(QWidget):
         self.setCursor(Qt.CursorShape.ArrowCursor)
         if not d or d["mode"] in ("pan", "playhead"):
             return
+        if d["mode"] == "track_h":
+            if d.get("moved"):
+                self.s.commit()
+            return
         if not d["moved"]:
             if d.get("was_selected"):
                 alt = bool(e.modifiers() & Qt.KeyboardModifier.AltModifier)
@@ -917,7 +962,29 @@ class TimelineCanvas(QWidget):
             return
         self.s.commit()
 
+    def _track_edge(self, pos):
+        """Track whose bottom border (in the header) is under the mouse: drag it to resize the track."""
+        if pos.x() >= HEADER_W:
+            return None
+        for tr, ty, h in self.rows():
+            if abs(pos.y() - (ty + h)) <= 3:
+                return tr
+        return None
+
+    def toggle_track_size(self, tr):
+        """Expand / collapse a track (double-click its header)."""
+        base = TRACK_H[tr.kind]
+        tr.height = 0 if track_h(tr) > base else min(TRACK_H_MAX, base * 2)
+        self.update_height()
+        self.s.commit()
+
     def mouseDoubleClickEvent(self, e):
+        pos = e.position()
+        if pos.x() < HEADER_W and pos.y() >= RULER_H:
+            tr, ty, h = self.track_at(pos.y())
+            if tr is not None and not any(rect.contains(pos) for _, rect, _ in self._header_buttons(tr, ty, h)):
+                self.toggle_track_size(tr)
+            return
         c, r, tr = self.clip_at(e.position())
         if c is not None:
             self.clipDoubleClicked.emit(c.id)
@@ -925,6 +992,9 @@ class TimelineCanvas(QWidget):
             self.zoom_fit()
 
     def _update_cursor(self, pos):
+        if self._track_edge(pos) is not None:
+            self.setCursor(Qt.CursorShape.SizeVerCursor)
+            return
         tool = self.s.tool
         if tool == "hand":
             self.setCursor(Qt.CursorShape.OpenHandCursor)
