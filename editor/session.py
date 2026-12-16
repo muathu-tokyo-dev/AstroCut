@@ -481,6 +481,27 @@ class Session(QObject):
         self._after_range_edit()
         return True
 
+    def text_cut(self, a: float, b: float, ripple: bool = True) -> bool:
+        """Text-Based Editing: remove [a, b] from the sequence (Extract when ripple, else Lift) and from the
+        transcript, as one undo step."""
+        from . import transcript as tx
+        pr = self.project
+        if b - a <= 1e-4:
+            return False
+        old = (pr.transcript, pr.in_point, pr.out_point)
+        pr.in_point, pr.out_point = a, b
+        pr.transcript = tx.cut(pr.transcript, a, b, ripple)
+        if ripple:
+            if not self.extract():
+                pr.transcript, pr.in_point, pr.out_point = old
+                return False
+            return True
+        for tr in [t for t in pr.tracks if t.targeted and not t.locked]:      # Lift, one undo step
+            self.clear_range(tr.id, a, b)
+        pr.in_point = pr.out_point = -1.0
+        self._after_range_edit()
+        return True
+
     def _after_range_edit(self):
         self.selected = [s for s in self.selected if self.project.clip(s)]
         self.selectionChanged.emit()

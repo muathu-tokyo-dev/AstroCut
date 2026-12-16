@@ -47,6 +47,7 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | h3_test.py | Mask, Time Remapping |
 | h4_test.py | Voice-over (dùng bộ ghi giả) |
 | m1_test.py | Drag Video Only / Drag Audio Only từ Source Monitor |
+| m6_test.py | Text-Based Editing: transcript, chọn chữ → In/Out, bấm chữ → tua, Delete → Extract, Lift, tìm kiếm, From Captions, luồng Speech to Text, undo, lưu/mở |
 | m5_test.py | Essential Graphics > Layers: thứ tự, chọn, ẩn/hiện (Shift+E), đổi thứ tự (đổi track / thêm track), đổi tên, clip tắt không render/không mix |
 | m4_test.py | Hiệu ứng video: xử lý từng hiệu ứng, render, keyframe tham số, Effect Controls (bật/tắt, đổi thứ tự, xóa, reset), undo, lưu/mở, adjustment layer |
 | m3_test.py | Track Select Forward, Zoom tool, Rectangle/Ellipse, Pen mask (vẽ, đóng, kéo điểm, Enter/Esc/Backspace, render) |
@@ -86,7 +87,12 @@ Chạy với `PYTHONIOENCODING=utf-8` (ui4 và e2e in ký tự ngoài cp1252). L
    - `Session.graphic_layers(t)`, `Session.move_layer(cid, up)`: đổi track với layer kề nếu vừa; nếu không, dời sang track trống đầu tiên phía bên kia, hoặc chèn track mới ngay đó rồi đánh số lại V1..Vn (`_renumber_video_tracks`, chỉ đổi tên dạng `V<số>`).
    - `Clip.enabled` (Clip > Enable / Disable Clip, Shift+E, `Session.toggle_enabled`): clip tắt không render, không vào audio mix (`audible_clips`), hiện tối kèm nhãn `[disabled]` trên Timeline.
    - Chưa có: layer bên trong một graphic (nhiều chữ/hình trong cùng một clip như Premiere).
-6. **Text-Based Editing.** Dùng transcript (đã có `transcribeDone` và caption) để hiện văn bản; bôi đen một đoạn chữ thì đặt In/Out, xóa chữ thì Extract đoạn tương ứng. Có thể dùng lại `session.extract()`.
+6. ~~**Text-Based Editing.**~~ **Đã xong.** Panel **Text** (`panels/transcript_panel.py`, dock key `text`; nằm cùng nhóm tab Source ở workspace Editing và cạnh Captions ở workspace Captions).
+   - `Project.transcript = [{"s", "e", "words": [[s, e, w], ...]}]` theo giây của sequence; hàm trong `editor/transcript.py` (`from_segments`, `from_captions`, `cut`, `word_at`, `flat`). Lưu trong project nên undo/lưu/mở đều theo.
+   - Nguồn: "Transcribe Sequence" (Whisper với `word_timestamps=True`; `MainWindow.transcribe(target)`, `target="text"` chỉ lưu transcript, `"captions"` lưu transcript + tạo caption như cũ) hoặc "From Captions" (thời gian từng chữ ước lượng theo độ dài chữ).
+   - Bôi đen chữ → đặt In/Out (không ghi undo); bấm một chữ → tua tới; chữ đang phát được gạch chân và tự cuộn khi đang phát; ô tìm kiếm tô vàng kết quả, Enter/mũi tên chọn kết quả.
+   - Delete/Backspace (view nhận ShortcutOverride nên không xóa clip) hoặc nút Extract → `Session.text_cut(a, b, ripple=True)` = Extract trên các track targeted + cắt transcript, một bước undo. Nút Lift = `ripple=False`.
+   - Giới hạn: transcript gắn với thời gian sequence lúc tạo; nếu sửa timeline ở chỗ khác (không qua panel Text) thì transcript có thể lệch, cần Transcribe lại. Chưa có nhận diện người nói, chưa sửa chữ trong transcript.
 
 ### Ưu tiên Thấp
 

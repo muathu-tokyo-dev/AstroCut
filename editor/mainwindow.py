@@ -28,6 +28,8 @@ from .panels.export import ExportDialog, ExportQueue
 from .panels.monitors import ProgramMonitor, SourceMonitor
 from .panels.project_panel import Assets, ProjectPanel
 from .panels.text_panels import CaptionsPanel, EssentialGraphics
+from .panels.transcript_panel import TranscriptPanel
+from . import transcript as tx
 from .render import Renderer
 from .session import Session
 from .timeline import TOOLS, TimelinePanel, fmt_tc
@@ -151,6 +153,7 @@ class MainWindow(QMainWindow):
         self.mixer = AudioMixer(s)
         self.graphics_panel = EssentialGraphics(s)
         self.captions = CaptionsPanel(s)
+        self.text_panel = TranscriptPanel(s, self)
         self.queue = ExportQueue()
         for key, title, w in (
             ("project", "Project", self.project_panel), ("source", "Source", self.source),
@@ -159,6 +162,7 @@ class MainWindow(QMainWindow):
             ("lumetri", "Color", self.lumetri), ("scopes", "Scopes", self.scopes),
             ("essential_sound", "Sound", self.essential_sound), ("mixer", "Audio Track Mixer", self.mixer),
             ("graphics", "Graphics", self.graphics_panel), ("captions", "Captions", self.captions),
+            ("text", "Text", self.text_panel),
             ("queue", "Export Queue", self.queue),
         ):
             self._dock(key, title, w)
@@ -257,7 +261,7 @@ class MainWindow(QMainWindow):
             self.resizeDocks([D["project"], D["timeline"]], [int(Hh * 0.62), int(Hh * 0.38)], V)
         elif name == "Editing":
             put(L, "source")
-            tab("source", "effect_controls", "mixer")
+            tab("source", "effect_controls", "mixer", "text")
             put(R, "program")
             put(B, "project")
             split("project", "timeline", H)
@@ -307,6 +311,8 @@ class MainWindow(QMainWindow):
             self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.58), int(Hh * 0.42)], V)
         elif name == "Captions":
             put(L, "captions")
+            tab("captions", "text")
+            D["captions"].raise_()
             put(R, "program")
             tab("program", "graphics")
             D["program"].raise_()
@@ -575,7 +581,8 @@ class MainWindow(QMainWindow):
         self.graphics_panel.newGraphic.connect(self.new_item)
         self.captions.importSrt.connect(self.import_srt)
         self.captions.exportSrt.connect(self.export_srt)
-        self.captions.transcribe.connect(self.transcribe)
+        self.captions.transcribe.connect(lambda: self.transcribe("captions"))
+        self.text_panel.transcribe.connect(lambda: self.transcribe("text"))
         self.queue.status.connect(lambda m: self.statusBar().showMessage(m, 8000))
         for d in self.docks.values():
             d.dockLocationChanged.connect(lambda _: QTimer.singleShot(0, self._update_titles))
@@ -1407,7 +1414,7 @@ class MainWindow(QMainWindow):
             tr = Track("caption", f"Captions {len(pr.tracks_of('caption')) + 1}")
             pr.tracks.insert(0, tr)
         n = 0
-        for a, b, body in subs:
+        for a, b, body, *_ in subs:
             if b - a >= MIN_CLIP and body.strip():
                 c = self.captions.new_caption(a, b - a, body.strip())
                 c.track_id = tr.id
@@ -1429,7 +1436,9 @@ class MainWindow(QMainWindow):
                 f.write(make_srt([(c.start, c.end, c.text) for c in caps]))
             self.statusBar().showMessage(f"Saved {p}", 4000)
 
-    def transcribe(self):
+    def transcribe(self, target="captions"):
+        """Speech to Text. Always stores the word-timed transcript (Text panel); target "captions" also
+        adds caption clips."""
         if not self._has_audio():
             QMessageBox.information(self, "Speech to Text", "The timeline has no audio to transcribe.")
             return
@@ -1459,6 +1468,7 @@ class MainWindow(QMainWindow):
         if not ok:
             return
         code = {"Vietnamese": "vi", "English": "en"}.get(lang)
+        self._stt_target = target
         wav = os.path.join(self.tmp, "stt.wav")
         args = fu.build_audio_mix_command(self.s.project, wav, self.tmp)
         self.statusBar().showMessage("Transcribing… (the first run downloads the model and may take a few minutes)")
@@ -1474,13 +1484,16 @@ class MainWindow(QMainWindow):
                 if engine == "faster":
                     from faster_whisper import WhisperModel
                     model = WhisperModel(size, device="auto", compute_type="int8")
-                    segs, _ = model.transcribe(wav16, language=code, vad_filter=True)
-                    subs = [(s.start, s.end, s.text.strip()) for s in segs]
+                    segs, _ = model.transcribe(wav16, language=code, vad_filter=True, word_timestamps=True)
+                    subs = [(s.start, s.end, s.text.strip(), [(w.start, w.end, w.word) for w in (s.words or [])])
+                            for s in segs]
                 else:
                     import whisper
                     model = whisper.load_model(size)
-                    res = model.transcribe(wav16, language=code)
-                    subs = [(s["start"], s["end"], s["text"].strip()) for s in res["segments"]]
+                    res = model.transcribe(wav16, language=code, word_timestamps=True)
+                    subs = [(s["start"], s["end"], s["text"].strip(),
+                             [(w["start"], w["end"], w["word"]) for w in s.get("words", [])])
+                            for s in res["segments"]]
                 self.transcribeDone.emit(subs, "")
             except Exception as ex:
                 self.transcribeDone.emit([], str(ex))
@@ -1492,6 +1505,14 @@ class MainWindow(QMainWindow):
             return
         if not subs:
             self.statusBar().showMessage("No speech was detected.", 5000)
+            return
+        self.s.project.transcript = tx.from_segments(subs)
+        if getattr(self, "_stt_target", "captions") == "text":
+            self.s.commit()
+            self.text_panel.reload(force=True)
+            self.show_panel("text")
+            self.statusBar().showMessage("Transcript ready — select words to set In / Out, Delete to cut them.",
+                                         6000)
             return
         self._add_captions(subs)
         self.set_workspace("Captions")

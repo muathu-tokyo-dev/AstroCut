@@ -403,6 +403,8 @@ class Project:
     # source patching: track id the Source monitor's video / audio go to; "" = default (V1 / A1), "off" = none
     patch_video: str = ""
     patch_audio: str = ""
+    # Text-Based Editing transcript (see transcript.py): [{"s", "e", "words": [[s, e, w], ...]}, ...]
+    transcript: list = field(default_factory=list)
 
     def track(self, track_id: str) -> Track | None:
         return next((t for t in self.tracks if t.id == track_id), None)
@@ -503,6 +505,7 @@ class Project:
             "bins": list(self.bins), "markers": copy.deepcopy(self.markers),
             "in_point": self.in_point, "out_point": self.out_point,
             "patch_video": self.patch_video, "patch_audio": self.patch_audio,
+            "transcript": copy.deepcopy(self.transcript),
         }
 
     @classmethod
@@ -526,6 +529,7 @@ class Project:
         p.out_point = d.get("out_point", -1.0)
         p.patch_video = d.get("patch_video", "")
         p.patch_audio = d.get("patch_audio", "")
+        p.transcript = copy.deepcopy(d.get("transcript", []))
         if d.get("version", 1) < 2:
             p._migrate_v1(d)
         return p
