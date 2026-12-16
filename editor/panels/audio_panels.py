@@ -119,14 +119,14 @@ class EssentialSound(QScrollArea):
         dl.setContentsMargins(0, 8, 0, 0)
         dl.addWidget(QLabel("<b>Repair</b>"))
         row = QHBoxLayout()
-        row.addWidget(QLabel("Reduce Noise"))
+        row.addWidget(self._label("Reduce Noise"))
         self.denoise = QSlider(Qt.Orientation.Horizontal)
         self.denoise.setRange(0, 100)
         self.denoise.valueChanged.connect(lambda x: self._set("denoise", x / 100))
         row.addWidget(self.denoise)
         dl.addLayout(row)
         row = QHBoxLayout()
-        row.addWidget(QLabel("DeHum"))
+        row.addWidget(self._label("DeHum"))
         self.dehum = QComboBox()
         for k, n in sound.DEHUM.items():
             self.dehum.addItem(n, k)
@@ -135,16 +135,35 @@ class EssentialSound(QScrollArea):
         row.addWidget(self.dehum, 1)
         dl.addLayout(row)
         row = QHBoxLayout()
-        row.addWidget(QLabel("DeEss"))
+        row.addWidget(self._label("DeEss"))
         self.deess = QSlider(Qt.Orientation.Horizontal)
         self.deess.setRange(0, 100)
         self.deess.setToolTip("Tame harsh “s” and “sh” sounds")
         self.deess.valueChanged.connect(lambda x: self._set("deess", x / 100))
         row.addWidget(self.deess)
         dl.addLayout(row)
-        self.enhance = QCheckBox("Clarity (low cut, compression, presence boost)")
+        self.rumble = self._slider_row(dl, "Reduce Rumble", "rumble",
+                                       "Cut low rumble below 60–150 Hz (traffic, air conditioning, handling noise)")
+        self.dereverb = self._slider_row(dl, "Reduce Reverb", "dereverb",
+                                         "Pull down the room echo between words (downward expander)")
+        dl.addWidget(QLabel("<b>Clarity</b>"))
+        self.enhance = QCheckBox("Enhance Speech (presence boost, light compression)")
         self.enhance.toggled.connect(lambda x: self._set("enhance", bool(x)))
         dl.addWidget(self.enhance)
+        dl.addWidget(QLabel("Dynamics"))
+        self.dyn_gate = self._slider_row(dl, "Auto Gate", "dyn_gate",
+                                         "Silence everything under a threshold (breaths, room tone between lines)")
+        self.dyn_comp = self._slider_row(dl, "Compressor", "dyn_comp",
+                                         "Even out loud and soft words (more = stronger, with make-up gain)")
+        row = QHBoxLayout()
+        row.addWidget(self._label("Limiter"))
+        self.dyn_limit = QComboBox()
+        for k, n in sound.LIMITS.items():
+            self.dyn_limit.addItem(n, k)
+        self.dyn_limit.setToolTip("Keep peaks under this level")
+        self.dyn_limit.currentIndexChanged.connect(lambda i: self._set("dyn_limit", self.dyn_limit.itemData(i)))
+        row.addWidget(self.dyn_limit, 1)
+        dl.addLayout(row)
         v.addWidget(self.dlg_box)
 
         self.mus_box = QWidget()
@@ -261,6 +280,13 @@ class EssentialSound(QScrollArea):
             self.denoise.setValue(int(c.denoise * 100))
             self.dehum.setCurrentIndex(max(0, self.dehum.findData(c.dehum)))
             self.deess.setValue(int(round(c.deess * 100)))
+            for name in ("rumble", "dereverb", "dyn_gate", "dyn_comp"):
+                getattr(self, name).setValue(int(round(getattr(c, name) * 100)))
+            i = self.dyn_limit.findData(float(c.dyn_limit))
+            if i < 0:
+                self.dyn_limit.addItem(f"{c.dyn_limit:g} dB", float(c.dyn_limit))
+                i = self.dyn_limit.count() - 1
+            self.dyn_limit.setCurrentIndex(i)
             self.reverb.setValue(int(round(c.reverb * 100)))
             self.reverb_type.setCurrentIndex(max(0, self.reverb_type.findData(c.reverb_type)))
             self.enhance.setChecked(c.enhance)
@@ -300,6 +326,23 @@ class EssentialSound(QScrollArea):
         if done:
             self._edit(live=False)
             self.load()
+
+    @staticmethod
+    def _label(text):
+        lab = QLabel(text)
+        lab.setMinimumWidth(96)          # sliders of one block line up
+        return lab
+
+    def _slider_row(self, lay, label, attr, tip):
+        row = QHBoxLayout()
+        row.addWidget(self._label(label))
+        sl = QSlider(Qt.Orientation.Horizontal)
+        sl.setRange(0, 100)
+        sl.setToolTip(tip)
+        sl.valueChanged.connect(lambda x: self._set(attr, x / 100))
+        row.addWidget(sl)
+        lay.addLayout(row)
+        return sl
 
     def _set(self, attr, val):
         if self._lock:

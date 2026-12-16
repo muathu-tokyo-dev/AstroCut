@@ -14,10 +14,16 @@ REVERB_TYPES = {
 }
 
 DEHUM = {"": "Off", "50": "50 Hz", "60": "60 Hz"}
+LIMITS = {0.0: "Off", -1.0: "-1 dB", -3.0: "-3 dB", -6.0: "-6 dB"}
+
+
+def _lin(db: float) -> float:
+    return 10 ** (db / 20)
 
 # fields every preset of a type sets (so picking a preset fully replaces the previous one)
 _BASE = {
-    "dialogue": {"denoise": 0.3, "enhance": False, "dehum": "", "deess": 0.0, "reverb": 0.0, "reverb_type": "room"},
+    "dialogue": {"denoise": 0.3, "enhance": False, "dehum": "", "deess": 0.0, "reverb": 0.0, "reverb_type": "room",
+                 "rumble": 0.0, "dereverb": 0.0, "dyn_gate": 0.0, "dyn_comp": 0.0, "dyn_limit": 0.0},
     "music": {"duck": False, "duck_amount": 0.6, "reverb": 0.0, "reverb_type": "room"},
     "sfx": {"reverb": 0.0, "reverb_type": "room"},
     "ambience": {"reverb": 0.0, "reverb_type": "room"},
@@ -31,6 +37,8 @@ PRESETS = {
         ("Remove 50 Hz Hum", {"dehum": "50"}),
         ("Remove 60 Hz Hum", {"dehum": "60"}),
         ("Voice in a Large Room", {"reverb": 0.45, "reverb_type": "hall"}),
+        ("Broadcast Voice", {"enhance": True, "rumble": 0.4, "deess": 0.3, "dyn_comp": 0.5, "dyn_limit": -1.0}),
+        ("Reduce Room Echo", {"dereverb": 0.6, "denoise": 0.3}),
     ],
     "music": [
         ("Default", {}),
@@ -88,7 +96,12 @@ def clip_filters(c) -> list[str]:
     """Essential Sound filters for one clip, in signal order (before volume / pan / fades)."""
     ch = []
     if c.role == "dialogue":
-        ch.append("highpass=f=80")
+        rumble = getattr(c, "rumble", 0.0)
+        if rumble > 0:      # Reduce Rumble: a higher (60..150 Hz), steeper (two-stage) low cut
+            f = _n(60 + 90 * rumble)
+            ch += [f"highpass=f={f}", f"highpass=f={f}"]
+        else:
+            ch.append("highpass=f=80")
         if c.dehum in ("50", "60"):        # the mains frequency and its first harmonics
             f0 = int(c.dehum)
             ch += [f"bandreject=f={f0 * k}:width_type=q:w=12" for k in (1, 2, 3, 4)]
@@ -96,8 +109,23 @@ def clip_filters(c) -> list[str]:
             ch.append(f"afftdn=nr={_n(6 + 30 * c.denoise)}:nf=-30")
         if c.enhance:
             ch += ["equalizer=f=3000:t=q:w=1:g=3", "acompressor=threshold=0.1:ratio=3:attack=10:release=200:makeup=2"]
+        dr = getattr(c, "dereverb", 0.0)
+        if dr > 0:      # Reduce Reverb: pull down the quiet tails between words (downward expander)
+            ch.append(f"agate=threshold={_n(_lin(-26 + 10 * dr))}:ratio={_n(1.5 + 2.5 * dr)}:"
+                      f"range={_n(_lin(-6 - 18 * dr))}:attack=3:release={_n(120 - 60 * dr)}:knee=4")
         if c.deess > 0:
             ch.append(f"deesser=i={_n(min(1.0, c.deess))}:m={_n(0.3 + 0.6 * c.deess)}:f=0.5:s=o")
+        gate = getattr(c, "dyn_gate", 0.0)
+        if gate > 0:    # Auto Gate: silence what is below the threshold (breaths, room noise)
+            ch.append(f"agate=threshold={_n(_lin(-60 + 40 * gate))}:ratio=20:range={_n(_lin(-40))}:"
+                      f"attack=2:release=50")
+        comp = getattr(c, "dyn_comp", 0.0)
+        if comp > 0:
+            ch.append(f"acompressor=threshold={_n(_lin(-8 - 22 * comp))}:ratio={_n(2 + 6 * comp)}:"
+                      f"attack=8:release=180:makeup={_n(1 + 2 * comp)}")
+        lim = getattr(c, "dyn_limit", 0.0)
+        if lim < 0:
+            ch.append(f"alimiter=limit={_n(_lin(lim))}:level=0:attack=2:release=50")
     if c.role and c.reverb > 0:
         ch.append(reverb_filter(c.reverb, c.reverb_type))
     return ch

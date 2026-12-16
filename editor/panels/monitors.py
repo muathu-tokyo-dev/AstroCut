@@ -328,6 +328,8 @@ class SourceMonitor(QWidget):
         self.audio = QAudioOutput(self)
         self.player = QMediaPlayer(self)
         self.player.setAudioOutput(self.audio)
+        self.audio_stream = 0               # which audio stream of the file plays (multi-track recordings)
+        self.player.mediaStatusChanged.connect(self._apply_stream)
 
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
@@ -345,7 +347,13 @@ class SourceMonitor(QWidget):
         for b in (self.drag_v, self.drag_a):
             b.setEnabled(False)
         self.zoom = _zoom_combo(self.view)
-        v.addLayout(_info_row(self.tc, self.zoom, None, self.drag_v, self.drag_a, self.name, None, self.dur))
+        self.stream = QComboBox()
+        self.stream.setToolTip("Audio stream to listen to (files with several audio tracks)")
+        self.stream.setFixedWidth(96)
+        self.stream.hide()
+        self.stream.currentIndexChanged.connect(self.set_stream)
+        v.addLayout(_info_row(self.tc, self.zoom, self.stream, None, self.drag_v, self.drag_a, self.name, None,
+                              self.dur))
         self.scrub = Scrubber()
         self.scrub.seek.connect(self.seek)
         v.addWidget(self.scrub)
@@ -408,9 +416,27 @@ class SourceMonitor(QWidget):
             self.view.image = img if not img.isNull() else None
         else:
             self.view.image = None
+        self.audio_stream = 0
+        self.stream.blockSignals(True)
+        self.stream.clear()
+        for i in range(m.n_audio):
+            self.stream.addItem(f"Audio {i + 1}", i)
+        self.stream.blockSignals(False)
+        self.stream.setVisible(m.n_audio > 1)
         self.player.setSource(QUrl.fromLocalFile(m.path) if m.has_audio else QUrl())
         self.dur.setText(fmt_tc(self._dur()))
         self.seek(at if at is not None else max(0.0, in_pt))
+
+    def set_stream(self, i: int):
+        if self.media is None or i < 0:
+            return
+        self.audio_stream = int(i)
+        self._apply_stream()
+
+    def _apply_stream(self, *_):
+        tracks = self.player.audioTracks()
+        if self.audio_stream < len(tracks) and self.player.activeAudioTrack() != self.audio_stream:
+            self.player.setActiveAudioTrack(self.audio_stream)
 
     def seek(self, t):
         if self.media is None:

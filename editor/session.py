@@ -759,6 +759,7 @@ class Session(QObject):
         vis = ("scale", "rotation", "opacity", "pos_x", "pos_y", "anchor_x", "anchor_y", "blend", "mask", "lumetri",
                "effects", "keyframes")
         aud = ("volume", "pan", "role", "denoise", "enhance", "duck", "duck_amount", "dehum", "deess", "reverb",
+               "rumble", "dereverb", "dyn_gate", "dyn_comp", "dyn_limit",
                "reverb_type")
         for c in self.selected_clips():
             for k in (aud if c.kind == "audio" else vis):

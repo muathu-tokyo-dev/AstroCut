@@ -226,6 +226,11 @@ class Clip:
     duck: bool = False
     duck_amount: float = 0.6
     dehum: str = ""            # Essential Sound > Repair > DeHum: "" | "50" | "60" Hz (and harmonics)
+    rumble: float = 0.0        # Repair > Reduce Rumble 0..1 (low cut, 60..150 Hz)
+    dereverb: float = 0.0      # Repair > Reduce Reverb 0..1 (downward expander on the tails)
+    dyn_gate: float = 0.0      # Clarity > Dynamics > Auto Gate 0..1 (threshold)
+    dyn_comp: float = 0.0      # Dynamics > Compressor 0..1
+    dyn_limit: float = 0.0     # Dynamics > Limiter ceiling in dB (0 = off)
     deess: float = 0.0         # Repair > DeEss amount 0..1
     reverb: float = 0.0        # Creative > Reverb amount 0..1
     reverb_type: str = "room"  # room | hall | outdoor (see sound.REVERB_TYPES)
@@ -810,7 +815,7 @@ _FIELD_LABELS = (
     (("pos_x", "pos_y", "scale", "rotation", "anchor_x", "anchor_y"), "Motion"), (("opacity",), "Opacity"),
     (("volume", "pan", "muted", "audio_fade_in", "audio_fade_out"), "Audio"),
     (("role", "denoise", "enhance", "duck", "duck_amount", "dehum", "deess", "reverb",
-      "reverb_type"), "Essential Sound"),
+      "reverb_type", "rumble", "dereverb", "dyn_gate", "dyn_comp", "dyn_limit"), "Essential Sound"),
     (("text", "font_family", "font_size", "bold", "italic", "color", "gradient", "color2", "outline_color",
       "outline_width", "bg_enabled", "bg_color", "bg_opacity", "shadows"), "Edit Text"),
     (("shape", "shape_w", "shape_h", "fill", "stroke_color", "stroke_width", "radius"), "Edit Shape"),
