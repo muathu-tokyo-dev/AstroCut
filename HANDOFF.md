@@ -47,6 +47,7 @@ export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTING
 | h3_test.py | Mask, Time Remapping |
 | h4_test.py | Voice-over (dùng bộ ghi giả) |
 | m1_test.py | Drag Video Only / Drag Audio Only từ Source Monitor |
+| m5_test.py | Essential Graphics > Layers: thứ tự, chọn, ẩn/hiện (Shift+E), đổi thứ tự (đổi track / thêm track), đổi tên, clip tắt không render/không mix |
 | m4_test.py | Hiệu ứng video: xử lý từng hiệu ứng, render, keyframe tham số, Effect Controls (bật/tắt, đổi thứ tự, xóa, reset), undo, lưu/mở, adjustment layer |
 | m3_test.py | Track Select Forward, Zoom tool, Rectangle/Ellipse, Pen mask (vẽ, đóng, kéo điểm, Enter/Esc/Backspace, render) |
 | m2_test.py | Thanh zoom hai đầu dưới Timeline (kéo thân, kéo hai đầu, bấm nhảy, nhấp đúp vừa khít) |
@@ -79,7 +80,12 @@ Chạy với `PYTHONIOENCODING=utf-8` (ui4 và e2e in ký tự ngoài cp1252). L
    - Render (`render._draw_clip`): chạy hiệu ứng trước mask và Motion (như Premiere). Tham số tính bằng pixel sequence, đổi sang pixel ảnh bằng `k = (H / project.height) / fit`. Layer chữ/hình được thêm lề trong suốt (`effects.blur_pad`) để blur lan ra ngoài; khung transform vẫn giữ kích thước cũ. Adjustment layer: hiệu ứng áp lên toàn bộ ảnh bên dưới, trộn theo opacity.
    - Áp hiệu ứng: key `vfx:<type>` trong `apply_effect_to` (thả lên nửa audio thì gắn vào clip video liên kết). Effect Controls: mỗi hiệu ứng một section với nút fx bật/tắt, lên/xuống, xóa (xóa luôn keyframe), reset. Paste Attributes chép cả `effects`.
    - Chưa có: kéo thả để đổi thứ tự; preset hiệu ứng; mask riêng cho từng hiệu ứng.
-5. **Graphics: danh sách layer.** Panel Graphics (`panels/text_panels.py`, `EssentialGraphics`) chưa có danh sách layer (chữ/hình) để chọn, đổi thứ tự, ẩn/hiện.
+5. ~~**Graphics: danh sách layer.**~~ **Đã xong.** Mỗi chữ/hình ở đây là một clip riêng, nên "layer" = các clip text/shape đang nằm dưới playhead, xếp theo track (trên cùng đứng đầu).
+   - `text_panels.LayersBox` (giữ nguyên qua các lần `EssentialGraphics.rebuild`, được gắn lại vào body mới). Tự làm mới khi playhead/selection/project đổi, chỉ dựng lại khi danh sách thật sự khác (`_sig`).
+   - Bấm hàng = chọn clip; con mắt = `Clip.enabled`; mũi tên/kéo thả/menu chuột phải = đổi thứ tự; chuột phải > Rename đặt `Clip.label`.
+   - `Session.graphic_layers(t)`, `Session.move_layer(cid, up)`: đổi track với layer kề nếu vừa; nếu không, dời sang track trống đầu tiên phía bên kia, hoặc chèn track mới ngay đó rồi đánh số lại V1..Vn (`_renumber_video_tracks`, chỉ đổi tên dạng `V<số>`).
+   - `Clip.enabled` (Clip > Enable / Disable Clip, Shift+E, `Session.toggle_enabled`): clip tắt không render, không vào audio mix (`audible_clips`), hiện tối kèm nhãn `[disabled]` trên Timeline.
+   - Chưa có: layer bên trong một graphic (nhiều chữ/hình trong cùng một clip như Premiere).
 6. **Text-Based Editing.** Dùng transcript (đã có `transcribeDone` và caption) để hiện văn bản; bôi đen một đoạn chữ thì đặt In/Out, xóa chữ thì Extract đoạn tương ứng. Có thể dùng lại `session.extract()`.
 
 ### Ưu tiên Thấp

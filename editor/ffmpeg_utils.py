@@ -179,7 +179,7 @@ def audible_clips(project: Project) -> list[Clip]:
     out = []
     for c in project.clips:
         tr = tracks.get(c.track_id)
-        if tr is None or c.kind != "audio" or c.muted or tr.muted or (solo and not tr.solo):
+        if tr is None or c.kind != "audio" or c.muted or not c.enabled or tr.muted or (solo and not tr.solo):
             continue
         if c.volume <= 0 and not c.animated("volume"):
             continue

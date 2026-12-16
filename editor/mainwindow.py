@@ -412,6 +412,7 @@ class MainWindow(QMainWindow):
         act(m, "Apply Video Transition (Cross Dissolve)", lambda: self.default_transition(False), "Ctrl+D")
         act(m, "Apply Audio Transition", lambda: self.default_transition(True), "Ctrl+Shift+D")
         act(m, "Mute / Unmute Clip", self.timeline._toggle_mute)
+        act(m, "Enable / Disable Clip", lambda: s.toggle_enabled(), "Shift+E")
 
         m = mb.addMenu("&Sequence")
         act(m, "Add Edit", lambda: s.razor(s.playhead), "Ctrl+K")

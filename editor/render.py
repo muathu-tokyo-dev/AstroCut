@@ -420,7 +420,7 @@ class Renderer:
             if tr.hidden:
                 continue
             for c in project.clips_on(tr.id):
-                if c.kind == "audio":
+                if c.kind == "audio" or not c.enabled:
                     continue
                 visible, mods = transition_mods(project, c, t)
                 if not visible:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
@@ -519,6 +520,69 @@ class Session(QObject):
         self.select(new_ids, linked=False)
         self.set_playhead(t + dur)
         self.structure()
+
+    # ------------------------------------------------ graphics layers (Essential Graphics > Layers)
+    GRAPHIC_KINDS = ("text", "shape")
+
+    def graphic_layers(self, t: float | None = None) -> list:
+        """Text / shape clips under time t, top of the stack first (video tracks are stored top-first)."""
+        t = self.playhead if t is None else t
+        pr = self.project
+        order = {tr.id: i for i, tr in enumerate(pr.tracks) if tr.kind == "video"}
+        out = [c for c in pr.clips if c.kind in self.GRAPHIC_KINDS and c.track_id in order
+               and c.start <= t + 1e-6 and t < c.end - 1e-6]
+        return sorted(out, key=lambda c: order[c.track_id])
+
+    def _renumber_video_tracks(self):
+        vids = self.project.tracks_of("video")
+        for i, tr in enumerate(vids):
+            if re.fullmatch(r"V\d+", tr.name or ""):
+                tr.name = f"V{len(vids) - i}"
+
+    def move_layer(self, cid: str, up: bool, t: float | None = None) -> bool:
+        """Move a graphic one step up / down the layer stack at time t (no commit).
+        Swaps tracks with the neighbouring layer when both fit; otherwise moves the clip to the first free
+        video track past that layer, adding a track there if needed."""
+        pr = self.project
+        c = pr.clip(cid)
+        layers = self.graphic_layers(t)
+        if c is None or c not in layers:
+            return False
+        i = layers.index(c)
+        j = i - 1 if up else i + 1
+        if not 0 <= j < len(layers):
+            return False
+        o = layers[j]
+        ct, ot = pr.track(c.track_id), pr.track(o.track_id)
+        if ct.locked:
+            self.message.emit("That layer's track is locked.", 3000)
+            return False
+        both = (c.id, o.id)
+        if not ot.locked and pr.is_free(ot.id, c.start, c.duration, both) and pr.is_free(ct.id, o.start, o.duration, both):
+            c.track_id, o.track_id = ot.id, ct.id
+            return True
+        vids = pr.tracks_of("video")
+        k = vids.index(ot)
+        beyond = list(reversed(vids[:k])) if up else vids[k + 1:]     # nearest first
+        for tr in beyond:
+            if not tr.locked and pr.is_free(tr.id, c.start, c.duration, (c.id,)):
+                c.track_id = tr.id
+                return True
+        tr = Track("video", "V0")
+        at = pr.tracks.index(ot) + (0 if up else 1)
+        pr.tracks.insert(at, tr)
+        self._renumber_video_tracks()
+        c.track_id = tr.id
+        return True
+
+    def toggle_enabled(self, clips=None):
+        clips = self.selected_clips() if clips is None else clips
+        if not clips:
+            return
+        on = not all(c.enabled for c in clips)
+        for c in clips:
+            c.enabled = on
+        self.commit()
 
     def paste_attributes(self):
         if not self.clipboard:

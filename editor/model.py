@@ -174,6 +174,7 @@ class Clip:
     link_id: str = ""
     stream: int = 0            # audio stream of the source file (multi-track recordings)
     label: str = ""
+    enabled: bool = True       # Clip > Enable (Shift+E): a disabled clip is neither shown nor heard
     # chuyển động
     pos_x: float = 0.5
     pos_y: float = 0.5

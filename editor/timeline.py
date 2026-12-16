@@ -470,7 +470,7 @@ class TimelineCanvas(QWidget):
         d = self._drag
         if d and d.get("invalid") and c.id in d.get("ids", ()):
             col = QColor(190, 60, 60)
-        if (tr.hidden or tr.muted) and tr.kind != "caption":
+        if ((tr.hidden or tr.muted) and tr.kind != "caption") or not c.enabled:
             col = col.darker(180)
         if selected:
             col = col.lighter(118)
@@ -516,6 +516,8 @@ class TimelineCanvas(QWidget):
             badges.append(f"{c.speed * 100:g}%")
         if c.muted:
             badges.append("muted")
+        if not c.enabled:
+            badges.append("disabled")
         txt = (" ".join(f"[{b}]" for b in badges) + " " + label).strip()
         fx = bool(c.keyframes) or c.has_lumetri() or bool(c.effects) or (c.kind == "audio" and (c.role or c.denoise or c.enhance))
         x0 = r.x() + 4

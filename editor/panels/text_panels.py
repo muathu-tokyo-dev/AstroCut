@@ -1,10 +1,11 @@
 """Essential Graphics (chữ, hình khối) và Captions (phụ đề)."""
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFontComboBox,
-                             QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QPlainTextEdit, QPushButton,
+                             QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget,
+                             QListWidgetItem, QMenu, QPlainTextEdit, QPushButton,
                              QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
 from .. import theme
@@ -33,6 +34,188 @@ def color_button(get, set_, parent=None):
     return b
 
 
+class _LayerList(QListWidget):
+    """Layer rows; drag a row to change the stacking order."""
+
+    def __init__(self, box):
+        super().__init__()
+        self.box = box
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+
+    def dropEvent(self, e):
+        cid = self.currentItem().data(Qt.ItemDataRole.UserRole) if self.currentItem() else None
+        super().dropEvent(e)
+        order = [self.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.count())]
+        if cid in order:
+            self.box.reorder(cid, order.index(cid))
+
+
+class LayersBox(QWidget):
+    """Essential Graphics > Layers: the text / shape layers at the playhead, top of the stack first.
+    Click selects the clip; the eye hides / shows it (Clip > Enable); drag or use the arrows to restack;
+    right-click to rename."""
+
+    def __init__(self, session: Session):
+        super().__init__()
+        self.s = session
+        self._sig = None
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 4, 0, 4)
+        v.setSpacing(3)
+        head = QHBoxLayout()
+        title = QLabel("Layers")
+        title.setObjectName("SubHeader")
+        head.addWidget(title)
+        head.addStretch(1)
+        self.up = QToolButton()
+        self.up.setIcon(theme.icon("up", 14, "#b8b8b8"))
+        self.up.setToolTip("Bring Forward (move the layer up the stack)")
+        self.down = QToolButton()
+        self.down.setIcon(theme.icon("down", 14, "#b8b8b8"))
+        self.down.setToolTip("Send Backward (move the layer down the stack)")
+        self.up.clicked.connect(lambda: self.step(True))
+        self.down.clicked.connect(lambda: self.step(False))
+        head.addWidget(self.up)
+        head.addWidget(self.down)
+        v.addLayout(head)
+        self.list = _LayerList(self)
+        self.list.itemClicked.connect(self._clicked)
+        self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self._menu)
+        v.addWidget(self.list)
+        self.empty = QLabel("No text or shape layers at the playhead.")
+        self.empty.setObjectName("Dim")
+        v.addWidget(self.empty)
+        session.playheadChanged.connect(lambda _: self.refresh())
+        session.changed.connect(self.refresh)
+        session.selectionChanged.connect(self.refresh)
+        session.projectReset.connect(lambda: self.refresh(force=True))
+        self.refresh(force=True)
+
+    def layers(self):
+        return self.s.graphic_layers()
+
+    def refresh(self, force=False):
+        layers = self.layers()
+        sel = set(self.s.selected)
+        sig = [(c.id, c.name, c.enabled, c.kind, c.shape, c.id in sel) for c in layers]
+        if sig == self._sig and not force:
+            return
+        self._sig = sig
+        self.list.blockSignals(True)
+        self.list.clear()
+        for c in layers:
+            it = QListWidgetItem()
+            it.setData(Qt.ItemDataRole.UserRole, c.id)
+            it.setSizeHint(QSize(10, 26))
+            self.list.addItem(it)
+            self.list.setItemWidget(it, self._row(c))
+            if c.id in sel:
+                it.setSelected(True)
+                self.list.setCurrentItem(it)
+        self.list.blockSignals(False)
+        self.list.setFixedHeight(26 * min(6, max(1, len(layers))) + 2 * self.list.frameWidth() + 2)
+        self.list.setVisible(bool(layers))
+        self.empty.setVisible(not layers)
+        cur = self.current()
+        idx = layers.index(cur) if cur in layers else -1
+        self.up.setEnabled(idx > 0)
+        self.down.setEnabled(0 <= idx < len(layers) - 1)
+
+    def _row(self, c):
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(4, 0, 4, 0)
+        h.setSpacing(6)
+        eye = QToolButton()
+        eye.setObjectName("LayerEye")
+        eye.setIcon(theme.icon("eye" if c.enabled else "eye_off", 14, "#c8c8c8" if c.enabled else "#6a6a6a"))
+        eye.setToolTip("Hide layer" if c.enabled else "Show layer")
+        eye.setAutoRaise(True)
+        eye.setFixedSize(20, 20)
+        eye.clicked.connect(lambda _, cid=c.id: self.toggle_visible(cid))
+        h.addWidget(eye)
+        ic = QLabel()
+        key = "type" if c.kind == "text" else ("ellipse" if c.shape == "ellipse" else "rect")
+        ic.setPixmap(theme.icon(key, 14, "#9ab").pixmap(14, 14))
+        h.addWidget(ic)
+        name = QLabel(c.name)
+        name.setObjectName("LayerName")
+        if not c.enabled:
+            name.setStyleSheet("color:#777;")
+        h.addWidget(name, 1)
+        return w
+
+    def current(self):
+        c = self.s.primary()
+        return c if c is not None and c.kind in self.s.GRAPHIC_KINDS else None
+
+    def _clicked(self, it):
+        cid = it.data(Qt.ItemDataRole.UserRole)
+        if cid:
+            self.s.select([cid])
+
+    def toggle_visible(self, cid):
+        c = self.s.project.clip(cid)
+        if c is not None:
+            c.enabled = not c.enabled
+            self.s.commit()
+            self.refresh(force=True)
+
+    def step(self, up):
+        c = self.current()
+        if c is not None and self.s.move_layer(c.id, up):
+            self.s.structure()
+            self.refresh(force=True)
+
+    def reorder(self, cid, new_index):
+        """Drag-and-drop: move the layer until it sits at new_index (0 = top)."""
+        layers = self.layers()
+        ids = [c.id for c in layers]
+        if cid not in ids:
+            return
+        moved = False
+        for _ in range(len(ids)):
+            i = [c.id for c in self.layers()].index(cid)
+            if i == new_index:
+                break
+            if not self.s.move_layer(cid, i > new_index):
+                break
+            moved = True
+        if moved:
+            self.s.structure()
+        self.refresh(force=True)
+
+    def rename(self, cid, text=None):
+        c = self.s.project.clip(cid)
+        if c is None:
+            return
+        if text is None:
+            text, ok = QInputDialog.getText(self, "Rename Layer", "Name:", text=c.name)
+            if not ok:
+                return
+        c.label = text.strip()
+        self.s.commit()
+        self.refresh(force=True)
+
+    def _menu(self, pos):
+        it = self.list.itemAt(pos)
+        if it is None:
+            return
+        cid = it.data(Qt.ItemDataRole.UserRole)
+        c = self.s.project.clip(cid)
+        m = QMenu(self)
+        m.addAction("Rename…", lambda: self.rename(cid))
+        m.addAction("Show Layer" if c and not c.enabled else "Hide Layer", lambda: self.toggle_visible(cid))
+        m.addSeparator()
+        self.s.select([cid])
+        m.addAction("Bring Forward", lambda: self.step(True))
+        m.addAction("Send Backward", lambda: self.step(False))
+        m.exec(self.list.viewport().mapToGlobal(pos))
+
+
 class EssentialGraphics(QScrollArea):
     newGraphic = pyqtSignal(str)
 
@@ -42,6 +225,7 @@ class EssentialGraphics(QScrollArea):
         self.setWidgetResizable(True)
         session.selectionChanged.connect(self.rebuild)
         session.projectReset.connect(self.rebuild)
+        self.layers = LayersBox(session)
         self.rebuild()
 
     def targets(self, kind=None):
@@ -63,6 +247,7 @@ class EssentialGraphics(QScrollArea):
             b.clicked.connect(lambda _, k=key: self.newGraphic.emit(k))
             row.addWidget(b)
         v.addLayout(row)
+        v.addWidget(self.layers)          # persistent: re-parented into each rebuilt body
         c = self.s.primary()
         if c is None or c.kind not in ("text", "shape"):
             lab = QLabel("Select a text or shape layer in the timeline to edit its style.\n\n"
