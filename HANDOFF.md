@@ -1,0 +1,105 @@
+# AstroCut — Handoff (16/12/2026)
+
+AstroCut là trình dựng video kiểu Premiere Pro, viết bằng Python 3.14, PyQt6, OpenCV và FFmpeg. Giao diện bằng **tiếng Anh**. Repo GitHub **private**: `muathu-tokyo-dev/AstroCut`, nhánh `main`. Commit mới nhất lúc viết: `546c65a`.
+
+Công việc đang làm là hiện thực file đặc tả *"Giao diện Premiere Pro toàn bộ thành phần và chức năng.pdf"*. Màn hình Home và **toàn bộ nhóm ưu tiên Cao** đã xong. Còn lại nhóm **Trung bình** và **Thấp** (mục 3 bên dưới).
+
+---
+
+## 1. Môi trường và quy tắc làm việc (bắt buộc)
+
+- **Chạy Python** bằng `.venv\Scripts\python.exe`. Lệnh `python` trần trên máy này là bản stub của Microsoft Store. Python thật là 3.14, gọi bằng `py`.
+- **FFmpeg** cài qua winget (gói Gyan.FFmpeg). `editor/ffmpeg_utils._find` tự tìm được kể cả khi PATH chưa cập nhật.
+- **Sửa nhiều chỗ cùng lúc**: viết script Python, `assert` mỗi chuỗi cũ xuất hiện đúng 1 lần rồi mới thay. Không thay hàng loạt bằng mảng lồng trong PowerShell: cách đó từng làm hỏng file.
+- **Cài đặt (QSettings)**: mặc định ghi vào registry thật `HKCU\Software\AstroCut`. Mọi chỗ đọc/ghi cài đặt đều qua `editor/recent.settings()`.
+  - Khi chạy test, **luôn** đặt biến môi trường `ASTROCUT_SETTINGS=<file .ini tạm>`. Các test trong `tests/manual` đã tự làm việc này.
+  - Sau khi chạy test, so `reg query` trước và sau để chắc registry không đổi.
+- **Chạy test với `python -u`**. Trong PyQt6, một exception xảy ra trong `paintEvent` sẽ làm **cả tiến trình bị abort** (thường thấy mã thoát 127) và mất toàn bộ output đang nằm trong bộ đệm.
+  - Widget mới phải được hiển thị và vẽ thật trong test.
+  - Mảng numpy lấy từ `image_view(QImage)` dùng chung bộ nhớ với ảnh: phải `.copy()` mảng **trước khi** ảnh bị giải phóng, nếu không sẽ segfault.
+- **Không bật micro thật trong test** nếu chưa hỏi người dùng. Voice-over mới chỉ được test bằng bộ ghi giả (`h4_test.py`).
+- **Ảnh chụp offscreen** cần đặt `QT_QPA_PLATFORM=offscreen` và `QT_QPA_FONTDIR=C:\Windows\Fonts`.
+- **Commit message** kết thúc bằng dòng `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Git identity chỉ đặt trong config của repo.
+- Người dùng giao tiếp bằng tiếng Việt. Làm theo từng phần, mỗi phần một commit, rồi push và báo cáo.
+
+## 2. Test (thư mục `tests/manual/`)
+
+Lệnh chạy mẫu, trong Git Bash, đứng ở thư mục gốc repo:
+
+```
+export PYTHONIOENCODING=utf-8 QT_QPA_FONTDIR='C:\Windows\Fonts' ASTROCUT_SETTINGS="$SCR/out/t.ini"
+.venv/Scripts/python.exe -u tests/manual/h3_test.py "$(pwd -W)" "<SCR>"
+```
+
+`<SCR>` là thư mục làm việc tạm. Phần lớn test cần `<SCR>/sample.mp4` (video 8 giây, 1280×720, 30 fps, có tiếng) và thư mục con `<SCR>/out`. `home_test.py` và `shot.py` có sẵn lệnh ffmpeg (nguồn `testsrc2` và `sine`) để tạo file mẫu. Riêng `home_test.py` nhận đối số thứ 2 là `<SCR>/out`.
+
+| Script | Kiểm tra |
+|---|---|
+| interact.py | Hồi quy toàn UI (in ra `errors: 0`, `OK`) |
+| e2e.py | Import, xem trước và xuất H.264 với đường dẫn tiếng Việt |
+| home_test.py | Màn hình Home, danh sách gần đây, New Project, khôi phục autosave |
+| p2_test.py | Source patching, targeting, sync lock, Lift/Extract |
+| p3_test.py | Ô số kéo được, Anchor Point, Blend Mode, nội suy keyframe |
+| p4_test.py | RGB Curves, Color Wheels |
+| h1_test.py | Tay xoay và Comparison View trên Program Monitor |
+| h2_test.py | HSL Secondary, Color Match |
+| h3_test.py | Mask, Time Remapping |
+| h4_test.py | Voice-over (dùng bộ ghi giả) |
+| shot.py | Chụp ảnh UI theo workspace |
+
+Lần chạy cuối, tất cả đều in `FAILS: 0`, `OK`, và registry không đổi.
+
+## 3. Còn lại theo PDF
+
+### Ưu tiên Trung bình
+
+1. **Source Monitor: kéo riêng hình hoặc tiếng.** Thêm hai nút "Drag Video Only" và "Drag Audio Only" (biểu tượng phim và sóng âm) dưới Source Monitor.
+   - `session.place_media` đã có sẵn tham số `video=` và `audio=`, chỉ cần truyền qua MIME/drop.
+   - Kéo thả vào timeline xử lý ở `timeline.py` (`dropEvent`, `MEDIA_MIME`).
+   - Nút insert/overwrite gọi `MainWindow._source_insert`.
+2. **Timeline: thanh zoom hai đầu và thanh render.**
+   - Thay thanh cuộn ngang bằng thanh có hai tay kéo ở hai đầu để zoom.
+   - Thêm render bar dưới ruler: xanh lá = nhẹ, vàng = hiệu ứng nặng (lumetri/mask/blend), đỏ = cần render.
+   - Code liên quan: `TimelineCanvas.pps`, `offset`, `viewChanged`, `sync_scroll`.
+3. **Công cụ mới.**
+   - Thêm Pen (P), Zoom (Z) và nhóm hình khối (Rectangle/Ellipse) vào cột Tools (`TimelinePanel`, objectName `ToolsColumn`). Hiện chưa có phím A (Track Select Forward).
+   - Pen có thể dùng để vẽ mask tự do: mở rộng `Clip.mask` thêm `shape: "path"` cùng danh sách điểm.
+4. **Thêm hiệu ứng.** `EffectsPanel` nằm trong `panels/color_fx.py`, kéo hiệu ứng lên clip qua `EFFECT_MIME`. Các ứng viên: Gaussian Blur, Sharpen, Crop, Mirror, Black & White, Tint, Lens Distortion.
+   - Mỗi hiệu ứng nên xử lý ở `render._draw_clip`, trên ảnh numpy trước khi vẽ.
+   - Cần thêm cấu trúc lưu danh sách hiệu ứng, ví dụ `Clip.effects: list[dict]`, và các mục tương ứng trong Effect Controls.
+5. **Graphics: danh sách layer.** Panel Graphics (`panels/text_panels.py`, `EssentialGraphics`) chưa có danh sách layer (chữ/hình) để chọn, đổi thứ tự, ẩn/hiện.
+6. **Text-Based Editing.** Dùng transcript (đã có `transcribeDone` và caption) để hiện văn bản; bôi đen một đoạn chữ thì đặt In/Out, xóa chữ thì Extract đoạn tương ứng. Có thể dùng lại `session.extract()`.
+
+### Ưu tiên Thấp
+
+Các mục còn lại trong bảng gap của PDF. Mở PDF để đối chiếu.
+
+### Phần cao đã làm nhưng còn giới hạn
+
+- **Mask**: chỉ có elip và chữ nhật, chưa có keyframe cho đường mặt nạ, chưa theo dõi chuyển động (tracking), chưa kéo trực tiếp trên Program Monitor (mới vẽ viền).
+- **Time Remapping**: chỉ tác động lên hình; tiếng giữ tốc độ của clip. Cắt một đoạn có ease thì không giữ chính xác hình dạng đường cong (Linear và Hold thì giữ chính xác).
+- **Nội suy keyframe âm lượng khi xuất**: chỉ có tuyến tính hoặc Hold, các kiểu ease bị xấp xỉ thành tuyến tính (`ffmpeg_utils._keyframe_expr`).
+- **Color Match**: chỉ khớp trung bình và độ tương phản theo từng kênh, chưa nhận diện khuôn mặt.
+- **Voice-over**: chưa thử với micro thật; chưa có đếm ngược, pre-roll hay ghi đè lần thu (take).
+
+## 4. Bản đồ code (các phần mới)
+
+- `main.py` gọi `editor/app.py` (`AppController`). Bộ điều phối này chuyển giữa `editor/home.py` (StartScreen, NewProjectDialog) và `editor/mainwindow.py`.
+- `editor/recent.py`: danh sách dự án gần đây (JSON trong QSettings), cache thumbnail trong `%LOCALAPPDATA%\AstroCut\thumbs`, kiểm tra autosave, và `settings()`.
+- `editor/model.py`:
+  - `Track` có thêm `targeted` và `sync_lock`.
+  - `Project` có thêm `patch_video`, `patch_audio`, `patched()`, `targeted_ids()`.
+  - `Clip` có thêm `anchor_x/y`, `blend`, `mask`, `remap`, `remap_offset()`.
+  - Mỗi keyframe có dạng `[t, v]` hoặc `[t, v, interp]`; xem `key_interp` và `ease`.
+- `editor/session.py`: `ripple_tracks()` (quy tắc sync lock), `lift()`, `extract()`.
+- `editor/render.py`: `BLEND_QT`, `mask_alpha` và `apply_mask`, `source_time`. Mọi thứ trong file này dùng chung cho cả xem trước và export.
+- `editor/color.py`:
+  - Curves và Wheels: `grade_lut`.
+  - HSL Secondary: `hsl_*`.
+  - Color Match: `match_curves`.
+  - Thứ tự áp dụng: Basic → Creative LUT → Curves và Wheels → HSL → Vignette.
+- `editor/widgets.py`: `ScrubSpin` (ô số kéo ngang được), `Section`.
+- `editor/panels/color_widgets.py`: `CurveEditor`, `ColorWheel`.
+- `editor/panels/monitors.py`: trong `ProgramView` có tay xoay, Comparison View và vẽ viền mask.
+- `editor/voiceover.py`: `MicRecorder` (QMediaRecorder ghi WAV) và `VoiceOver`.
+- `editor/shortcuts.py`: bảng phím tắt (F1).
