@@ -202,8 +202,10 @@ top.pos_x = 0.6
 R.render(pr(), 1.0, 640, 360)
 check(R.stats["layers"] == 2, "a moved top layer does not hide the others")
 top.pos_x = 0.5
+R._blit = lambda *a_: False             # compare painted pictures (the OpenCV blit resizes a bit differently)
 _, a1 = R.render(pr(), 1.0, 640, 360)
 a1 = a1.copy()
+del R._blit
 R2 = Renderer()
 R2._covers = lambda *a_: False          # same picture without the skipping
 _, a2 = R2.render(pr(), 1.0, 640, 360)

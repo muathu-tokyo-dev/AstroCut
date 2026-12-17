@@ -20,6 +20,46 @@ APP_DIR = Path(__file__).resolve().parent.parent
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
 
+def _big_pipe(size: int) -> tuple[int, int]:
+    """(read fd, write fd) of a pipe holding `size` bytes. Windows pipes made by subprocess hold only a few KB:
+    FFmpeg then stops decoding / Python stops drawing whenever the other side is busy (measured: a 1080p
+    export read 300 frames in 2.85 s with the default pipe, 1.6 s with an 8 MB one)."""
+    if os.name == "nt":
+        import _winapi
+        import msvcrt
+        r, w = _winapi.CreatePipe(None, max(65536, min(int(size), 256 * 1024 * 1024)))
+        return msvcrt.open_osfhandle(r, os.O_RDONLY), msvcrt.open_osfhandle(w, 0)
+    return os.pipe()
+
+
+def popen_out(cmd: list[str], size: int, **kw) -> subprocess.Popen:
+    """Popen whose stdout is a big pipe (proc.stdout: a buffered reader, read(n) returns n bytes or EOF)."""
+    r, w = _big_pipe(size)
+    try:
+        proc = subprocess.Popen(cmd, stdout=w, creationflags=NO_WINDOW, **kw)
+    except Exception:
+        os.close(r)
+        raise
+    finally:
+        os.close(w)
+    proc.stdout = os.fdopen(r, "rb", buffering=1 << 16)     # small: a whole-frame read goes straight in
+    return proc
+
+
+def popen_in(cmd: list[str], size: int, **kw) -> subprocess.Popen:
+    """Popen whose stdin is a big pipe (export: the encoder takes frames while the next one is drawn)."""
+    r, w = _big_pipe(size)
+    try:
+        proc = subprocess.Popen(cmd, stdin=r, creationflags=NO_WINDOW, **kw)
+    except Exception:
+        os.close(w)
+        raise
+    finally:
+        os.close(r)
+    proc.stdin = os.fdopen(w, "wb")       # buffered: write() always writes everything
+    return proc
+
+
 def _find(name: str) -> str | None:
     exe = name + (".exe" if os.name == "nt" else "")
     for cand in (APP_DIR / "ffmpeg" / "bin" / exe, APP_DIR / "ffmpeg" / exe, APP_DIR / exe):
@@ -655,25 +695,105 @@ FORMATS = {
 }
 
 
+_ENCODERS: list[str] | None = None
+HW_ENCODERS = ("h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_amf", "hevc_amf")
+
+
 def available_encoders() -> list[str]:
-    out = []
+    """Hardware encoders that really work on this computer. FFmpeg lists NVENC / QSV / AMF whenever it was
+    built with them, even without that GPU (they then fail on the first frame), so each one encodes a
+    small test frame (in parallel, once per run)."""
+    global _ENCODERS
+    if _ENCODERS is not None:
+        return list(_ENCODERS)
     try:
         txt = run([FFMPEG, "-hide_banner", "-encoders"]).stdout.decode("utf-8", "ignore")
-        for enc in ("h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_amf", "hevc_amf"):
-            if re.search(rf"\b{enc}\b", txt):
-                out.append(enc)
     except Exception:
-        pass
-    return out
+        txt = ""
+    listed = [e for e in HW_ENCODERS if re.search(rf"\b{e}\b", txt)]
+
+    def works(enc):
+        r = run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=256x256:r=30:d=0.2",
+                 "-frames:v", "3", "-pix_fmt", "yuv420p", "-c:v", enc, "-f", "null", "-"], timeout=20)
+        return r.returncode == 0
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=max(1, len(listed))) as ex:
+        ok = list(ex.map(lambda e: (e, _safe(works, e)), listed))
+    _ENCODERS = [e for e, good in ok if good]
+    return list(_ENCODERS)
 
 
-def encode_command(fmt: str, W: int, H: int, fps: int, out: str, wav: str, crf: int = 19,
-                   preset: str = "medium", hw: str = "") -> list[str]:
+def _safe(fn, *a) -> bool:
+    try:
+        return bool(fn(*a))
+    except Exception:
+        return False
+
+
+def rate_arg(r: float) -> str:
+    """An exact frame rate for FFmpeg: 29.97 -> 30000/1001 (NTSC rates), else the number."""
+    for whole in (24, 30, 60, 120):
+        if abs(r - whole * 1000 / 1001) < 0.005:
+            return f"{whole * 1000}/1001"
+    return _n(r)
+
+
+def hw_quality_args(enc: str, crf: int) -> list[str]:
+    """Constant-quality settings for a hardware encoder that match libx264's CRF roughly (measured with
+    QSV: global_quality crf + 1 gives the size and SSIM of x264 medium at that CRF)."""
+    if enc.endswith("_qsv"):
+        return ["-global_quality", str(crf + 1), "-look_ahead", "0"]
+    if enc.endswith("_nvenc"):
+        return ["-rc", "vbr", "-cq", str(crf + 2), "-b:v", "0", "-preset", "p5"]
+    if enc.endswith("_amf"):
+        return ["-rc", "cqp", "-qp_i", str(crf), "-qp_p", str(crf + 2), "-quality", "quality"]
+    return ["-b:v", f"{max(4, 44 - crf)}M"]
+
+
+# rough bits per pixel per frame at each quality (H.264 CRF; HEVC needs ~60 %), for Estimated File Size
+_BPP = {16: 0.20, 19: 0.12, 23: 0.065, 28: 0.03}
+
+
+def estimate_size(fmt: str, W: int, H: int, fps: float, dur: float, crf: int = 19, abitrate: int = 320) -> int:
+    """Estimated output size in bytes (a guess for constant-quality video: it depends on the picture)."""
+    audio = abitrate * 1000 / 8 * dur
+    if fmt == "wav":
+        return int(48000 * 2 * 2 * dur)
+    if fmt == "mp3":
+        return int(320000 / 8 * dur)
+    if fmt == "gif":
+        gw = min(W, 640)
+        return int(gw * gw * H / max(1, W) * 15 * dur * 0.15 / 8)
+    if fmt == "mov_prores":
+        return int(W * H * fps * dur * 3.5 / 8 + 48000 * 2 * 2 * dur)
+    bpp = _BPP.get(crf) or 0.12
+    if fmt == "mp4_hevc":
+        bpp *= 0.6
+    return int(W * H * fps * dur * bpp / 8 + audio)
+
+
+def input_pix_fmt(fmt: str) -> str:
+    """What the export writes to the encoder: H.264 / HEVC get YUV 4:2:0 made by OpenCV (0.8 ms a 1080p frame on
+    all cores, the same BT.601 numbers as FFmpeg's single-threaded conversion it replaces); ProRes (4:2:2
+    10 bit) and GIF (palette) get the BGRA picture."""
+    return "yuv420p" if fmt in ("mp4_h264", "mp4_hevc") else "bgra"
+
+
+def frame_bytes(arr, pix_fmt: str):
+    """A rendered BGRA frame (numpy view of the canvas) as the bytes the encoder reads."""
+    if pix_fmt == "yuv420p":
+        import cv2
+        return cv2.cvtColor(arr, cv2.COLOR_BGRA2YUV_I420).data
+    return arr.data if arr.flags.c_contiguous else arr.tobytes()
+
+
+def encode_command(fmt: str, W: int, H: int, fps: float, out: str, wav: str, crf: int = 19,
+                   preset: str = "medium", hw: str = "", abitrate: int = 320, arate: int = 48000) -> list[str]:
     if fmt in ("mp3", "wav"):
         codec = ["-c:a", "libmp3lame", "-b:a", "320k"] if fmt == "mp3" else ["-c:a", "pcm_s16le"]
-        return [FFMPEG, "-y", "-hide_banner", "-v", "error", "-i", wav, *codec, out]
-    base = [FFMPEG, "-y", "-hide_banner", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgra",
-            "-s", f"{W}x{H}", "-r", str(fps), "-i", "-"]
+        return [FFMPEG, "-y", "-hide_banner", "-v", "error", "-i", wav, *codec, "-ar", str(int(arate)), out]
+    base = [FFMPEG, "-y", "-hide_banner", "-v", "error", "-f", "rawvideo", "-pix_fmt", input_pix_fmt(fmt),
+            "-s", f"{W}x{H}", "-r", rate_arg(float(fps)), "-i", "-"]
     if fmt == "gif":
         gw = min(W, 640)
         return base + ["-vf", f"fps=15,scale={gw}:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse",
@@ -681,15 +801,15 @@ def encode_command(fmt: str, W: int, H: int, fps: int, out: str, wav: str, crf: 
     base += ["-i", wav, "-map", "0:v", "-map", "1:a"]
     if fmt == "mov_prores":
         return base + ["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le",
-                       "-shortest", out]
+                       "-ar", str(int(arate)), "-shortest", out]
     hevc = fmt == "mp4_hevc"
     if hw:
-        v = ["-c:v", hw, "-b:v", f"{max(4, 44 - crf)}M", "-maxrate", f"{max(6, 60 - crf)}M", "-bufsize", "40M"]
+        v = ["-c:v", hw, *hw_quality_args(hw, crf)]
     elif hevc:
         v = ["-c:v", "libx265", "-preset", preset, "-crf", str(crf + 4)]
     else:
         v = ["-c:v", "libx264", "-preset", preset, "-crf", str(crf)]
     if hevc:
         v += ["-tag:v", "hvc1"]
-    return base + v + ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart",
-                       "-shortest", out]
+    return base + v + ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", f"{int(abitrate)}k", "-ar", str(int(arate)),
+                       "-movflags", "+faststart", "-shortest", out]

@@ -17,6 +17,25 @@ from ..model import Project, make_srt
 from ..render import Renderer
 from ..timeline import fmt_tc
 
+def _rate_text(r: float) -> str:
+    return f"{r:.3f}".rstrip("0").rstrip(".") if abs(r - round(r)) > 1e-6 else f"{r:g}"
+
+
+def _aspect(w: int, h: int) -> str:
+    a, b = w, h
+    while b:
+        a, b = b, a % b
+    return f"{w // a}:{h // a}" if a and w // a < 100 else f"{w / max(1, h):.2f}:1"
+
+
+def _size_text(n: int) -> str:
+    if n >= 1 << 30:
+        return f"≈ {n / (1 << 30):.2f} GB"
+    if n >= 1 << 20:
+        return f"≈ {n / (1 << 20):.0f} MB"
+    return f"≈ {max(1, n // 1024)} KB"
+
+
 PRESETS = [
     ("Match Sequence", None),
     ("YouTube 1080p HD (1920×1080)", (1920, 1080)),
@@ -57,19 +76,21 @@ class ExportJob(QThread):
                     raise RuntimeError("Audio mix error:\n" + r.stderr.decode("utf-8", "ignore")[-800:])
             if fmt in ("mp3", "wav"):
                 self.progress.emit(0.5, "Encoding audio…")
-                r = fu.run(fu.encode_command(fmt, 0, 0, pr.fps, out, wav))
+                r = fu.run(fu.encode_command(fmt, 0, 0, pr.fps, out, wav, arate=st.get("arate", 48000)))
                 if r.returncode != 0:
                     raise RuntimeError(r.stderr.decode("utf-8", "ignore")[-800:])
                 self.done.emit(True, out)
                 return
             W, H = st["size"]
-            fps = pr.fps
+            fps = float(st.get("fps") or pr.rate)        # Frame Rate: the sequence's (exact) or another one
             n = max(1, int(math.ceil((b - a) * fps - 1e-6)))
-            cmd = fu.encode_command(fmt, W, H, fps, out, wav, crf=st["crf"], preset=st["preset"], hw=st["hw"])
+            cmd = fu.encode_command(fmt, W, H, fps, out, wav, crf=st["crf"], preset=st["preset"], hw=st["hw"] or "",
+                                    abitrate=st.get("abitrate", 320), arate=st.get("arate", 48000))
             err_path = os.path.join(work, "encoder_log.txt")
             errf = open(err_path, "wb")     # a file, not a pipe: an encoder that prints a lot can never block
-            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errf, stdout=subprocess.DEVNULL,
-                                    creationflags=fu.NO_WINDOW)
+            pix = fu.input_pix_fmt(fmt)
+            # a pipe holding a few frames: the encoder works while the next frame is drawn
+            proc = fu.popen_in(cmd, max(16 << 20, W * H * 4 * 3), stderr=errf, stdout=subprocess.DEVNULL)
             rend = Renderer(export=True)
             t_start = time.time()
             try:
@@ -78,7 +99,7 @@ class ExportJob(QThread):
                         raise InterruptedError()
                     t = a + i / fps
                     _, arr = rend.render(pr, t, W, H)
-                    proc.stdin.write(arr.tobytes())
+                    proc.stdin.write(fu.frame_bytes(arr, pix))
                     if i % 5 == 0:
                         el = time.time() - t_start
                         eta = el / (i + 1) * (n - i - 1)
@@ -203,12 +224,31 @@ class ExportDialog(QDialog):
             self.speed.addItem(name, pr_)
         self.speed.setCurrentIndex(1)
         f.addRow("Encoding Speed", self.speed)
+        self.fps = QComboBox()
+        self.fps.addItem(f"Match Sequence ({_rate_text(project.rate)} fps)", 0.0)
+        for r in (23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0):
+            self.fps.addItem(f"{_rate_text(r)} fps", r)
+        f.addRow("Frame Rate", self.fps)
         self.hw = QComboBox()
         self.hw.addItem("Software Encoding (CPU)", "")
-        for enc in fu.available_encoders():
-            self.hw.addItem({"nvenc": "NVIDIA NVENC", "qsv": "Intel Quick Sync", "amf": "AMD AMF"}[enc.split("_")[1]]
-                            + f" ({enc})", enc)
+        for enc in fu.available_encoders():      # only the ones that really work here
+            if enc.startswith("h264_"):
+                self.hw.addItem({"nvenc": "NVIDIA NVENC", "qsv": "Intel Quick Sync", "amf": "AMD AMF"}[enc.split("_")[1]]
+                                + " (GPU)", enc)
+        if self.hw.count() > 1:     # like Premiere: hardware encoding when the computer has it (about 2× faster)
+            self.hw.setCurrentIndex(1)
         f.addRow("Hardware Encoding", self.hw)
+        self.abitrate = QComboBox()
+        for k in (128, 192, 256, 320):
+            self.abitrate.addItem(f"AAC {k} kbps", k)
+        self.abitrate.setCurrentIndex(3)
+        f.addRow("Audio Bitrate", self.abitrate)
+        self.arate = QComboBox()
+        for k in (48000, 44100):
+            self.arate.addItem(f"{k} Hz", k)
+        sr = int(project.settings.get("sample_rate", 48000))
+        self.arate.setCurrentIndex(max(0, self.arate.findData(sr)))
+        f.addRow("Sample Rate", self.arate)
         self.loud = QCheckBox("Normalize loudness to −14 LUFS (YouTube standard)")
         f.addRow("", self.loud)
         self.srt = QCheckBox("Export a sidecar .srt file (from the caption track)")
@@ -233,7 +273,8 @@ class ExportDialog(QDialog):
         btns.addWidget(cancel)
         btns.addWidget(go)
         outer.addLayout(btns)
-        for w in (self.fmt, self.preset, self.range, self.hw):
+        for w in (self.fmt, self.preset, self.range, self.hw, self.quality, self.fps, self.abitrate, self.arate,
+                  self.speed):
             w.currentIndexChanged.connect(self._update)
         self._update()
 
@@ -256,14 +297,37 @@ class ExportDialog(QDialog):
         p = os.path.splitext(self.path.text())[0] + ext
         self.path.setText(p)
         video = fmt not in ("mp3", "wav")
-        for w in (self.preset, self.quality, self.speed):
+        for w in (self.preset, self.quality, self.speed, self.fps):
             w.setEnabled(video)
         self.hw.setEnabled(fmt in ("mp4_h264", "mp4_hevc"))
+        self.speed.setEnabled(video and not (self.hw.isEnabled() and self.hw.currentData()))
+        self.abitrate.setEnabled(fmt in ("mp4_h264", "mp4_hevc"))
         a, b = self._range()
         W, H = self._size()
-        self.summary.setText(f"Output: {os.path.basename(p)}\n"
-                             f"{'Video ' + str(W) + '×' + str(H) + ', ' + str(self.pr.fps) + ' fps' if video else 'Audio only'}"
-                             f" • duration {fmt_tc(b - a, self.pr.fps)}\nYou can keep editing while exporting.")
+        fps = self._fps()
+        dur = max(0.0, b - a)
+        hw = self.hw.currentData() if self.hw.isEnabled() else ""
+        codec = {"mp4_h264": "H.264", "mp4_hevc": "H.265 (HEVC)", "mov_prores": "Apple ProRes 422 HQ",
+                 "gif": "GIF"}.get(fmt, "")
+        enc = (" — " + self.hw.currentText().replace(" (GPU)", "") + " hardware") if hw else (
+            " — software" if fmt in ("mp4_h264", "mp4_hevc") else "")
+        audio = {"mp3": "MP3 320 kbps", "wav": "Uncompressed PCM 16 bit", "mov_prores": "Uncompressed PCM 16 bit",
+                 "gif": "none"}.get(fmt, f"AAC {self.abitrate.currentData()} kbps")
+        size = fu.estimate_size(fmt, W, H, fps, dur, self.quality.currentData(), self.abitrate.currentData())
+        lines = [f"Output: {os.path.basename(p)}"]
+        if video:
+            lines.append(f"Video: {W}×{H} ({_aspect(W, H)}), {_rate_text(fps)} fps, Progressive, {codec}{enc}"
+                         + (f", quality {self.quality.currentText().split(' –')[0]}" if fmt != "gif" else ""))
+        lines.append(f"Audio: {audio}" + ("" if fmt == "gif" else f", {self.arate.currentData()} Hz, Stereo"))
+        lines.append(f"Source: {self.range.currentText()}, duration {fmt_tc(dur, self.pr.fps)}")
+        lines.append(f"Estimated File Size: {_size_text(size)}" + (" (depends on the picture)"
+                                                                  if fmt in ("mp4_h264", "mp4_hevc", "gif") else ""))
+        lines.append("You can keep editing while exporting.")
+        self.summary.setText("\n".join(lines))
+        self.estimated = size
+
+    def _fps(self) -> float:
+        return float(self.fps.currentData() or self.pr.rate)
 
     def _browse(self):
         fmt = self.fmt.currentData()
@@ -290,7 +354,8 @@ class ExportDialog(QDialog):
             return
         self.queued.emit({"out": out, "format": fmt, "size": self._size(), "crf": self.quality.currentData(),
                           "preset": self.speed.currentData(), "hw": hw, "range": (a, b),
-                          "loudnorm": self.loud.isChecked(), "srt": self.srt.isChecked()})
+                          "loudnorm": self.loud.isChecked(), "srt": self.srt.isChecked(), "fps": self._fps(),
+                          "abitrate": self.abitrate.currentData(), "arate": self.arate.currentData()})
         self.accept()
 
 

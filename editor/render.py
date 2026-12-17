@@ -87,7 +87,8 @@ class CvReader:
 
 
 class PipeReader:
-    """Đọc tuần tự qua FFmpeg (dùng khi xuất, hoặc khi OpenCV không mở được file)."""
+    """Đọc tuần tự qua FFmpeg (dùng khi xuất, hoặc khi OpenCV không mở được file). The pipe holds a few frames
+    (ffmpeg_utils.popen_out): FFmpeg decodes the next ones while the caller draws."""
 
     def __init__(self, path: str, w: int, h: int, rate: float, max_w: int | None):
         self.path = path
@@ -103,10 +104,11 @@ class PipeReader:
     def _start(self, t: float):
         self.close()
         self.t0 = max(0.0, t)
-        self.proc = subprocess.Popen(
+        size = self.w * self.h * 3
+        self.proc = fu.popen_out(
             [fu.FFMPEG, "-v", "error", "-ss", f"{self.t0:.4f}", "-i", self.path, "-an", "-sn",
              "-vf", f"fps={self.rate},scale={self.w}:{self.h}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=fu.NO_WINDOW, bufsize=10 ** 7)
+            max(8 << 20, 3 * size), stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
         self.cur = -1
 
     def frame_at(self, t: float):
@@ -117,11 +119,14 @@ class PipeReader:
         if k == self.cur and self.last is not None:
             return self.last
         size = self.w * self.h * 3
+        buf = None
         while self.cur < k:
-            buf = self.proc.stdout.read(size)
-            if len(buf) < size:
+            b = self.proc.stdout.read(size)
+            if len(b) < size:
                 break
             self.cur += 1
+            buf = b
+        if buf is not None:
             self.last = np.frombuffer(buf, np.uint8).reshape(self.h, self.w, 3)
         return self.last
 
@@ -130,6 +135,10 @@ class PipeReader:
             try:
                 self.proc.kill()
                 self.proc.wait(timeout=2)
+            except Exception:
+                pass
+            try:
+                self.proc.stdout.close()
             except Exception:
                 pass
             self.proc = None
@@ -508,8 +517,8 @@ class Renderer:
                 r = self.readers[key] = ReverseReader(path, w, h, fps, None if self.export else PREVIEW_DECODE_W)
             self._used[key] = time.monotonic()
             return r
-        if self.export:
-            r = PipeReader(path, w, h, project.fps * clip.speed, None)
+        if self.export:      # decoded at the size it is shown at (a picture-in-picture needs far fewer pixels)
+            r = PipeReader(path, w, h, project.fps * clip.speed, self._shown_width(project, clip, w, h))
         else:
             try:
                 r = CvReader(path, fps, PREVIEW_DECODE_W)
@@ -700,17 +709,9 @@ class Renderer:
 
     def render(self, project: Project, t: float, W: int, H: int,
                transparent: bool = False) -> tuple[QImage, np.ndarray]:
-        if transparent:     # a nested sequence: empty areas show the layers below it
-            canvas = QImage(W, H, QImage.Format.Format_ARGB32_Premultiplied)
-            canvas.fill(Qt.GlobalColor.transparent)
-        else:
-            canvas = QImage(W, H, QImage.Format.Format_RGB32)
-            canvas.fill(QColor(0, 0, 0))
-        arr = image_view(canvas)
-        p = QPainter(canvas)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         self.boxes = {}
+        if not self._depth:
+            self._out = (W, H)
         layers = []
         for tr in project.visual_tracks_bottom_up():
             if tr.hidden:
@@ -731,6 +732,22 @@ class Renderer:
         saved = self._frame_readers
         self._frame_readers = frame_readers
         self.stats = {"layers": len(layers), "decoded": len(frame_readers)}
+        if transparent:     # a nested sequence: empty areas show the layers below it
+            canvas = QImage(W, H, QImage.Format.Format_ARGB32_Premultiplied)
+        else:
+            canvas = QImage(W, H, QImage.Format.Format_RGB32)
+        arr = image_view(canvas)
+        # the usual case, one video filling the frame at the bottom: OpenCV resizes it straight into the
+        # canvas (no black fill, no QPainter scaling: ~2.5 ms less a 1080p frame)
+        blit = (not transparent and layers and self._plain_full(project, layers[0][0], layers[0][1], t)
+                and self._blit(project, layers[0][0], t, arr, W, H))
+        if blit:
+            layers = layers[1:]
+        else:
+            canvas.fill(Qt.GlobalColor.transparent if transparent else QColor(0, 0, 0))
+        p = QPainter(canvas)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         try:
             for c, mods in layers:
                 tk = min(max(t, c.start), c.end - 1e-4)
@@ -760,6 +777,51 @@ class Renderer:
             self._frame_readers = saved
         p.end()
         return canvas, arr
+
+    def _shown_width(self, project: Project, c: Clip, w: int, h: int) -> int | None:
+        """Export: the widest the clip's picture is drawn in the output (largest Scale, keyframes too), so its
+        decoder can make frames that size. None = full size (effects / masks / native size need the pixels)."""
+        W, H = getattr(self, "_out", (0, 0))
+        if not W or not c.fit or effects.active(c) or c.mask or c.kind != "video":
+            return None
+        scales = [c.scale] + [k[1] for k in c.keyframes.get("scale", [])]
+        s = max(scales) if scales else 1.0
+        need = int(math.ceil(min(W, H * w / max(1, h)) * max(0.01, s) * 1.05))
+        return need if need < w * 0.9 else None
+
+    def _plain_full(self, project: Project, c: Clip, mods, t: float) -> bool:
+        """A video layer drawn exactly over the whole frame (fitted, Scale 100 %, centred, no rotation,
+        opaque, no effects / mask / blend / transition): it can be copied instead of painted."""
+        if c.kind != "video" or not c.fit or not self._covers(project, c, mods, t):
+            return False
+        tk = min(max(t, c.start), c.end - 1e-4)
+        m = project.media.get(c.path)
+        return (abs(c.value("scale", tk) - 1) < 1e-6 and m is not None and m.width > 0
+                and abs(m.width / max(1, m.height) - project.width / max(1, project.height)) < 1e-3)
+
+    def _blit(self, project: Project, c: Clip, t: float, arr, W: int, H: int) -> bool:
+        if media_missing(c.path):
+            return False
+        r = self._frame_readers.get(c.id) or self._reader(project, c)
+        st = self.source_time(project, c, t)
+        frame = r.frame_at(st)
+        if frame is None:
+            return False
+        if c.interp != "sampling" and c.hold < 0:
+            frame = self._interpolated(project, c, st, frame)
+        if not is_identity(c.lumetri):
+            frame = apply_lumetri(frame, c.lumetri)
+        if frame.shape[1] != W or frame.shape[0] != H:
+            frame = cv2.resize(frame, (W, H), interpolation=cv2.INTER_AREA if frame.shape[1] > W
+                               else cv2.INTER_LINEAR)
+        if frame.ndim == 3 and frame.shape[2] == 4:
+            arr[:] = frame
+        elif arr.flags.c_contiguous:
+            cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA, dst=arr)       # straight into the canvas
+        else:
+            arr[:] = cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA)
+        self.boxes[c.id] = QPolygonF(QRectF(0, 0, W, H))
+        return True
 
     def _covers(self, project: Project, c: Clip, mods, t: float) -> bool:
         """Does this layer fill the whole frame with opaque pixels (so the layers under it cannot show)?"""
