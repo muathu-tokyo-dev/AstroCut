@@ -344,6 +344,11 @@ class MediaInfo:
     description: str = ""
     log_note: str = ""
     poster: float = -1.0   # Set Poster Frame: source time of the Project-panel thumbnail (-1 = automatic)
+    # facts from ffprobe for Properties / Project-panel tooltips (0 / "" in projects saved before them)
+    sample_rate: int = 0
+    channels: int = 0
+    vcodec: str = ""
+    acodec: str = ""
 
     @property
     def name(self) -> str:
@@ -759,6 +764,9 @@ class Project:
     seq_id: str = field(default_factory=new_id)
     seqs: list = field(default_factory=list)
     packed: dict = field(default_factory=dict)
+    # the last sequence was deleted: the open sequence (always there, empty) is hidden until a new one is
+    # made, media is dropped into the Timeline or a clip lands in it
+    no_seq: bool = False
 
     # ------------------------------------------------ sequences
     def _metas(self) -> list:
@@ -771,10 +779,21 @@ class Project:
 
     @property
     def seq_name(self) -> str:
-        return self.seq_meta(self.seq_id)["name"]
+        return "(no sequences)" if self.no_seq else self.seq_meta(self.seq_id)["name"]
 
     def sequence_ids(self) -> list[str]:
         return [m["id"] for m in self._metas()]
+
+    def visible_seqs(self) -> list[dict]:
+        """The sequences the Project panel and the Timeline tabs show (none after the last was deleted)."""
+        return [] if self.no_seq else self._metas()
+
+    def clear_active(self) -> None:
+        """Empty the open sequence (Delete of the last sequence): no clips, default tracks, no marks."""
+        self.clips, self.tracks, self.markers, self.transcript, self.mix_keys = [], default_tracks(), [], [], []
+        self.in_point = self.out_point = -1.0
+        self.patch_video = self.patch_audio = ""
+        self.master_volume = 0.0
 
     def _pack_active(self) -> dict:
         return {"width": self.width, "height": self.height, "fps": self.fps,
@@ -1062,6 +1081,7 @@ class Project:
             "media": {k: asdict(v) for k, v in self.media.items()},
             "bins": list(self.bins), "subclips": _plain(self.subclips),
             "freeform": _plain(self.freeform), "synthetics": _plain(self.synthetics),
+            **({"no_seq": True} if self.no_seq else {}),
         }
 
     @classmethod
@@ -1092,6 +1112,7 @@ class Project:
         p.subclips = cp(d.get("subclips", []))
         p.freeform = cp(d.get("freeform", {}))
         p.synthetics = cp(d.get("synthetics", []))
+        p.no_seq = bool(d.get("no_seq", False))
         if d.get("version", 1) < 2 and not d.get("sequences"):
             p._migrate_v1(d)
         p._migrate_nests()
@@ -1200,6 +1221,10 @@ def describe_change(prev: dict | None, cur: dict) -> str:
         return "Open Project"
     if "sequences" not in cur:
         return _describe_flat(prev, cur)
+    if cur.get("no_seq") and not prev.get("no_seq"):
+        return "Delete Sequence"
+    if prev.get("no_seq") and not cur.get("no_seq"):
+        return "New Sequence"
     ps = {q["id"]: q for q in prev.get("sequences", [])}
     cs = {q["id"]: q for q in cur.get("sequences", [])}
     added = [i for i in cs if i not in ps]

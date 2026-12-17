@@ -6,10 +6,11 @@ import subprocess
 from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 
-from PyQt6.QtCore import QMimeData, QObject, QPoint, QRect, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QEvent, QMimeData, QObject, QPoint, QRect, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListView, QListWidget,
-                             QListWidgetItem, QMenu, QMessageBox, QSlider, QStackedWidget, QStyledItemDelegate, QToolButton,
+                             QListWidgetItem, QMenu, QMessageBox, QSlider, QStackedWidget, QStyle, QStyledItemDelegate,
+                             QStyleOptionViewItem, QToolButton,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import ffmpeg_utils as fu
@@ -22,12 +23,69 @@ from ..timeline import MEDIA_MIME, WAVE_RATE, fmt_tc, wave_key
 ROLE_PATH = Qt.ItemDataRole.UserRole
 ROLE_BIN = Qt.ItemDataRole.UserRole + 1
 ROLE_TIP = Qt.ItemDataRole.UserRole + 2
+ROLE_BADGE = Qt.ItemDataRole.UserRole + 5     # Icon / Freeform View: what the item is (small icon on the thumbnail)
 
 # List View columns; the editable ones map to MediaInfo / subclip fields (Name -> label / name)
-# (Media Start is stored last but shown next to Frame Rate, like Premiere)
+# stored in this order; shown like Premiere: Name, Frame Rate, Media Start, Media End, then the rest (SHOWN)
 COLUMNS = ["Name", "Type", "Duration", "Frame Size", "Frame Rate", "Scene", "Shot", "Description", "Log Note",
-           "Media Start"]
+           "Media Start", "Media End"]
+SHOWN = [0, 4, 9, 10, 1, 2, 3, 5, 6, 7, 8]
 META_COLS = {0: "label", 5: "scene", 6: "shot", 7: "description", 8: "log_note"}
+# badge on an Icon View thumbnail: (icon names drawn side by side, tooltip type word)
+BADGES = {"av": ("camera", "audio"), "video": ("camera",), "audio": ("audio",), "image": ("grid",),
+          "sequence": ("filmstrip",), "item": ("new",), "subclip": ("camera",)}
+
+
+def fps_text(fps: float) -> str:
+    """Frame Rate column: "30 fps", "29.97 fps" (like Premiere, no trailing zeros)."""
+    return f"{round(float(fps), 3):g} fps"
+
+
+def channels_text(n: int) -> str:
+    return {1: "Mono", 2: "Stereo", 6: "5.1"}.get(n, f"{n} channels")
+
+
+def audio_format(m) -> str:
+    """'44100 Hz - Stereo' (empty when unknown: media imported before these facts were read)."""
+    sr, ch = getattr(m, "sample_rate", 0), getattr(m, "channels", 0)
+    if not sr:
+        return ""
+    return f"{sr} Hz" + (f" - {channels_text(ch)}" if ch else "")
+
+
+class _BadgeDelegate(QStyledItemDelegate):
+    """Icon / Freeform View: a small type icon at the bottom right of each thumbnail (audio only, video with
+    sound, sequence, item…)."""
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        kind = index.data(ROLE_BADGE)
+        if not kind or kind not in BADGES:
+            return
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        w = opt.widget
+        if w is None:
+            return
+        r = w.style().subElementRect(
+            QStyle.SubElement.SE_ItemViewItemDecoration, opt, w)
+        if opt.icon.isNull() or r.isEmpty():
+            return
+        sz = opt.icon.actualSize(opt.decorationSize)
+        ix = r.x() + (r.width() - sz.width()) // 2
+        iy = r.y() + (r.height() - sz.height()) // 2
+        names = BADGES[kind]
+        g = 14
+        bw, bh = len(names) * g + 4, g + 4
+        bx, by = ix + sz.width() - bw - 3, iy + sz.height() - bh - 3
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 170))
+        painter.drawRoundedRect(bx, by, bw, bh, 3, 3)
+        for k, name in enumerate(names):
+            painter.drawPixmap(bx + 2 + k * g, by + 2, theme.icon(name, g, "#e8e8e8").pixmap(g, g))
+        painter.restore()
 SCRUB_FRAMES = 20
 THUMB_MIN, THUMB_MAX = 80, 300      # Icon View thumbnail width range (slider)
 VIEW_ICON, VIEW_LIST, VIEW_FREE = 0, 1, 2
@@ -481,7 +539,9 @@ class ProjectPanel(QWidget):
         self.tree = _Tree()
         self.tree.project = lambda: self.s.project
         self.tree.setHeaderLabels(COLUMNS)
-        self.tree.header().moveSection(len(COLUMNS) - 1, 5)     # Media Start next to Frame Rate
+        for vis, logical in enumerate(SHOWN):        # Name, Frame Rate, Media Start, Media End, …
+            self.tree.header().moveSection(self.tree.header().visualIndex(logical), vis)
+        self.tree.setColumnWidth(4, 70)
         self.tree.setColumnWidth(0, 200)
         for c in (5, 6):
             self.tree.setColumnWidth(c, 60)
@@ -523,6 +583,7 @@ class ProjectPanel(QWidget):
         self.grid.customContextMenuRequested.connect(self._menu)
         self.grid.setMouseTracking(True)
         self.grid.scrub_cb = self._scrub
+        self.grid.setItemDelegate(_BadgeDelegate(self.grid))
 
         self.free = _Free()
         self.free.project = lambda: self.s.project
@@ -533,6 +594,9 @@ class ProjectPanel(QWidget):
         self.free.setWordWrap(True)
         self.free.setSpacing(6)
         self.free.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.free.setItemDelegate(_BadgeDelegate(self.free))
+        for view in (self.tree, self.grid, self.free):
+            view.installEventFilter(self)       # Delete / Shift+Delete (eventFilter)
         self.free.setDragEnabled(True)
         self.free.setAcceptDrops(True)
         self.free.viewport().setAcceptDrops(True)
@@ -588,7 +652,8 @@ class ProjectPanel(QWidget):
         b = tb("new", "New Item", lambda: None)
         b.setMenu(self.new_item_menu(b))
         b.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        tb("trash", "Clear selected unused media", self.remove_selected)
+        tb("trash", "Clear: remove the selected items (Delete; Shift+Delete = permanently)",
+           lambda: self.remove_selected())
         v.addWidget(bottom)
 
         sc = QShortcut(QKeySequence("Shift+P"), self)
@@ -762,7 +827,7 @@ class ProjectPanel(QWidget):
         pr = self.s.project
         out = []
         blank = {k: "" for k in ("scene", "shot", "description", "log_note")}
-        for meta in pr.seqs or [pr.seq_meta(pr.seq_id)]:
+        for meta in pr.visible_seqs():
             d = pr.seq_head(meta["id"])
             key = "seq:" + meta["id"]
             dur = pr.seq_duration(meta["id"])
@@ -770,12 +835,15 @@ class ProjectPanel(QWidget):
                                 height=d.get("height", pr.height), fps=float(d.get("fps", pr.fps)), duration=dur)
             tip = f"Sequence {meta['name']}" + (" (open)" if meta["id"] == pr.seq_id else "") + \
                 " — double-click to open, drag into the timeline to nest it"
+            tip = self._tip(meta["name"], "Sequence", m, dur, audio=f"{fu.SR} Hz - Stereo") + "\n" + tip
             out.append((key, m, meta["name"], "Sequence", fmt_tc(dur, pr.fps), tip, dict(blank), meta.get("bin", "")))
         for m in sorted(pr.media.values(), key=lambda m: m.display.lower()):
             dur = "" if m.kind == "image" else fmt_tc(m.duration, pr.fps)
             kind = {"video": "Video", "audio": "Audio", "image": "Image"}[m.kind] + (" (proxy)" if m.proxy else "")
             fields = {k: getattr(m, k) for k in ("scene", "shot", "description", "log_note")}
-            out.append((m.path, m, m.display, kind, dur, m.path, fields, m.bin))
+            tip = self._tip(m.display, {"video": "Movie", "audio": "Audio", "image": "Still Image"}[m.kind], m,
+                            m.duration, audio=audio_format(m)) + f"\n{m.path}"
+            out.append((m.path, m, m.display, kind, dur, tip, fields, m.bin))
         for it in pr.synthetics:
             key = "syn:" + it["id"]
             m = SimpleNamespace(kind="synthetic", path=key, name=it["name"], width=it["width"], height=it["height"],
@@ -783,6 +851,7 @@ class ProjectPanel(QWidget):
             tip = f"{sy.type_name(it['type'])}: {sy.TIPS[it['type']]}\nDrag it into a sequence" + \
                 ("; double-click to change its color" if it["type"] == "color" else
                  "; double-click to change its setup" if it["type"] == "leader" else "")
+            tip = self._tip(it["name"], sy.type_name(it["type"]), m, it["duration"]) + "\n" + tip
             fields = {k: it.get(k, "") for k in ("scene", "shot", "description", "log_note")}
             out.append((key, m, it["name"], sy.type_name(it["type"]), fmt_tc(it["duration"], pr.fps), tip, fields,
                         it.get("bin", "")))
@@ -790,11 +859,34 @@ class ProjectPanel(QWidget):
             m = pr.media.get(sc["path"])
             if m is None:
                 continue
-            tip = f"Subclip of {m.name}: {fmt_tc(sc['in'], pr.fps)} – {fmt_tc(sc['out'], pr.fps)}"
+            tip = self._tip(sc["name"], "Subclip", m, sc["out"] - sc["in"], audio=audio_format(m)) + \
+                f"\nSubclip of {m.name}: {fmt_tc(sc['in'], pr.fps)} – {fmt_tc(sc['out'], pr.fps)}"
             fields = {k: sc.get(k, "") for k in ("scene", "shot", "description", "log_note")}
             out.append(("sub:" + sc["id"], m, sc["name"], "Subclip", fmt_tc(sc["out"] - sc["in"], pr.fps), tip,
                         fields, sc.get("bin", "")))
         return out
+
+    def _tip(self, name: str, kind: str, m, dur: float, audio: str = "") -> str:
+        """Icon View tooltip, like Premiere: name; type, frame size; duration, frame rate; audio format."""
+        pr = self.s.project
+        lines = [name, kind + (f", {m.width} x {m.height} (1.0)" if getattr(m, "width", 0) else "")]
+        if m.kind != "image":
+            lines.append(fmt_tc(dur, pr.fps) + (f", {fps_text(m.fps)}" if m.kind != "audio" else ""))
+        if audio:
+            lines.append(audio)
+        return "\n".join(lines)
+
+    @staticmethod
+    def _badge(key: str, m) -> str:
+        if key.startswith("seq:"):
+            return "sequence"
+        if key.startswith("syn:"):
+            return "item"
+        if key.startswith("sub:"):
+            return "subclip"
+        if m.kind == "video":
+            return "av" if m.has_audio else "video"
+        return m.kind
 
     def rebuild(self):
         """Fill the List / Icon / Freeform views again (once at the end of a Session.batch)."""
@@ -833,18 +925,23 @@ class ProjectPanel(QWidget):
                 continue
             n += 1
             res = f"{m.width}×{m.height}" if m.width else ""
-            fps = f"{m.fps:.2f}" if m.kind in ("video", "sequence", "synthetic") else ""
+            fps = fps_text(m.fps) if m.kind in ("video", "sequence", "synthetic") else ""
             off = self.is_offline_key(key)
             if off:       # Media Offline: red, with what happened and how to fix it
                 kind = kind.split(" (")[0] + " (offline)"
                 tip = self.s.offline_text(m.path)
+            frame = 1.0 / max(1, pr.fps)
             if key.startswith("sub:"):
                 sc = next((x for x in pr.subclips if "sub:" + x["id"] == key), None)
                 mstart = fmt_tc(sc["in"], pr.fps) if sc else ""
+                mend = fmt_tc(max(sc["in"], sc["out"] - frame), pr.fps) if sc else ""
+            elif m.kind == "image":
+                mstart = mend = ""
             else:
-                mstart = "" if m.kind == "image" else fmt_tc(0, pr.fps)
+                mstart = fmt_tc(0, pr.fps)
+                mend = fmt_tc(max(0.0, m.duration - frame), pr.fps)
             it = QTreeWidgetItem([name, kind, dur, res, fps, fields["scene"], fields["shot"],
-                                  fields["description"], fields["log_note"], mstart])
+                                  fields["description"], fields["log_note"], mstart, mend])
             it.setData(0, ROLE_PATH, key)
             it.setIcon(0, self._icon(m))
             it.setToolTip(0, tip)
@@ -863,6 +960,7 @@ class ProjectPanel(QWidget):
                 if off:
                     g.setForeground(QColor(OFFLINE_TEXT))
                 g.setData(ROLE_PATH, key)
+                g.setData(ROLE_BADGE, self._badge(key, m))
                 g.setData(ROLE_TIP, tip)
                 g.setToolTip(tip)
                 view.addItem(g)
@@ -1268,7 +1366,7 @@ class ProjectPanel(QWidget):
             if not real.startswith(("seq:", "syn:")):
                 m.addAction("Reveal in Explorer", lambda: QDesktopServices.openUrl(
                     QUrl.fromLocalFile(os.path.dirname(real))))
-            m.addAction("Remove from Project", self.remove_selected)
+            m.addAction("Clear (Delete)", lambda: self.remove_selected())
             if len(paths) == 1:
                 m.addSeparator()
                 m.addAction("Properties…", lambda: self.window().show_properties(paths[0]))
@@ -1306,9 +1404,45 @@ class ProjectPanel(QWidget):
                 n += 1
         self.s.message.emit(f"Creating {n} proxies in the background… (saved to {folder})", 6000)
 
-    def remove_selected(self):
+    def _confirm(self, title: str, text: str) -> bool:
+        hook = getattr(self, "_confirm_hook", None)     # tests answer here instead of a modal box
+        if hook is not None:
+            return bool(hook(title, text))
+        return QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes
+
+    def eventFilter(self, obj, e):
+        """Delete / Backspace in the Project panel removes the selected items (undoable); Shift+Delete removes
+        them for good. The keys stay here instead of clearing clips in the Timeline."""
+        t = e.type()
+        if t in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress) and \
+                e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and \
+                not (e.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)):
+            e.accept()
+            if t == QEvent.Type.KeyPress and self.selected_paths():
+                self.remove_selected(permanent=bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+            return True
+        return super().eventFilter(obj, e)
+
+    def remove_selected(self, permanent: bool = False):
+        """Clear / Remove from Project. Sequences always ask first (everything in them goes; the last one
+        too: the Timeline then shows "(no sequences)"). Undo brings items back, except after Shift+Delete."""
         paths = self.selected_paths()
-        for p in [p for p in paths if p.startswith("seq:")]:
+        if not paths:
+            return
+        seqs = [p for p in paths if p.startswith("seq:")]
+        pr = self.s.project
+        if seqs or permanent:
+            names = [(pr.seq_meta(p[4:]) or {}).get("name", "?") if p.startswith("seq:") else
+                     (pr.synthetic(p) or {}).get("name", p) if p.startswith("syn:") else
+                     next((x["name"] for x in pr.subclips if "sub:" + x["id"] == p), p) if p.startswith("sub:")
+                     else os.path.basename(p) for p in paths]
+            text = ("Delete " + (f"{len(paths)} items" if len(paths) > 1 else f'"{names[0]}"') + "?\n" +
+                    ("\n".join(names[:10]) + "\n" if len(paths) > 1 else "") +
+                    ("Everything in a deleted sequence is removed with it.\n" if seqs else "") +
+                    ("This cannot be undone." if permanent else "Edit > Undo brings it back."))
+            if not self._confirm("Delete" + (" Permanently" if permanent else ""), text):
+                return
+        for p in seqs:
             self.s.delete_sequence(p[4:])
         paths = [p for p in paths if not p.startswith("seq:")]
         syns = [p for p in paths if p.startswith("syn:")]
@@ -1337,8 +1471,12 @@ class ProjectPanel(QWidget):
         if busy:
             QMessageBox.information(self, "Project", "Cannot remove media that is used in the timeline:\n" +
                                     "\n".join(os.path.basename(b) for b in busy[:10]))
-        for p in paths:
-            if p not in used:
-                self.s.project.media.pop(p, None)
-        self.s.dirty = True
+        free = [p for p in paths if p not in used and p in pr.media]
+        if free:
+            self.s.commit()     # imports are no undo step: record them first, so Undo can bring the files back
+            self.s.remove_media(free)
+        if permanent:       # Shift+Delete: no way back (the History starts again here)
+            self.s.history.reset(self.s.project)
+            self.s.history.labels[0] = "Delete Permanently"
+            self.s.changed.emit()
         self.rebuild()

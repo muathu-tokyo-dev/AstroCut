@@ -113,6 +113,12 @@ def probe(path: str) -> MediaInfo:
     info = MediaInfo(path=path, kind=kind, duration=0.0 if kind == "image" else dur,
                      has_audio=(a is not None and kind != "image"))
     info.audio_streams = len(auds) if info.has_audio else 0
+    if a is not None and info.has_audio:
+        info.sample_rate = int(float(a.get("sample_rate", 0) or 0))
+        info.channels = int(a.get("channels", 0) or 0)
+        info.acodec = str(a.get("codec_name", "") or "")
+    if v is not None:
+        info.vcodec = str(v.get("codec_name", "") or "")
     if v is not None:
         info.width, info.height = int(v.get("width", 0)), int(v.get("height", 0))
         info.fps = _rate(v.get("avg_frame_rate")) or _rate(v.get("r_frame_rate")) or 30.0

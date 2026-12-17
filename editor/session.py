@@ -82,6 +82,9 @@ class Session(QObject):
     def commit(self):
         """Ghi lịch sử sau một thao tác hoàn chỉnh."""
         self._hist_timer.stop()
+        if self.project.no_seq and self.project.clips:     # a clip landed in the hidden sequence: show it
+            self.project.no_seq = False
+            QTimer.singleShot(0, self.sequencesChanged.emit)
         if self.history.push(self.project):
             self.dirty = True
             self.audio_version += 1
@@ -372,6 +375,15 @@ class Session(QObject):
                      fps: int | None = None) -> str:
         """File > New > Sequence: an empty sequence (settings of the open one unless given), opened."""
         pr = self.project
+        if pr.no_seq:       # no sequence shown: the hidden, empty open one becomes the new sequence
+            pr.clear_active()
+            pr.width, pr.height, pr.fps = width or pr.width, height or pr.height, fps or pr.fps
+            pr.seq_meta(pr.seq_id)["name"] = name.strip() or self._unique_seq_name("Sequence")
+            pr.no_seq = False
+            self.commit()
+            self.projectReset.emit()
+            self.sequencesChanged.emit()
+            return pr.seq_id
         content = {"width": width or pr.width, "height": height or pr.height, "fps": fps or pr.fps,
                    "tracks": [asdict(t) for t in default_tracks()], "clips": []}
         sid = pr.add_sequence(name.strip() or self._unique_seq_name("Sequence"), content)
@@ -404,6 +416,10 @@ class Session(QObject):
         frame rate and name (like Premiere creating the sequence from the clip)."""
         pr = self.project
         meta = pr.seq_meta(pr.seq_id)
+        if pr.no_seq:       # media dropped into the empty Timeline: it makes the sequence (named after it)
+            meta["name"] = "Sequence 01"
+            pr.no_seq = False
+            self.sequencesChanged.emit()
         if pr.clips or meta is None or not re.fullmatch(r"Sequence \d+", meta["name"]):
             return False
         try:
@@ -463,9 +479,21 @@ class Session(QObject):
 
     def delete_sequence(self, sid: str) -> bool:
         pr = self.project
-        if len(pr.sequence_ids()) < 2:
-            self.message.emit("A project needs at least one sequence.", 4000)
+        if pr.no_seq or sid not in pr.sequence_ids():
             return False
+        if len(pr.sequence_ids()) < 2:
+            # the last one: everything in it goes, the Timeline shows "(no sequences)" (Undo brings it back)
+            pr.clear_active()
+            pr.no_seq = True
+            self.selected = []
+            self.playhead = 0.0
+            pr.freeform.pop("seq:" + sid, None)
+            self.commit()
+            self.projectReset.emit()
+            self.selectionChanged.emit()
+            self.playheadChanged.emit(0.0)
+            self.sequencesChanged.emit()
+            return True
         if sid in pr.used_sequences():
             self.message.emit("This sequence is nested in another sequence: delete those nested clips first.", 5000)
             return False

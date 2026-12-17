@@ -150,7 +150,7 @@ pp._menu(QPoint(5, 5))
 names = [a_.text() for a_ in pp._last_menu.actions() if a_.text()]
 check(names[0] == "View" and names[-1] == "Properties…", f"View first, Properties last ({names[0]} … {names[-1]})")
 check(names.index("Open in Source Monitor") < names.index("Insert at Playhead") < names.index("Rename (F2)")
-      < names.index("New Item") < names.index("Remove from Project") < names.index("Properties…"),
+      < names.index("New Item") < names.index("Clear (Delete)") < names.index("Properties…"),
       f"open, place, organise, new, remove, properties ({names})")
 pp.tree.clearSelection()
 pp._menu(QPoint(5, 400))
@@ -282,7 +282,8 @@ pp.select_key(src)
 pump()
 check(pp.count.text() == "1 of 2 items selected", f"selection count ({pp.count.text()})")
 hdr = pp.tree.header()
-check(COLUMNS[4] == "Frame Rate" and hdr.visualIndex(COLUMNS.index("Media Start")) == 5, "Frame Rate, then Media Start")
+check(hdr.visualIndex(COLUMNS.index("Frame Rate")) == 1 and hdr.visualIndex(COLUMNS.index("Media Start")) == 2,
+      "Frame Rate, then Media Start")
 row = next(it for it in pp._all_tree_items() if it.data(0, ROLE_PATH) == src)
 check(row.text(COLUMNS.index("Media Start")) == "00:00:00:00", "Media Start value")
 pg = w.program

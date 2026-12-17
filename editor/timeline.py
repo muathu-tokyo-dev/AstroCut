@@ -933,6 +933,13 @@ class TimelineCanvas(QWidget):
         er = e.rect()               # only what needs repainting: clips and rows outside it are skipped
         ex0, ex1, ey0, ey1 = er.left() - 4, er.right() + 4, er.top(), er.bottom()
         p.fillRect(self.rect(), QColor(theme.TIMELINE_BG))
+        if self.pr.no_seq:      # the last sequence was deleted: nothing to edit until one is made
+            p.setPen(QColor(theme.TEXT_DIM))
+            vis = self.visibleRegion().boundingRect()
+            p.drawText(vis, Qt.AlignmentFlag.AlignCenter,
+                       "(no sequences)\nDrop media here to create a sequence")
+            p.end()
+            return
         sel = set(self.s.selected)
         # vùng In/Out
         pr = self.pr
@@ -1554,6 +1561,8 @@ class TimelineCanvas(QWidget):
         return None
 
     def mousePressEvent(self, e):
+        if self.pr.no_seq:
+            return
         pos = e.position()
         tool = self.s.tool
         if e.button() == Qt.MouseButton.MiddleButton or tool == "hand":
@@ -2111,6 +2120,8 @@ class TimelineCanvas(QWidget):
         self.s.commit()
 
     def mouseDoubleClickEvent(self, e):
+        if self.pr.no_seq:
+            return
         pos = e.position()
         if pos.x() < HEADER_W and self.in_mix_row(pos):
             return
@@ -2241,6 +2252,8 @@ class TimelineCanvas(QWidget):
         return m
 
     def contextMenuEvent(self, e):
+        if self.pr.no_seq:
+            return
         pos = QPointF(e.pos())
         mk = self.marker_at(pos)
         if mk is not None:
@@ -2920,7 +2933,7 @@ class TimelinePanel(QWidget):
         tb.blockSignals(True)
         while tb.count():
             tb.removeTab(0)
-        for m in pr.seqs or [pr.seq_meta(pr.seq_id)]:
+        for m in pr.visible_seqs():
             if m["id"] in self.s.closed_tabs and m["id"] != pr.seq_id:
                 continue
             i = tb.addTab(m["name"])

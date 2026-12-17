@@ -7,12 +7,14 @@ values as a start), then what the type needs: a Color Matte its color, a Univers
 """
 from __future__ import annotations
 
+import html
 import os
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QPixmap
 from PyQt6.QtWidgets import (QCheckBox, QColorDialog, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
-                             QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QSpinBox, QVBoxLayout, QWidget)
+                             QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QSpinBox, QTextBrowser,
+                             QVBoxLayout, QWidget)
 
 from .. import synthetic as sy
 from .seq_settings import FRAME_PRESETS, FRAME_RATES
@@ -167,11 +169,28 @@ def _size(n: int) -> str:
     return ""
 
 
+CODECS = {"h264": "H.264", "hevc": "HEVC (H.265)", "prores": "Apple ProRes", "vp8": "VP8", "vp9": "VP9",
+          "av1": "AV1", "mpeg4": "MPEG-4", "mpeg2video": "MPEG-2", "mjpeg": "Motion JPEG", "dnxhd": "DNxHD/HR",
+          "aac": "AAC", "mp3": "MP3", "opus": "Opus", "vorbis": "Vorbis", "flac": "FLAC", "ac3": "AC-3",
+          "png": "PNG", "mjpeg_image": "JPEG"}
+PROJECT_AUDIO = "48000 Hz - 32 bit floating point - Stereo"
+
+
+def codec_name(c: str) -> str:
+    if c.startswith("pcm_"):
+        return "Uncompressed PCM"
+    return CODECS.get(c, c.upper())
+
+
 def media_rows(s, m) -> list[tuple[str, str]]:
+    """Properties of a media file, like Premiere's: File Path, Type, File Size, Image Size, Frame Rate,
+    Source Audio Format, Project Audio Format, Total Duration, Pixel Aspect Ratio, Alpha, codecs."""
+    from ..timeline import fmt_tc
     pr = s.project
     off = s.is_offline(m.path)
-    rows = [("Name", m.display), ("Type", {"video": "Movie", "audio": "Audio", "image": "Still Image"}[m.kind]),
-            ("File Path", m.path)]
+    rows = [("File Path", m.path), ("Type", {"video": "Movie", "audio": "Audio", "image": "Still Image"}[m.kind])]
+    if m.label:
+        rows.insert(0, ("Name", m.display))
     if off:
         rows.append(("Status", "MEDIA OFFLINE — the file was moved, renamed or deleted"))
     else:
@@ -180,13 +199,30 @@ def media_rows(s, m) -> list[tuple[str, str]]:
         except OSError:
             pass
     if m.kind != "audio":
-        rows.append(("Frame Size", f"{m.width} × {m.height}"))
+        rows.append(("Image Size", f"{m.width} x {m.height}"))
     if m.kind == "video":
-        rows.append(("Frame Rate", f"{m.fps:.3f} frames/second"))
+        rows.append(("Frame Rate", f"{m.fps:.2f}"))
+    if m.n_audio:
+        if m.sample_rate:
+            ch = {1: "Mono", 2: "Stereo", 6: "5.1"}.get(m.channels, f"{m.channels} channels")
+            comp = "Uncompressed" if m.acodec.startswith("pcm_") else "Compressed"
+            rows.append(("Source Audio Format", f"{m.sample_rate} Hz - {comp} - {ch}"))
+        else:
+            rows.append(("Source Audio Format", f"{m.n_audio} stream{'s' if m.n_audio != 1 else ''}"))
+        rows.append(("Project Audio Format", PROJECT_AUDIO))
+        if m.n_audio > 1:
+            rows.append(("Audio Streams", str(m.n_audio)))
     if m.kind != "image":
-        rows.append(("Duration", f"{m.duration:.3f} s"))
-    if m.kind != "image":
-        rows.append(("Audio", f"{m.n_audio} stream{'s' if m.n_audio != 1 else ''}" if m.n_audio else "none"))
+        rows.append(("Total Duration", fmt_tc(m.duration, pr.fps)))
+    if m.kind != "audio":
+        rows.append(("Pixel Aspect Ratio", "1.0"))
+        alpha = m.kind == "image" and os.path.splitext(m.path)[1].lower() in (".png", ".webp", ".tif", ".tiff")
+        rows.append(("Alpha", "Straight" if alpha else "None"))
+        rows.append(("Color Space", "Rec. 709"))
+    if m.vcodec and m.kind == "video":
+        rows.append(("Video Codec Type", codec_name(m.vcodec)))
+    if m.acodec and m.n_audio:
+        rows.append(("Audio Codec Type", codec_name(m.acodec)))
     if m.proxy:
         rows.append(("Proxy", m.proxy))
     rows.append(("Used", f"{pr.clip_uses(m.path)} clip(s) / subclip(s)"))
@@ -257,18 +293,27 @@ def clip_rows(s, c, fmt_tc) -> list[tuple[str, str]]:
 class PropertiesDialog(QDialog):
     def __init__(self, parent, title: str, rows: list[tuple[str, str]]):
         super().__init__(parent)
-        self.setWindowTitle(f"Properties — {title}")
+        self.setWindowTitle(f"Properties for {title}")
         self.rows = rows
-        f = QFormLayout(self)
+        lay = QVBoxLayout(self)
+        # Premiere shows the facts as plain "Key: value" lines in a white, selectable text box
+        self.box = QTextBrowser(self)
+        self.box.setOpenLinks(False)
+        self.box.setStyleSheet("QTextBrowser { background: #ffffff; color: #000000; border: 1px solid #9a9a9a;"
+                               " selection-background-color: #3d7cd6; selection-color: #ffffff; }")
+        lines = []
         for k, val in rows:
-            lab = QLabel(str(val))
-            lab.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            lab.setWordWrap(True)
+            text = html.escape(f"{k}: {val}")
             if str(val).startswith("MEDIA OFFLINE"):
-                lab.setStyleSheet("color:#ff6b5e; font-weight:bold")
-            f.addRow(k, lab)
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        bb.rejected.connect(self.reject)
+                text = f'<span style="color:#c0261b; font-weight:bold">{text}</span>'
+            lines.append(text)
+        self.box.setHtml('<div style="color:#000000; line-height:135%">' + "<br>".join(lines) + "</div>")
+        lay.addWidget(self.box)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
         bb.accepted.connect(self.accept)
-        f.addRow(bb)
-        self.setMinimumWidth(460)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+        self.setMinimumSize(560, 380)
+
+    def text(self) -> str:
+        return self.box.toPlainText()

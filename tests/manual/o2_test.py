@@ -360,7 +360,7 @@ check(rows.get("Type") == "Movie" and rows.get("File Path") == vc.path and "Sour
 dialogs.clear()
 w.show_properties(vc.path)
 rows = dict(dialogs[-1].rows)
-check(rows.get("Frame Size") == "1280 × 720" and rows.get("Frame Rate", "").startswith("30.000"), "Project item Properties")
+check(rows.get("Image Size") == "1280 x 720" and rows.get("Frame Rate") == "30.00", "Project item Properties")
 dialogs.clear()
 w.show_properties("syn:" + it["leader"]["id"])
 rows = dict(dialogs[-1].rows)
