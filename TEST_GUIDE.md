@@ -1,0 +1,65 @@
+# AstroCut — Test Guide
+
+Đọc khi chạy test, gỡ lỗi, hoặc sửa một chức năng (để biết test nào phủ nó). Bối cảnh chung: [HANDOFF.md](HANDOFF.md). Chi tiết code: [TECHNICAL_MAP.md](TECHNICAL_MAP.md).
+
+## 1. Chạy
+
+```bash
+# Git Bash, ở gốc repo
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (53 script)
+bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
+```
+
+- `<SCR>` là thư mục tạm (vd. scratchpad của phiên). Script tự tạo `<SCR>/sample.mp4` (1280×720, 30 fps, 8 s, testsrc2 + sine 330 Hz) bằng `editor/ffmpeg_utils` nếu chưa có, đặt `ASTROCUT_SETTINGS=<SCR>/out/t.ini`, `QT_QPA_FONTDIR`, `PYTHONIOENCODING=utf-8`, dùng `.venv/Scripts/python.exe -u`.
+- Log từng script: `<SCR>/out/run_<tên>.log`. Mỗi dòng in `<tên> rc=<mã> <dòng FAILS/OK cuối>`; cuối cùng in `REG_SAME`/`REG_CHANGED` (so `reg query HKCU\Software\AstroCut` trước/sau) và `FAILED SCRIPTS: <n>`.
+- **Đạt** = `rc=0` **và** dòng `FAILS: 0` hoặc `OK`, cộng `REG_SAME`. Không chỉ grep "FAIL": exception trong `paintEvent` làm PyQt abort cả tiến trình (mã 127) và mất output — trông như "không có lỗi".
+- Ngoại lệ: `e2e.py` không in `FAILS`/`OK` (chỉ xem mã thoát); `home_test.py` nhận đối số 2 là `<SCR>/out` (run_all tự lo).
+- Cả bộ mất hơn 10 phút: chạy nền, **không sửa code khi đang chạy**, đọc kết quả trước khi commit. Nhiều người/agent chạy song song thì mỗi người một `<SCR>` riêng.
+- Ngoài `run_all.sh`: `mic_test.py` thử **micro thật** — chỉ chạy khi người dùng cho phép (đã đạt 17/12/2026). `shot.py`: công cụ chụp màn hình, không phải test.
+
+## 2. Viết test mới
+
+- Mẫu tốt nhất: `o3_test.py`, `o4_test.py`. Tên mới thêm vào biến `ALL` trong `run_all.sh`. Đối số: `app_dir scratch_dir`; in `PASS/FAIL <mô tả>`, cuối cùng `FAILS: <n>` và `sys.exit(1 if fails else 0)`.
+- Bắt buộc đặt `os.environ["ASTROCUT_SETTINGS"]` (file .ini riêng trong `<SCR>/out`) **trước** khi import editor; `QT_QPA_PLATFORM=offscreen`, `QT_QPA_FONTDIR=C:\Windows\Fonts`. Thiếu nó, `QSettings` ghi registry thật (từng xóa danh sách dự án gần đây của người dùng).
+- Đóng `MainWindow` có clip: đặt `s.dirty = False` trước, nếu không hộp "Save changes?" treo mãi. Mở menu: vá `QMenu.exec = lambda self, *a: None`; menu cuối cùng thường lưu ở `_last_menu`.
+- Không mở hộp thoại thật: dùng hook có sẵn (`_dialog_hook`, `_link_hook`, truyền `values=` cho `new_synthetic`…) hoặc ngắt signal (vd. `pp.importRequested.disconnect()`), nếu không test treo.
+- Widget mới phải được vẽ thật (`w.show()` + `processEvents`, hoặc `grab()`), vì lỗi trong `paintEvent` chỉ lộ khi vẽ. `processEvents()` không chạy `deleteLater()`.
+- `cv2.imwrite` không ghi được đường dẫn Unicode trên Windows (im lặng): dùng `cv2.imencode(...)[1].tofile(path)`. So sánh đường dẫn: dựng bằng `os.path.normpath` (app chuẩn hóa khi relink).
+- Kéo thả bằng chuột thật (QDrag) không test tự động được: gửi sự kiện Drop trực tiếp.
+- Test đóng/xóa/di chuyển file media: gọi `w.renderer.close_idle(-1)` trước (decoder cv2 khóa file trên Windows).
+- Voice-over chỉ dùng bộ ghi giả; không mở micro thật.
+
+## 3. Danh mục test theo chức năng
+
+| Nhóm | Script | Kiểm tra |
+|---|---|---|
+| Toàn cục | interact / e2e / home_test | Hồi quy toàn UI; import → xem trước → xuất H.264 (đường dẫn tiếng Việt); màn hình Home, autosave |
+| | u1 | Đổi workspace không làm min-width cửa sổ tăng dần; monitor kéo xuống được ≥ 75% chiều cao; track mặc định gọn; tên track bị cắt dần |
+| | n5 | Menu panel (chuột phải tiêu đề/tab/vùng trống, nút ≡: Maximize/Restore, Undock/Dock, Close, Close Other); Full Screen Program (Ctrl+`, Esc, ← →); đường giữa Video/Audio nằm giữa vùng track khi mở project |
+| | n6 | Keyboard Shortcuts: mọi lệnh menu + công cụ, phím phụ, trùng phím bị từ chối, Clear/Undo/Reset, lưu, cửa sổ mới nạp lại |
+| UI cơ bản | ui2 / ui3 / ui4 | Thả file vào Project, chiều cao Timeline, zoom monitor, render bar; nhiều track âm thanh, chiều cao track, dạng sóng; Effect Controls (keyframe, đồ thị, scrub) |
+| Timeline & sửa | p2 | Patching, targeting, sync lock, Lift/Extract |
+| | m1 / m2 / m3 | Drag Video/Audio Only; thanh zoom timeline; công cụ (Track Select, Zoom, Rect/Ellipse, Pen) |
+| | n3 | Cột Tools: nhóm công cụ, kéo rộng (nhiều cột, lưu settings), căn giữa; cây Effects |
+| | n4 | Marker (hộp thoại, M, menu, nhấp đúp thước); Project panel (List mặc định, sọc màu, menu New Item/View/New Sequence From Clip/Rename); đổi tên tab tại chỗ; clip đầu khớp sequence trống |
+| | n7 | Trim to Playhead (Q/W ripple, Ctrl+Alt+Q/W), audio liên kết, track khóa, undo |
+| | k5 | Automation trên timeline (thêm/kéo/xóa điểm, chọn nhiều, Delete) |
+| Sequence | l2 | Group, Subclip, Nest |
+| | s1 / s2 | Nhiều sequence; Sequence Settings, đóng/mở tab, nest letterbox |
+| Project panel | l5 | Metadata, hover scrub, Freeform |
+| | k4 / k13 | Thumbnail slider, poster frame; Freeform nhóm thẻ (Stack/Unstack, đổi tên, bỏ nhóm, undo, lưu) |
+| Media & items | o1 | Media Offline: item/clip đỏ, khung đỏ, tiếng câm, không thả/đặt/mở được; Link Media (Locate, tự nối cùng thư mục, Search Folder, Remove Missing + undo/redo), lưu/mở, cảnh báo Export, file trở lại |
+| | o2 | New Item synthetic (hộp thoại → Project panel); render bars/matte/black/transparent/leader; tone 1 kHz −20 dBFS, 2-pop đúng 9 s; sửa item → mọi clip theo; trim clip hẹp, menu clip, Properties |
+| Hiệu ứng & hình | p3 / p4 | Ô số kéo, Anchor, Blend, nội suy; Curves, Wheels |
+| | h1 / h2 / h3 | Tay xoay, Comparison View; HSL Secondary, Color Match; Mask, Time Remapping |
+| | m4 / m5 | Hiệu ứng video; Graphics Layers |
+| | k1 / k2 / k7 | Keyframe mask + tay nắm; Ultra Key + 8 hiệu ứng, preset, eyedropper, kéo thứ tự; Pen Bezier |
+| | k8 / k10 / k11 | Transform, Warp Stabilizer, Track Forward; xoay mask + Track Backward; mask riêng của hiệu ứng |
+| Âm thanh | l3 / l4 | Essential Sound (DeHum/DeEss/Reverb, đo FFT); Audio Track Mixer (rack, automation) |
+| | k3 / k9 / k12 / k15 | Reduce Rumble/Reverb, Dynamics, chọn stream; live mix (stem, fader khi phát); convolution reverb + EQ preset; automation tham số hiệu ứng track |
+| | n1 / n2 | Bản xuất theo đường cong keyframe âm lượng (sai số < 0,01); bus track (limiter, pan nối tiếp, ducking) |
+| | o4 | Hàng Mix (dB, kéo/gõ/Alt/bánh xe/menu, undo, mỗi sequence riêng, lưu); fader Master; live mix + bản xuất đúng −6 dB; nút S trên đồng hồ âm thanh; nút thư mục Project một nút |
+| Voice-over | h4 / k6 / k14 | Voice-over (bộ ghi giả); đếm ngược, pre-roll, hủy; nhiều take (`Clip.takes`, `Session.set_take`) |
+| Text | m6 | Text-Based Editing |
+| Tổng hợp 17/12 | o3 | Color Matte theo Motion; kéo clip đè = ghi đè; Linked Selection; menu Project (View đầu, Properties cuối); tốc độ video chồng (song song, decoder mỗi clip chồng, bỏ layer bị che — ảnh giống hệt); undo nhẹ; UI kiểu Premiere (Home, ≡ workspace, tiêu đề panel, "1 of N items selected", cột Frame Rate/Media Start, menu cờ lê) |
+| Tổng hợp | l1 | Markers / History / Info |

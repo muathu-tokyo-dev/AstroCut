@@ -1,0 +1,80 @@
+# AstroCut — Technical Map
+
+Đọc khi việc cần hiểu sâu một module. Luôn mở mã nguồn thật trước khi sửa; tài liệu này chỉ chỉ đường. Bối cảnh: [HANDOFF.md](HANDOFF.md). Test: [TEST_GUIDE.md](TEST_GUIDE.md).
+
+## 1. Kiến trúc
+
+- `main.py` → `editor/app.py` (`AppController`) chuyển giữa `home.py` (màn hình Home) và `mainwindow.py`. `recent.py`: dự án gần đây, cache thumbnail, `settings()` (mọi QSettings đi qua đây).
+- `model.py` (dữ liệu, không Qt) ← `session.py` (thao tác + undo, signal Qt) ← UI (`mainwindow.py`, `timeline.py`, `editor/panels/*`).
+- `render.py` dựng khung hình cho **cả** xem trước và xuất (giống nhau). `ffmpeg_utils.py` dựng lệnh FFmpeg (trộn tiếng, xuất). `livemix.py` trộn tiếng khi phát.
+- Thêm hiệu ứng video = 1 mục `effects.EFFECT_DEFS` + 1 hàm `PROCESS` (mảng BGRA premultiplied; `TIME_AWARE` nhận thêm `tk`).
+
+## 2. Dữ liệu (`model.py`)
+
+- `Project`: các trường của sequence đang mở (width…transcript, `master_volume`) được đóng gói bằng `_pack_active`/`_unpack`; sequence khác nằm trong `packed[id]`; `seqs` = `[{id, name, bin}]`. Hàm: `switch`, `add_sequence`, `seq_data`, `reaches` (chống vòng lặp nest), `nest_source`, `all_clips`, `clip_uses`. File v3 `{"version": 3, "active", "sequences", "media", "bins", "subclips", "freeform", "synthetics"}`; v1/v2 vẫn mở được.
+- `Clip.keyframes[attr] = [[t, v(, interp, infl)]]`. Tiền tố: `fx:<id>:<param>`, `mask:<trường>` (gồm `rotation`), `mask:pts`, `fx:<id>:mask:<trường>`; `base_value`/`set_base` hiểu các tiền tố. `mask_at(t)`, `fx_mask_at(e, t)`, `clear_mask()`, `remap_offset` (Time Remapping, bảng tích phân cache).
+- Điểm Pen: `[x, y]` góc, `[x, y, ox, oy]` mượt, `[x, y, ox, oy, ix, iy]` tách tay cầm; `pt_handles`, `lerp_path`, `path_outline(pts, n)`. `mask_point`/`mask_local(m, …, aspect)`: mask elip/chữ nhật có xoay theo pixel — render, tay nắm và kéo cỡ dùng chung.
+- `Track`: `effects` (≤ 5), `automation {"volume"|"pan"|"fx:<id>": [[t, v]]}`, `auto_mode`, `height` (0 = mặc định `timeline.TRACK_H`), `hidden/locked/muted/solo/targeted`.
+- `master_volume` (dB; ≤ `MIX_MIN_DB` = câm), `db_gain`, `fmt_db`. `media_missing(path, fresh)` (cache 1 s; `seq:`/`sub:`/`syn:` không bao giờ offline). `describe_change` → nhãn History.
+
+## 3. Session, undo (`session.py`)
+
+- `commit()` đẩy cả dự án (JSON, trừ `active`) vào History; `live()` = đổi liên tục, commit sau 500 ms (`_hist_timer`); `undo()` commit thay đổi đang chờ trước. `structure()` = commit + `structureChanged`.
+- `restore()` đặt `restoring = True` trong lúc phát `projectReset`: MainWindow không `renderer.clear()`/`zoom_fit`, Effect Controls và `center_tracks` bỏ qua (undo nhẹ, ~35–110 ms).
+- `audio_version` tăng khi tiếng có thể đổi (commit, `live(audio=True)`).
+- Khác: `sequence_settings`, `closed_tabs`, `auto_view`, `graphic_layers`, `text_cut`, `place_sequence`, `sequence_from_media`, `conform_to_media` (chỉ gọi từ UI: `insert_paths`, `TimelineCanvas.dropEvent`), `clear_range` (kéo clip đè = ghi đè), `linked_selection` (settings `linked_selection`, signal `linkedSelectionChanged`), `set_master_volume`.
+
+## 4. Hình: render, playback, hiệu ứng
+
+- `Renderer.render`: dựng danh sách layer; `_covers()` = layer trên cùng phủ kín khung (video cùng tỉ lệ không biến đổi/opacity 1/blend Normal, color, bars, leader) → bỏ layer dưới; `_prefetch()` giải mã các layer song song (ThreadPoolExecutor ≤ 4); nhiều clip cùng file chồng nhau dùng decoder riêng (khóa `path#slot`); `stats = {"layers", "decoded"}`. `_draw_clip`: hiệu ứng → mask → Motion; nest render `transparent=True`, letterbox khi khác tỉ lệ. Đường tắt tô màu chỉ khi clip không biến đổi.
+- Decoder: `CvReader` (OpenCV, xem trước, resize về `PREVIEW_DECODE_W` 960), `PipeReader` (FFmpeg tuần tự, xuất). `close_idle(10 s)` đóng decoder không dùng: **cv2 giữ khóa file trên Windows**.
+- **Đang làm (chưa commit):** `editor/playback.py` — `StreamReader` (FFmpeg `-hwaccel d3d11va` + scale trong FFmpeg, luồng nền giải mã trước `AHEAD` khung), `hw_capture` (cv2 giải mã phần cứng, tự lùi về phần mềm), settings `hw_decode` / env `ASTROCUT_HW_DECODE`. `Renderer.streaming`/`stream_w`/`streams`/`preroll`/`stop_streams`/`_stream_job`; MainWindow bật khi phát tới, `preroll` trong `_tick`. Trình điều khiển Intel trên máy dev không chạy được `scale_d3d11`/`vpp_qsv` (GPU scale) — đừng thử lại.
+- `effects.py` (`apply_stack`, `_masked`, `transform_matrix`; `warp_stabilizer` xử lý riêng), `stabilize.py` (optical flow LK: `analyze`, `corrections`, `frame_matrix`), `tracking.py` (`mask_box`, `track` = template match theo khung, chỉ dịch; `t_to < t_from` = Track Backward: đọc xuôi một lần rồi đi ngược); MainWindow `analyze_stabilizer`/`track_mask` chạy nền (nút Analyze/Track trong Effect Controls), `fx_presets.py` (settings `fx_presets`), `color.py` (Lumetri). Mask của hiệu ứng: `effect["mask"]`, `Session.mask_focus = (clip, effect)`, `ProgramView.mask_target`.
+
+## 5. Âm thanh
+
+- `sound.py`: `clip_filters` (Essential Sound: DeHum, DeEss, Rumble, `dereverb`, Gate/Comp/Limiter, `EQ_PRESETS`, Reverb), `TRACK_FX`, `track_filters(tr, tag)`, `track_auto`, `write_auto`, `thin_auto`. Reverb = convolution: `impulse()` tổng hợp IR (cache WAV `%TEMP%/astrocut_ir`), `reverb_filter` trả marker `@afir=<file>` mà `ffmpeg_utils._chain` đổi thành input riêng + `afir`. Automation tham số hiệu ứng: `track_filters` đặt tên instance (`lowpass@tfx<tag>x<n>`) rồi chèn `asendcmd` (bậc 50 ms, `fx_command_times`, chỉ loại trong `FX_COMMANDS`; Reverb không có); trong live mix nó nằm trong stem.
+- `ffmpeg_utils.build_audio_mix_command`: track có hiệu ứng/automation là **bus thật** (cộng clip trước, rồi rack → fader → pan); file dùng nhiều lần mở **một lần** + `asplit`/`atrim`; độ dài do nền `anullsrc`; Cuối chuỗi: Mix master, `monitor_solo` (chỉ bản xem trước), `loudnorm` tùy chọn khi xuất. Keyframe âm lượng có ease → `_dense_keys`, trước `volume` biểu thức là `SMALL_FRAMES`. Nguồn tạo sinh `syn:` → `src_input` dùng lavfi + `atrim` bên trong.
+- `livemix.py`: mỗi track audio = stem pre-fader (raw float32, memmap), nest = stem `__rest__`; `keys()` băm nội dung (không gồm fader/pan/automation/mute/solo/Mix) → chỉ dựng lại stem đổi. `LiveMix.mix` áp volume/pan/automation/mute/solo/Mix; `_pump` áp `channel_solo` (nút S) chỉ ở đầu ra; `QAudioSink` push, đệm 0,12 s. Ducking nhạc theo thoại khác track → `supported()` False → đường cũ: WAV trộn sẵn (`_start_mix`, `mixed_version`).
+- MainWindow: `play` → `_start_stems`/`_begin_live`; `_on_changed` chỉ dừng khi stem đổi (live) hoặc khi WAV trộn sẵn đang phát đã cũ. `_meter_solo`.
+- Voice-over (`voiceover.py`): `MicRecorder`, `VoiceOver` (arm → đếm ngược `overlay_text` → pre-roll → ghi), `SettingsDialog`. Thu đè lên clip voice-over cũ (punch-in nằm trong clip, cùng track) thay hẳn clip cũ và xếp take (`Clip.takes`, badge `[take n/m]`, menu clip > Takes, `Session.set_take` không đè clip kế). Take thật ngắn hơn ~0,1–0,3 s (micro khởi động), chưa bù.
+
+## 6. Timeline (`timeline.py`)
+
+- `TOOLS` (nguồn duy nhất cho cột Tools + phím tắt), `TOOL_GROUPS`/`ToolGroupButton`/`_ToolPopup`, `set_tools_width` (settings `tools_width`). `TimelineCanvas`: `rows()`, `_paint_headers`, `_header_buttons`, `clip_at` (ưu tiên clip chứa con trỏ ở điểm cắt), `_edge_at` (clip hẹp: 1/3 hai đầu), `_hover_edge`, automation (`_paint_auto`, `auto_hit`, `fx_spec`, `_fx_unit` thang log), marker (`marker_at`, `edit_marker`, `marker_menu`), `_do_move` (đè → `overwrite`). Hàng Mix: `MIX_H`, `mix_y`, `mix_value_rect`, `in_mix_row`, `start_mix_edit`, drag `mix_vol`.
+- `TimelinePanel`: tab sequence (`seq_tabs`, đổi tên tại chỗ), `btn_link`, `center_tracks`, `ZoomScrollBar`, đồng hồ âm thanh `AudioMeter(solo_buttons=True)`.
+
+## 7. Project panel, Media Offline, synthetic
+
+- `panels/project_panel.py`: List/Icon/Freeform; khóa item: đường dẫn, `sub:<id>`, `seq:<id>`, `syn:<id>`; `COLUMNS` (Media Start lưu cuối nhưng hiện cạnh Frame Rate — chỉ số cột Scene… không đổi), `META_COLS`, `update_count`, `proj_name`, nút `browse` (`last_folder`, `browse_menu`). Nhóm Freeform ở `project.freeform["__groups__"]`.
+- Media Offline: `Session.offline` + `offlineChanged`, `check_offline()` (MainWindow `offline_timer` 2 s + khi app được kích hoạt), `relink`, `remove_media`; `restore` dùng `_relinks`/`_removed`. Hộp thoại `panels/link_media.py` (`LinkMediaDialog`, `find_by_name` BFS ≤ 40000 file). `render.draw_offline`.
+- Synthetic: `synthetic.py` (`TYPES`, `make_item`, `bars_image`, `leader_image`, `audio_path`, `lavfi`); `Project.synthetics`; `Clip.syn_ref` (+ `fill`, `synth`); kind `bars`, `leader`. `Session.add_synthetic`/`update_synthetic`/`place_synthetic`; MainWindow `new_synthetic(t, values, …)`, `edit_synthetic`, `show_properties`, `reveal_in_project`; hộp thoại `panels/new_item.py`.
+
+## 8. Khung cửa sổ, panel, phím tắt
+
+- `mainwindow.py`: `_dock` (title widget, `_base_title`, `_label`), `update_panel_titles` ("Project: …", "Source: …", "Program: …"), `set_workspace` (gỡ/dựng lại dock + `resizeDocks`), `_fill_ws_menu`, `home_button`, `fill_panel_menu`/`panel_menu`/`dock_at`/`contextMenuEvent`, `toggle_fullscreen`, `toggle_maximize`, `PANEL_MIN_H` = 72. Tên panel tránh thương hiệu Adobe ("Color", "Scopes", "Sound", "Graphics"); khóa nội bộ như `lumetri` giữ nguyên.
+- `shortcuts.py`: `Registry` (id `Menu/Sub/Lệnh`, settings `shortcuts` chỉ lưu lệnh đã đổi; menu `_dynamic` bỏ qua), `ShortcutsDialog`. Lệnh thêm bằng `act(...)` trong `_build_menus` tự vào trình sửa.
+- `panels/monitors.py`: `ProgramView` (tay xoay, Comparison, tay nắm mask, Pen, eyedropper), `ProgramMonitor.wrench`/`_fill_settings`, `SourceMonitor.loaded`, `FullScreenView`. Khác: `effect_controls.py` (`KeyLanes`, `EcRuler`, `_FxHeaderDrag`), `audio_panels.py` (`EssentialSound`, `AudioMixer` + `master_fader`, `AudioMeter`), `info_panels.py`, `transcript_panel.py`, `text_panels.py`, `seq_settings.py`, `color_widgets.py`. Widget dùng chung: `widgets.Section`; `theme.icon(name, size, color, on_color)` (cache `_ICON_CACHE`).
+
+## 9. Bẫy đã gặp
+
+**Qt / PyQt**
+- Exception trong `paintEvent` làm abort cả tiến trình.
+- Rebuild panel: chuyển widget cũ vào `_trash` rồi `deleteLater()`; `setParent(None)` xóa ngay và sập nếu đang trong signal của chính nó. Menu mở từ nút sắp bị dựng lại: `QTimer.singleShot(0, …)`.
+- `QTreeWidget.itemChanged` bắn cả khi `setIcon`: bọc bằng cờ `_building` (thiếu nó ở `_refresh_icon` từng tạo bước History rỗng và dừng phát). Đổi tên sequence trong `itemChanged` rồi dựng lại cây → segfault: `_on_sequences` hoãn khi `_in_item_change`.
+- `KeyLanes`/view nhận `ShortcutOverride` cho Delete, nếu không Delete xóa clip. Panel ẩn vẫn nhận signal (`EssentialSound` nạp lại ở `showEvent`).
+- Không `setFixedWidth` theo bề rộng widget khác trong dock: min-width của dock bị khóa, cửa sổ rộng dần sau mỗi lần đổi workspace. Dùng `setMaximumWidth` + min 0.
+- PyQt6 6.12 không connect được signal có tham số enum của QtMultimedia (`recorderStateChanged`, `errorOccurred`): `MicRecorder` dò `recorderState()`/`error()` bằng QTimer.
+- Mảng từ `render.image_view(QImage)` dùng chung bộ nhớ ảnh: `.copy()` trước khi ảnh bị giải phóng.
+
+**Windows**
+- cv2 giữ khóa file đang mở (`close_idle`). `cv_path` đổi đường dẫn có dấu sang tên 8.3 cho OpenCV. `cv2.imwrite` không ghi đường dẫn Unicode.
+
+**FFmpeg / tiếng**
+- Không `-ss` cho input lavfi (lệch 1024 mẫu): dùng `atrim` trong nguồn. Không `apad` sau `amix` (FFmpeg 9.1 treo khi một nguồn tỏa nhiều nhánh có `adelay`). Mono → stereo mặc định giảm 3 dB: dùng `pan=stereo`. Biên độ nguồn `sine` là 1/8.
+- Khóa input `_Graph.add` của bản trộn là `(clip.id, in_point, source_duration)` (hai bản nest có cùng id clip).
+- `_on_changed` dừng phát khi stem đổi; ghi automation sửa model trực tiếp và chỉ `commit` khi đã dừng. Thêm trường Track ảnh hưởng tiếng trước fader → đưa vào `livemix.keys`, nếu không stem cũ bị dùng lại.
+
+## 10. Giới hạn đã biết
+
+Time Remapping chỉ tác động hình. Tiếng trong nest không lên track audio/mixer/dạng sóng; Mix của sequence lồng bị bỏ qua. Reduce Reverb là expander; chưa có send/submix. Color Match chỉ khớp trung bình/tương phản. Transcript không tự cập nhật khi sửa timeline ngoài panel Text. Graphics một chữ/hình mỗi clip; Pen chưa vẽ shape layer. Warp Stabilizer: dịch + xoay + scale (không rolling shutter); tracking chỉ dịch; mask path không có trường xoay; mask của hiệu ứng chỉ elip/chữ nhật.
