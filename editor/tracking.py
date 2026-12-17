@@ -1,0 +1,71 @@
+"""Mask tracking (Effect Controls > Mask > Track Forward): follow the image under a mask from frame to frame.
+
+The area inside the mask's bounding box is matched (normalised cross-correlation) in a search window
+around its last place in the next frame; the template is refreshed a little every frame so slow changes
+of look are followed. The result is the mask centre per source frame (fractions of the frame), which the
+caller turns into Mask keyframes (Position, like Premiere's default tracking method).
+"""
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+TRACK_W = 640
+
+
+def mask_box(m: dict) -> tuple[float, float, float, float]:
+    """(cx, cy, w, h) of a mask in frame fractions (a Pen path: its points' bounds)."""
+    if m.get("shape") == "path":
+        pts = m.get("pts") or []
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        if not xs:
+            return 0.5, 0.5, 0.1, 0.1
+        return (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(xs) - min(xs), max(ys) - min(ys)
+    return m.get("x", 0.5), m.get("y", 0.5), m.get("w", 0.5), m.get("h", 0.5)
+
+
+def track(path: str, t_from: float, t_to: float, box: tuple, progress=None) -> list[tuple[float, float, float]]:
+    """[(source time, cx, cy), ...] from t_from (the given box) to t_to, one per source frame."""
+    cap = cv2.VideoCapture(path)
+    if not cap.isOpened():
+        return []
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, t_from) * 1000)
+    n = max(1, int(round((t_to - t_from) * fps)) + 1)
+    cx, cy, bw, bh = box
+    tmpl = None
+    out = []
+    for i in range(n):
+        ok, frame = cap.read()
+        if not ok:
+            break
+        h, w = frame.shape[:2]
+        sc = TRACK_W / w if w > TRACK_W else 1.0
+        g = cv2.cvtColor(cv2.resize(frame, (int(w * sc), int(h * sc))) if sc < 1 else frame, cv2.COLOR_BGR2GRAY)
+        H, W = g.shape
+        tw, th = max(8, int(bw * W)), max(8, int(bh * H))
+        if tmpl is None:
+            x0, y0 = int(cx * W - tw / 2), int(cy * H - th / 2)
+            x0, y0 = max(0, min(W - tw, x0)), max(0, min(H - th, y0))
+            tmpl = g[y0:y0 + th, x0:x0 + tw].astype(np.float32)
+        else:
+            mx, my = max(16, tw // 2), max(16, th // 2)         # search window around the last place
+            sx0 = int(max(0, cx * W - tw / 2 - mx))
+            sy0 = int(max(0, cy * H - th / 2 - my))
+            sx1 = int(min(W, cx * W + tw / 2 + mx))
+            sy1 = int(min(H, cy * H + th / 2 + my))
+            win = g[sy0:sy1, sx0:sx1].astype(np.float32)
+            if win.shape[0] >= tmpl.shape[0] and win.shape[1] >= tmpl.shape[1]:
+                res = cv2.matchTemplate(win, tmpl, cv2.TM_CCOEFF_NORMED)
+                _, score, _, loc = cv2.minMaxLoc(res)
+                if score > 0.3:
+                    nx, ny = sx0 + loc[0], sy0 + loc[1]
+                    cx, cy = (nx + tmpl.shape[1] / 2) / W, (ny + tmpl.shape[0] / 2) / H
+                    cur = g[ny:ny + tmpl.shape[0], nx:nx + tmpl.shape[1]].astype(np.float32)
+                    if cur.shape == tmpl.shape:
+                        tmpl = tmpl * 0.85 + cur * 0.15
+        out.append((round(t_from + i / fps, 4), round(cx, 5), round(cy, 5)))
+        if progress is not None:
+            progress((i + 1) / n)
+    cap.release()
+    return out

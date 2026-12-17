@@ -842,6 +842,19 @@ class EffectControls(QWidget):
                 ed.clicked.connect(lambda _, k=p["key"]: self.fx_eyedropper(fid, k))
                 g.addWidget(ed, row, 3, Qt.AlignmentFlag.AlignLeft)
             row += 1
+        if e["type"] == "warp_stabilizer":
+            busy = hasattr(self.ctl, "stabilizing") and self.ctl.stabilizing(c.id, fid)
+            n = len((e.get("analysis") or {}).get("traj", []))
+            st = QLabel("Analyzing in background…" if busy else
+                        (f"Analyzed: {n} frames" if n else "Not analyzed"))
+            st.setObjectName("Dim")
+            g.addWidget(st, row, 1)
+            ab = QPushButton("Analyze")
+            ab.setToolTip("Analyze the clip's camera motion again (after trimming or changing speed)")
+            ab.setEnabled(not busy and c.kind == "video")
+            ab.clicked.connect(lambda: self.ctl.analyze_stabilizer(c.id, fid))
+            g.addWidget(ab, row, 2, 1, 2)
+            row += 1
         if not d["params"]:
             lab = QLabel("No settings — turns the clip black and white.")
             lab.setObjectName("Dim")
@@ -1205,6 +1218,15 @@ class EffectControls(QWidget):
             if m["shape"] == "path" and key in ("x", "y", "w", "h"):
                 continue                       # a Pen path is placed by its points
             self._row(g, r, label, "mask:" + key, lo, hi, 0.5, 1, factor=100, suffix=" %")
+            r += 1
+        if c.kind == "video":
+            busy = hasattr(self.ctl, "tracking") and self.ctl.tracking(c.id)
+            tb = QPushButton("Tracking…" if busy else "Track Forward ▶")
+            tb.setToolTip("Follow the image under the mask from the playhead to the end of the clip "
+                          "(adds Mask position keyframes on every frame)")
+            tb.setEnabled(not busy)
+            tb.clicked.connect(lambda: self.ctl.track_mask(c.id))
+            g.addWidget(tb, r, 2, 1, 2)
             r += 1
         inv = QCheckBox("Inverted")
         inv.setChecked(bool(m["invert"]))

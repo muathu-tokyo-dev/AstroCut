@@ -51,6 +51,24 @@ EFFECT_DEFS = {
         "params": [{"key": "map_black", "label": "Map Black To", "kind": "color", "default": "#000000"},
                    {"key": "map_white", "label": "Map White To", "kind": "color", "default": "#ffffff"},
                    _num("amount", "Amount to Tint", 0, 100, 100.0, 1, 1, " %")]},
+    "transform": {
+        "name": "Transform", "cat": "Distort",
+        "params": [_num("anchor_x", "Anchor Point X", -100, 200, 50.0, 0.5, 1, " %"),
+                   _num("anchor_y", "Anchor Point Y", -100, 200, 50.0, 0.5, 1, " %"),
+                   _num("pos_x", "Position X", -100, 200, 50.0, 0.5, 1, " %"),
+                   _num("pos_y", "Position Y", -100, 200, 50.0, 0.5, 1, " %"),
+                   {"key": "uniform", "label": "Uniform Scale", "kind": "bool", "default": True},
+                   _num("scale_h", "Scale Height", 0, 1000, 100.0, 1, 1, " %"),
+                   _num("scale_w", "Scale Width", 0, 1000, 100.0, 1, 1, " %"),
+                   _num("skew", "Skew", -89, 89, 0.0, 0.5, 1, " °"),
+                   _num("skew_axis", "Skew Axis", -3600, 3600, 0.0, 1, 1, " °"),
+                   _num("rotation", "Rotation", -3600, 3600, 0.0, 1, 1, " °"),
+                   _num("opacity", "Opacity", 0, 100, 100.0, 1, 1, " %")]},
+    "warp_stabilizer": {
+        "name": "Warp Stabilizer", "cat": "Distort",
+        "params": [_num("smoothness", "Smoothness", 0, 1000, 50.0, 1, 0, " %"),
+                   {"key": "framing", "label": "Framing", "kind": "choice", "default": "crop",
+                    "choices": [("crop", "Stabilize, Crop, Auto-scale"), ("stabilize", "Stabilize Only")]}]},
     "ultra_key": {
         "name": "Ultra Key", "cat": "Keying",
         "params": [{"key": "output", "label": "Output", "kind": "choice", "default": "composite",
@@ -263,6 +281,34 @@ def tint(a, p, k):
     return out
 
 
+def transform_matrix(p, w: int, h: int) -> np.ndarray:
+    """2×3 affine of the Transform effect: anchor -> scale -> skew -> rotation -> position (layer px)."""
+    sy = p["scale_h"] / 100
+    sx = sy if p["uniform"] else p["scale_w"] / 100
+    ax_ = math.radians(p["skew_axis"])
+    ca, sa = math.cos(ax_), math.sin(ax_)
+    rot_axis = np.array([[ca, -sa], [sa, ca]])
+    shear = np.array([[1, math.tan(math.radians(max(-89.0, min(89.0, -p["skew"]))))], [0, 1]])
+    r = math.radians(p["rotation"])
+    rot = np.array([[math.cos(r), -math.sin(r)], [math.sin(r), math.cos(r)]])
+    m = rot @ (rot_axis @ shear @ rot_axis.T) @ np.diag([sx, sy])
+    anchor = np.array([p["anchor_x"] / 100 * w, p["anchor_y"] / 100 * h])
+    pos = np.array([p["pos_x"] / 100 * w, p["pos_y"] / 100 * h])
+    return np.hstack([m, (pos - m @ anchor)[:, None]]).astype(np.float32)
+
+
+def transform(a, p, k):
+    h, w = a.shape[:2]
+    m = transform_matrix(p, w, h)
+    op = max(0.0, min(1.0, p["opacity"] / 100))
+    ident = np.allclose(m, np.float32([[1, 0, 0], [0, 1, 0]]), atol=1e-6)
+    out = a if ident else cv2.warpAffine(a, m, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
+                                         borderValue=0)
+    if op < 0.999:
+        out = (out.astype(np.float32) * op + 0.5).astype(np.uint8)
+    return out
+
+
 def _unpremul(a):
     """(straight BGR float 0..255, alpha float 0..1 with a trailing axis)"""
     al = a[..., 3:4].astype(np.float32) / 255.0
@@ -402,9 +448,22 @@ def drop_shadow(a, p, k):
     return np.clip(out + 0.5, 0, 255).astype(np.uint8)
 
 
+def warp_stabilize(a, clip, e: dict, tk: float):
+    """Needs the analysis (e["analysis"], see stabilize.py); without it the layer is unchanged."""
+    data = e.get("analysis")
+    if not data or not data.get("traj"):
+        return a
+    from .stabilize import frame_matrix
+    p = resolved_params(clip, e, tk)
+    src_t = clip.in_point + clip.remap_offset(tk - clip.start) * clip.speed
+    h, w = a.shape[:2]
+    m = frame_matrix(data, p["smoothness"], src_t, w, h, p["framing"] == "crop")
+    return cv2.warpAffine(a, m, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+
+
 PROCESS = {"gaussian_blur": gaussian_blur, "sharpen": sharpen, "crop": crop, "mirror": mirror,
            "lens_distortion": lens_distortion, "black_white": black_white, "tint": tint,
-           "ultra_key": ultra_key, "brightness_contrast": brightness_contrast, "invert": invert,
+           "transform": transform, "ultra_key": ultra_key, "warp_stabilizer": lambda a, p, k: a, "brightness_contrast": brightness_contrast, "invert": invert,
            "mosaic": mosaic, "posterize": posterize, "find_edges": find_edges, "noise": noise,
            "drop_shadow": drop_shadow}
 TIME_AWARE = {"noise"}          # processors that also take the clip time (tk)
@@ -414,6 +473,9 @@ def apply_stack(arr: np.ndarray, clip, tk: float, k: float) -> np.ndarray:
     """Run the clip's enabled effects, top to bottom, on a premultiplied BGRA array."""
     a = np.ascontiguousarray(arr)
     for e in active(clip):
+        if e["type"] == "warp_stabilizer":
+            a = np.ascontiguousarray(warp_stabilize(a, clip, e, tk))
+            continue
         fn = PROCESS[e["type"]]
         p = resolved_params(clip, e, tk)
         a = np.ascontiguousarray(fn(a, p, k, tk) if e["type"] in TIME_AWARE else fn(a, p, k))

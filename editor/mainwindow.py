@@ -48,6 +48,8 @@ VFX_KINDS = ("video", "image", "text", "shape", "color", "adjust", "nest")   # c
 
 class MainWindow(QMainWindow):
     mixReady = pyqtSignal(str, int, object)
+    stabilized = pyqtSignal(str, str, object)      # clip id, effect id, analysis (None = failed)
+    maskTracked = pyqtSignal(str, float, object)   # clip id, start (clip time), [(src t, cx, cy)]
     backToStart = pyqtSignal()
     transcribeDone = pyqtSignal(object, str)
 
@@ -997,6 +999,106 @@ class MainWindow(QMainWindow):
         self.s.set_tool("select")
 
     # ================================================================ hiệu ứng
+    def analyze_stabilizer(self, clip_id: str, fid: str) -> bool:
+        """Warp Stabilizer: analyse the clip's source range in the background (stabilize.analyze)."""
+        c = self.s.project.clip(clip_id)
+        e = c.effect(fid) if c is not None else None
+        if e is None or c.kind != "video" or not c.path:
+            return False
+        if not hasattr(self, "_stab_jobs"):
+            self._stab_jobs = set()
+            self.stabilized.connect(self._on_stabilized)
+        if (clip_id, fid) in self._stab_jobs:
+            return False
+        self._stab_jobs.add((clip_id, fid))
+        path, t_in, t_out = c.path, c.in_point, c.in_point + c.duration * c.speed
+        self.statusBar().showMessage("Warp Stabilizer: analyzing…")
+
+        def job():
+            from .stabilize import analyze
+            try:
+                data = analyze(path, t_in, t_out)
+            except Exception:
+                data = None
+            self.stabilized.emit(clip_id, fid, data)
+        threading.Thread(target=job, daemon=True).start()
+        self.effect_controls.rebuild()
+        return True
+
+    def track_mask(self, clip_id: str | None = None) -> bool:
+        """Effect Controls > Mask > Track Forward: follow the mask from the playhead to the clip end."""
+        c = self.s.project.clip(clip_id) if clip_id else self.s.primary()
+        if c is None or c.kind != "video" or not c.mask or not c.path:
+            self.statusBar().showMessage("Mask tracking needs a video clip with a mask.", 4000)
+            return False
+        if not hasattr(self, "_track_jobs"):
+            self._track_jobs = set()
+            self.maskTracked.connect(self._on_mask_tracked)
+        if c.id in self._track_jobs:
+            return False
+        t_rel = max(0.0, min(c.duration, self.s.playhead - c.start))
+        from .tracking import mask_box, track
+        box = mask_box(c.mask_at(c.start + t_rel))
+        src_from = c.in_point + c.remap_offset(t_rel) * c.speed
+        src_to = c.in_point + c.duration * c.speed
+        self._track_jobs.add(c.id)
+        self.statusBar().showMessage("Tracking mask…")
+        path, cid = c.path, c.id
+
+        def job():
+            try:
+                res = track(path, src_from, src_to, box)
+            except Exception:
+                res = []
+            self.maskTracked.emit(cid, t_rel, res)
+        threading.Thread(target=job, daemon=True).start()
+        self.effect_controls.rebuild()
+        return True
+
+    def tracking(self, clip_id: str) -> bool:
+        return clip_id in getattr(self, "_track_jobs", set())
+
+    def _on_mask_tracked(self, clip_id, t_rel0, res):
+        self._track_jobs.discard(clip_id)
+        c = self.s.project.clip(clip_id)
+        if c is None or not c.mask or len(res) < 2:
+            self.statusBar().showMessage("Mask tracking found nothing to follow.", 4000)
+            self.effect_controls.rebuild()
+            return
+        from .tracking import mask_box
+        speed = max(1e-6, c.speed)
+        pts = [(round((t - c.in_point) / speed, 4), x, y) for t, x, y in res]
+        pts = [q for q in pts if t_rel0 - 1e-3 <= q[0] <= c.duration + 1e-3]
+        keep = lambda attr: [k for k in c.keyframes.get(attr, []) if k[0] < t_rel0 - 1e-3]
+        if c.mask.get("shape") == "path":
+            base = c.mask_at(c.start + t_rel0)["pts"]
+            bx, by, _, _ = mask_box({"shape": "path", "pts": base})
+            new = [[t, [[q[0] + x - bx, q[1] + y - by] + list(q[2:]) for q in base]] for t, x, y in pts]
+            c.keyframes["mask:pts"] = keep("mask:pts") + new
+        else:
+            c.keyframes["mask:x"] = keep("mask:x") + [[t, x] for t, x, _ in pts]
+            c.keyframes["mask:y"] = keep("mask:y") + [[t, y] for t, _, y in pts]
+        self.s.commit()
+        self.statusBar().showMessage(f"Mask tracked over {len(pts)} frames.", 4000)
+        self.effect_controls.rebuild()
+
+    def stabilizing(self, clip_id: str, fid: str) -> bool:
+        return (clip_id, fid) in getattr(self, "_stab_jobs", set())
+
+    def _on_stabilized(self, clip_id, fid, data):
+        self._stab_jobs.discard((clip_id, fid))
+        c = self.s.project.clip(clip_id)
+        e = c.effect(fid) if c is not None else None
+        if e is None:
+            return
+        if data is None:
+            self.statusBar().showMessage("Warp Stabilizer: analysis failed.", 5000)
+            return
+        e["analysis"] = data
+        self.s.commit()
+        self.statusBar().showMessage(f"Warp Stabilizer: analyzed {len(data['traj'])} frames.", 4000)
+        self.effect_controls.rebuild()
+
     def apply_effect_to(self, c: Clip, key: str, at_start: bool = True):
         targets_audio = [x for x in self.s.project.linked(c) if x.kind == "audio"]
         if key.startswith("trans:"):
@@ -1016,6 +1118,11 @@ class MainWindow(QMainWindow):
                                              4000)
                 return
             tgt.effects.append(new_effect(k, new_id()))
+            if k == "warp_stabilizer":
+                if tgt.kind == "video":
+                    QTimer.singleShot(0, lambda cid=tgt.id, fid=tgt.effects[-1]["id"]: self.analyze_stabilizer(cid, fid))
+                else:
+                    self.statusBar().showMessage("Warp Stabilizer works on video clips.", 4000)
         elif key.startswith("preset:"):
             from . import fx_presets
             tgt = c if c.kind != "audio" else next((x for x in self.s.project.linked(c) if x.kind != "audio"), None)
