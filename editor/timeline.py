@@ -1,6 +1,7 @@
 """Timeline kiểu Premiere: track header, công cụ (V, B, N, C, Y, U, R, H), clip liên kết, marker, In/Out."""
 from __future__ import annotations
 
+import os
 import copy
 import math
 
@@ -742,6 +743,8 @@ class TimelineCanvas(QWidget):
         p.setPen(text_col)
         label = c.name
         badges = []
+        if len(c.takes) > 1 and c.path in c.takes:
+            badges.append(f"take {c.takes.index(c.path) + 1}/{len(c.takes)}")
         if abs(c.speed - 1) > 1e-3:
             badges.append(f"{c.speed * 100:g}%")
         if c.muted:
@@ -1437,6 +1440,12 @@ class TimelineCanvas(QWidget):
         m.addAction("Copy (Ctrl+C)", self.s.copy_selection)
         m.addAction("Paste Attributes (Ctrl+Alt+V)", self.s.paste_attributes)
         m.addAction("Rename…", lambda: self._rename_clip(c))
+        if len(c.takes) > 1:
+            tk = m.addMenu("Takes")
+            for i, p in enumerate(c.takes):
+                a = tk.addAction(f"Take {i + 1} — {os.path.basename(p)}", lambda i=i, cid=c.id: self.s.set_take(cid, i))
+                a.setCheckable(True)
+                a.setChecked(p == c.path)
         if c.kind in ("video", "audio"):
             a = m.addAction("Mute / Unmute Clip")
             a.triggered.connect(lambda: self._toggle_mute())

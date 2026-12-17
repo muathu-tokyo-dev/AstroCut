@@ -754,6 +754,31 @@ class Session(QObject):
             c.enabled = on
         self.commit()
 
+    def set_take(self, clip_id: str, i: int) -> bool:
+        """Voice-over takes: play take ``i`` of the clip (from its start, as long as that take, but not
+        over the next clip on the track). One undo step "Take"."""
+        c = self.project.clip(clip_id)
+        if c is None or not (0 <= i < len(c.takes)) or c.takes[i] == c.path:
+            return False
+        path = c.takes[i]
+        m = self.project.media.get(path)
+        if m is None:
+            from .ffmpeg_utils import probe
+            try:
+                m = probe(path)
+            except Exception:
+                return False
+            self.project.media[path] = m
+        nxt = min((x.start for x in self.project.clips if x.track_id == c.track_id and x.id != c.id
+                   and x.start >= c.start + 1e-6), default=None)
+        dur = max(0.05, m.duration)
+        if nxt is not None:
+            dur = min(dur, nxt - c.start)
+        c.path, c.in_point, c.duration, c.stream = path, 0.0, dur, 0
+        c.keyframes = {}
+        self.structure()
+        return True
+
     def paste_attributes(self):
         if not self.clipboard:
             return

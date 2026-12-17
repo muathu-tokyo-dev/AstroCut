@@ -260,6 +260,7 @@ class Clip:
     stream: int = 0            # audio stream of the source file (multi-track recordings)
     label: str = ""
     enabled: bool = True       # Clip > Enable (Shift+E): a disabled clip is neither shown nor heard
+    takes: list = field(default_factory=list)   # voice-over takes recorded here (paths, oldest first)
     group_id: str = ""         # Clip > Group: grouped clips are selected and moved together
     # kind "nest" (Clip > Nest): the nested sequence {"tracks": [...], "clips": [...]}, times from 0
     nested: dict | None = None     # old projects only: moved into a real sequence when loaded

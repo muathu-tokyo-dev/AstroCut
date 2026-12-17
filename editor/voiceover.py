@@ -255,10 +255,26 @@ class VoiceOver(QObject):
             self.w.statusBar().showMessage("Voice-over: nothing was recorded.", 5000)
             return
         s = self.w.s
+        # a take recorded over an earlier voice-over clip (same track, starting under it) stacks with it
+        prev = next((c for c in s.project.clips if c.track_id == self.track_id and c.kind == "audio"
+                     and c.start - 1e-3 <= self.start_t < c.end - 1e-3
+                     and (c.takes or os.path.dirname(os.path.abspath(c.path)) == os.path.abspath(self.folder()))),
+                    None)
+        takes = (list(prev.takes) or [prev.path]) if prev is not None else []
+        prev_end = prev.end if prev is not None else 0.0
         made = s.place_media(path, self.start_t, None, video=False, audio=True, atrack=self.track_id)
+        if made and prev is not None:
+            # the new take replaces the old one entirely: drop what is left of it (a shorter take
+            # would otherwise leave the old take's tail behind as a separate clip)
+            ids = {c.id for c in made}
+            s.project.clips = [c for c in s.project.clips if c.id in ids or not (
+                c.track_id == self.track_id and c.path == prev.path
+                and c.start >= self.start_t - 1e-3 and c.end <= prev_end + 1e-3)]
         if made:
             for c in made:
                 c.role = "dialogue"
+                if takes:
+                    c.takes = takes + [path]
             s.select([c.id for c in made], linked=False)
             s.structure()
             self.w.statusBar().showMessage(f"Voice-over added: {os.path.basename(path)}", 5000)
