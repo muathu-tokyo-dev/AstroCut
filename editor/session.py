@@ -41,6 +41,7 @@ class Session(QObject):
         self.clipboard: list[dict] = []
         self._playheads: dict[str, float] = {}     # playhead of each sequence while another is open
         self.closed_tabs: set[str] = set()         # sequences whose Timeline tab is closed (view state only)
+        self.auto_view: dict[str, str] = {}        # audio track id -> "volume" | "pan" shown on the Timeline
         self._hist_timer = QTimer(self)
         self._hist_timer.setSingleShot(True)
         self._hist_timer.setInterval(500)

@@ -149,6 +149,7 @@ class TimelineCanvas(QWidget):
         self.pps = 60.0
         self.offset = 0.0
         self._drag = None
+        self._auto_sel = None      # (track id, key index) of the selected automation point
         self._drop_hint = None
         self._hover_edge = None
         self.setMouseTracking(True)
@@ -184,6 +185,142 @@ class TimelineCanvas(QWidget):
             h = track_h(tr)
             yield tr, y, h
             y += h
+
+    # ------------------------------------------------ track automation on the timeline (Show Track Keyframes)
+    AUTO_DB_TOP, AUTO_DB_BOT = 6.0, -48.0
+
+    def auto_y(self, param, v, ty, h) -> float:
+        top, bot = ty + 5, ty + h - 5
+        if param == "pan":
+            return top + (1 - (max(-1.0, min(1.0, v)) + 1) / 2) * (bot - top)
+        db = 20 * math.log10(v) if v > 1e-6 else self.AUTO_DB_BOT
+        db = max(self.AUTO_DB_BOT, min(self.AUTO_DB_TOP, db))
+        return top + (self.AUTO_DB_TOP - db) / (self.AUTO_DB_TOP - self.AUTO_DB_BOT) * (bot - top)
+
+    def auto_v(self, param, y, ty, h) -> float:
+        top, bot = ty + 5, ty + h - 5
+        u = max(0.0, min(1.0, (y - top) / max(1.0, bot - top)))
+        if param == "pan":
+            return round(1 - 2 * u, 4)
+        if u >= 0.999:
+            return 0.0
+        db = self.AUTO_DB_TOP - u * (self.AUTO_DB_TOP - self.AUTO_DB_BOT)
+        return round(min(2.0, 10 ** (db / 20)), 4)
+
+    def auto_keys(self, tr, param) -> list:
+        return (tr.automation or {}).get(param) or []
+
+    def auto_line_value(self, tr, param, t) -> float:
+        from .sound import auto_value
+        keys = self.auto_keys(tr, param)
+        return auto_value(keys, t) if keys else getattr(tr, param)
+
+    def _paint_auto(self, p, tr, ty, h, W):
+        param = self.s.auto_view[tr.id]
+        keys = self.auto_keys(tr, param)
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        col = QColor(240, 200, 60)
+        live = keys and tr.auto_mode != "off"
+        p.setPen(QPen(col if live else QColor(240, 200, 60, 120), 1.5,
+                      Qt.PenStyle.SolidLine if keys else Qt.PenStyle.DashLine))
+        x0, x1 = float(HEADER_W), float(W)
+        if not keys:
+            y = self.auto_y(param, getattr(tr, param), ty, h)
+            p.drawLine(QPointF(x0, y), QPointF(x1, y))
+        else:
+            pts = [QPointF(x0, self.auto_y(param, keys[0][1], ty, h))]
+            pts += [QPointF(self.x_of(k[0]), self.auto_y(param, k[1], ty, h)) for k in keys]
+            pts.append(QPointF(x1, self.auto_y(param, keys[-1][1], ty, h)))
+            p.drawPolyline(QPolygonF(pts))
+            p.setPen(QPen(QColor(30, 30, 30), 1))
+            sel = self._auto_sel if self._auto_sel and self._auto_sel[0] == tr.id else None
+            for i, k in enumerate(keys):
+                q = QPointF(self.x_of(k[0]), self.auto_y(param, k[1], ty, h))
+                if q.x() < x0 - 4 or q.x() > x1 + 4:
+                    continue
+                p.setBrush(QColor(255, 255, 255) if sel and sel[1] == i else col)
+                p.drawRect(QRectF(q.x() - 3.5, q.y() - 3.5, 7, 7))
+        f = QFont(theme.UI_FONT)
+        f.setPixelSize(10)
+        p.setFont(f)
+        p.setPen(QColor(240, 200, 60, 200))
+        tag = f"Track {'Volume' if param == 'volume' else 'Pan'}" + ("" if live or not keys else " (mode Off)")
+        p.drawText(QPointF(HEADER_W + 6, ty + h - 6), tag)
+        p.restore()
+
+    def auto_hit(self, pos):
+        """(track, param, key index or -1 for the line, ty, h) under pos when that track shows automation."""
+        tr, ty, h = self.track_at(pos.y())
+        if tr is None or pos.x() < HEADER_W or not self.s.auto_view.get(tr.id):
+            return None
+        param = self.s.auto_view[tr.id]
+        for i, k in enumerate(self.auto_keys(tr, param)):
+            q = QPointF(self.x_of(k[0]), self.auto_y(param, k[1], ty, h))
+            if abs(q.x() - pos.x()) <= 5 and abs(q.y() - pos.y()) <= 5:
+                return tr, param, i, ty, h
+        y = self.auto_y(param, self.auto_line_value(tr, param, self.t_of(pos.x())), ty, h)
+        if abs(y - pos.y()) <= 4:
+            return tr, param, -1, ty, h
+        return None
+
+    def set_auto_view(self, tr, param: str):
+        if param:
+            self.s.auto_view[tr.id] = param
+        else:
+            self.s.auto_view.pop(tr.id, None)
+        self._auto_sel = None
+        self.update()
+
+    def _auto_press(self, pos, mods) -> bool:
+        hit = self.auto_hit(pos)
+        if hit is None:
+            return False
+        tr, param, i, ty, h = hit
+        ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+        alt = bool(mods & Qt.KeyboardModifier.AltModifier)
+        if i >= 0 and alt:                               # Alt+click a point: delete it
+            del tr.automation[param][i]
+            if not tr.automation[param]:
+                del tr.automation[param]
+            self._auto_sel = None
+            self.s.commit()
+            self.update()
+            return True
+        if i < 0 and not ctrl and self.s.tool != "pen":
+            return False                                 # a plain click on the line selects clips as usual
+        if i < 0:                                        # Ctrl+click (or Pen) on the line: add a point there
+            t = round(max(0.0, self.t_of(pos.x())), 4)
+            keys = tr.automation.setdefault(param, [])
+            v = self.auto_line_value(tr, param, t)
+            keys.append([t, round(v, 4)])
+            keys.sort(key=lambda k: k[0])
+            i = next(j for j, k in enumerate(keys) if k[0] == t)
+            if tr.auto_mode == "off":
+                tr.auto_mode = "read"                    # drawn points should be heard
+            self.s.commit()
+        self._auto_sel = (tr.id, i)
+        k = tr.automation[param][i]
+        self._drag = {"mode": "autopt", "tr": tr.id, "param": param, "i": i, "ty": ty, "h": h,
+                      "x0": pos.x(), "y0": pos.y(), "t0": k[0], "v0": k[1], "moved": False}
+        self.update()
+        return True
+
+    def _auto_move(self, d, pos, mods):
+        tr = self.pr.track(d["tr"])
+        keys = self.auto_keys(tr, d["param"]) if tr else []
+        if d["i"] >= len(keys):
+            return
+        k = keys[d["i"]]
+        lo = keys[d["i"] - 1][0] + 1e-3 if d["i"] > 0 else 0.0
+        hi = keys[d["i"] + 1][0] - 1e-3 if d["i"] + 1 < len(keys) else 1e9
+        if not mods & Qt.KeyboardModifier.ShiftModifier:          # Shift: value only
+            k[0] = round(max(lo, min(hi, d["t0"] + (pos.x() - d["x0"]) / self.pps)), 4)
+        k[1] = self.auto_v(d["param"], self.auto_y(d["param"], d["v0"], d["ty"], d["h"]) + pos.y() - d["y0"],
+                           d["ty"], d["h"])
+        d["moved"] = True
+        self.s.live(audio=True)
+        self.update()
 
     def track_at(self, y):
         for tr, ty, h in self.rows():
@@ -257,6 +394,8 @@ class TimelineCanvas(QWidget):
                 self._paint_clip(p, c, tr, ty, h, c.id in sel)
             if tr.locked:
                 p.fillRect(QRectF(HEADER_W, ty, W - HEADER_W, h), QColor(0, 0, 0, 90))
+            if self.s.auto_view.get(tr.id):
+                self._paint_auto(p, tr, ty, h, W)
         if self._drop_hint:
             tid, t0, dur = self._drop_hint[:3]
             label = self._drop_hint[3] if len(self._drop_hint) > 3 else ""
@@ -695,6 +834,8 @@ class TimelineCanvas(QWidget):
                 return
             self._header_click(pos)
             return
+        if tool in ("select", "pen") and self._auto_press(pos, e.modifiers()):
+            return
         if tool == "zoom":
             if e.modifiers() & Qt.KeyboardModifier.AltModifier:
                 self.set_zoom(self.pps / 2, pos.x())
@@ -837,6 +978,9 @@ class TimelineCanvas(QWidget):
         d = self._drag
         if d is None:
             self._update_cursor(pos)
+            return
+        if d["mode"] == "autopt":
+            self._auto_move(d, pos, e.modifiers())
             return
         if d["mode"] == "pan":
             self.offset = max(0.0, d["off0"] - (pos.x() - d["x0"]) / self.pps)
@@ -1085,7 +1229,7 @@ class TimelineCanvas(QWidget):
                 self.viewChanged.emit()
             self.update()
             return
-        if d["mode"] == "track_h":
+        if d["mode"] in ("track_h", "autopt"):
             if d.get("moved"):
                 self.s.commit()
             return
@@ -1175,6 +1319,13 @@ class TimelineCanvas(QWidget):
             if tr is None:
                 return
             m.addAction("Rename Track…", lambda: self._rename_track(tr))
+            if tr.kind == "audio":
+                sk = m.addMenu("Show Track Keyframes")
+                cur = self.s.auto_view.get(tr.id, "")
+                for key, name in (("", "None"), ("volume", "Track Volume"), ("pan", "Track Panner")):
+                    a = sk.addAction(name, lambda k=key: self.set_auto_view(tr, k))
+                    a.setCheckable(True)
+                    a.setChecked(cur == key)
             m.addSeparator()
             m.addAction("Target This Track Only", lambda: self._set_all("targeted", True, only=tr))
             m.addAction("Target All Tracks", lambda: self._set_all("targeted", True))
