@@ -139,11 +139,12 @@ class MainWindow(QMainWindow):
         menu_btn.setIcon(theme.icon("menu", 14, "#a8a8a8"))
         menu_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         pm = QMenu(menu_btn)
-        pm.addAction("Maximize Panel", lambda d=d: self._maximize_dock(d))
-        pm.addAction("Undock Panel", lambda d=d: d.setFloating(True))
-        pm.addSeparator()
-        pm.addAction("Close Panel", d.close)
+        pm.aboutToShow.connect(lambda pm=pm, d=d: self.fill_panel_menu(pm, d))
         menu_btn.setMenu(pm)
+        # right-click the title shows the same menu (tabs and empty panel areas: contextMenuEvent)
+        title_w.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        title_w.customContextMenuRequested.connect(
+            lambda pos, d=d, w=title_w: self.panel_menu(d).exec(w.mapToGlobal(pos)))
         tl.addWidget(menu_btn)
         tl.addStretch(1)
         d._title_widget = title_w
@@ -350,6 +351,75 @@ class MainWindow(QMainWindow):
             tabbed = bool(self.tabifiedDockWidgets(d))
             d.setTitleBarWidget(d._empty_title if tabbed else d._title_widget)
 
+    def fill_panel_menu(self, pm: QMenu, d: QDockWidget):
+        """The panel menu (≡ button and right-click): Maximize / Undock or Dock / Close."""
+        pm.clear()
+        if self._maximized_state is None:
+            pm.addAction("Maximize Panel", lambda: self._maximize_dock(d))
+        else:
+            pm.addAction("Restore Panel Size", self.toggle_maximize)
+        if d.isFloating():
+            pm.addAction("Dock Panel", lambda: d.setFloating(False))
+        else:
+            pm.addAction("Undock Panel", lambda: d.setFloating(True))
+        pm.addSeparator()
+        pm.addAction("Close Panel", d.close)
+        others = [o for o in self.tabifiedDockWidgets(d) if o.isVisible()]
+        if others:
+            pm.addAction("Close Other Panels in Group", lambda: [o.close() for o in others])
+        return pm
+
+    def panel_menu(self, d: QDockWidget) -> QMenu:
+        self._panel_menu = self.fill_panel_menu(QMenu(self), d)
+        return self._panel_menu
+
+    def dock_at(self, gpos):
+        """The panel under a screen point: a panel tab (tabbed group) or any widget inside a panel."""
+        from PyQt6.QtWidgets import QTabBar
+        w = QApplication.widgetAt(gpos)
+        if isinstance(w, QTabBar) and w.parent() is self:
+            i = w.tabAt(w.mapFromGlobal(gpos))
+            title = w.tabText(i) if i >= 0 else ""
+            return next((d for d in self.docks.values() if d.windowTitle() == title and d.isVisible()), None)
+        while w is not None:
+            if isinstance(w, QDockWidget) and w in self.docks.values():
+                return w
+            w = w.parentWidget()
+        # no widget found at the point (e.g. covered): look by geometry
+        for b in self.findChildren(QTabBar):
+            if b.parent() is self and b.isVisible() and b.rect().contains(b.mapFromGlobal(gpos)):
+                i = b.tabAt(b.mapFromGlobal(gpos))
+                title = b.tabText(i) if i >= 0 else ""
+                return next((d for d in self.docks.values() if d.windowTitle() == title and d.isVisible()), None)
+        for d in self.docks.values():
+            if d.isVisible() and not d.visibleRegion().isEmpty() and d.rect().contains(d.mapFromGlobal(gpos)):
+                return d
+        return None
+
+    def contextMenuEvent(self, e):
+        d = self.dock_at(e.globalPos())
+        if d is None:
+            return super().contextMenuEvent(e)
+        self.panel_menu(d).exec(e.globalPos())
+
+    # ---------------------------------------------------------------- full screen
+    def toggle_fullscreen(self):
+        from .panels.monitors import FullScreenView
+        fs = getattr(self, "fullscreen", None)
+        if fs is not None and fs.isVisible():
+            fs.close()
+            return
+        if fs is None:
+            self.fullscreen = fs = FullScreenView(self)
+            fs.closed.connect(lambda: (self.program.btn_fullscreen.setChecked(False), self.render_program()))
+        scr = self.screen() or QApplication.primaryScreen()
+        fs.setGeometry(scr.geometry())
+        fs.showFullScreen()
+        fs.activateWindow()
+        fs.setFocus()
+        self.program.btn_fullscreen.setChecked(True)
+        self.render_program()
+
     def _maximize_dock(self, dock):
         if self._maximized_state is not None:
             self.toggle_maximize()
@@ -512,6 +582,7 @@ class MainWindow(QMainWindow):
         act(m, "Zoom Out", lambda: self.timeline.set_zoom(self.timeline.pps / 1.4), "-")
         act(m, "Zoom to Sequence", self.timeline.zoom_fit, "\\")
         act(m, "Maximize / Restore Panel", self.toggle_maximize, "`")
+        act(m, "Full Screen", self.toggle_fullscreen, "Ctrl+`")
         m.addSeparator()
         for key, _, sc in TOOLS:
             if not sc:
@@ -1422,6 +1493,9 @@ class MainWindow(QMainWindow):
         if self.program.view.zoom and not self.playing:
             # zoomed in: render close to 1:1 so 100%+ shows real detail
             sc = min(1.0, self.program.view.zoom) * self.program.scale()
+        fs = getattr(self, "fullscreen", None)
+        if fs is not None and fs.isVisible() and not self.playing:   # full screen: as sharp as the screen
+            sc = max(sc, min(1.0, fs.width() / max(1, pr.width), fs.height() / max(1, pr.height)))
         W = max(2, int(pr.width * sc) // 2 * 2)
         H = max(2, int(pr.height * sc) // 2 * 2)
         t = self.s.playhead
@@ -1453,6 +1527,8 @@ class MainWindow(QMainWindow):
                 except Exception:
                     view.ref_image = None
         view.update()
+        if fs is not None and fs.isVisible():
+            fs.update()
         self.last_frame = arr.copy()
         if self.docks["scopes"].isVisible():
             self.scopes.set_frame(self.last_frame)

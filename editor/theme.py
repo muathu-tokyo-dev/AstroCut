@@ -618,6 +618,10 @@ def _icon_pixmap(name: str, size: int, color: str) -> QPixmap:
         line(6.5, 8, 13.5, 8)
         line(6.5, 11, 13.5, 11)
         line(6.5, 14, 10.5, 14)
+    elif name == "fullscreen":
+        for x0, y0, dx, dy in ((3, 3, 1, 1), (17, 3, -1, 1), (3, 17, 1, -1), (17, 17, -1, -1)):
+            line(x0, y0 + 5 * dy, x0, y0)
+            line(x0, y0, x0 + 5 * dx, y0)
     elif name == "dots":
         for y in (5, 10, 15):
             p.setBrush(col)

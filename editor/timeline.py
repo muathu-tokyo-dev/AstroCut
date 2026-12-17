@@ -2128,6 +2128,9 @@ class TimelinePanel(QWidget):
         sa.setMinimumHeight(0)
         sa.verticalScrollBar().valueChanged.connect(lambda _: self.canvas.update())   # sticky ruler
         mv.addWidget(sa, 1)
+        self.track_sa = sa
+        session.projectReset.connect(lambda: QTimer.singleShot(0, self.center_tracks))
+        self._centred_once = False
         self.hbar = ZoomScrollBar()
         hrow = QHBoxLayout()
         hrow.setContentsMargins(HEADER_W, 0, 12, 0)
@@ -2231,6 +2234,22 @@ class TimelinePanel(QWidget):
             return
         pps = 1.0 * (1200.0 ** (v / 1000))
         self.canvas.set_zoom(pps)
+
+    def center_tracks(self):
+        """Scroll so the line between the video and the audio tracks sits mid-way down the track area
+        (a project opens on Video 1 / Audio 1 even with many tracks)."""
+        c, bar = self.canvas, self.track_sa.verticalScrollBar()
+        y = next((ty for tr, ty, h in c.rows() if tr.kind == "audio"), None)
+        if y is None:
+            return
+        vh = self.track_sa.viewport().height()
+        bar.setValue(int(max(bar.minimum(), min(bar.maximum(), y - (RULER_H + (vh - RULER_H) / 2)))))
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if not self._centred_once:
+            self._centred_once = True
+            QTimer.singleShot(0, self.center_tracks)
 
     def sync_scroll(self):
         c = self.canvas

@@ -513,6 +513,55 @@ class SourceMonitor(QWidget):
 
 
 # ====================================================================== PROGRAM
+class FullScreenView(QWidget):
+    """Program Monitor full screen (Ctrl+`): the current frame on black. Esc / Ctrl+` / double-click closes;
+    Space plays, ← / → step."""
+    closed = pyqtSignal()
+
+    def __init__(self, ctl):
+        super().__init__(None, Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
+        self.ctl = ctl
+        self.setWindowTitle("AstroCut — Full Screen")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.BlankCursor)
+
+    def frame_rect(self) -> QRectF:
+        view = self.ctl.program.view
+        a = getattr(view, "aspect", 16 / 9) or 16 / 9
+        W, H = self.width(), self.height()
+        w = min(W, H * a)
+        h = w / a
+        return QRectF((W - w) / 2, (H - h) / 2, w, h)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(0, 0, 0))
+        img = self.ctl.program.view.image
+        if img is not None and not img.isNull():
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            p.drawImage(self.frame_rect(), img)
+        p.end()
+
+    def keyPressEvent(self, e):
+        k, mods = e.key(), e.modifiers()
+        if k == Qt.Key.Key_Escape or (k in (Qt.Key.Key_QuoteLeft, Qt.Key.Key_F) and
+                                      (k == Qt.Key.Key_F or mods & Qt.KeyboardModifier.ControlModifier)):
+            self.close()
+        elif k == Qt.Key.Key_Space:
+            self.ctl.toggle_play()
+        elif k in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            self.ctl.step(-1 if k == Qt.Key.Key_Left else 1)
+        else:
+            super().keyPressEvent(e)
+
+    def mouseDoubleClickEvent(self, e):
+        self.close()
+
+    def closeEvent(self, e):
+        super().closeEvent(e)
+        self.closed.emit()
+
+
 class ProgramView(FrameView):
     """Hình chương trình + khung biến đổi của clip đang chọn (kéo để di chuyển, kéo góc để đổi cỡ)."""
     transformEdited = pyqtSignal()
@@ -1206,7 +1255,10 @@ class ProgramMonitor(QWidget):
             ("camera", "Export Frame (Ctrl+Shift+E)", lambda: self.ctl.export_frame()),
             ("safe", "Safe Margins", self._toggle_safe),
             ("compare", "Comparison View — compare with a reference frame (for shot matching)", self.toggle_compare),
+            ("fullscreen", "Full Screen (Ctrl+`) — Esc to leave", lambda: self.ctl.toggle_fullscreen()),
         ])
+        self.btn_fullscreen = btns["fullscreen"]
+        self.btn_fullscreen.setCheckable(True)
         self.btn_compare = btns["compare"]
         self.btn_compare.setCheckable(True)
         self.btn_compare.setIcon(theme.icon("compare", 18, "#b4b4b4", theme.ACCENT_2))

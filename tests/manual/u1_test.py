@@ -99,6 +99,7 @@ check(tlm.track_h(v1) == tlm.TRACK_H["video"], "new video track uses the compact
 def name_ink(height):
     v1.height = height
     tl.update_height()
+    w.timeline_panel.track_sa.verticalScrollBar().setValue(0)   # the timeline opens centred on V1 / A1
     pump(10)
     img = tl.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
     tr, ty, h = next(r for r in tl.rows() if r[0].id == v1.id)
