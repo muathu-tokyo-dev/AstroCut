@@ -11,6 +11,8 @@ from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLabel, QSpi
 from . import recent
 
 LEAD_MAX = 5
+LATENCY_AUTO = -1       # "Latency compensation (ms)" setting: measure it from the recorder
+LATENCY_MAX = 1000      # ms
 
 
 def settings_values() -> tuple[int, int]:
@@ -32,6 +34,21 @@ def save_settings(countdown: int, preroll: int) -> None:
     st.sync()
 
 
+def latency_setting() -> int:
+    """Latency compensation in ms, or LATENCY_AUTO (the default: what the recorder measured)."""
+    try:
+        v = int(recent.settings().value("vo_latency", LATENCY_AUTO))
+    except (TypeError, ValueError):
+        return LATENCY_AUTO
+    return LATENCY_AUTO if v < 0 else min(LATENCY_MAX, v)
+
+
+def save_latency(ms: int) -> None:
+    st = recent.settings()
+    st.setValue("vo_latency", LATENCY_AUTO if int(ms) < 0 else min(LATENCY_MAX, int(ms)))
+    st.sync()
+
+
 class SettingsDialog(QDialog):
     """Voice-over Record Settings: countdown before recording, pre-roll playback before the punch-in."""
 
@@ -48,11 +65,20 @@ class SettingsDialog(QDialog):
         self.preroll.setRange(0, LEAD_MAX)
         self.preroll.setSuffix(" s")
         self.preroll.setValue(pre)
+        self.latency = QSpinBox()
+        self.latency.setRange(LATENCY_AUTO, LATENCY_MAX)
+        self.latency.setSingleStep(10)
+        self.latency.setSpecialValueText("Auto")       # shown at the minimum (-1)
+        self.latency.setSuffix(" ms")
+        self.latency.setValue(latency_setting())
         f.addRow("Countdown", self.countdown)
         f.addRow("Pre-roll", self.preroll)
+        f.addRow("Latency compensation (ms)", self.latency)
         note = QLabel("Countdown: 3-2-1 in the Program Monitor before recording starts.\n"
                       "Pre-roll: the timeline starts playing this much before the playhead so you hear\n"
-                      "your cue; recording (and the new clip) still start at the playhead.")
+                      "your cue; recording (and the new clip) still start at the playhead.\n"
+                      "Latency compensation: the microphone starts a little late; the take is moved later\n"
+                      "by this much so it lines up with the picture. Auto = measured for each take.")
         note.setObjectName("Dim")
         f.addRow(note)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -62,16 +88,22 @@ class SettingsDialog(QDialog):
 
     def accept(self):
         save_settings(self.countdown.value(), self.preroll.value())
+        save_latency(self.latency.value())
         super().accept()
 
 
 class MicRecorder(QObject):
-    """Thin wrapper over QMediaRecorder so the editor (and tests) only see start/stop + signals."""
+    """Thin wrapper over QMediaRecorder so the editor (and tests) only see start/stop + signals.
+    `latency` (s, None until known): how long after the record request the first sound was captured,
+    measured from the recorder's own duration: at a moment `now` (ms since the request) the file holds
+    `duration` ms, so recording began at now - duration. The smallest estimate of the first 2 s is kept."""
     stopped = pyqtSignal(str)        # file written
     failed = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.latency = None
+        self._clock = QElapsedTimer()
         self._rec = None
         self._session = None
         self._path = ""
@@ -97,6 +129,10 @@ class MicRecorder(QObject):
         self._rec.setMediaFormat(fmt)
         self._rec.setQuality(QMediaRecorder.Quality.HighQuality)
         self._rec.setOutputLocation(QUrl.fromLocalFile(path))
+        try:
+            self._rec.durationChanged.connect(self.note_duration)      # qint64: connects (unlike enums)
+        except Exception:
+            pass                                                        # _check polls it anyway
         # PyQt6 cannot connect QMediaRecorder's enum-typed signals (recorderStateChanged / errorOccurred:
         # "connect() failed ... unislot()"), so the state is polled instead.
         self._stopping = False
@@ -104,8 +140,20 @@ class MicRecorder(QObject):
             self._poll = QTimer(self)
             self._poll.setInterval(50)
             self._poll.timeout.connect(self._check)
+        self.latency = None
+        self._clock.start()
         self._rec.record()
         self._poll.start()
+
+    def note_duration(self, dur_ms, now_ms=None):
+        """A duration reading of the file being recorded (ms); `now_ms` = ms since the request (tests)."""
+        if dur_ms is None or dur_ms <= 0 or not (self._clock.isValid() or now_ms is not None):
+            return
+        now = float(self._clock.elapsed() if now_ms is None else now_ms)
+        if now > 2000 and self.latency is not None:
+            return
+        est = max(0.0, min(LATENCY_MAX, now - float(dur_ms))) / 1000.0
+        self.latency = est if self.latency is None else min(self.latency, est)
 
     def stop(self):
         if self._rec is not None:
@@ -118,6 +166,7 @@ class MicRecorder(QObject):
         if rec is None:
             self._poll.stop()
             return
+        self.note_duration(rec.duration())
         if rec.error() != QMediaRecorder.Error.NoError:
             self._poll.stop()
             self._rec = None
@@ -141,6 +190,7 @@ class VoiceOver(QObject):
         self.rec = None
         self.track_id = ""
         self.start_t = 0.0
+        self.last_latency = 0.0         # s the last take was moved later (mic start latency)
         self._lead = None               # countdown / pre-roll in progress: {"path", "lead", "pre", "cd"}
         self._clock = QElapsedTimer()
         self._timer = QTimer(self)
@@ -267,28 +317,45 @@ class VoiceOver(QObject):
         self.stateChanged.emit(False, self.track_id)
         self.w.statusBar().showMessage(f"Voice-over failed: {msg}", 6000)
 
+    def compensation(self, rec=None) -> float:
+        """Seconds to move the take later: the setting, or (Auto) what the recorder measured (0 if nothing)."""
+        ms = latency_setting()
+        if ms != LATENCY_AUTO:
+            return ms / 1000.0
+        lat = getattr(rec, "latency", None)
+        try:
+            return max(0.0, min(LATENCY_MAX / 1000.0, float(lat))) if lat is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
     def _finished(self, path):
+        rec = self.rec or self.sender()
         self.rec = None
+        self.last_latency = self.compensation(rec)
         self.stateChanged.emit(False, self.track_id)
         if not path or not os.path.exists(path) or os.path.getsize(path) < 100:
             self.w.statusBar().showMessage("Voice-over: nothing was recorded.", 5000)
             return
         s = self.w.s
-        # a take recorded over an earlier voice-over clip (same track, starting under it) stacks with it
+        # a take recorded over an earlier voice-over clip (same track, starting under it) stacks with it;
+        # earlier takes were moved later by their own latency, so a punch-in a little before one counts
+        tol = 1e-3 + (self.last_latency + 0.1 if self.last_latency > 0 else 0.0)
         prev = next((c for c in s.project.clips if c.track_id == self.track_id and c.kind == "audio"
-                     and c.start - 1e-3 <= self.start_t < c.end - 1e-3
+                     and c.start - tol <= self.start_t < c.end - 1e-3
                      and (c.takes or os.path.dirname(os.path.abspath(c.path)) == os.path.abspath(self.folder()))),
                     None)
         takes = (list(prev.takes) or [prev.path]) if prev is not None else []
         prev_end = prev.end if prev is not None else 0.0
-        made = s.place_media(path, self.start_t, None, video=False, audio=True, atrack=self.track_id)
+        # the mic starts late: the first sound of the file was heard `last_latency` after the punch-in
+        at = round(self.start_t + self.last_latency, 4)
+        made = s.place_media(path, at, None, video=False, audio=True, atrack=self.track_id)
         if made and prev is not None:
             # the new take replaces the old one entirely: drop what is left of it (a shorter take
             # would otherwise leave the old take's tail behind as a separate clip)
             ids = {c.id for c in made}
             s.project.clips = [c for c in s.project.clips if c.id in ids or not (
                 c.track_id == self.track_id and c.path == prev.path
-                and c.start >= self.start_t - 1e-3 and c.end <= prev_end + 1e-3)]
+                and c.start >= self.start_t - tol and c.end <= prev_end + 1e-3)]
         if made:
             for c in made:
                 c.role = "dialogue"
@@ -296,4 +363,5 @@ class VoiceOver(QObject):
                     c.takes = takes + [path]
             s.select([c.id for c in made], linked=False)
             s.structure()
-            self.w.statusBar().showMessage(f"Voice-over added: {os.path.basename(path)}", 5000)
+            lat = f" (latency {self.last_latency * 1000:.0f} ms compensated)" if self.last_latency > 0 else ""
+            self.w.statusBar().showMessage(f"Voice-over added: {os.path.basename(path)}{lat}", 5000)
