@@ -8,7 +8,7 @@ import math
 import numpy as np
 from PyQt6.QtCore import QEvent, QPointF, QTimer, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QPolygonF
-from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu, QScrollArea,
+from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMenu, QScrollArea,
                              QSizePolicy, QSlider, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
 from . import theme
@@ -67,6 +67,128 @@ TOOLS = [
     ("zoom", "Zoom Tool (Z)\nClick: zoom in • Alt+click: zoom out • drag: zoom to that range", "Z"),
     ("type", "Type Tool (T)", "T"),
 ]
+# Tools column groups (like Premiere): one button per group shows the group's last used tool; a small
+# triangle marks groups with more tools, shown in a row when the mouse rests on the button
+TOOL_GROUPS = [["select"], ["track_fwd"], ["ripple", "rolling", "rate"], ["razor"], ["slip", "slide"],
+               ["pen", "rect", "ellipse"], ["hand", "zoom"], ["type"]]
+TOOLS_W = (38, 240)     # Tools column width range (dragged by its right edge)
+
+
+class _ToolPopup(QFrame):
+    """A row with every tool of a group, next to its button; closes when the mouse leaves both."""
+    def __init__(self, panel, grp, anchor):
+        super().__init__(anchor, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint)
+        self.setObjectName("ToolPopup")
+        self.setStyleSheet(f"#ToolPopup {{ background:{theme.PANEL}; border:1px solid #555; }}"
+                           "QToolButton:checked { background:#303030; }")
+        self.anchor = anchor
+        h = QHBoxLayout(self)
+        h.setContentsMargins(3, 3, 3, 3)
+        h.setSpacing(2)
+        for key in grp:
+            h.addWidget(panel.tool_buttons[key])
+            panel.tool_buttons[key].show()
+        self.adjustSize()
+        self._t = QTimer(self)
+        self._t.timeout.connect(self._check)
+
+    def open(self):
+        a = self.anchor
+        self.move(a.mapToGlobal(a.rect().topRight()) + QPointF(2, -3).toPoint())
+        self.show()
+        self._t.start(150)
+
+    def hideEvent(self, e):
+        self._t.stop()
+        super().hideEvent(e)
+
+    def _check(self):
+        pos = QCursor.pos()
+        inside = self.frameGeometry().adjusted(-6, -6, 6, 6).contains(pos)
+        a = self.anchor
+        if not inside and not a.rect().contains(a.mapFromGlobal(pos)):
+            self.close()
+
+
+class ToolGroupButton(QToolButton):
+    def __init__(self, panel, grp):
+        super().__init__()
+        self.panel, self.grp, self.current = panel, grp, grp[0]
+        self.setCheckable(True)
+        self.setFixedSize(30, 30)
+        self.setIconSize(QSize(20, 20))
+        self.clicked.connect(lambda: panel.s.set_tool(self.current))
+        self._hover = QTimer(self)
+        self._hover.setSingleShot(True)
+        self._hover.timeout.connect(self.show_group)
+        self.popup = None
+        self.set_current(grp[0])
+
+    def set_current(self, key):
+        self.current = key
+        tip = next(t for k, t, _ in TOOLS if k == key)
+        self.setIcon(theme.icon(key, 20, "#bdbdbd", theme.ACCENT_2))
+        self.setToolTip(tip + ("\n(rest the mouse here for the other tools of this group)" if len(self.grp) > 1 else ""))
+
+    def show_group(self):
+        if len(self.grp) < 2 or not self.isVisible():
+            return
+        if self.popup is None:
+            self.popup = _ToolPopup(self.panel, self.grp, self)
+        if not self.popup.isVisible():
+            self.popup.open()
+
+    def enterEvent(self, e):
+        if len(self.grp) > 1:
+            self._hover.start(350)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._hover.stop()
+        super().leaveEvent(e)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if len(self.grp) > 1:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#bdbdbd"))
+            w, h = self.width(), self.height()
+            p.drawPolygon(QPolygonF([QPointF(w - 2, h - 8), QPointF(w - 2, h - 2), QPointF(w - 8, h - 2)]))
+            p.end()
+
+
+class _ToolsGrip(QWidget):
+    """Right edge of the Tools column: drag to widen it toward the timeline."""
+    def __init__(self, panel):
+        super().__init__()
+        self.panel = panel
+        self.setFixedWidth(5)
+        self.setCursor(Qt.CursorShape.SizeHorCursor)
+        self.setToolTip("Drag to resize the Tools column")
+        self._x0 = None
+
+    def paintEvent(self, e):
+        QPainter(self).fillRect(self.rect(), QColor(theme.GUTTER))
+
+    def mousePressEvent(self, e):
+        self._x0 = (e.globalPosition().x(), self.panel.tools_width)
+
+    def mouseMoveEvent(self, e):
+        if self._x0 is not None:
+            self.panel.set_tools_width(int(self._x0[1] + e.globalPosition().x() - self._x0[0]))
+
+    def mouseReleaseEvent(self, e):
+        if self._x0 is not None:
+            self._x0 = None
+            from .recent import settings
+            settings().setValue("tools_width", self.panel.tools_width)
+
+    def mouseDoubleClickEvent(self, e):
+        self.panel.set_tools_width(TOOLS_W[0])
+
+
 # tools that act like the Selection Tool inside the timeline (they draw in the Program Monitor)
 SELECT_LIKE = ("select", "type", "pen", "rect", "ellipse")
 
@@ -1758,6 +1880,32 @@ class ZoomScrollBar(QWidget):
 class TimelinePanel(QWidget):
     """Panel Timeline: thanh công cụ dọc (Tools) + timeline + đồng hồ âm thanh."""
 
+    def set_tools_width(self, w: int):
+        """Width of the Tools column; the group buttons flow into as many columns as fit."""
+        w = max(TOOLS_W[0], min(TOOLS_W[1], int(w)))
+        if w == self.tools_width:
+            return
+        self.tools_width = w
+        self.tools_sa.setFixedWidth(w)
+        cols = max(1, (w - 5) // 33)
+        for b in self.group_buttons:
+            self.tools_grid.removeWidget(b)
+        for i, b in enumerate(self.group_buttons):
+            self.tools_grid.addWidget(b, i // cols, i % cols)
+
+    def _pick_tool(self, key):
+        self.s.set_tool(key)
+        for b in self.group_buttons:
+            if b.popup is not None:
+                b.popup.close()
+
+    def _tool_changed(self, key):
+        self.tool_buttons[key].setChecked(True)
+        for b in self.group_buttons:
+            if key in b.grp:
+                b.set_current(key)
+            b.setChecked(key in b.grp)
+
     def __init__(self, session: Session, assets, meter: QWidget | None = None):
         super().__init__()
         self.s = session
@@ -1767,13 +1915,14 @@ class TimelinePanel(QWidget):
         # công cụ
         tools = QWidget()
         tools.setObjectName("ToolsColumn")
-        tools.setFixedWidth(38)
         tools.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        tools.setStyleSheet(f"#ToolsColumn {{ background:{theme.PANEL}; border-right:4px solid {theme.GUTTER}; }}"
+        tools.setStyleSheet(f"#ToolsColumn {{ background:{theme.PANEL}; }}"
                             "QToolButton:checked { background:#303030; }")
-        tl = QVBoxLayout(tools)
-        tl.setContentsMargins(2, 8, 6, 6)
-        tl.setSpacing(3)
+        self.tools_grid = QGridLayout(tools)
+        self.tools_grid.setContentsMargins(3, 8, 2, 6)
+        self.tools_grid.setSpacing(3)
+        self.tools_grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        # one button per tool (shown in the group rows) + one button per group in the column
         self.tool_group = QButtonGroup(self)
         self.tool_buttons = {}
         for key, tip, sc in TOOLS:
@@ -1783,25 +1932,33 @@ class TimelinePanel(QWidget):
             b.setToolTip(tip)
             b.setCheckable(True)
             b.setFixedSize(30, 30)
-            b.clicked.connect(lambda _, k=key: self.s.set_tool(k))
+            b.clicked.connect(lambda _, k=key: self._pick_tool(k))
+            b.hide()
             self.tool_group.addButton(b)
             self.tool_buttons[key] = b
-            tl.addWidget(b)
-        tl.addStretch(1)
+        self.group_buttons = [ToolGroupButton(self, grp) for grp in TOOL_GROUPS]
         self.tool_buttons["select"].setChecked(True)
-        session.toolChanged.connect(lambda k: self.tool_buttons[k].setChecked(True))
+        self.group_buttons[0].setChecked(True)
+        session.toolChanged.connect(self._tool_changed)
         # The tool column scrolls (mouse wheel) instead of forcing a tall minimum height, so the
         # monitors above the timeline can be dragged down as far as the user wants.
-        tools_sa = QScrollArea()
+        self.tools_sa = tools_sa = QScrollArea()
         tools_sa.setObjectName("ToolsScroll")
         tools_sa.setWidget(tools)
         tools_sa.setWidgetResizable(True)
-        tools_sa.setFixedWidth(38)
         tools_sa.setFrameShape(QFrame.Shape.NoFrame)
         tools_sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         tools_sa.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         tools_sa.setMinimumHeight(0)
         lay.addWidget(tools_sa)
+        lay.addWidget(_ToolsGrip(self))
+        from .recent import settings
+        try:
+            w0 = int(settings().value("tools_width", TOOLS_W[0]))
+        except (TypeError, ValueError):
+            w0 = TOOLS_W[0]
+        self.tools_width = 0
+        self.set_tools_width(w0)
 
         mid = QWidget()
         mv = QVBoxLayout(mid)

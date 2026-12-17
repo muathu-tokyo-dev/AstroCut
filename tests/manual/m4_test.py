@@ -96,12 +96,14 @@ tree = w.effects.tree if hasattr(w, "effects") else None
 if tree is None:
     from editor.panels.color_fx import EffectsPanel
     tree = w.findChild(EffectsPanel).tree
-for i in range(tree.topLevelItemCount()):
-    top = tree.topLevelItem(i)
-    for j in range(top.childCount()):
-        k = top.child(j).data(0, Qt.ItemDataRole.UserRole)
+def walk(node):
+    for j in range(node.childCount()):
+        k = node.child(j).data(0, Qt.ItemDataRole.UserRole)
         if k and k.startswith("vfx:"):
             eff_items.append(k[4:])
+        walk(node.child(j))
+for i in range(tree.topLevelItemCount()):
+    walk(tree.topLevelItem(i))
 check(set(eff_items) == set(fx.EFFECT_DEFS), f"Effects panel lists the 7 video effects ({len(eff_items)})")
 
 w.apply_effect_to(s.project.clip(aA.id), "vfx:black_white")

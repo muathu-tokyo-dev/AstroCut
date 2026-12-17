@@ -124,7 +124,18 @@ check(abs(int(px[0]) - 0xc0) < 12 and abs(int(px[2]) - 0x30) < 12, f"green scree
 
 # Effects panel lists the new categories
 cats = [w.effects.tree.topLevelItem(i).text(0) for i in range(w.effects.tree.topLevelItemCount())]
-check("Video Effects › Keying" in cats and "Video Effects › Stylize" in cats, "Effects panel categories")
+ve = next(w.effects.tree.topLevelItem(i) for i in range(w.effects.tree.topLevelItemCount())
+          if w.effects.tree.topLevelItem(i).text(0) == "Video Effects")
+subs = [ve.child(i).text(0) for i in range(ve.childCount())]
+check("Keying" in subs and "Stylize" in subs and not any("›" in c for c in cats),
+      f"Effects panel: Video Effects folder holds the category folders ({subs})")
+check(all(ve.child(i).child(0).data(0, Qt.ItemDataRole.UserRole).startswith("vfx:") for i in range(ve.childCount())),
+      "category folders hold the effects")
+w.effects.search.setText("key")
+ve2 = next(w.effects.tree.topLevelItem(i) for i in range(w.effects.tree.topLevelItemCount())
+           if w.effects.tree.topLevelItem(i).text(0) == "Video Effects")
+check(ve2.isExpanded() and ve2.childCount() >= 1 and ve2.child(0).isExpanded(), "search opens the matching sub-folders")
+w.effects.search.setText("")
 check("Presets" not in cats, "no Presets folder while there are none")
 
 # ---------------- Effect Controls: drag reorder via the header drop

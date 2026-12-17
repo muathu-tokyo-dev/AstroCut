@@ -20,14 +20,15 @@ from ..timeline import EFFECT_MIME
 from ..widgets import Section, gradient_slider_style, sub_label, value_label
 from .color_widgets import CHANNEL_COLORS, ColorWheel, CurveEditor
 
+# a folder is (name, [children]); a leaf is (key, name)
 EFFECT_TREE = [
     ("Color Presets", [(f"lumetri:{n}", n) for n in PRESETS if n != "Original"]),
     ("Audio Effects", [("audio:dialogue", "Dialogue – denoise & clarity"),
                            ("audio:denoise", "DeNoise"),
                            ("audio:music_duck", "Music – Auto Ducking")]),
     ("Audio Transitions", [("afade", "Constant Power")]),
-    *[(f"Video Effects › {cat}", [(f"vfx:{k}", d["name"]) for k, d in EFFECT_DEFS.items() if d["cat"] == cat])
-      for cat in EFFECT_CATEGORIES],
+    ("Video Effects", [(cat, [(f"vfx:{k}", d["name"]) for k, d in EFFECT_DEFS.items() if d["cat"] == cat])
+                       for cat in EFFECT_CATEGORIES]),
     ("Video Transitions", [(f"trans:{k}", v) for k, v in TRANSITIONS.items()]),
 ]
 
@@ -74,20 +75,35 @@ class EffectsPanel(QWidget):
         q = self.search.text().strip().lower()
         self.tree.clear()
         presets = [(f"preset:{p['name']}", p["name"]) for p in fx_presets.load()]
-        for cat, items in ([("Presets", presets)] if presets else []) + EFFECT_TREE:
-            top = QTreeWidgetItem([cat])
-            top.setIcon(0, theme.icon("folder", 16, "#e0b050"))
-            top.setFlags(top.flags() & ~Qt.ItemFlag.ItemIsDragEnabled)
-            for key, name in items:
-                if q and q not in name.lower():
+        def folder(name, items):
+            node = QTreeWidgetItem([name])
+            node.setIcon(0, theme.icon("folder", 16, "#e0b050"))
+            node.setFlags(node.flags() & ~Qt.ItemFlag.ItemIsDragEnabled)
+            for a, b in items:
+                if isinstance(b, list):          # sub-folder
+                    sub = folder(a, b)
+                    if sub is not None:
+                        node.addChild(sub)
                     continue
-                it = QTreeWidgetItem([name])
-                it.setData(0, Qt.ItemDataRole.UserRole, key)
+                if q and q not in b.lower():
+                    continue
+                it = QTreeWidgetItem([b])
+                it.setData(0, Qt.ItemDataRole.UserRole, a)
                 it.setIcon(0, theme.icon("new", 14, "#9ab"))
-                top.addChild(it)
-            if top.childCount():
+                node.addChild(it)
+            return node if node.childCount() else None
+
+        for cat, items in ([("Presets", presets)] if presets else []) + EFFECT_TREE:
+            top = folder(cat, items)
+            if top is not None:
                 self.tree.addTopLevelItem(top)
-                top.setExpanded(bool(q) or cat.startswith("Video Transitions"))
+                top.setExpanded(bool(q) or cat == "Video Transitions")
+                if q:                            # searching: open every sub-folder with a match
+                    stack = [top]
+                    while stack:
+                        n = stack.pop()
+                        n.setExpanded(True)
+                        stack += [n.child(i) for i in range(n.childCount()) if n.child(i).childCount()]
 
     def _menu(self, pos):
         it = self.tree.itemAt(pos)
