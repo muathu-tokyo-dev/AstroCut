@@ -7,8 +7,8 @@ import math
 
 import numpy as np
 from PyQt6.QtCore import QEvent, QPointF, QTimer, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QPolygonF
-from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMenu, QScrollArea,
+from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QKeySequence, QPainter, QPainterPath, QPen, QPolygonF, QShortcut
+from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QScrollArea,
                              QSizePolicy, QSlider, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
 from . import theme
@@ -1166,6 +1166,13 @@ class TimelineCanvas(QWidget):
                     if rect.contains(pos):
                         QToolTip.showText(e.globalPos(), self.HEADER_TIPS[key].format(kind=tr.kind), self)
                         return True
+            mk = self.marker_at(pos)
+            if mk is not None:
+                tip = f"<b>{mk.get('name', '')}</b> — {fmt_tc(mk['t'], self.pr.fps)}"
+                if mk.get("comment"):
+                    tip += "<br>" + mk["comment"].replace("\n", "<br>")
+                QToolTip.showText(e.globalPos(), tip + "<br><i>Double-click to edit • right-click for color</i>", self)
+                return True
             QToolTip.hideText()
             e.ignore()
             return True
@@ -1502,6 +1509,11 @@ class TimelineCanvas(QWidget):
             if tr is not None and not any(rect.contains(pos) for _, rect, _ in self._header_buttons(tr, ty, h)):
                 self.toggle_track_size(tr)
             return
+        mk = self.marker_at(pos)
+        if mk is not None:
+            self._drag = None
+            self.edit_marker(mk)
+            return
         c, r, tr = self.clip_at(e.position())
         if c is not None:
             self.clipDoubleClicked.emit(c.id)
@@ -1545,8 +1557,58 @@ class TimelineCanvas(QWidget):
         e.accept()
 
     # ------------------------------------------------ menu chuột phải
+    # ------------------------------------------------ markers on the ruler
+    def marker_at(self, pos):
+        """The marker under a ruler position (within 6 px), else None."""
+        if pos.y() >= self.ruler_y() + RULER_H or pos.x() < HEADER_W:
+            return None
+        best = min(self.pr.markers, key=lambda m: abs(self.x_of(m["t"]) - pos.x()), default=None)
+        return best if best is not None and abs(self.x_of(best["t"]) - pos.x()) <= 6 else None
+
+    def edit_marker(self, mk) -> bool:
+        from .panels.info_panels import MarkerDialog
+        dlg = MarkerDialog(mk, self.pr.fps, self)
+        hook = getattr(self, "_dialog_hook", None)     # tests fill the dialog instead of exec()
+        if hook is not None:
+            ok = bool(hook(dlg))
+        else:
+            ok = dlg.exec() == 1
+        if ok and dlg.apply():
+            self.s.commit()
+            return True
+        return False
+
+    def set_marker_color(self, mk, col):
+        if mk.get("color") != col:
+            mk["color"] = col
+            self.s.commit()
+
+    def delete_marker(self, mk):
+        if mk in self.pr.markers:
+            self.pr.markers.remove(mk)
+            self.s.commit()
+
+    def marker_menu(self, mk) -> QMenu:
+        from .model import MARKER_COLORS
+        from .panels.info_panels import _swatch
+        m = QMenu(self)
+        m.addAction("Edit Marker…", lambda: self.edit_marker(mk))
+        cm = m.addMenu("Marker Color")
+        for name, col in MARKER_COLORS.items():
+            a = cm.addAction(_swatch(col), name, lambda col=col: self.set_marker_color(mk, col))
+            a.setCheckable(True)
+            a.setChecked(mk.get("color", "").lower() == col.lower())
+        m.addSeparator()
+        m.addAction("Go to Marker", lambda: self.s.set_playhead(mk["t"]))
+        m.addAction("Clear Marker", lambda: self.delete_marker(mk))
+        return m
+
     def contextMenuEvent(self, e):
         pos = QPointF(e.pos())
+        mk = self.marker_at(pos)
+        if mk is not None:
+            self.marker_menu(mk).exec(e.globalPos())
+            return
         m = QMenu(self)
         if pos.x() < HEADER_W:
             tr, _, _ = self.track_at(pos.y())
@@ -1731,6 +1793,7 @@ class TimelineCanvas(QWidget):
             return
         tr, t = self._drop_pos(e)
         items = []
+        conform = True
         if md.hasFormat(MEDIA_MIME):
             for line in bytes(md.data(MEDIA_MIME)).decode("utf-8").split("\n"):
                 parts = line.split("|")
@@ -1745,6 +1808,9 @@ class TimelineCanvas(QWidget):
         insert = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
         made_ids = []
         for path, a, b, part in items:
+            if conform and not path.startswith("seq:"):
+                self.s.conform_to_media(path)   # first clip into an untouched sequence sets its format
+            conform = False
             if path.startswith("seq:"):     # a sequence dropped in: nest it
                 c = self.s.place_sequence(path[4:], t, tr.id if tr else None, "insert" if insert else "overwrite")
                 made = [c] if c else []
@@ -1759,6 +1825,33 @@ class TimelineCanvas(QWidget):
             self.s.select(made_ids, linked=False)
             self.s.structure()
         e.acceptProposedAction()
+
+
+class _TabRename(QLineEdit):
+    """In-place editor over a sequence tab: Enter / focus out keeps, Esc cancels."""
+    done = pyqtSignal(str, bool)
+
+    def __init__(self, parent, text):
+        super().__init__(text, parent)
+        self._sent = False
+
+    def _finish(self, ok):
+        if not self._sent:
+            self._sent = True
+            self.done.emit(self.text(), ok)
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key.Key_Escape:
+            self._finish(False)
+            return
+        if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._finish(True)
+            return
+        super().keyPressEvent(e)
+
+    def focusOutEvent(self, e):
+        super().focusOutEvent(e)
+        self._finish(True)
 
 
 class ZoomScrollBar(QWidget):
@@ -1980,13 +2073,15 @@ class TimelinePanel(QWidget):
         self.seq_tabs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.seq_tabs.customContextMenuRequested.connect(self._tab_menu)
         self.seq_tabs.currentChanged.connect(self._tab_changed)
-        self.seq_tabs.tabBarDoubleClicked.connect(lambda i: self.rename_sequence(self.seq_tabs.tabData(i)))
+        # rename in place: double-click a tab, click the open tab again, or F2
+        self.seq_tabs.tabBarDoubleClicked.connect(self.start_tab_rename)
+        self.seq_tabs.tabBarClicked.connect(
+            lambda i: i == self.seq_tabs.currentIndex() and QTimer.singleShot(0, lambda: self.start_tab_rename(i)))
+        f2 = QShortcut(QKeySequence("F2"), self)
+        f2.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        f2.activated.connect(lambda: self.start_tab_rename(self.seq_tabs.currentIndex()))
+        self.tab_edit = None
         trl.addWidget(self.seq_tabs)
-        plus = QToolButton()
-        plus.setIcon(theme.icon("plus", 16))
-        plus.setToolTip("New Sequence")
-        plus.clicked.connect(lambda: self.s.new_sequence())
-        trl.addWidget(plus)
         trl.addStretch(1)
         mv.addWidget(tabrow)
         bar = QWidget()
@@ -2081,6 +2176,27 @@ class TimelinePanel(QWidget):
         sid = self.seq_tabs.tabData(i)
         if sid and sid != self.s.project.seq_id:
             self.s.switch_sequence(sid)
+
+    def start_tab_rename(self, i):
+        sid = self.seq_tabs.tabData(i) if i >= 0 else None
+        m = self.s.project.seq_meta(sid) if sid else None
+        if m is None or (self.tab_edit is not None and self.tab_edit.isVisible()):
+            return
+        ed = _TabRename(self.seq_tabs, m["name"])
+        ed.setGeometry(self.seq_tabs.tabRect(i).adjusted(4, 3, -22, -3))
+        ed.done.connect(lambda name, ok: self._tab_renamed(sid, name, ok))
+        ed.show()
+        ed.setFocus()
+        ed.selectAll()
+        self.tab_edit = ed
+
+    def _tab_renamed(self, sid, name, ok):
+        ed, self.tab_edit = self.tab_edit, None
+        if ed is not None:
+            ed.hide()
+            ed.deleteLater()
+        if ok:
+            self.s.rename_sequence(sid, name)
 
     def rename_sequence(self, sid):
         m = self.s.project.seq_meta(sid) if sid else None

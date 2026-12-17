@@ -184,8 +184,24 @@ def _drag_line(project, key: str) -> str:
     return f"{sc['path']}|{sc['in']}|{sc['out']}" if sc else key
 
 
+# label colors by type: a thin stripe at the start of each List View row (like Premiere)
+LABEL_COLORS = {"Video": "#5b7be8", "Audio": "#2fb5a0", "Image": "#b07ad8", "Sequence": "#3fbf4a",
+                "Subclip": "#e0a040", "Bin": "#c8a040"}
+
+
+def label_color(kind: str) -> str | None:
+    return LABEL_COLORS.get((kind or "").split(" (")[0])
+
+
 class _Tree(_FileDrop, QTreeWidget):
     project = None      # callable returning the Project (set by ProjectPanel)
+
+    def drawRow(self, painter, option, index):
+        super().drawRow(painter, option, index)
+        col = label_color(index.siblingAtColumn(1).data())
+        if col:
+            r = option.rect
+            painter.fillRect(r.x(), r.y() + 2, 4, r.height() - 4, QColor(col))
 
     def mimeData(self, items):
         md = QMimeData()
@@ -476,9 +492,9 @@ class ProjectPanel(QWidget):
             b.clicked.connect(fn)
             bl.addWidget(b)
             return b
-        tb("list", "List View", lambda: self.stack.setCurrentIndex(1))
-        tb("grid", "Icon View (hover over a clip to scrub it)", lambda: self.stack.setCurrentIndex(VIEW_ICON))
-        tb("freeform", "Freeform View (arrange clips anywhere)", lambda: self.stack.setCurrentIndex(VIEW_FREE))
+        tb("list", "List View", lambda: self.set_view(VIEW_LIST))
+        tb("grid", "Icon View (hover over a clip to scrub it)", lambda: self.set_view(VIEW_ICON))
+        tb("freeform", "Freeform View (arrange clips anywhere)", lambda: self.set_view(VIEW_FREE))
         self.thumb_size = QSlider(Qt.Orientation.Horizontal)
         self.thumb_size.setRange(THUMB_MIN, THUMB_MAX)
         self.thumb_size.setFixedWidth(90)
@@ -495,11 +511,7 @@ class ProjectPanel(QWidget):
         tb("export", "Import Media (Ctrl+I)", self.importRequested.emit)
         tb("folder", "New Bin", self.new_bin)
         b = tb("new", "New Item", lambda: None)
-        nm = QMenu(b)
-        for key, name in (("color", "Color Matte"), ("adjust", "Adjustment Layer"),
-                          ("text", "Text"), ("rect", "Rectangle"), ("ellipse", "Ellipse")):
-            nm.addAction(name, lambda k=key: self.newItem.emit(k))
-        b.setMenu(nm)
+        b.setMenu(self.new_item_menu(b))
         b.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         tb("trash", "Clear selected unused media", self.remove_selected)
         v.addWidget(bottom)
@@ -508,11 +520,54 @@ class ProjectPanel(QWidget):
         sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         sc.activated.connect(lambda: self.set_poster_frame())
         self.set_thumb_size(self.thumb_size.value(), save=False)
+        try:          # List View unless the user picked another view last time
+            view = int(recent.settings().value("project_view", VIEW_LIST))
+        except (TypeError, ValueError):
+            view = VIEW_LIST
+        self.stack.setCurrentIndex(view if view in (VIEW_ICON, VIEW_LIST, VIEW_FREE) else VIEW_LIST)
+        self.tree.setIndentation(14)
         session.mediaAdded.connect(lambda m: (self.assets.request(m), self.rebuild()))
         session.projectReset.connect(self._on_reset)
         session.sequencesChanged.connect(self._on_sequences)
         assets.updated.connect(self._refresh_icon)
         assets.scrubReady.connect(self._on_scrub_ready)
+
+    def set_view(self, view: int):
+        self.stack.setCurrentIndex(view)
+        recent.settings().setValue("project_view", view)
+
+    def rename_item(self, key: str):
+        """Rename a sequence, subclip, bin or clip name (List View edits in place, like F2)."""
+        if self.stack.currentIndex() == VIEW_LIST:
+            for it in self._all_tree_items():
+                if it.data(0, ROLE_PATH) == key:
+                    self.tree.setCurrentItem(it)
+                    self.tree.editItem(it, 0)
+                    return
+        pr = self.s.project
+        if key.startswith("seq:"):
+            m = pr.seq_meta(key[4:])
+            if m is not None:
+                name, ok = QInputDialog.getText(self, "Rename", "Name:", text=m["name"])
+                if ok:
+                    self.s.rename_sequence(key[4:], name)
+
+    def _all_tree_items(self):
+        out, stack = [], [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+        while stack:
+            it = stack.pop()
+            out.append(it)
+            stack += [it.child(i) for i in range(it.childCount())]
+        return out
+
+    def new_item_menu(self, parent) -> QMenu:
+        nm = QMenu("New Item", parent)
+        nm.addAction("Sequence…", lambda: self.window().new_sequence_dialog())
+        nm.addSeparator()
+        for key, name in (("color", "Color Matte"), ("adjust", "Adjustment Layer"),
+                          ("text", "Text"), ("rect", "Rectangle"), ("ellipse", "Ellipse")):
+            nm.addAction(name, lambda k=key: self.newItem.emit(k))
+        return nm
 
     def set_thumb_size(self, w: int, save: bool = True):
         w = max(THUMB_MIN, min(THUMB_MAX, int(w)))
@@ -938,9 +993,15 @@ class ProjectPanel(QWidget):
         if paths:
             m.addAction("Open Sequence" if paths[0].startswith("seq:") else "Open in Source Monitor",
                         lambda: self.openInSource.emit(paths[0]))
+            m.addAction("Insert at Playhead", lambda: self.window().insert_paths(paths, "insert"))
             m.addAction("Overwrite at Playhead", lambda: self.window().insert_paths(paths, "overwrite"))
             if paths[0].startswith("seq:"):
                 m.addAction("Sequence Settings…", lambda: self.window().sequence_settings(paths[0][4:]))
+            pm0 = self.s.project.media.get(paths[0])
+            if pm0 is not None and pm0.kind == "video":
+                m.addAction("New Sequence From Clip", lambda: self.s.sequence_from_media(paths[0]))
+            if len(paths) == 1 and (paths[0].startswith(("seq:", "sub:")) or self.stack.currentIndex() == VIEW_LIST):
+                m.addAction("Rename (F2)", lambda: self.rename_item(paths[0]))
             mv = m.addMenu("Move to Bin")
             for b in [""] + self.s.project.bins:
                 mv.addAction(b or "(Root)", lambda b=b: self._move_to_bin(paths, b))
@@ -956,9 +1017,15 @@ class ProjectPanel(QWidget):
                 QUrl.fromLocalFile(os.path.dirname(real))))
             m.addSeparator()
             m.addAction("Remove from Project", self.remove_selected)
-        else:
-            m.addAction("Import Media…", self.importRequested.emit)
-            m.addAction("New Bin", self.new_bin)
+        m.addSeparator()
+        m.addMenu(self.new_item_menu(m))
+        m.addAction("New Bin", self.new_bin)
+        m.addAction("Import Media… (Ctrl+I)", self.importRequested.emit)
+        vm = m.addMenu("View")
+        for view, name in ((VIEW_LIST, "List"), (VIEW_ICON, "Icon"), (VIEW_FREE, "Freeform")):
+            a = vm.addAction(name, lambda v=view: self.set_view(v))
+            a.setCheckable(True)
+            a.setChecked(self.stack.currentIndex() == view)
         if self.stack.currentIndex() == VIEW_FREE:
             m.addSeparator()
             g = self.free.group_at(pos)
@@ -973,6 +1040,9 @@ class ProjectPanel(QWidget):
             elif len(paths) >= 2:
                 m.addAction("Group", lambda: self.group_selected())
             m.addAction("Reset Freeform Layout", self.reset_freeform)
+        self._last_menu = m           # tests read the entries
+        if getattr(self, "_no_exec_menu", False):
+            return
         m.exec(self.sender().viewport().mapToGlobal(pos))
 
     def _real(self, key: str) -> str:

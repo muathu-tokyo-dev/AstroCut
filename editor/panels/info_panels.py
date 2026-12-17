@@ -5,7 +5,7 @@ import os
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QBrush, QColor
-from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QHBoxLayout, QHeaderView, QLabel, QListWidget,
+from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QPlainTextEdit, QLineEdit, QAbstractItemView, QComboBox, QHBoxLayout, QHeaderView, QLabel, QListWidget,
                              QListWidgetItem, QMenu, QPushButton, QTableWidget, QTableWidgetItem, QTextBrowser,
                              QVBoxLayout, QWidget)
 
@@ -13,6 +13,46 @@ from .. import theme
 from ..model import MARKER_COLORS
 from ..session import Session
 from ..timeline import fmt_tc
+
+
+class MarkerDialog(QDialog):
+    """Edit one marker: name, color, duration, comments (double-click a marker on the ruler)."""
+    def __init__(self, marker: dict, fps: int, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Marker")
+        self.m, self.fps = marker, fps
+        f = QFormLayout(self)
+        self.name = QLineEdit(marker.get("name", ""))
+        f.addRow("Name:", self.name)
+        self.color = QComboBox()
+        cur = marker.get("color", MARKER_COLORS["Green"]).lower()
+        for n, col in MARKER_COLORS.items():
+            self.color.addItem(_swatch(col), n, col)
+            if col.lower() == cur:
+                self.color.setCurrentIndex(self.color.count() - 1)
+        f.addRow("Color:", self.color)
+        f.addRow("In:", QLabel(fmt_tc(marker["t"], fps)))
+        self.dur = QLineEdit(fmt_tc(marker.get("dur", 0.0), fps))
+        f.addRow("Duration:", self.dur)
+        self.comment = QPlainTextEdit(marker.get("comment", ""))
+        self.comment.setFixedHeight(70)
+        f.addRow("Comments:", self.comment)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+        self.name.selectAll()
+
+    def apply(self) -> bool:
+        """Write the fields into the marker; True when something changed."""
+        new = {"name": self.name.text().strip() or self.m.get("name", ""), "color": self.color.currentData(),
+               "comment": self.comment.toPlainText()}
+        d = parse_tc(self.dur.text(), self.fps)
+        if d is not None:
+            new["dur"] = round(max(0.0, d), 3)
+        changed = any(self.m.get(k) != v for k, v in new.items())
+        self.m.update(new)
+        return changed
 
 
 def parse_tc(text: str, fps: int) -> float | None:

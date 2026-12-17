@@ -22,7 +22,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 **Chạy:** `bash tests/manual/run_all.sh <SCR>` trong Git Bash ở gốc repo (`<SCR>` = thư mục tạm). Script tự tạo `sample.mp4`, chạy mọi test (hoặc chỉ các tên truyền thêm: `run_all.sh <SCR> k1_test m3_test`), in `rc=` từng script, so registry (`REG_SAME`), kết thúc bằng `FAILED SCRIPTS: <n>`. Log ở `<SCR>/out/run_<tên>.log`. Test mới → thêm tên vào biến `ALL`.
 
-- Cả bộ (45 script) mất hơn 10 phút: chạy nền (`run_in_background`), **đọc kết quả trước khi commit**, và **không sửa code khi đang chạy**.
+- Cả bộ (46 script) mất hơn 10 phút: chạy nền (`run_in_background`), **đọc kết quả trước khi commit**, và **không sửa code khi đang chạy**.
 - `e2e.py` không in `FAILS`/`OK`, chỉ xem mã thoát. `home_test.py` nhận đối số 2 là `<SCR>/out`.
 
 | Script | Kiểm tra |
@@ -51,6 +51,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 | k15 | Automation tham số hiệu ứng track (asendcmd theo thời gian sequence, đo High Cut quét bằng FFT, Off bỏ qua, khóa stem live mix, lane timeline thang log, Ctrl+click, xóa hiệu ứng thì xóa automation) |
 | n1 | Bản xuất theo đúng đường cong keyframe âm lượng (Bezier/Ease/Linear/Hold, sai số < 0,01) |
 | n3 | Cột Tools: nhóm công cụ (nút đại diện + tam giác, rê chuột hiện hàng ngang), kéo mép phải rộng ra (nhiều cột, lưu settings); cây Effects (k2) |
+| n4 | Marker (hộp thoại Name/Color/Duration/Comments, M trên marker mở nó, menu chuột phải, nhấp đúp trên thước), Project panel (mặc định List, sọc màu theo loại, menu chuột phải New Item/View/New Sequence From Clip/Rename), bỏ nút + ở tab, đổi tên tab tại chỗ (F2/bấm tab đang mở), clip đầu tiên khớp sequence chưa dùng |
 | n2 | Bus track: limiter giữ tổng hai clip chồng nhau, clip pan rồi track pan nối tiếp (bus và không bus) = live mix, ducking vẫn chạy khi track nhạc có rack |
 | u1 | Đổi workspace không làm min-width cửa sổ tăng dần; monitor kéo xuống được ≥ 75% chiều cao; track mặc định gọn; tên track bị cắt dần thay vì biến mất |
 
@@ -63,6 +64,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
   - Điểm Pen: `[x, y]` (góc), `[x, y, ox, oy]` (mượt đối xứng), `[x, y, ox, oy, ix, iy]` (tách tay cầm); `pt_handles`, `lerp_path`, `path_outline(pts, n)`.
   - Mask riêng của hiệu ứng: `effect["mask"]` (elip/chữ nhật, cùng trường với mask clip), keyframe qua `fx:<id>:mask:<trường>` (`base_value`/`set_base` xử lý), `Clip.fx_mask_at(e, t)`. `effects.apply_stack(..., pad)` trộn kết quả hiệu ứng với ảnh trước nó qua `_masked`. `Session.mask_focus = (clip id, effect id)` cho Program Monitor sửa mask đó (`ProgramView.mask_target` trả `(mask, tiền tố)`); nút "Edit in Program Monitor" trong Effect Controls.
 - `mask_point(m, sx, sy, aspect)` / `mask_local(m, u, v, aspect)`: điểm của mask elip/chữ nhật có xoay (xoay theo pixel, `aspect` = rộng/cao layer). Render (`render._shape_alpha`), viền + tay nắm (`ProgramView.mask_handles`, thêm `rot`) và kéo đổi cỡ đều dùng chung.
+- Sequence: `Session.sequence_from_media` (New Sequence From Clip), `conform_to_media` (clip đầu tiên thả vào sequence trống tên mặc định `Sequence NN` → lấy cỡ/fps/tên của clip; chỉ gọi từ UI: `insert_paths`, `TimelineCanvas.dropEvent`, không trong `place_media`). Marker: `TimelineCanvas.marker_at`/`edit_marker`/`marker_menu`, `info_panels.MarkerDialog`; test điền hộp thoại qua `canvas._dialog_hook`.
 - `Track.effects` (≤ 5), `automation {"volume"|"pan": [[t, v]]}`, `auto_mode`, `height` (0 = `timeline.TRACK_H`).
   - `describe_change` → nhãn History.
 - **`session.py`**: thao tác + undo (trạng thái History = cả dự án trừ `active`). `sequence_settings`, `closed_tabs`, `auto_view` (trạng thái xem), `graphic_layers`, `text_cut`, `place_sequence`…
@@ -106,12 +108,8 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 ## 5. Việc tiếp theo
 
-Góp ý của người dùng (17/12/2026), làm lần lượt (1–3 đã xong: cây Effects `EFFECT_TREE` lồng nhau, nhóm Tools, kéo rộng cột Tools):
+Góp ý của người dùng (17/12/2026), làm lần lượt (1–7 đã xong: cây Effects, nhóm Tools, kéo rộng cột Tools, menu chuột phải Project, marker, sequence từ media, List + sọc màu):
 
-4. Project panel: menu chuột phải có thêm New Item (Sequence, Color Matte, Adjustment Layer, Bars, Title…), Import, New Bin…
-5. Marker: đổi màu, đặt tên, mô tả.
-6. Bỏ nút "+" trên tab Timeline; tạo sequence từ Project. Kéo media vào timeline khi chưa có sequence → tự tạo sequence theo thông số và tên của media. Đổi tên sequence bằng F2 / bấm vào tên.
-7. Project panel mặc định dạng List; cột màu nhỏ ở đầu dòng phân loại (Sequence, video, audio, item…), giống ảnh mẫu.
 8. Chuột phải trên tab/vùng panel → menu Undock / Close / Maximize… như nút ≡.
 9. Monitor: nút Full Screen.
 10. Keyboard Shortcuts: tùy chỉnh phím, mỗi lệnh 1 phím chính + 1 phím phụ (trống mặc định); trùng phím → báo và không cho gán; undo về phím trước.

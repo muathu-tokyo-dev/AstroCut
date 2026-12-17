@@ -142,6 +142,43 @@ class Session(QObject):
         self.commit()
         return sid
 
+    def _media_seq_name(self, path: str) -> str:
+        m = self.project.media.get(path)
+        base = os.path.splitext(m.display if m else os.path.basename(path))[0] or "Sequence"
+        names = {x["name"] for x in self.project._metas()}
+        name, n = base, 2
+        while name in names:
+            name, n = f"{base} {n}", n + 1
+        return name
+
+    def sequence_from_media(self, path: str) -> str | None:
+        """New Sequence From Clip: frame size, frame rate and name of the clip, the clip placed at 0."""
+        m = self.project.media.get(path) or self.ensure_media(path)
+        if m is None or m.kind != "video" or m.width <= 0:
+            return None
+        path = m.path  # canonical
+        sid = self.new_sequence(self._media_seq_name(path), m.width, m.height, max(1, round(m.fps or 30)))
+        self.place_media(path, 0.0, None)
+        self.structure()
+        return sid
+
+    def conform_to_media(self, path: str) -> bool:
+        """The first clip dropped into an untouched sequence (no clips, default name) sets its frame size,
+        frame rate and name (like Premiere creating the sequence from the clip)."""
+        pr = self.project
+        meta = pr.seq_meta(pr.seq_id)
+        if pr.clips or meta is None or not re.fullmatch(r"Sequence \d+", meta["name"]):
+            return False
+        try:
+            m = self.ensure_media(path)
+        except Exception:
+            return False
+        if m is None or m.kind != "video" or m.width <= 0:
+            return False
+        path = m.path
+        return self.sequence_settings(pr.seq_id, self._media_seq_name(path), m.width, m.height,
+                                      max(1, round(m.fps or 30)))
+
     def rename_sequence(self, sid: str, name: str) -> bool:
         m = self.project.seq_meta(sid)
         if m is None or not name.strip() or m["name"] == name.strip():

@@ -478,7 +478,8 @@ class MainWindow(QMainWindow):
         act(m, "Add Caption Track", lambda: self.add_track("caption"))
 
         m = mb.addMenu("&Markers")
-        act(m, "Add Marker", lambda: s.add_marker(), "M")
+        act(m, "Add Marker", self.add_or_edit_marker, "M")
+        act(m, "Edit Marker…", self.edit_marker_here)
         act(m, "Go to Next Marker", lambda: self.jump_marker(1), "Shift+M")
         act(m, "Go to Previous Marker", lambda: self.jump_marker(-1), "Ctrl+Shift+M")
         act(m, "Clear Selected Marker", self.remove_marker)
@@ -774,6 +775,17 @@ class MainWindow(QMainWindow):
     def project_settings(self):
         self.sequence_settings(self.s.project.seq_id)
 
+    def new_sequence_dialog(self):
+        """New Item > Sequence…: name, frame size and rate (the open sequence's settings as a start)."""
+        from .panels.seq_settings import SequenceSettingsDialog
+        pr = self.s.project
+        dlg = SequenceSettingsDialog(self, self.s._unique_seq_name("Sequence"), pr.width, pr.height, pr.fps)
+        dlg.setWindowTitle("New Sequence")
+        if dlg.exec():
+            name, w, h, fps = dlg.values()
+            return self.s.new_sequence(name, w, h, fps)
+        return None
+
     def sequence_settings(self, sid: str | None = None):
         from .panels.seq_settings import SequenceSettingsDialog
         pr = self.s.project
@@ -822,6 +834,9 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self.timeline.zoom_fit)
 
     def insert_paths(self, paths, mode):
+        first = next((p for p in paths if not p.startswith(("seq:", "sub:"))), None)
+        if first is not None:
+            self.s.conform_to_media(first)
         was_empty = not self.s.project.clips
         t = self.s.playhead
         ids = []
@@ -1356,6 +1371,23 @@ class MainWindow(QMainWindow):
         cand = [x for x in ms if (x > t + 1e-3 if direction > 0 else x < t - 1e-3)]
         if cand:
             self.seek(min(cand) if direction > 0 else max(cand))
+
+    def marker_here(self):
+        t = self.s.playhead
+        return next((m for m in self.s.project.markers if abs(m["t"] - t) < 1e-3), None)
+
+    def add_or_edit_marker(self):
+        """M adds a marker; M on an existing marker opens it (like Premiere)."""
+        mk = self.marker_here()
+        if mk is None:
+            self.s.add_marker()
+        else:
+            self.timeline.edit_marker(mk)
+
+    def edit_marker_here(self):
+        mk = self.marker_here()
+        if mk is not None:
+            self.timeline.edit_marker(mk)
 
     def remove_marker(self):
         t = self.s.playhead
