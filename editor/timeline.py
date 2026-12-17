@@ -2019,9 +2019,10 @@ class TimelinePanel(QWidget):
         tools.setStyleSheet(f"#ToolsColumn {{ background:{theme.PANEL}; }}"
                             "QToolButton:checked { background:#303030; }")
         self.tools_grid = QGridLayout(tools)
-        self.tools_grid.setContentsMargins(3, 8, 2, 6)
+        self.tools_grid.setContentsMargins(3, 8, 3, 6)
         self.tools_grid.setSpacing(3)
-        self.tools_grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        # the buttons stay centred in the column however wide it is dragged (one column or several)
+        self.tools_grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
         # one button per tool (shown in the group rows) + one button per group in the column
         self.tool_group = QButtonGroup(self)
         self.tool_buttons = {}

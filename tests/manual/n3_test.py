@@ -110,6 +110,15 @@ check(panel.tools_width == tl.TOOLS_W[1], "capped width")
 pump()
 xs = {b.mapTo(panel, b.rect().topLeft()).x() for b in gb}
 check(len(xs) >= 7, f"wide column: one row ({len(xs)} columns)")
+# the buttons stay centred in the column at every width (one column, part-way to two, several)
+for wd in (38, 50, 66, 78, 100, 150, 240):
+    panel.set_tools_width(wd)
+    pump()
+    col = panel.tools_sa.viewport()
+    lefts = [b.mapTo(col, b.rect().topLeft()).x() for b in gb]
+    rights = [b.mapTo(col, b.rect().topRight()).x() for b in gb]
+    gap_l, gap_r = min(lefts), col.width() - 1 - max(rights)
+    check(abs(gap_l - gap_r) <= 2 and gap_l >= 0, f"width {wd}: buttons centred (left {gap_l}, right {gap_r})")
 panel.set_tools_width(78)
 settings().setValue("tools_width", 78)
 w.close()
