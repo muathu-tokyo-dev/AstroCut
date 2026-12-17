@@ -46,6 +46,8 @@ w.resize(1700, 1000)
 w.show()
 w.open_project(path, confirm=False)
 w.voice.factory = FakeRecorder
+from editor import voiceover
+voiceover.save_settings(0, 0)      # no countdown: this test expects recording at once
 s = w.s
 src = os.path.join(scratch, "sample.mp4")
 s.import_files([src])

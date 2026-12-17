@@ -264,6 +264,10 @@ class TimelineCanvas(QWidget):
             return tr, param, -1, ty, h
         return None
 
+    def _vo_settings(self):
+        from .voiceover import SettingsDialog
+        SettingsDialog(self).exec()
+
     def set_auto_view(self, tr, param: str):
         if param:
             self.s.auto_view[tr.id] = param
@@ -517,7 +521,7 @@ class TimelineCanvas(QWidget):
         if tr.kind == "audio":
             vo = getattr(self.window(), "voice", None)
             out.append(("vo", QRectF(HEADER_W - 74, cy, 20, 18),
-                        bool(vo and vo.recording and vo.track_id == tr.id)))
+                        bool(vo and (vo.recording or vo.arming) and vo.track_id == tr.id)))
             out.append(("mute", QRectF(HEADER_W - 50, cy, 20, 18), tr.muted))
             out.append(("solo", QRectF(HEADER_W - 27, cy, 20, 18), tr.solo))
         else:
@@ -1320,6 +1324,7 @@ class TimelineCanvas(QWidget):
                 return
             m.addAction("Rename Track…", lambda: self._rename_track(tr))
             if tr.kind == "audio":
+                m.addAction("Voice-over Record Settings…", self._vo_settings)
                 sk = m.addMenu("Show Track Keyframes")
                 cur = self.s.auto_view.get(tr.id, "")
                 for key, name in (("", "None"), ("volume", "Track Volume"), ("pan", "Track Panner")):

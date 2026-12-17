@@ -536,6 +536,7 @@ class ProgramView(FrameView):
         self._hover: QPointF | None = None
         self._shape_drag = None
         self.pick_cb = None                 # eyedropper: called with (u, v) frame fractions on the next click
+        self.overlay_text = ""              # big centred text (voice-over countdown)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         monitor.session.toolChanged.connect(lambda _: self.cancel_pen())
@@ -632,6 +633,19 @@ class ProgramView(FrameView):
             m = max(abs(dx), abs(dy))
             dx, dy = math.copysign(m, dx or 1), math.copysign(m, dy or 1)
         return QRectF(p0, QPointF(p0.x() + dx, p0.y() + dy)).normalized()
+
+    def _paint_overlay(self, p, r):
+        if not self.overlay_text:
+            return
+        p.save()
+        p.fillRect(r, QColor(0, 0, 0, 110))
+        f = p.font()
+        f.setPixelSize(max(24, int(r.height() * 0.4)))
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor(255, 255, 255))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, self.overlay_text)
+        p.restore()
 
     def _paint_tools(self, p, r):
         """Pen points in progress, the shape being dragged out."""
@@ -776,6 +790,7 @@ class ProgramView(FrameView):
             p.drawLine(QPointF(pv.x() - 8, pv.y()), QPointF(pv.x() + 8, pv.y()))
             p.drawLine(QPointF(pv.x(), pv.y() - 8), QPointF(pv.x(), pv.y() + 8))
         self._paint_tools(p, r)
+        self._paint_overlay(p, r)
         p.end()
 
     @staticmethod

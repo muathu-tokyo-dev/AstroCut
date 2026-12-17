@@ -1,10 +1,68 @@
 """Voice-over recording from the default microphone into an audio track (Qt Multimedia, WAV)."""
 from __future__ import annotations
 
+import math
 import os
 import time
 
-from PyQt6.QtCore import QObject, QUrl, pyqtSignal
+from PyQt6.QtCore import QElapsedTimer, QObject, QTimer, QUrl, pyqtSignal
+from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLabel, QSpinBox
+
+from . import recent
+
+LEAD_MAX = 5
+
+
+def settings_values() -> tuple[int, int]:
+    """(countdown seconds, pre-roll seconds) from the app settings."""
+    st = recent.settings()
+
+    def get(key, default):
+        try:
+            return max(0, min(LEAD_MAX, int(st.value(key, default))))
+        except (TypeError, ValueError):
+            return default
+    return get("vo_countdown", 3), get("vo_preroll", 0)
+
+
+def save_settings(countdown: int, preroll: int) -> None:
+    st = recent.settings()
+    st.setValue("vo_countdown", max(0, min(LEAD_MAX, int(countdown))))
+    st.setValue("vo_preroll", max(0, min(LEAD_MAX, int(preroll))))
+    st.sync()
+
+
+class SettingsDialog(QDialog):
+    """Voice-over Record Settings: countdown before recording, pre-roll playback before the punch-in."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Voice-over Record Settings")
+        f = QFormLayout(self)
+        cd, pre = settings_values()
+        self.countdown = QSpinBox()
+        self.countdown.setRange(0, LEAD_MAX)
+        self.countdown.setSuffix(" s")
+        self.countdown.setValue(cd)
+        self.preroll = QSpinBox()
+        self.preroll.setRange(0, LEAD_MAX)
+        self.preroll.setSuffix(" s")
+        self.preroll.setValue(pre)
+        f.addRow("Countdown", self.countdown)
+        f.addRow("Pre-roll", self.preroll)
+        note = QLabel("Countdown: 3-2-1 in the Program Monitor before recording starts.\n"
+                      "Pre-roll: the timeline starts playing this much before the playhead so you hear\n"
+                      "your cue; recording (and the new clip) still start at the playhead.")
+        note.setObjectName("Dim")
+        f.addRow(note)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+
+    def accept(self):
+        save_settings(self.countdown.value(), self.preroll.value())
+        super().accept()
 
 
 class MicRecorder(QObject):
@@ -64,10 +122,56 @@ class VoiceOver(QObject):
         self.rec = None
         self.track_id = ""
         self.start_t = 0.0
+        self._lead = None               # countdown / pre-roll in progress: {"path", "lead", "pre", "cd"}
+        self._clock = QElapsedTimer()
+        self._timer = QTimer(self)
+        self._timer.setInterval(30)
+        self._timer.timeout.connect(self._tick)
 
     @property
     def recording(self) -> bool:
         return self.rec is not None
+
+    @property
+    def arming(self) -> bool:
+        return self._lead is not None
+
+    def _overlay(self, text: str):
+        view = getattr(getattr(self.w, "program", None), "view", None)
+        if view is not None and getattr(view, "overlay_text", None) != text:
+            view.overlay_text = text
+            view.update()
+
+    def cancel(self):
+        if self._lead is None:
+            return
+        self._lead = None
+        self._timer.stop()
+        self._overlay("")
+        if self.w.playing or self.w._mixing:
+            self.w.stop()
+        self.w.s.set_playhead(self.start_t)
+        self.stateChanged.emit(False, self.track_id)
+        self.w.statusBar().showMessage("Voice-over cancelled.", 3000)
+
+    def _tick(self):
+        d = self._lead
+        if d is None:
+            return
+        e = self._clock.elapsed() / 1000.0
+        left = d["lead"] - e
+        if d["pre"] > 0 and not d["playing"] and e >= d["lead"] - d["pre"]:
+            d["playing"] = True                  # pre-roll: play from before the punch-in
+            self.w.s.set_playhead(max(0.0, self.start_t - d["pre"]))
+            if not (self.w.playing or self.w._mixing):
+                self.w.toggle_play()
+        if left > 0:
+            self._overlay(str(math.ceil(left - 1e-6)) if left <= d["cd"] + 1e-6 else "")
+            return
+        self._timer.stop()
+        self._lead = None
+        self._overlay("")
+        self._begin(d["path"])
 
     def folder(self) -> str:
         s = self.w.s
@@ -81,6 +185,9 @@ class VoiceOver(QObject):
         return d
 
     def toggle(self, track_id: str):
+        if self.arming:
+            self.cancel()
+            return
         if self.recording:
             self.stop()
             return
@@ -96,17 +203,40 @@ class VoiceOver(QObject):
         n = len([f for f in os.listdir(self.folder()) if f.lower().endswith(".wav")]) + 1
         path = os.path.join(self.folder(), f"Voice-over {n:02d} {time.strftime('%H%M%S')}.wav")
         self.track_id = track_id
+        if self.w.playing or self.w._mixing:
+            self.w.stop()
         self.start_t = self.w.s.playhead
+        cd, pre = settings_values()
+        pre = min(pre, self.start_t)           # cannot play before the sequence start
+        lead = max(cd, pre)
+        if lead <= 0:
+            self._begin(path)
+            return
+        self._lead = {"path": path, "lead": float(lead), "pre": float(pre), "cd": float(cd), "playing": False}
+        self._clock.start()
+        self._timer.start()
+        self.stateChanged.emit(True, track_id)
+        self.w.statusBar().showMessage(f"Voice-over on {tr.name}: recording starts in {lead} s "
+                                       f"(click the mic again to cancel).")
+        self._tick()
+
+    def _begin(self, path: str):
+        tr = self.w.s.project.track(self.track_id)
         self.rec = self.factory(self)
         self.rec.stopped.connect(self._finished)
         self.rec.failed.connect(self._failed)
         self.rec.start(path)
         if not (self.w.playing or self.w._mixing):
+            self.w.s.set_playhead(self.start_t)
             self.w.toggle_play()            # play the cut while you talk (nothing to play on an empty timeline)
-        self.stateChanged.emit(True, track_id)
-        self.w.statusBar().showMessage(f"● Recording voice-over on {tr.name} — click the mic again to stop.")
+        self.stateChanged.emit(True, self.track_id)
+        self.w.statusBar().showMessage(f"● Recording voice-over on {tr.name if tr else ''} — "
+                                       f"click the mic again to stop.")
 
     def stop(self):
+        if self._lead is not None:
+            self.cancel()
+            return
         if self.rec is None:
             return
         if self.w.playing or self.w._mixing:

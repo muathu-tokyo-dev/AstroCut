@@ -73,6 +73,11 @@ Chạy với `PYTHONIOENCODING=utf-8` (ui4 và e2e in ký tự ngoài cp1252).
 | k1_test.py | Keyframe mask (trường elip/chữ nhật và path Pen), tay nắm mask trên Program Monitor, render, razor, undo, lưu/mở |
 | k2_test.py | Ultra Key và 8 hiệu ứng mới (đo trên mảng), preset hiệu ứng, eyedropper, kéo thả đổi thứ tự hiệu ứng |
 | k3_test.py | Reduce Rumble / Reduce Reverb / Dynamics (đo FFT/RMS), panel Sound, Paste Attributes; chọn stream tiếng ở Source Monitor |
+| k4_test.py | Project panel: thanh trượt cỡ thumbnail, Set / Clear Poster Frame, undo, lưu/mở |
+| k5_test.py | Automation trên timeline: hiện Volume/Pan, Ctrl+click thêm điểm, kéo, Shift+kéo, Alt+click xóa, Off → Read |
+| k6_test.py | Voice-over: đếm ngược, pre-roll, hủy khi đang đếm, take đặt đúng điểm punch-in (bộ ghi giả) |
+
+Toàn bộ bộ test giờ mất hơn 10 phút (31 script): chạy `run_all.sh` ở chế độ nền (`run_in_background`) rồi đọc kết quả, đừng chạy foreground với timeout 10 phút. Trong lúc bộ test chạy **đừng sửa code** (mỗi script nạp code lúc khởi động, sửa giữa chừng sẽ test lẫn code cũ/mới).
 
 Cách cũ, chạy tay (25 script, khoảng 6–8 phút) và so registry, trong Git Bash ở thư mục gốc repo, với `SCRW` là đường dẫn Windows của `<SCR>`:
 
@@ -193,6 +198,10 @@ Mọi mục dưới đây đã làm. Phần "Giới hạn" / "Chưa có" trong t
    - Kéo header hiệu ứng thả lên header hiệu ứng khác để đổi thứ tự (`_FxHeaderDrag`, MIME `application/x-astrocut-fx`, `EffectControls.fx_drop`; thả nửa dưới = đặt sau). Test gửi DragEnter/Drop thẳng vào header; bản thân `QDrag.exec` chưa test tự động được.
 4. **Âm thanh** (`3c76af7`): `Clip.rumble`, `dereverb`, `dyn_gate`, `dyn_comp`, `dyn_limit` (dB, 0 = tắt), chỉ cho Dialogue. Bộ lọc trong `sound.clip_filters`: Reduce Rumble = hai tầng highpass 60..150 Hz; Reduce Reverb = `agate` kiểu expander nhẹ; Auto Gate = `agate` ratio 20 (ngưỡng -60..-20 dB, release 50 ms); Compressor = `acompressor` + makeup; Limiter = `alimiter`. Preset mới "Broadcast Voice", "Reduce Room Echo". Panel Sound có các thanh trượt + Limiter. Source Monitor: combo chọn stream tiếng (`SourceMonitor.stream`, `set_stream` → `QMediaPlayer.setActiveAudioTrack`), chỉ hiện khi file có nhiều stream.
 
+5. **Project panel** (`8213ac8`): thanh trượt cỡ thumbnail ở thanh dưới (`ProjectPanel.thumb_size`, `set_thumb_size`, `THUMB_MIN..THUMB_MAX` = 80..300, nhớ trong settings key `project_thumb`). Thumbnail giờ tạo ở bề rộng 320. Poster frame: `MediaInfo.poster` (giây, -1 = tự động); `ProjectPanel.set_poster_frame(key, t)` (Shift+P khi đang hover scrub dùng thời điểm scrub; không scrub thì dùng thời điểm Source Monitor nếu đang mở clip đó), `clear_poster_frame`; `Assets.poster_time`, `refresh_poster`. Menu chuột phải có Set/Clear Poster Frame. Có undo, lưu theo project.
+6. **Automation trên timeline** (`fe8f8a9`): menu chuột phải header track audio > Show Track Keyframes > Track Volume / Track Panner (`Session.auto_view`, trạng thái xem, không lưu). `TimelineCanvas._paint_auto` vẽ đường (volume theo dB +6..-48, pan -1..1), `auto_hit`, `_auto_press`, `_auto_move`. Ctrl+click (hoặc công cụ Pen) lên đường = thêm điểm; kéo điểm = đổi thời gian + giá trị (Shift = chỉ giá trị, không vượt điểm kề); Alt+click = xóa. Track đang Off thì chuyển sang Read khi thêm điểm. Mỗi thao tác một bước undo "Track Automation".
+7. **Voice-over đếm ngược và pre-roll**: `voiceover.settings_values()` / `save_settings()` (settings `vo_countdown` mặc định 3 s, `vo_preroll` mặc định 0, kẹp 0..5), `voiceover.SettingsDialog` (menu header track audio > Voice-over Record Settings…). `VoiceOver.toggle` → giai đoạn `arming` (QTimer 30 ms): Program Monitor hiện số đếm ngược (`ProgramView.overlay_text`), pre-roll phát từ `playhead - preroll`, hết lead thì `_begin` bắt đầu ghi; take vẫn đặt tại punch-in. Bấm mic lần nữa khi đang đếm = hủy. `h4_test` đặt (0, 0) để giữ hành vi ghi ngay. Vẫn chưa thử micro thật.
+
 ## 4. Bản đồ code (các phần mới)
 
 - `main.py` gọi `editor/app.py` (`AppController`). Bộ điều phối này chuyển giữa `editor/home.py` (StartScreen, NewProjectDialog) và `editor/mainwindow.py`.
@@ -243,9 +252,9 @@ Bảng gap trong PDF đã hết. Hỏi người dùng muốn làm gì tiếp; c�
 
 1. ~~**Nhiều sequence**~~ (xong). ~~Sequence Settings, đóng/mở tab, nest giữ tỉ lệ~~ (xong 17/12).
 2. **Trộn tiếng trực tiếp khi phát** (thay file WAV trộn sẵn): cho nghe ngay khi kéo fader/ghi automation, và cho hiệu ứng track chạy trên bus thật.
-3. **Automation trên timeline**: vẽ và sửa keyframe automation của track ngay trên track audio; automation cho tham số hiệu ứng.
+3. **Automation trên timeline**: ~~vẽ và sửa automation volume/pan trên track audio~~ (xong 17/12). Còn: automation cho tham số hiệu ứng track, khung chọn nhiều điểm, xóa bằng phím Delete.
 4. **Mask nâng cao**: ~~keyframe cho mask, kéo khung elip/chữ nhật trên Program Monitor~~ (xong 17/12). Còn: đường cong Bezier cho Pen, tracking (theo dõi chuyển động), xoay mask.
 5. **Hiệu ứng**: ~~kéo thả đổi thứ tự, preset, Ultra Key + 8 hiệu ứng~~ (xong 17/12). Còn: Warp Stabilizer (cần phân tích chuyển động cả clip), mask riêng cho từng hiệu ứng, Transform effect.
 6. **Âm thanh**: ~~Reduce Rumble / Reduce Reverb / Dynamics; Source Monitor chọn stream~~ (xong 17/12). Còn: convolution reverb (`afir`), EQ preset, Reduce Reverb thật (hiện là expander).
-7. **Project panel**: thanh trượt cỡ thumbnail, poster frame, nhóm trong Freeform View.
-8. **Voice-over**: thử với micro thật (phải hỏi người dùng trước), thêm đếm ngược và pre-roll.
+7. **Project panel**: ~~thanh trượt cỡ thumbnail, poster frame~~ (xong 17/12). Còn: nhóm/stack trong Freeform View.
+8. **Voice-over**: ~~đếm ngược và pre-roll~~ (xong 17/12). Còn: thử với micro thật (phải hỏi người dùng trước), nhiều take.
