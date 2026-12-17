@@ -45,7 +45,15 @@ def ffmpeg_ok() -> bool:
 
 
 def run(args: list[str], **kw) -> subprocess.CompletedProcess:
-    return subprocess.run(args, capture_output=True, creationflags=NO_WINDOW, **kw)
+    """Run a command and capture its output. A command that cannot start (missing program, or a command line
+    longer than Windows allows: WinError 206) comes back as returncode -1 with the reason in stderr instead
+    of raising, so callers on worker threads always finish."""
+    try:
+        return subprocess.run(args, capture_output=True, creationflags=NO_WINDOW, **kw)
+    except OSError as ex:
+        why = ("the FFmpeg command is too long for Windows (too many files in one mix)"
+               if getattr(ex, "winerror", None) == 206 else str(ex))
+        return subprocess.CompletedProcess(args, -1, b"", why.encode("utf-8"))
 
 
 _major: int | None = None

@@ -4,7 +4,6 @@ from __future__ import annotations
 import math
 import os
 import subprocess
-import tempfile
 import time
 
 from PyQt6.QtCore import QThread, Qt, QUrl, pyqtSignal
@@ -13,7 +12,7 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLa
                              QLineEdit, QProgressBar, QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
 from .. import ffmpeg_utils as fu
-from .. import theme
+from .. import tempfiles, theme
 from ..model import Project, make_srt
 from ..render import Renderer
 from ..timeline import fmt_tc
@@ -44,7 +43,7 @@ class ExportJob(QThread):
     def run(self):
         st = self.st
         pr = Project.from_dict(self.pd)
-        work = tempfile.mkdtemp(prefix="astrocut_export_")
+        work = tempfiles.make("export")
         out = st["out"]
         fmt = st["format"]
         a, b = st["range"]
@@ -109,6 +108,8 @@ class ExportJob(QThread):
             self.done.emit(False, "FFmpeg stopped unexpectedly (check the encoder / disk).")
         except Exception as ex:
             self.done.emit(False, str(ex))
+        finally:
+            tempfiles.remove(work)
 
 
 class ExportDialog(QDialog):

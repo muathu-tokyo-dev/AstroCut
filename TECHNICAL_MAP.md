@@ -7,6 +7,7 @@
 - `main.py` → `editor/app.py` (`AppController`) chuyển giữa `home.py` (màn hình Home) và `mainwindow.py`. `recent.py`: dự án gần đây, cache thumbnail, `settings()` (mọi QSettings đi qua đây).
 - `model.py` (dữ liệu, không Qt) ← `session.py` (thao tác + undo, signal Qt) ← UI (`mainwindow.py`, `timeline.py`, `editor/panels/*`).
 - `render.py` dựng khung hình cho **cả** xem trước và xuất (giống nhau). `ffmpeg_utils.py` dựng lệnh FFmpeg (trộn tiếng, xuất). `livemix.py` trộn tiếng khi phát.
+- `tempfiles.py`: mọi thư mục tạm (`make`/`remove`): MainWindow (mix, stem), `Assets` (thumbnail, `shutdown`), export; xóa khi đóng/xong và lúc thoát (`atexit`); `sweep_once` khi mở app dọn thư mục `astrocut_xxxxxxxx` cũ > 3 ngày (không đụng cache `astrocut_ir`/`astrocut_ui`). `fu.run` không bao giờ ném lỗi (trả returncode −1), luồng mix/stem luôn phát tín hiệu xong.
 - Thêm hiệu ứng video = 1 mục `effects.EFFECT_DEFS` + 1 hàm `PROCESS` (mảng BGRA premultiplied; `TIME_AWARE` nhận thêm `tk`).
 
 ## 2. Dữ liệu (`model.py`)

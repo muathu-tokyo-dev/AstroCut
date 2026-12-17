@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-import tempfile
 from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 
@@ -14,7 +13,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QInputDialog, QLabe
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import ffmpeg_utils as fu
-from .. import recent, theme
+from .. import recent, tempfiles, theme
 from .. import synthetic as sy
 from ..model import MediaInfo, media_kind_from_ext
 from ..session import Session
@@ -48,12 +47,17 @@ class Assets(QObject):
         self.waves: dict = {}
         self.show_thumbs = True
         self.pool = ThreadPoolExecutor(max_workers=2)
-        self.tmp = tempfile.mkdtemp(prefix="astrocut_assets_")
+        self.tmp = tempfiles.make("assets")
         self._started: set[str] = set()
         self._thumb.connect(self._on_thumb)
         self.scrub: dict[str, QPixmap] = {}       # path -> SCRUB_FRAMES frames side by side
         self._scrub_started: set[str] = set()
         self._sprite.connect(self._on_sprite)
+
+    def shutdown(self):
+        """Stop the background jobs and delete the thumbnails / waveform files (window closing)."""
+        self.pool.shutdown(wait=False, cancel_futures=True)
+        tempfiles.remove(self.tmp)
 
     def request_scrub(self, m: MediaInfo):
         if m.kind != "video" or m.path in self._scrub_started:

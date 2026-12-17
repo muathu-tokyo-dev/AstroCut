@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 import threading
 import wave
 
@@ -16,7 +15,7 @@ from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, Q
                              QToolButton, QWidget)
 
 from . import ffmpeg_utils as fu
-from . import recent, shortcuts, theme
+from . import recent, shortcuts, tempfiles, theme
 from .color import PRESETS
 from .effects import EFFECT_DEFS, new_effect
 from .model import (DEFAULT_STILL, MASK_DEFAULT, MIN_CLIP, TIMED_KINDS, TRANSITIONS, Clip, Project, Track, make_srt,
@@ -64,7 +63,8 @@ class MainWindow(QMainWindow):
         self.s = Session()
         self.assets = Assets()
         self.renderer = Renderer()
-        self.tmp = tempfile.mkdtemp(prefix="astrocut_")
+        self.tmp = tempfiles.make()
+        threading.Thread(target=tempfiles.sweep_once, daemon=True).start()   # folders left by a killed run
         self.last_frame = None
         self._maximized_state = None
 
@@ -1047,6 +1047,8 @@ class MainWindow(QMainWindow):
             self.live.release()
             self.source.player.setSource(QUrl())
             self.renderer.clear()
+            self.assets.shutdown()
+            tempfiles.remove(self.tmp, wait=1.0, idle=QApplication.processEvents)   # the player lets go late
             e.accept()
         else:
             e.ignore()
@@ -1894,24 +1896,33 @@ class MainWindow(QMainWindow):
         ver = self.s.audio_version
         out = os.path.join(self.tmp, f"mix_{ver}.wav")
         self._mix_solo = tuple(self.live.channel_solo)
-        args = fu.build_audio_mix_command(self.s.project, out, self.tmp, monitor_solo=self._mix_solo)
+        try:
+            args = fu.build_audio_mix_command(self.s.project, out, self.tmp, monitor_solo=self._mix_solo)
+        except Exception:
+            args = None
         self.statusBar().showMessage("Preparing preview audio…")
 
         def job():
-            r = fu.run(args)
+            # mixReady must always be sent: _mixing stays True until it arrives
+            try:
+                r = fu.run(args) if args else None
+            except Exception:
+                r = None
+            if r is None or r.returncode != 0:
+                self.mixReady.emit("", ver, None)
+                return
             levels = None
-            if r.returncode == 0:
-                try:
-                    with wave.open(out, "rb") as w:
-                        data = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, 2)
-                    per = 48000 // METER_RATE
-                    n = len(data) // per
-                    blk = data[: n * per].reshape(n, per, 2).astype(np.float32) / 32768
-                    rms = np.sqrt((blk ** 2).mean(axis=1))
-                    levels = 20 * np.log10(np.maximum(rms * 1.41, 1e-5))
-                except Exception:
-                    levels = None
-            self.mixReady.emit(out if r.returncode == 0 else "", ver, levels)
+            try:
+                with wave.open(out, "rb") as w:
+                    data = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, 2)
+                per = 48000 // METER_RATE
+                n = len(data) // per
+                blk = data[: n * per].reshape(n, per, 2).astype(np.float32) / 32768
+                rms = np.sqrt((blk ** 2).mean(axis=1))
+                levels = 20 * np.log10(np.maximum(rms * 1.41, 1e-5))
+            except Exception:
+                levels = None
+            self.mixReady.emit(out, ver, levels)
         threading.Thread(target=job, daemon=True).start()
 
     def _start_stems(self):
@@ -1924,7 +1935,14 @@ class MainWindow(QMainWindow):
         snap = Project.from_dict(pr.to_dict())
         todo = self.live.missing(pr)
         self.statusBar().showMessage("Preparing preview audio…")
-        threading.Thread(target=lambda: self.stemsReady.emit(self.live.render(snap, todo)), daemon=True).start()
+
+        def job():
+            try:
+                made = self.live.render(snap, todo)
+            except Exception:
+                made = {"__error__": ""}         # stemsReady must always be sent (see _on_stems_ready)
+            self.stemsReady.emit(made)
+        threading.Thread(target=job, daemon=True).start()
 
     def _on_stems_ready(self, made):
         self._mixing = False

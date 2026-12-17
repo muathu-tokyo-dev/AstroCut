@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (58 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (59 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -64,6 +64,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | q2 | Keyframe âm lượng trên hàng Mix (dải cao su dB): Ctrl+click/Pen thêm điểm, kéo, Ctrl+click chọn nhiều, Delete/Alt+click xóa, undo; mỗi sequence riêng, lưu/mở; không vào stem; live mix và bản xuất đo đúng (0/−6/−12 dB, cộng với Mix) |
 | | q3 | Tiêu đề panel Timeline = "Timeline: <tên sequence>" (đổi tên, sequence mới/chuyển/xóa, undo, đổi workspace, mở project); menu Window vẫn là "Timeline" |
 | | q4 | Bù trễ voice-over: `MicRecorder.note_duration` đo trễ (không mở micro), cài đặt "Latency compensation (ms)" (Auto/số cố định/0), take dời muộn hơn, take vẫn xếp chồng (bộ ghi giả) |
+| Sửa từ báo cáo kiểm tra | r1 | `fu.run` không ném lỗi (lệnh quá dài/không có chương trình); trộn tiếng hỏng/không dựng được/stem lỗi → `_mixing` hết, phát câm; đóng cửa sổ xóa thư mục tạm + thumbnail; export xóa thư mục làm việc (cả khi lỗi); dọn thư mục cũ chỉ đúng tên của mình; xóa khi thoát |
 | Voice-over | h4 / k6 / k14 | Voice-over (bộ ghi giả); đếm ngược, pre-roll, hủy; nhiều take (`Clip.takes`, `Session.set_take`) |
 | Text | m6 | Text-Based Editing |
 | Tổng hợp 17/12 | o3 | Color Matte theo Motion; kéo clip đè = ghi đè; Linked Selection; menu Project (View đầu, Properties cuối); tốc độ video chồng (song song, decoder mỗi clip chồng, bỏ layer bị che — ảnh giống hệt); undo nhẹ; UI kiểu Premiere (Home, ≡ workspace, tiêu đề panel, "1 of N items selected", cột Frame Rate/Media Start, menu cờ lê) |
