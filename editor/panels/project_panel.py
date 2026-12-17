@@ -184,6 +184,8 @@ def _drag_line(project, key: str) -> str:
     return f"{sc['path']}|{sc['in']}|{sc['out']}" if sc else key
 
 
+OFFLINE_TEXT = "#ff6b5e"     # Project item names of Media Offline files
+
 # label colors by type: a thin stripe at the start of each List View row (like Premiere)
 LABEL_COLORS = {"Video": "#5b7be8", "Audio": "#2fb5a0", "Image": "#b07ad8", "Sequence": "#3fbf4a",
                 "Subclip": "#e0a040", "Bin": "#c8a040"}
@@ -529,6 +531,7 @@ class ProjectPanel(QWidget):
         session.mediaAdded.connect(lambda m: (self.assets.request(m), self.rebuild()))
         session.projectReset.connect(self._on_reset)
         session.sequencesChanged.connect(self._on_sequences)
+        session.offlineChanged.connect(self.rebuild)
         assets.updated.connect(self._refresh_icon)
         assets.scrubReady.connect(self._on_scrub_ready)
 
@@ -622,7 +625,15 @@ class ProjectPanel(QWidget):
         self.rebuild()
 
     # ------------------------------------------------ dựng danh sách
+    def is_offline_key(self, key: str) -> bool:
+        """A Project item (media file or subclip) whose file is missing."""
+        if key.startswith("seq:"):
+            return False
+        return self.s.is_offline(self._real(key))
+
     def _icon(self, m: MediaInfo) -> QIcon:
+        if m.kind in ("video", "audio", "image") and self.s.is_offline(m.path):
+            return theme.icon({"video": "camera", "audio": "audio", "image": "grid"}[m.kind], 32, theme.OFFLINE_RED)
         pm = self.assets.thumbs.get(m.path)
         if pm is not None:
             return QIcon(pm)
@@ -684,11 +695,19 @@ class ProjectPanel(QWidget):
             n += 1
             res = f"{m.width}×{m.height}" if m.width else ""
             fps = f"{m.fps:.2f}" if m.kind in ("video", "sequence") else ""
+            off = self.is_offline_key(key)
+            if off:       # Media Offline: red, with what happened and how to fix it
+                kind = kind.split(" (")[0] + " (offline)"
+                tip = self.s.offline_text(m.path)
             it = QTreeWidgetItem([name, kind, dur, res, fps, fields["scene"], fields["shot"],
                                   fields["description"], fields["log_note"]])
             it.setData(0, ROLE_PATH, key)
             it.setIcon(0, self._icon(m))
             it.setToolTip(0, tip)
+            if off:
+                for col in range(len(COLUMNS)):
+                    it.setForeground(col, QColor(OFFLINE_TEXT))
+                it.setToolTip(1, tip)
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsEditable)
             parent = bins.get(bin_)
             if parent is not None:
@@ -696,7 +715,9 @@ class ProjectPanel(QWidget):
             else:
                 self.tree.addTopLevelItem(it)
             for view in (self.grid, self.free):
-                g = QListWidgetItem(self._icon(m), f"{name}\n{dur}")
+                g = QListWidgetItem(self._icon(m), f"{name}\n{'MEDIA OFFLINE' if off else dur}")
+                if off:
+                    g.setForeground(QColor(OFFLINE_TEXT))
                 g.setData(ROLE_PATH, key)
                 g.setData(ROLE_TIP, tip)
                 g.setToolTip(tip)
@@ -990,6 +1011,11 @@ class ProjectPanel(QWidget):
     def _menu(self, pos):
         paths = self.selected_paths()
         m = QMenu(self)
+        offline = [self._real(p) for p in paths if self.is_offline_key(p)]
+        if offline:       # Media Offline: the fixes come first
+            m.addAction("Link Media…", lambda: self.window().link_media(offline))
+            m.addAction("Remove Missing Media…", lambda: self.window().remove_missing(offline))
+            m.addSeparator()
         if paths:
             m.addAction("Open Sequence" if paths[0].startswith("seq:") else "Open in Source Monitor",
                         lambda: self.openInSource.emit(paths[0]))

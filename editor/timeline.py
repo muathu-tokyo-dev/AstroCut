@@ -858,6 +858,9 @@ class TimelineCanvas(QWidget):
         if r.right() < HEADER_W or r.left() > self.width():
             return
         col = QColor(theme.CLIP_COLORS["caption" if tr.kind == "caption" else c.kind])
+        offline = c.kind in ("video", "audio", "image") and self.s.is_offline(c.path)
+        if offline:
+            col = QColor(theme.OFFLINE_RED)
         d = self._drag
         if d and d.get("invalid") and c.id in d.get("ids", ()):
             col = QColor(190, 60, 60)
@@ -879,8 +882,17 @@ class TimelineCanvas(QWidget):
         p.restore()
         p.save()
         p.setClipRect(r.adjusted(1, 1, -1, -1).intersected(QRectF(HEADER_W, 0, self.width(), self.height())))
+        if offline and r.height() - name_h > 10:     # Media Offline: say so in the body
+            p.setPen(QColor(255, 230, 225))
+            fo = QFont(theme.UI_FONT)
+            fo.setPixelSize(10)
+            fo.setBold(True)
+            p.setFont(fo)
+            p.drawText(QRectF(r.x() + 4, r.y() + name_h, r.width() - 6, r.height() - name_h),
+                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                       "Media Offline — file moved or deleted")
         # ảnh thu nhỏ
-        if c.kind in ("video", "image") and self.assets is not None and self.assets.show_thumbs and r.height() > 30:
+        if not offline and c.kind in ("video", "image") and self.assets is not None and self.assets.show_thumbs and r.height() > 30:
             pm = self.assets.thumbs.get(c.path)
             if pm is not None:
                 th = r.height() - name_h - 2
@@ -896,7 +908,7 @@ class TimelineCanvas(QWidget):
         if c.kind == "nest" and r.height() > 24:
             self._paint_nest(p, c, QRectF(r.x(), r.y() + name_h + 2, r.width(), r.height() - name_h - 4))
         # dạng sóng
-        if c.kind == "audio" and self.assets is not None:
+        if c.kind == "audio" and self.assets is not None and not offline:
             wave = self.assets.waves.get(wave_key(c.path, c.stream))
             if wave is not None and len(wave):
                 self._paint_wave(p, c, wave, QRectF(r.x(), r.y() + name_h, r.width(), r.height() - name_h - 1))
@@ -916,6 +928,8 @@ class TimelineCanvas(QWidget):
             badges.append("disabled")
         if c.group_id:
             badges.append("group")
+        if offline:
+            badges.insert(0, "offline")
         txt = (" ".join(f"[{b}]" for b in badges) + " " + label).strip()
         fx = bool(c.keyframes) or c.has_lumetri() or bool(c.effects) or (c.kind == "audio" and bool(c.role or c.denoise or c.enhance or c.dehum or c.deess
                                                                           or c.reverb))
@@ -1732,8 +1746,23 @@ class TimelineCanvas(QWidget):
         if md.hasFormat(MEDIA_MIME) or md.hasFormat(EFFECT_MIME) or md.hasUrls():
             e.acceptProposedAction()
 
+    def _media_lines(self, md) -> list[str]:
+        if not md.hasFormat(MEDIA_MIME):
+            return []
+        return [x.split("|")[0] for x in bytes(md.data(MEDIA_MIME)).decode("utf-8").split("\n") if x]
+
     def dragMoveEvent(self, e):
         md = e.mimeData()
+        paths = self._media_lines(md)
+        if paths and all(self.s.is_offline(p) for p in paths):    # Media Offline cannot go into a sequence
+            if self._drop_hint is not None or not getattr(self, "_offline_warned", False):
+                self.s.message.emit(self.s.offline_text(paths[0]), 8000)
+                self._offline_warned = True
+            self._drop_hint = None
+            self.update()
+            e.ignore()
+            return
+        self._offline_warned = False
         if md.hasFormat(EFFECT_MIME):
             c, r, tr = self.clip_at(e.position())
             eff = bytes(md.data(EFFECT_MIME)).decode("utf-8")

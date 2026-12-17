@@ -25,6 +25,8 @@ TIMELINE_BG = "#1d1d1d"
 TRACK_HEAD = "#262626"
 UI_FONT = "Segoe UI"
 
+OFFLINE_RED = "#b3261e"     # Media Offline: Project items, timeline clips, monitor frame
+
 CLIP_COLORS = {
     "video": QColor(58, 138, 150),    # teal
     "image": QColor(197, 114, 199),   # magenta

@@ -28,7 +28,7 @@ from PyQt6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 
 from . import ffmpeg_utils as fu
 from . import sound
-from .model import Project
+from .model import Project, media_missing
 
 SR = 48000
 REST = "__rest__"       # stem key of the audio inside nests
@@ -37,6 +37,7 @@ REST = "__rest__"       # stem key of the audio inside nests
 # ------------------------------------------------------------------ what goes into which stem
 def _clip_sig(c) -> dict:
     d = asdict(c)
+    d["_offline"] = media_missing(c.path)      # a file that goes offline / comes back: rebuild the stem
     tr = getattr(c, "_tr", None)
     if tr is not None:
         d["_tr"] = [tr.volume, tr.pan, tr.effects]

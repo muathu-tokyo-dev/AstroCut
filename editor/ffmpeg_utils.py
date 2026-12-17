@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from . import sound
-from .model import Clip, MediaInfo, Project, Track, media_kind_from_ext
+from .model import Clip, MediaInfo, Project, Track, media_kind_from_ext, media_missing
 
 APP_DIR = Path(__file__).resolve().parent.parent
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
@@ -259,6 +259,8 @@ def audible_clips(project: Project, depth: int = 0) -> list[Clip]:
         if tr is None or c.kind != "audio" or c.muted or not c.enabled or tr.muted or (solo and not tr.solo):
             continue
         if c.volume <= 0 and not c.animated("volume"):
+            continue
+        if media_missing(c.path):        # Media Offline: silent (FFmpeg cannot open a missing file)
             continue
         out.append(c)
     return sorted(out, key=lambda c: c.start)

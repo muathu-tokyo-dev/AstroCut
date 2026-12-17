@@ -111,6 +111,13 @@ class MainWindow(QMainWindow):
         self.autosave.setInterval(180000)
         self.autosave.timeout.connect(self._autosave)
         self.autosave.start()
+        # Media Offline: files deleted or moved while the project is open are noticed within ~2 s
+        self.offline_timer = QTimer(self)
+        self.offline_timer.setInterval(2000)
+        self.offline_timer.timeout.connect(self.poll_offline)
+        self.offline_timer.start()
+        QApplication.instance().applicationStateChanged.connect(
+            lambda st: self.poll_offline() if st == Qt.ApplicationState.ApplicationActive else None)
         if not fu.ffmpeg_ok():
             QTimer.singleShot(400, self._warn_ffmpeg)
 
@@ -483,6 +490,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         act(m, "Import Media…", self.import_dialog, "Ctrl+I")
         act(m, "Import Captions (.srt)…", self.import_srt)
+        act(m, "Link Media…", self._link_media_menu)
         m.addSeparator()
         act(m, "Export Media…", self.export_video, "Ctrl+M")
         act(m, "Export Frame…", self.export_frame, "Ctrl+Shift+E")
@@ -788,11 +796,52 @@ class MainWindow(QMainWindow):
             self.s.dirty = True
             self._update_title()
             self.statusBar().showMessage("Recovered from autosave — save to keep these changes.", 8000)
-        missing = [m for m in pr.media if not os.path.exists(m)]
-        if missing:
-            QMessageBox.warning(self, "Missing Media", "Could not find (it may have been moved):\n\n" +
-                                "\n".join(missing[:15]))
+        if self.s.offline:      # Media Offline: list what is missing and how to fix it
+            QTimer.singleShot(0, lambda: self.link_media(None, on_open=True))
         return True
+
+    # ================================================================ media offline
+    def poll_offline(self):
+        """Files deleted / moved / renamed while the project is open go offline (and come back if returned)."""
+        if not self.isVisible():
+            return
+        if not self.playing:
+            self.renderer.close_idle()        # don't keep files locked that are not being shown
+        gone = self.s.check_offline()
+        if gone:
+            more = f" (and {len(gone) - 1} more)" if len(gone) > 1 else ""
+            self.statusBar().showMessage(self.s.offline_text(gone[0]) + more, 10000)
+            self.renderer.clear()
+            self.request_render()
+
+    def link_media(self, paths=None, on_open=False):
+        """The Link Media dialog for the given offline files (None = all of them)."""
+        from .panels.link_media import LinkMediaDialog
+        self.s.check_offline()
+        if not self.s.offline:
+            return None
+        d = LinkMediaDialog(self, paths, on_open)
+        hook = getattr(self, "_link_hook", None)      # tests drive the dialog instead of exec()
+        if hook is not None:
+            hook(d)
+        else:
+            d.exec()
+        self.request_render()
+        return d
+
+    def _link_media_menu(self):
+        if self.link_media() is None:
+            self.statusBar().showMessage("All media is online — nothing to link.", 4000)
+
+    def remove_missing(self, paths):
+        from .panels.link_media import confirm_remove
+        paths = [p for p in paths if self.s.is_offline(p)]
+        if paths and confirm_remove(self, self.s, paths):
+            self.s.remove_media(paths)
+
+    def offline_in_sequence(self) -> list:
+        return [c for c in self.s.project.clips if c.kind in ("video", "audio", "image") and c.enabled
+                and self.s.is_offline(c.path)]
 
     def start_with_media(self, paths, place=True):
         """Import media into the current project, optionally laying it out on the timeline in order."""
@@ -1004,6 +1053,9 @@ class MainWindow(QMainWindow):
         sc = self.s.project.subclip(path) if path.startswith("sub:") else None
         if sc is not None:
             path, in_pt, out_pt, at = sc["path"], sc["in"], sc["out"], sc["in"]
+        if self.s.is_offline(self.s.canon(path)):
+            self.statusBar().showMessage(self.s.offline_text(self.s.canon(path)), 8000)
+            return
         m = self.s.ensure_media(path)
         if m is None:
             return
@@ -1919,6 +1971,18 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Export Media", "The timeline is empty.")
             return
         self.stop()
+        self.s.check_offline()
+        off = self.offline_in_sequence()
+        if off:
+            names = sorted({os.path.basename(c.path) for c in off})
+            r = QMessageBox.question(self, "Export Media",
+                                     f"{len(off)} clip{'s' if len(off) != 1 else ''} in this sequence "
+                                     f"{'are' if len(off) != 1 else 'is'} Media Offline (file moved or deleted):\n\n"
+                                     + "\n".join(names[:10]) + ("\n…" if len(names) > 10 else "") +
+                                     "\n\nThey export as red \"Media Offline\" frames and silence. Export anyway?\n"
+                                     "(Choose No, then right-click them in the Project panel > Link Media….)")
+            if r != QMessageBox.StandardButton.Yes:
+                return
         base = os.path.splitext(os.path.basename(self.s.path))[0] if self.s.path else "video"
         folder = self.settings.value("export_dir", os.path.join(os.path.expanduser("~"), "Videos"))
         pm = QPixmap.fromImage(self.program.view.image) if self.program.view.image is not None else None

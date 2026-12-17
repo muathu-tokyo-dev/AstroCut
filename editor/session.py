@@ -11,7 +11,7 @@ from . import ffmpeg_utils as fu
 from dataclasses import asdict
 
 from .model import (DEFAULT_STILL, MIN_CLIP, TIMED_KINDS, Clip, History, MediaInfo, Project, Track,
-                    default_tracks, media_kind_from_ext, new_id)
+                    default_tracks, media_kind_from_ext, media_missing, new_id)
 
 
 class Session(QObject):
@@ -25,6 +25,7 @@ class Session(QObject):
     message = pyqtSignal(str, int)
     toolChanged = pyqtSignal(str)
     sequencesChanged = pyqtSignal()      # a sequence was added, renamed, removed or opened
+    offlineChanged = pyqtSignal()        # a media file went missing (Media Offline) or came back
 
     def __init__(self):
         super().__init__()
@@ -42,6 +43,9 @@ class Session(QObject):
         self._playheads: dict[str, float] = {}     # playhead of each sequence while another is open
         self.closed_tabs: set[str] = set()         # sequences whose Timeline tab is closed (view state only)
         self.auto_view: dict[str, str] = {}        # audio track id -> "volume" | "pan" shown on the Timeline
+        self.offline: set[str] = set()             # media paths whose file is missing (Media Offline)
+        self._relinks: dict[str, str] = {}         # Link Media: new path -> old path (for undo)
+        self._removed: set[str] = set()            # Remove Missing Media: paths removed (for redo)
         self._hist_timer = QTimer(self)
         self._hist_timer.setSingleShot(True)
         self._hist_timer.setInterval(500)
@@ -59,6 +63,9 @@ class Session(QObject):
         self.history.reset(project)
         self.dirty = False
         self.audio_version += 1
+        self._relinks = {}
+        self._removed = set()
+        self.offline = {p for p in self.media_paths() if media_missing(p, fresh=True)}
         self.projectReset.emit()
         self.selectionChanged.emit()
         self.playheadChanged.emit(0.0)
@@ -87,15 +94,140 @@ class Session(QObject):
     def restore(self, proj: Project | None):
         if proj is None:
             return
-        proj.media = self.project.media | proj.media
+        # media imported after that state stays (undo never un-imports), except the new path of a Link
+        # Media that is being undone: the old, offline path comes back instead
+        olds = {v: k for k, v in self._relinks.items()}
+        keep = {k: v for k, v in self.project.media.items()
+                if k in proj.media or not ((k in self._relinks and self._relinks[k] in proj.media) or
+                                           (k in olds and olds[k] in proj.media) or k in self._removed)}
+        proj.media = keep | proj.media
         proj.switch(self.project.seq_id)      # undo keeps the sequence that is open (if it still exists)
         self.project = proj
         self.selected = [s for s in self.selected if proj.clip(s)]
         self.dirty = True
         self.audio_version += 1
+        self.offline = {p for p in self.media_paths() if media_missing(p)}
         self.projectReset.emit()
         self.selectionChanged.emit()
         self.sequencesChanged.emit()
+        self.offlineChanged.emit()
+
+    # ------------------------------------------------ media offline / Link Media
+    def media_paths(self) -> set[str]:
+        """Every media file the project refers to: Project items and the clips of all sequences."""
+        out = set(self.project.media)
+        for c in self.project.all_clips():
+            p = c.path if isinstance(c, Clip) else c.get("path", "")
+            if p:
+                out.add(p)
+        return out
+
+    def is_offline(self, path: str) -> bool:
+        return bool(path) and (path in self.offline or media_missing(path))
+
+    def offline_text(self, path: str) -> str:
+        m = self.project.media.get(path)
+        name = m.display if m is not None else os.path.basename(path)
+        return (f"Media Offline: \"{name}\" was moved, renamed or deleted (last seen at {path}). "
+                "Right-click it in the Project panel > Link Media… to find it.")
+
+    def check_offline(self) -> list[str]:
+        """Look at the disk again; returns the paths that went offline since the last check."""
+        off = {p for p in self.media_paths() if media_missing(p, fresh=True)}
+        gone = sorted(off - self.offline)
+        if off != self.offline:
+            self.offline = off
+            self.audio_version += 1      # live-mix stems of those files must be rebuilt
+            self.offlineChanged.emit()
+            self.changed.emit()
+        return gone
+
+    def _replace_path(self, old: str, new: str):
+        pr = self.project
+        for c in pr.clips:
+            if c.path == old:
+                c.path = new
+            if old in c.takes:
+                c.takes = [new if x == old else x for x in c.takes]
+        for d in pr.packed.values():
+            for c in d.get("clips", []):
+                if c.get("path") == old:
+                    c["path"] = new
+                if old in c.get("takes", []):
+                    c["takes"] = [new if x == old else x for x in c["takes"]]
+        for x in pr.subclips:
+            if x.get("path") == old:
+                x["path"] = new
+        if old in pr.freeform and new not in pr.freeform:
+            pr.freeform[new] = pr.freeform.pop(old)
+
+    def relink(self, old: str, new: str) -> bool:
+        """Link Media: point every use of an offline file at the file found at `new`. The Project item keeps
+        its name, bin and metadata; its technical data (duration, size…) is read from the new file."""
+        pr = self.project
+        if not new or not os.path.isfile(new):
+            return False
+        new = self.canon(os.path.normpath(new))
+        if new == old:
+            media_missing(new, fresh=True)
+            self.check_offline()
+            return True
+        m = pr.media.get(old)
+        info = None
+        if fu.ffmpeg_ok():
+            try:
+                info = fu.probe(new)
+            except Exception as ex:
+                self.message.emit(f"Cannot use {os.path.basename(new)}: {ex}", 6000)
+                return False
+        if m is not None and info is not None and info.kind != m.kind:
+            self.message.emit(f"{os.path.basename(new)} is {info.kind}, but {m.display} was {m.kind}.", 6000)
+            return False
+        if m is not None:
+            pr.media.pop(old)
+            if new not in pr.media:
+                m.path = new
+                if info is not None:
+                    for k in ("duration", "width", "height", "fps", "has_audio", "audio_streams"):
+                        setattr(m, k, getattr(info, k))
+                if m.proxy and not os.path.isfile(m.proxy):
+                    m.proxy = ""
+                pr.media[new] = m
+        self._replace_path(old, new)
+        self._relinks[new] = old
+        media_missing(new, fresh=True)
+        self.offline.discard(old)
+        self.audio_version += 1
+        self.commit()
+        self.structureChanged.emit()
+        self.offlineChanged.emit()
+        if m is not None and info is not None and m.duration + 1e-3 < max(
+                (c.in_point + c.source_duration for c in pr.clips if c.path == new and c.kind in ("video", "audio")),
+                default=0.0):
+            self.message.emit(f"{m.display} is shorter than before: clips past its end show nothing.", 6000)
+        return True
+
+    def remove_media(self, paths) -> int:
+        """Remove Project items and every clip / subclip that uses them (all sequences); returns the number
+        of clips removed. Used for offline media nobody wants back (undo restores them)."""
+        ps = set(paths)
+        pr = self.project
+        n = sum(1 for c in pr.all_clips() if (c.path if isinstance(c, Clip) else c.get("path")) in ps)
+        pr.clips = [c for c in pr.clips if c.path not in ps]
+        for d in pr.packed.values():
+            d["clips"] = [c for c in d.get("clips", []) if c.get("path") not in ps]
+        pr.subclips = [x for x in pr.subclips if x.get("path") not in ps]
+        for p in ps:
+            pr.media.pop(p, None)
+            pr.freeform.pop(p, None)
+        self.selected = [i for i in self.selected if pr.clip(i)]
+        self.offline -= ps
+        self._removed |= ps
+        self.audio_version += 1
+        self.structure()
+        self.selectionChanged.emit()
+        self.offlineChanged.emit()
+        return n
 
     def undo(self):
         self._hist_timer.stop()
@@ -328,6 +460,10 @@ class Session(QObject):
         m = self.project.media.get(path)
         if m is not None:
             return m
+        if not os.path.isfile(path):
+            self.message.emit(f"File not found: {path}", 6000)
+            return None
+        self._removed.discard(path)
         if not fu.ffmpeg_ok():
             self.message.emit("FFmpeg is not installed – cannot read media files.", 6000)
             return None
@@ -388,6 +524,9 @@ class Session(QObject):
                     out_point: float | None = None, mode: str = "overwrite", video=True, audio=True,
                     vtrack: str | None = None, atrack: str | None = None) -> list[Clip]:
         """Đặt media lên timeline. mode: overwrite (ghi đè) | insert (chèn, đẩy các clip phía sau)."""
+        if self.canon(path) in self.project.media and self.is_offline(self.canon(path)):
+            self.message.emit(self.offline_text(self.canon(path)), 8000)     # Media Offline: not placed
+            return []
         m = self.ensure_media(path)
         if m is None:
             return []

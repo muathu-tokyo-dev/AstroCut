@@ -6,6 +6,7 @@ import math
 import json
 import os
 import re
+import time
 import uuid
 from dataclasses import asdict, dataclass, field, fields
 
@@ -164,6 +165,23 @@ def path_outline(pts: list, steps: int = 16) -> list[tuple[float, float]]:
             a, b, c, d = (1 - s) ** 3, 3 * (1 - s) ** 2 * s, 3 * (1 - s) * s * s, s ** 3
             out.append((a * p[0] + b * c1[0] + c * c2[0] + d * q[0], a * p[1] + b * c1[1] + c * c2[1] + d * q[1]))
     return out
+
+
+_MISSING: dict[str, tuple[float, bool]] = {}     # path -> (checked at, missing): 1 s cache
+
+
+def media_missing(path: str, fresh: bool = False) -> bool:
+    """Media Offline: a clip / Project item whose file was moved, renamed or deleted. Generated items
+    (color mattes, adjustment layers…) have no path and are never offline. Cached for a second because
+    the timeline, renderer and audio mix ask for every clip on every frame."""
+    if not path or path.startswith(("seq:", "sub:", "syn:")):
+        return False
+    now = time.monotonic()
+    hit = _MISSING.get(path)
+    if hit is None or fresh or now - hit[0] > 1.0:
+        hit = (now, not os.path.isfile(path))
+        _MISSING[path] = hit
+    return hit[1]
 
 
 def new_id() -> str:
@@ -659,6 +677,17 @@ class Project:
 
     def used_sequences(self) -> set[str]:
         return set().union(*(self.refs_of(i) for i in self.sequence_ids()))
+
+    def all_clips(self):
+        """Every clip of every sequence: Clip objects of the open one, stored dicts of the others."""
+        yield from self.clips
+        for sid, d in self.packed.items():
+            yield from d.get("clips", [])
+
+    def clip_uses(self, path: str) -> int:
+        """How many clips (in all sequences) and subclips use a media file."""
+        n = sum(1 for c in self.all_clips() if (c.path if isinstance(c, Clip) else c.get("path")) == path)
+        return n + sum(1 for x in self.subclips if x.get("path") == path)
 
     def subclip(self, key: str) -> dict | None:
         """A subclip by id, or by its Project panel key "sub:<id>"."""

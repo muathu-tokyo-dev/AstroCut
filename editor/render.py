@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import time
 import subprocess
 from collections import OrderedDict
 
@@ -17,7 +18,7 @@ from PyQt6.QtGui import QColor, QImage, QPainter, QPolygonF, QTransform
 from . import ffmpeg_utils as fu
 from . import graphics
 from .color import apply_lumetri, is_identity
-from .model import Clip, Project
+from .model import Clip, Project, media_missing
 
 PREVIEW_DECODE_W = 960
 _CM = QPainter.CompositionMode
@@ -231,6 +232,31 @@ def apply_effects(img: QImage, c, tk: float, k: float, pad: int = 0) -> QImage:
     return res
 
 
+OFFLINE_RED = "#b3261e"
+
+
+def draw_offline(p: QPainter, rect: QRectF, name: str, opacity: float = 1.0):
+    """The frame of a Media Offline clip (its file was moved or deleted): red, with the clip's name."""
+    p.save()
+    p.setOpacity(opacity)
+    p.fillRect(rect, QColor(OFFLINE_RED))
+    f = p.font()
+    f.setBold(True)
+    f.setPixelSize(max(10, int(rect.height() * 0.075)))
+    p.setFont(f)
+    p.setPen(QColor(255, 255, 255))
+    top = QRectF(rect.x(), rect.y(), rect.width(), rect.height() * 0.55)
+    p.drawText(top, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom, "Media Offline")
+    f.setBold(False)
+    f.setPixelSize(max(8, int(rect.height() * 0.035)))
+    p.setFont(f)
+    p.setPen(QColor(255, 225, 220))
+    p.drawText(QRectF(rect.x() + rect.width() * 0.05, rect.y() + rect.height() * 0.58, rect.width() * 0.9,
+                      rect.height() * 0.3), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop |
+               Qt.TextFlag.TextWordWrap, name)
+    p.restore()
+
+
 def np_to_qimage(arr: np.ndarray) -> QImage:
     h, w = arr.shape[:2]
     if arr.ndim == 3 and arr.shape[2] == 4:
@@ -340,6 +366,7 @@ class Renderer:
         self.export = export
         self.use_proxy = False
         self.readers: OrderedDict = OrderedDict()
+        self._used: dict = {}           # reader key -> last use (time.monotonic)
         self.images: dict = {}
         self.lumetri_images: OrderedDict = OrderedDict()
         self.boxes: dict[str, QPolygonF] = {}
@@ -350,6 +377,7 @@ class Renderer:
         for r in self.readers.values():
             r.close()
         self.readers.clear()
+        self._used.clear()
         self.images.clear()
         self.lumetri_images.clear()
 
@@ -360,6 +388,7 @@ class Renderer:
         if not self.export and self.use_proxy and m and m.proxy and os.path.exists(m.proxy):
             path = m.proxy
         key = clip.id if self.export else path
+        self._used[key] = time.monotonic()
         r = self.readers.get(key)
         if r is not None:
             self.readers.move_to_end(key)
@@ -376,9 +405,20 @@ class Renderer:
         self.readers[key] = r
         limit = 64 if self.export else 10
         while len(self.readers) > limit:
-            _, old = self.readers.popitem(last=False)
+            k_old, old = self.readers.popitem(last=False)
+            self._used.pop(k_old, None)
             old.close()
         return r
+
+    def close_idle(self, age: float = 10.0) -> int:
+        """Close the decoders not used for `age` seconds: an open decoder locks its file on Windows, so the
+        user could not move, rename or delete a file the project once showed."""
+        now = time.monotonic()
+        old = [k for k in self.readers if now - self._used.get(k, 0.0) > age]
+        for k in old:
+            self.readers.pop(k).close()
+            self._used.pop(k, None)
+        return len(old)
 
     def _image(self, path: str):
         img = self.images.get(path)
@@ -482,6 +522,10 @@ class Renderer:
             p.setOpacity(opacity)
             p.fillRect(QRectF(mods.dx * W, 0, W, H), QColor(c.fill))
             p.restore()
+            self.boxes[c.id] = QPolygonF(QRectF(0, 0, W, H))
+            return
+        if c.kind in ("video", "image") and media_missing(c.path):
+            draw_offline(p, QRectF(mods.dx * W, 0, W, H), c.name, opacity)    # Media Offline (also exported)
             self.boxes[c.id] = QPolygonF(QRectF(0, 0, W, H))
             return
         if c.kind == "video":
