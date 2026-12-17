@@ -12,7 +12,7 @@ sys.path.insert(0, app_dir)
 sys.stdout.reconfigure(encoding="utf-8")
 import numpy as np
 from editor import ffmpeg_utils as fu
-from editor.model import Clip, Project
+from editor.model import Clip, Project, Track
 
 fails = []
 def check(c, m):
@@ -90,6 +90,7 @@ check(abs(rms(50.05, 50.2) - 0.354) < 0.01 and rms(50.3, 50.45) < 1e-3, f"the 10
 
 # ---------------------------------------------------------------- amovie sources = the same sound
 p = Project()
+p.tracks.append(Track("audio", "A3"))
 a1, a2, a3 = p.tracks_of("audio")[:3]
 for f in (tone, sample, odd):
     p.media[f] = fu.probe(f)

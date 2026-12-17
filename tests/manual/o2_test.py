@@ -159,6 +159,9 @@ made = drop("syn:" + it["black"]["id"], 22.0, "V1")
 blk = made[0]
 made = drop("syn:" + it["transparent"]["id"], 0.0, "V2")
 trn = made[0]
+s.add_track("video")
+s.structure()
+pump()
 made = drop("syn:" + it["adjust"]["id"], 16.0, "V3")
 adj = made[0]
 check(trn.kind == "color" and trn.fill == sy.TRANSPARENT and adj.kind == "adjust", "transparent / adjustment clips")

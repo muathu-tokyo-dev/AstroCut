@@ -10,13 +10,21 @@ Trình dựng video kiểu Premiere Pro cho người dùng cá nhân: Python 3.1
 
 Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp mỗi phiên) — đọc ở đó, không chép lại đây. Quy trình phiên/compact/bàn giao: skill `/astrocut-workflow`. FFmpeg 9.1 (winget), `ffmpeg_utils._find` tự tìm.
 
-## 3. Trạng thái (17/12/2026)
+## 3. Trạng thái (18/12/2026)
 
-**Xong và có test:** toàn bộ bảng gap của đặc tả PDF "Giao diện Premiere Pro…"; các đợt góp ý của người dùng: cột Tools, Effects tree, phím tắt, markers, Full Screen, Trim to Playhead, Media Offline + Link Media, New Item synthetic, trim/menu/Properties clip; Color Matte theo Motion, undo nhẹ, video chồng nhanh, kéo clip đè = ghi đè, Linked Selection, giao diện kiểu Premiere; hàng Mix (master) + nút S đồng hồ âm thanh; **phát video bằng GPU** (`editor/playback.py`: FFmpeg `-hwaccel d3d11va` chạy nền, preroll ở điểm cắt, công tắc "Hardware Decoding (GPU)" trong menu cờ lê; 1080p 28,6 → ~7 ms/khung, 4K phát được, điểm cắt 457 → 35 ms) — test `o5`; Replace Footage (Ctrl+H), keyframe âm lượng trên hàng Mix, tiêu đề "Timeline: <sequence>", bù trễ take voice-over (Auto/ms) — test `q1…q4`. Cả bộ 63 test đạt (commit chứa dòng này).
+**Xong và có test:** bảng gap của đặc tả PDF "Giao diện Premiere Pro…" và mọi đợt góp ý trước 18/12 (Tools, Effects, phím tắt, markers, Media Offline, New Item, Linked Selection, hàng Mix, phát video bằng GPU `playback.py` — test `o5`, Replace Footage, keyframe Mix, bù trễ voice-over — `q1…q4`). Cả bộ 64 test đạt (commit chứa dòng này).
 
 **Chưa thử với thiết bị thật:** bù trễ voice-over chỉ chạy với bộ ghi giả — lần đầu thu bằng micro thật (hỏi người dùng trước) cần kiểm tra take có khớp hình không.
 
-**Báo cáo kiểm tra hiệu năng/lỗi (17/12) — đã sửa hết, test `r1`–`r5`:** preview audio không còn kẹt "Preparing" (`fu.run` không ném lỗi); thư mục tạm được dọn (`tempfiles.py`); trộn tiếng theo làn, tuyến tính (600 clip 117 → 23 s), không giới hạn số file (`amovie`); nhập 300 file 54 → 5,5 s; undo 600 clip 319 → 120 ms; History 1 → 0,15 MB/bước; playhead 92 → 6 ms/lần vẽ; kéo clip 25 → 0,5 ms/lần di chuột; chọn clip 197 → ~80 ms; waveform đọc theo khối; stderr encoder ghi ra file; stem chưa xóa được thì xóa sau. Không mục nào cần C/C++.
+**Báo cáo hiệu năng/lỗi 17/12:** đã sửa hết (test `r1`–`r5`, số đo trong commit `f18de3b`…`c62849f`).
+
+**Đợt góp ý 18/12 (file Note-AstroCut.md + 5 ảnh Premiere), làm theo phần, mỗi phần một commit:**
+- ✅ Phần 1 — Timeline (test `t1`): track mặc định V1 V2 / A1 A2; kéo/thả quá track cuối hiện V3/A3 (chỉ tạo khi thả); thanh chia panel kéo tới tận cùng; giữ vị trí cuộn khi đổi workspace; click khoảng trống + Del đóng khoảng trống; playhead chỉ trên thước, vùng trống = chọn hình chữ nhật; phím + / -; kéo mép Tools thu Project panel; fade handle hai đầu clip; nhãn fx bên phải; nút dưới timecode; Adjustment Layer không còn đổi màu (lệnh tạo nhanh từng gán saturation 110 / contrast +10).
+- ⏳ Phần 2 — Effect Controls: zoom thước keyframe; chọn clip khi thả hiệu ứng (để thấy nó trong EC); menu chuột phải từng hiệu ứng (Clear cho hiệu ứng thêm vào); nút reset từng thông số (cột phải, sau ◀◆▶); mục Audio dưới Video với clip có tiếng; bố cục như ảnh Premiere; đồ thị nội suy kiểu Premiere (tay cầm bezier 2 chiều: tốc độ + ảnh hưởng, đồ thị vận tốc). Transition lag + "lặp lại" — cần tìm hiểu.
+- ⏳ Phần 3 — Project panel: thứ tự cột Name, Frame Rate ("30 fps"), Media Start, Media End…; Icon view: biểu tượng loại ở góc thumbnail + tooltip nhiều dòng (tên; loại, độ phân giải; thời lượng, fps; Hz – Stereo/Mono); Properties nền trắng chữ đen (dạng "Khóa: giá trị"); xóa được sequence cuối (hộp xác nhận, undo được, Shift+Del không undo; Timeline hiện "(no sequences)").
+- ⏳ Phần 4 — New Sequence: hộp lớn kiểu Premiere (Sequence Presets / Settings / … như ghi chú); Clip Mismatch Warning (Always ask, Change sequence settings / Keep existing settings).
+- ⏳ Phần 5 — Clip: menu chuột phải đầy đủ như ảnh; Speed/Duration thêm Reverse Speed, Maintain Audio Pitch, Ripple Edit, Time Interpolation (Frame Sampling / Frame Blending / Optical Flow); Audio Gain (4 lựa chọn + Peak Amplitude).
+- ⏳ Phần 6 — Export: fps đầu ra, Estimated File Size…; tối ưu render/xuất cho mượt.
 
 ## 4. Quyết định không được đảo ngược
 
@@ -27,7 +35,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo (theo thứ tự)
 
-1. Chờ góp ý của người dùng; đo lại phát video khi máy rảnh (số liệu GPU đo lúc máy đang bận).
+1. Làm tiếp các phần ⏳ của đợt góp ý 18/12 (mục 3), theo thứ tự.
 2. Cân nhắc: xuất video giải mã bằng GPU (`PipeReader` + `playback.hw_args()`), ghép layer trên GPU (OpenGL) nếu đo thấy cần.
 
 **Tùy chọn (chưa ai yêu cầu):** Offline File (New Item), Pixel Aspect Ratio khác vuông, hiệu ứng Timecode, dạng sóng thật cho Bars and Tone trong Project, tiếng nest lên track audio, send/submix, nhiều layer trong một graphic, tracking xoay/scale, hai hàng nút transport, Button Editor "+" trên monitor. Giới hạn đã biết: TECHNICAL_MAP §10.
@@ -35,7 +43,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 63 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 64 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

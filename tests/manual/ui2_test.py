@@ -126,8 +126,11 @@ w.source.zoom.setCurrentIndex(0)
 cv = w.timeline
 cv.set_zoom(60)
 pump()
+s.add_track("video")
+cv.update_height()
+pump()
 V = {t.name: t for t in pr.tracks}
-y = next(ty + h / 2 for t, ty, h in cv.rows() if t.name == "V3")
+y = cv.ruler_y() + 10                   # the playhead moves on the time ruler (empty tracks: rectangle select)
 x = cv.x_of(5.0)
 s.snapping = False
 for typ in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
@@ -135,7 +138,7 @@ for typ in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
                      Qt.KeyboardModifier.NoModifier)
     QApplication.sendEvent(cv, ev)
 pump()
-check(abs(s.playhead - 5.0) < 0.05, f"click on empty V3 at 5s moves playhead ({s.playhead:.2f})")
+check(abs(s.playhead - 5.0) < 0.05, f"click on the ruler at 5s moves playhead ({s.playhead:.2f})")
 s.select([pr.clips[0].id])
 x2 = cv.x_of(6.5)
 for typ in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease):
@@ -144,7 +147,12 @@ for typ in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.Mou
                      Qt.KeyboardModifier.NoModifier)
     QApplication.sendEvent(cv, ev)
 pump()
-check(abs(s.playhead - 6.5) < 0.05, f"drag on empty space scrubs ({s.playhead:.2f})")
+check(abs(s.playhead - 6.5) < 0.05, f"drag on the ruler scrubs ({s.playhead:.2f})")
+yv = next(ty + h / 2 for t, ty, h in cv.rows() if t.name == "V3")
+for typ in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+    QApplication.sendEvent(cv, QMouseEvent(typ, QPointF(x, yv), QPointF(x, yv), Qt.MouseButton.LeftButton,
+                                           Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+pump()
 check(not s.selected, "click on empty space still deselects")
 s.snapping = True
 

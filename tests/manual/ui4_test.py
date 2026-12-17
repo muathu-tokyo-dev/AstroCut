@@ -85,13 +85,16 @@ bar.setValue(0)
 pump()
 
 # --- 3. click while playing pauses and jumps there
-y_v1 = next(ty + h / 2 for t, ty, h in cv.rows() if t.name == "V1")
+y_v1 = cv.ruler_y() + 10                  # on the time ruler (a click on a track only pauses)
 w.playing = True
 click(cv, cv.x_of(6.0), y_v1)
 pump()
 check(not w.playing, "click in the timeline while playing pauses")
 check(abs(s.playhead - 6.0) < 0.05, f"...and moves the playhead to the click ({s.playhead:.2f})")
-check(vB.id in s.selected, "the clicked clip is selected")
+w.playing = True
+click(cv, cv.x_of(6.0), next(ty + h / 2 for t, ty, h in cv.rows() if t.name == "V1"))
+pump()
+check(not w.playing and vB.id in s.selected, "click on a clip while playing pauses and selects it")
 
 # --- 4. Effect Controls comes to the front when working in the timeline
 w.open_in_source(src)
@@ -237,3 +240,4 @@ for f in fails:
 print("OK" if not fails else "FAILED")
 w.s.dirty = False
 w.close()
+sys.exit(1 if fails else 0)

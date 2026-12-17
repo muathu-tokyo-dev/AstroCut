@@ -26,6 +26,8 @@ MEDIA_MIME = "application/x-astrocut-media"
 EFFECT_MIME = "application/x-astrocut-effect"
 WAVE_RATE = 200
 TRACK_H_MIN, TRACK_H_MAX = 26, 240
+PAD_MIN = 44        # empty space above the video tracks / under the audio tracks (drop there = a new track)
+FADE_HANDLE = 7     # the small square at each top corner of a clip: drag it to fade in / out
 WAVE_FLOOR_DB = 54.0
 
 
@@ -162,7 +164,8 @@ class ToolGroupButton(QToolButton):
 
 
 class _ToolsGrip(QWidget):
-    """Right edge of the Tools column: drag to widen it toward the timeline."""
+    """Right edge of the Tools column: drag to widen it toward the timeline. Dragged left past the
+    narrowest column (one icon), it keeps going: the panel left of the Timeline (Project…) narrows."""
     def __init__(self, panel):
         super().__init__()
         self.panel = panel
@@ -176,12 +179,53 @@ class _ToolsGrip(QWidget):
 
     def mousePressEvent(self, e):
         self._x0 = (e.globalPosition().x(), self.panel.tools_width)
+        self._over = None       # (mouse x, left dock, its width, timeline dock width) once past the minimum
+
+    def _docks(self):
+        """(left neighbour dock, timeline dock) side by side in the main window, or None."""
+        from PyQt6.QtWidgets import QDockWidget, QMainWindow
+        tl = self.panel
+        while tl is not None and not isinstance(tl, QDockWidget):
+            tl = tl.parentWidget()
+        win = tl.parentWidget() if tl is not None else None
+        if not isinstance(win, QMainWindow) or tl.isFloating():
+            return None
+        g = tl.geometry()
+        best = None
+        for d in win.findChildren(QDockWidget):
+            if d is tl or not d.isVisible() or d.isFloating():
+                continue
+            dg = d.geometry()
+            if abs(dg.right() - g.left()) < 12 and dg.top() < g.bottom() and dg.bottom() > g.top():
+                if best is None or dg.height() > best.geometry().height():
+                    best = d
+        return (best, tl, win) if best is not None else None
 
     def mouseMoveEvent(self, e):
-        if self._x0 is not None:
-            self.panel.set_tools_width(int(self._x0[1] + e.globalPosition().x() - self._x0[0]))
+        if self._x0 is None:
+            return
+        gx = e.globalPosition().x()
+        want = int(self._x0[1] + gx - self._x0[0])
+        if want >= TOOLS_W[0] or self.panel.tools_width > TOOLS_W[0]:
+            self.panel.set_tools_width(want)
+            if want >= TOOLS_W[0]:
+                self._over = None
+                return
+        if self._over is None:
+            pair = self._docks()
+            if pair is None:
+                return
+            left, tl, win = pair
+            self._over = (gx, left, left.width(), tl.width(), tl, win)
+        x0, left, lw, tw, tl, win = self._over
+        dx = int(gx - x0)                   # < 0: the Timeline grows to the left over its neighbour
+        if dx > 0:
+            self._over = None
+            return
+        win.resizeDocks([left, tl], [max(1, lw + dx), tw - dx], Qt.Orientation.Horizontal)
 
     def mouseReleaseEvent(self, e):
+        self._over = None
         if self._x0 is not None:
             self._x0 = None
             from .recent import settings
@@ -291,6 +335,9 @@ class TimelineCanvas(QWidget):
         self._drop_hint = None
         self._hover_edge = None
         self._mix_edit = None       # QLineEdit while the Mix value is typed in
+        self.view_h = 0             # height of the scroll area's viewport (TimelinePanel sets it)
+        self._temp_track = None     # track shown while a clip is dragged past the last one (kept on drop)
+        self.gap_sel = None         # (track id, start, end) of the clicked gap: Delete closes it
         self.setMouseTracking(True)
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
@@ -301,6 +348,8 @@ class TimelineCanvas(QWidget):
         for sig in (session.changed, session.toolChanged):
             sig.connect(self.update)
         session.selectionChanged.connect(self._on_selection)
+        session.selectionChanged.connect(lambda: self.s.selected and self.set_gap(None))
+        session.projectReset.connect(lambda: self.set_gap(None))
         self._sel_drawn = None      # the selection the clips were last painted with
         session.playheadChanged.connect(self._on_playhead)
         self._ph_t = None           # where the playhead was last drawn (time)
@@ -310,10 +359,60 @@ class TimelineCanvas(QWidget):
         return self.s.project
 
     # ------------------------------------------------ hình học
+    def pads(self) -> tuple[float, float]:
+        """Empty space above the video tracks and under the audio tracks. With few tracks it grows so
+        the line between Video 1 and Audio 1 can sit mid-way down the panel (like Premiere); dropping or
+        dragging a clip into it adds a track."""
+        tmp = self._temp_track
+        vid = sum(track_h(t) for t in self.pr.tracks if t.kind != "audio" and t.id != tmp)
+        aud = sum(track_h(t) for t in self.pr.tracks if t.kind == "audio" and t.id != tmp)
+        half = max(0.0, (self.view_h - RULER_H) / 2)
+        top, bot = max(PAD_MIN, half - vid), max(PAD_MIN, half - aud - MIX_H)
+        t = self.pr.track(tmp) if tmp else None
+        if t is not None:       # the track shown while dragging takes the empty space: the others stay put
+            if t.kind == "audio":
+                bot = max(0.0, bot - track_h(t))
+            else:
+                top = max(0.0, top - track_h(t))
+        return top, bot
+
     def update_height(self):
-        h = RULER_H + sum(track_h(t) for t in self.pr.tracks) + MIX_H + 30
-        self.setFixedHeight(h)
+        h = int(self.mix_y() + MIX_H + self.pads()[1])
+        if h != self.height():
+            self.setFixedHeight(h)
         self.update()
+
+    def pad_at(self, y) -> str | None:
+        """'video' in the empty space above the video tracks, 'audio' in the one under the audio tracks."""
+        rows = list(self.rows())
+        if not rows:
+            return None
+        top = rows[0][1]
+        bottom = rows[-1][1] + rows[-1][2]
+        if self.ruler_y() + RULER_H <= y < top:
+            return "video"
+        tmp = self.pr.track(self._temp_track) if self._temp_track else None
+        if tmp is not None and tmp.kind == "audio":     # the new audio track and everything under it
+            return "audio" if y >= next(ty for t, ty, h in rows if t is tmp) else None
+        if y >= self.mix_y() + MIX_H:                   # under the Mix row
+            return "audio"
+        return None
+
+    def take_temp_track(self, kind: str):
+        """The track a clip dragged past the last track goes to (created once per drag)."""
+        tr = self.pr.track(self._temp_track) if self._temp_track else None
+        if tr is None or tr.kind != kind:
+            self.drop_temp_track()
+            tr = self.s.add_track(kind)
+            self._temp_track = tr.id
+            self.update_height()
+        return tr
+
+    def drop_temp_track(self, keep=False):
+        """End of a drag: the temporary track stays only if a clip was dropped on it."""
+        tid, self._temp_track = self._temp_track, None
+        if tid and not keep and self.s.remove_empty_track(tid):
+            self.update_height()
 
     def x_of(self, t):
         return HEADER_W + (t - self.offset) * self.pps
@@ -322,7 +421,7 @@ class TimelineCanvas(QWidget):
         return (x - HEADER_W) / self.pps + self.offset
 
     def rows(self):
-        y = RULER_H
+        y = RULER_H + self.pads()[0]
         for tr in self.pr.tracks:
             h = track_h(tr)
             yield tr, y, h
@@ -330,7 +429,8 @@ class TimelineCanvas(QWidget):
 
     # ------------------------------------------------ the Mix row (sequence master volume, like Premiere)
     def mix_y(self) -> float:
-        return RULER_H + sum(track_h(t) for t in self.pr.tracks)
+        """Top of the Mix row: right under the last audio track (the empty space is under it)."""
+        return RULER_H + self.pads()[0] + sum(track_h(t) for t in self.pr.tracks)
 
     def mix_value_rect(self) -> QRectF:
         """The scrubbable "0.0" of the Mix row header."""
@@ -711,6 +811,9 @@ class TimelineCanvas(QWidget):
         if self._auto_sel and e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             if self.delete_auto_selection():
                 return
+        if self.gap_sel is not None and not self.s.selected and e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            if self.delete_gap():
+                return
         super().keyPressEvent(e)
 
     def _auto_move(self, d, pos, mods):
@@ -866,6 +969,19 @@ class TimelineCanvas(QWidget):
                 p.fillRect(QRectF(HEADER_W, ty, W - HEADER_W, h), QColor(0, 0, 0, 90))
             if self.s.auto_view.get(tr.id):
                 self._paint_auto(p, tr, ty, h, W)
+        if self.gap_sel is not None:            # the clicked gap (Delete closes it)
+            gid, ga, gb = self.gap_sel
+            for tr, ty, h in self.rows():
+                if tr.id == gid:
+                    gr = QRectF(self.x_of(ga), ty + 1, max(2.0, (gb - ga) * self.pps), h - 2)
+                    p.fillRect(gr, QColor(77, 161, 255, 60))
+                    p.setPen(QPen(QColor(120, 185, 255), 1))
+                    p.drawRect(gr.adjusted(0, 0, -1, -1))
+        if self._temp_track:                     # the track that appears while dragging past the last one
+            for tr, ty, h in self.rows():
+                if tr.id == self._temp_track:
+                    p.setPen(QPen(QColor(120, 185, 255, 160), 1, Qt.PenStyle.DashLine))
+                    p.drawRect(QRectF(HEADER_W, ty, W - HEADER_W - 1, h - 1))
         if self._drop_hint:
             tid, t0, dur = self._drop_hint[:3]
             label = self._drop_hint[3] if len(self._drop_hint) > 3 else ""
@@ -895,6 +1011,11 @@ class TimelineCanvas(QWidget):
         self._paint_ruler(p)
         p.restore()
         d = self._drag
+        if d is not None and d.get("mode") == "marquee" and d.get("moved"):
+            mr = self.marquee_rect(d)
+            p.fillRect(mr, QColor(120, 160, 255, 40))
+            p.setPen(QPen(QColor(170, 200, 255), 1))
+            p.drawRect(mr)
         if d is not None and d.get("mode") == "zoomrect" and "x1" in d:
             a, b = sorted((d["x0"], d["x1"]))
             p.fillRect(QRectF(max(HEADER_W, a), vy + RULER_H, b - max(HEADER_W, a), H), QColor(120, 160, 255, 50))
@@ -1192,8 +1313,12 @@ class TimelineCanvas(QWidget):
         x0 = r.x() + 4
         f = QFont(theme.UI_FONT)
         f.setPixelSize(11)
-        if fx:
-            fr = QRectF(r.x() + 3, r.y() + 2.5, 15, min(12.0, name_h - 4))
+        handles = self.fade_handles(c, r, name_h)
+        x_end = r.right() - 2 - (FADE_HANDLE + 4 if handles else 0)
+        if handles:
+            x0 = max(x0, handles["in"].right() + 3)
+        if fx and r.width() > 34:               # "fx" at the right end of the name bar: effects applied
+            fr = QRectF(x_end - 16, r.y() + 2.5, 16, min(12.0, name_h - 4))
             p.fillRect(fr, QColor(232, 196, 46))
             p.setPen(QColor(25, 25, 25))
             fb = QFont("Times New Roman")
@@ -1203,10 +1328,24 @@ class TimelineCanvas(QWidget):
             p.setFont(fb)
             p.drawText(fr, Qt.AlignmentFlag.AlignCenter, "fx")
             p.setPen(text_col)
-            x0 += 18
+            x_end -= 19
         p.setFont(f)
-        p.drawText(QRectF(x0, r.y(), r.width() - (x0 - r.x()) - 2, name_h),
+        p.drawText(QRectF(x0, r.y(), max(0.0, x_end - x0), name_h),
                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, txt)
+        if handles:
+            p.setPen(QPen(QColor(20, 20, 20, 200), 1))
+            for side, hr in handles.items():
+                p.fillRect(hr, QColor(245, 245, 245, 235) if self.fade_len(c, side) > 0 else QColor(215, 215, 215, 190))
+                p.drawRect(hr)
+            if c.kind != "audio":               # the fade ramp of a video clip (audio draws its own below)
+                p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                p.setPen(QPen(QColor(255, 255, 255, 150), 1))
+                fi, fo = self.fade_len(c, "in"), self.fade_len(c, "out")
+                if fi > 0:
+                    p.drawLine(QPointF(r.left(), r.bottom()), QPointF(r.left() + fi * self.pps, r.top() + name_h))
+                if fo > 0:
+                    p.drawLine(QPointF(r.right() - fo * self.pps, r.top() + name_h), QPointF(r.right(), r.bottom()))
+                p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         p.setFont(self.font())
         # keyframe
         if c.keyframes and r.height() > 24:
@@ -1267,6 +1406,88 @@ class TimelineCanvas(QWidget):
             xs = r.left() if left else r.right() - stub
             p.fillRect(QRectF(xs, r.top(), stub, 2), col_h)
             p.fillRect(QRectF(xs, r.bottom() - 2, stub, 2), col_h)
+
+    # ------------------------------------------------ fade handles (top corners of a clip)
+    FADE_KINDS = ("video", "audio", "image", "nest", "color", "text", "shape", "bars", "leader")
+
+    def fade_len(self, c: Clip, side: str) -> float:
+        """Seconds of fade at a clip end: audio fades for sound, the start / end transition for picture."""
+        if c.kind == "audio":
+            return c.audio_fade_in if side == "in" else c.audio_fade_out
+        t = c.trans_in if side == "in" else c.trans_out
+        return float(t["dur"]) if t else 0.0
+
+    def set_fade(self, c: Clip, side: str, v: float):
+        v = max(0.0, min(v, c.duration * 0.5 if c.kind != "audio" else c.duration))
+        if v < 1.0 / max(1, self.pr.fps):
+            v = 0.0
+        if c.kind == "audio":
+            setattr(c, "audio_fade_in" if side == "in" else "audio_fade_out", round(v, 4))
+            return
+        key = "trans_in" if side == "in" else "trans_out"
+        cur = getattr(c, key)
+        if v <= 0:
+            setattr(c, key, None)
+        else:
+            setattr(c, key, {**(cur or {"type": "cross"}), "dur": round(v, 4)})
+
+    def fade_handles(self, c: Clip, r: QRectF, name_h: float) -> dict:
+        """{'in': rect, 'out': rect}: where the fade handles are drawn (none on a short or thin clip)."""
+        if c.kind not in self.FADE_KINDS or r.width() < 4 * FADE_HANDLE + 12 or name_h < FADE_HANDLE + 3:
+            return {}
+        y = r.top() + (name_h - FADE_HANDLE) / 2
+        xi = min(r.left() + 2 + self.fade_len(c, "in") * self.pps, r.center().x() - FADE_HANDLE - 1)
+        xo = max(r.right() - 2 - FADE_HANDLE - self.fade_len(c, "out") * self.pps, r.center().x() + 1)
+        return {"in": QRectF(xi, y, FADE_HANDLE, FADE_HANDLE), "out": QRectF(xo, y, FADE_HANDLE, FADE_HANDLE)}
+
+    def fade_handle_at(self, pos):
+        """(clip, 'in' | 'out') when the mouse is on a fade handle."""
+        c, r, tr = self.clip_at(pos)
+        if c is None:
+            return None
+        name_h = min(16.0, r.height() / 2) if tr.kind != "caption" else r.height()
+        for side, hr in self.fade_handles(c, r, name_h).items():
+            if hr.adjusted(-2, -2, 2, 2).contains(pos):
+                return c, side
+        return None
+
+    # ------------------------------------------------ marquee selection, gaps
+    def marquee_rect(self, d) -> QRectF:
+        x0, y0 = d["x0"], d["y0"]
+        x1, y1 = d.get("x1", x0), d.get("y1", y0)
+        return QRectF(QPointF(max(HEADER_W, min(x0, x1)), min(y0, y1)), QPointF(max(x0, x1), max(y0, y1)))
+
+    def marquee_ids(self, rect: QRectF) -> list[str]:
+        out = []
+        for tr, ty, h in self.rows():
+            if ty + h < rect.top() or ty > rect.bottom() or self.s.track_locked(tr.id):
+                continue
+            out += [c.id for c in self.pr.clips_on(tr.id) if self.clip_rect(c, ty, h).intersects(rect)]
+        return out
+
+    def gap_at(self, tr: Track, t: float):
+        """(start, end) of the empty space around t between two clips of a track (None past the last clip)."""
+        clips = self.pr.clips_on(tr.id)
+        a = max((c.end for c in clips if c.end <= t + 1e-6), default=0.0)
+        b = min((c.start for c in clips if c.start >= t - 1e-6), default=None)
+        if b is None or b - a < 1e-4:
+            return None
+        return a, b
+
+    def set_gap(self, g):
+        if g != self.gap_sel:
+            self.gap_sel = g
+            self.update()
+
+    def delete_gap(self) -> bool:
+        """Delete on a selected gap: the clips after it move back to the end of the clip before (ripple)."""
+        g = self.gap_sel
+        if g is None or self.pr.track(g[0]) is None:
+            return False
+        self.gap_sel = None
+        self.s.close_gap_at(g[0], (g[1] + g[2]) / 2)
+        self.update()
+        return True
 
     def _paint_wave(self, p, c, wave, wr: QRectF):
         x0 = max(wr.left(), HEADER_W)
@@ -1334,11 +1555,12 @@ class TimelineCanvas(QWidget):
             return
         self.pressed.emit()
         win = self.window()
+        on_ruler = pos.y() < self.ruler_y() + RULER_H and pos.x() >= HEADER_W
         if getattr(win, "playing", False) and pos.x() >= HEADER_W:
-            win.stop()                       # clicking while playing pauses and jumps there
-            if tool == "select":
-                self.s.set_playhead(self.t_of(pos.x()))
-        if pos.y() < self.ruler_y() + RULER_H and pos.x() >= HEADER_W:
+            win.stop()                       # clicking while playing pauses (on the ruler: and jumps there)
+        if self.gap_sel is not None:
+            self.set_gap(None)
+        if on_ruler:
             self._drag = {"mode": "playhead"}
             self.s.set_playhead(self._snap(self.t_of(pos.x())) if e.modifiers() & Qt.KeyboardModifier.ShiftModifier
                                 else self.t_of(pos.x()))
@@ -1370,13 +1592,22 @@ class TimelineCanvas(QWidget):
         if tool == "track_fwd":
             self._track_select_forward(pos, bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             return
+        fh = self.fade_handle_at(pos) if tool in SELECT_LIKE else None
+        if fh is not None and not self.s.track_locked(fh[0].track_id):
+            fc, side = fh
+            self._drag = {"mode": "fade", "clip": fc.id, "side": side, "x0": pos.x(),
+                          "v0": self.fade_len(fc, side), "moved": False}
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+            return
         c, r, tr = self.clip_at(pos)
         if c is None:
-            if not (e.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+            # Empty space: drag a rectangle to select clips (the playhead moves only on the time ruler);
+            # a click selects the gap under it (Delete closes it).
+            shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            if not shift:
                 self.s.select([])
-            # click on empty space: move the playhead there (drag to scrub)
-            self._drag = {"mode": "playhead"}
-            self.s.set_playhead(self._snap(self.t_of(pos.x())) if self.s.snapping else self.t_of(pos.x()))
+            self._drag = {"mode": "marquee", "x0": pos.x(), "y0": pos.y(), "moved": False,
+                          "base": list(self.s.selected) if shift else [], "tr": tr.id if tr else None}
             return
         if self.s.track_locked(c.track_id):
             return
@@ -1450,9 +1681,9 @@ class TimelineCanvas(QWidget):
                       "was_selected": False, "same_track": True}
 
     def event(self, e):
-        if e.type() == QEvent.Type.ShortcutOverride and self._auto_sel and e.key() in (
-                Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
-            e.accept()               # Delete removes the selected automation points, not the clips
+        if e.type() == QEvent.Type.ShortcutOverride and e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and (
+                self._auto_sel or (self.gap_sel is not None and not self.s.selected)):
+            e.accept()               # Delete removes the selected automation points / gap, not the clips
             return True
         if e.type() == QEvent.Type.ToolTip:
             pos = QPointF(e.pos())
@@ -1560,6 +1791,25 @@ class TimelineCanvas(QWidget):
                 t = self._snap(t)
             self.s.set_playhead(t)
             return
+        if d["mode"] == "marquee":
+            if not d["moved"] and abs(pos.x() - d["x0"]) < 4 and abs(pos.y() - d["y0"]) < 4:
+                return
+            d["moved"] = True
+            d["x1"], d["y1"] = pos.x(), pos.y()
+            ids = list(dict.fromkeys(d["base"] + self.marquee_ids(self.marquee_rect(d))))
+            if ids != self.s.selected:
+                self.s.select(ids, linked=self.s.linked_selection, grouped=True)
+            self.update()
+            return
+        if d["mode"] == "fade":
+            c = self.pr.clip(d["clip"])
+            if c is not None:
+                dx = (pos.x() - d["x0"]) / self.pps
+                self.set_fade(c, d["side"], d["v0"] + (dx if d["side"] == "in" else -dx))
+                d["moved"] = True
+                self.s.live(audio=c.kind == "audio")
+                self.update()
+            return
         if not d["moved"] and abs(pos.x() - d["x0"]) < 3 and abs(pos.y() - d["y0"]) < 4:
             return
         d["moved"] = True
@@ -1590,6 +1840,11 @@ class TimelineCanvas(QWidget):
         delta = max(new_start - o.start, -min(d["orig"][c.id].start for c in group))
         # đổi track theo chiều dọc
         tr_now, _, _ = self.track_at(pos.y())
+        src0 = pr.track(o.track_id)
+        pad = self.pad_at(pos.y())
+        if (tr_now is None and pad is not None and src0 is not None and src0.kind == pad
+                and not d.get("same_track")):
+            tr_now = self.take_temp_track(pad)     # dragged past the last track: a new one appears
         kind_tracks = None
         dv = 0
         src_tr = pr.track(o.track_id)
@@ -1772,7 +2027,20 @@ class TimelineCanvas(QWidget):
         d = self._drag
         self._drag = None
         self.setCursor(Qt.CursorShape.ArrowCursor)
+        if self._temp_track and not (d or {}).get("invalid"):     # (invalid: dropped after the clips go back)
+            self.drop_temp_track(keep=any(c.track_id == self._temp_track for c in self.pr.clips))
         if not d or d["mode"] in ("pan", "playhead"):
+            return
+        if d["mode"] == "marquee":
+            if not d["moved"]:                       # a click on empty space: select the gap there
+                tr = self.pr.track(d["tr"]) if d["tr"] else None
+                g = self.gap_at(tr, self.t_of(d["x0"])) if tr is not None and not tr.locked else None
+                self.set_gap((tr.id, g[0], g[1]) if g else None)
+            self.update()
+            return
+        if d["mode"] == "fade":
+            if d["moved"]:
+                self.s.commit()
             return
         if d["mode"] == "mix_vol":
             if d["moved"]:
@@ -1803,6 +2071,7 @@ class TimelineCanvas(QWidget):
             return
         if d.get("invalid"):
             self._restore(d)
+            self.drop_temp_track()
             self.s.message.emit("Clips cannot overlap.", 2500)
             self.s.changed.emit()
             return
@@ -1877,6 +2146,10 @@ class TimelineCanvas(QWidget):
             return
         if tool in ("zoom", "track_fwd") and pos.x() >= HEADER_W:
             self.setCursor(tool_cursor(tool))
+            return
+        if tool in SELECT_LIKE and self.fade_handle_at(pos) is not None:
+            self._set_hover_edge(None)
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
             return
         c, r, tr = self.clip_at(pos)
         if c is None:
@@ -2151,6 +2424,15 @@ class TimelineCanvas(QWidget):
                 self._drop_hint = (c.track_id, c.start, c.duration) if c else None
         else:
             tr, t = self._drop_pos(e)
+            if tr is None or tr.id == self._temp_track:
+                pad = self.pad_at(e.position().y())
+                if pad is not None and self._drop_wants(md, pad):
+                    tr = self.take_temp_track(pad)      # past the last track: a new track appears
+                elif tr is None and self._temp_track:
+                    self.drop_temp_track()
+            elif self._temp_track and tr.id != self._temp_track:
+                self.drop_temp_track()
+                tr, t = self._drop_pos(e)
             dur = 3.0
             if md.hasFormat(MEDIA_MIME):
                 first = bytes(md.data(MEDIA_MIME)).decode("utf-8").split("\n")[0].split("|")
@@ -2172,6 +2454,24 @@ class TimelineCanvas(QWidget):
         self.update()
         e.acceptProposedAction()
 
+    def _drop_wants(self, md, kind: str) -> bool:
+        """Does the dragged media have a picture ('video') / sound ('audio') for a new track of that kind?"""
+        lines = [x.split("|") for x in bytes(md.data(MEDIA_MIME)).decode("utf-8").split("\n") if x] \
+            if md.hasFormat(MEDIA_MIME) else [[u.toLocalFile()] for u in md.urls() if u.isLocalFile()]
+        for parts in lines:
+            part = parts[3] if len(parts) > 3 else ""
+            if part == ("a" if kind == "video" else "v"):
+                continue
+            key = parts[0]
+            if key.startswith(("seq:", "syn:")):
+                return kind == "video" or key.startswith("seq:")
+            m = self.pr.media.get(key)
+            if m is None:
+                return True
+            if (kind == "video" and m.kind in ("video", "image")) or (kind == "audio" and m.has_audio):
+                return True
+        return False
+
     def transition_spot(self, c: Clip, r: QRectF, x: float, eff: str, dur: float = 1.0):
         """Where a dropped transition goes: (clip, at_start, label, hint start, hint length).
         Left half -> start of the clip, right half -> end; at a cut between two touching clips
@@ -2189,6 +2489,7 @@ class TimelineCanvas(QWidget):
 
     def dragLeaveEvent(self, e):
         self._drop_hint = None
+        self.drop_temp_track()
         self.update()
 
     def dropEvent(self, e):
@@ -2208,6 +2509,16 @@ class TimelineCanvas(QWidget):
             self.update()
             return
         tr, t = self._drop_pos(e)
+        new_kind = None
+        tmp = self.pr.track(self._temp_track) if self._temp_track else None
+        if tmp is not None and tr is None and self.pad_at(e.position().y()) == tmp.kind:
+            tr = tmp                    # under the new audio track (on the Mix row / below): it goes there
+        if tr is not None and tr.id == self._temp_track:
+            # the new track is made for real after the sequence may have been conformed to the clip
+            # (that is a History step of its own, which must not hold the empty track)
+            new_kind = tr.kind
+            self.drop_temp_track()
+            tr = None
         items = []
         conform = True
         if md.hasFormat(MEDIA_MIME):
@@ -2227,6 +2538,10 @@ class TimelineCanvas(QWidget):
             if conform and not path.startswith(("seq:", "syn:")):
                 self.s.conform_to_media(path)   # first clip into an untouched sequence sets its format
             conform = False
+            if new_kind is not None:
+                tr = self.s.add_track(new_kind)
+                self._temp_track = tr.id
+                new_kind = None
             if path.startswith("seq:"):     # a sequence dropped in: nest it
                 c = self.s.place_sequence(path[4:], t, tr.id if tr else None, "insert" if insert else "overwrite")
                 made = [c] if c else []
@@ -2240,6 +2555,8 @@ class TimelineCanvas(QWidget):
             if made:
                 t = max(c.end for c in made)
                 made_ids += [c.id for c in made]
+        tmp = self._temp_track
+        self.drop_temp_track(keep=any(c.track_id == tmp for c in self.pr.clips))
         if made_ids:
             self.s.select(made_ids, linked=False)
             self.s.structure()
@@ -2504,15 +2821,23 @@ class TimelinePanel(QWidget):
         trl.addWidget(self.seq_tabs)
         trl.addStretch(1)
         mv.addWidget(tabrow)
+        # the playhead timecode, with the timeline tool buttons in a row under it (like Premiere)
         bar = QWidget()
-        bar.setFixedHeight(34)
-        bl = QHBoxLayout(bar)
-        bl.setContentsMargins(10, 2, 8, 0)
-        bl.setSpacing(2)
+        bar.setFixedHeight(58)
+        bv = QVBoxLayout(bar)
+        bv.setContentsMargins(10, 0, 8, 2)
+        bv.setSpacing(0)
+        top = QHBoxLayout()
+        top.setSpacing(2)
         self.tc = QLabel(fmt_tc(0))
         self.tc.setObjectName("Timecode")
         self.tc.setFixedWidth(HEADER_W - 48)
-        bl.addWidget(self.tc)
+        top.addWidget(self.tc)
+        top.addStretch(1)
+        bv.addLayout(top)
+        bl = QHBoxLayout()
+        bl.setSpacing(2)
+        bv.addLayout(bl)
         session.playheadChanged.connect(lambda t: self.tc.setText(fmt_tc(t, self.s.project.fps)))
 
         def tbtn(ic, tip, fn, checkable=False, checked=False):
@@ -2535,11 +2860,11 @@ class TimelinePanel(QWidget):
         bl.addStretch(1)
         lab = QLabel("Zoom")
         lab.setObjectName("Dim")
-        bl.addWidget(lab)
+        top.addWidget(lab)
         self.zoom = QSlider(Qt.Orientation.Horizontal)
         self.zoom.setRange(0, 1000)
         self.zoom.setFixedWidth(150)
-        bl.addWidget(self.zoom)
+        top.addWidget(self.zoom)
         mv.addWidget(bar)
 
         self.canvas = TimelineCanvas(session, assets)
@@ -2551,6 +2876,12 @@ class TimelinePanel(QWidget):
         sa.verticalScrollBar().valueChanged.connect(lambda _: self.canvas.update())   # sticky ruler
         mv.addWidget(sa, 1)
         self.track_sa = sa
+        # The tracks keep their place in the panel (Video 1 / Audio 1 line where the user left it) when
+        # the panel is resized or rebuilt by a workspace switch, and when tracks are added.
+        self._anchor = None         # where the Video / Audio line is: 0 = top of the track area, 1 = bottom
+        sa.verticalScrollBar().actionTriggered.connect(lambda _: QTimer.singleShot(0, self._remember_view))
+        sa.viewport().installEventFilter(self)
+        session.structureChanged.connect(lambda: QTimer.singleShot(0, self._apply_view))
         session.projectReset.connect(lambda: None if session.restoring else QTimer.singleShot(0, self.center_tracks))
         self._centred_once = False
         self.hbar = ZoomScrollBar()
@@ -2660,12 +2991,34 @@ class TimelinePanel(QWidget):
     def center_tracks(self):
         """Scroll so the line between the video and the audio tracks sits mid-way down the track area
         (a project opens on Video 1 / Audio 1 even with many tracks)."""
+        self._anchor = 0.5
+        self._apply_view()
+
+    def _divider_y(self) -> float:
+        c = self.canvas
+        return next((ty for tr, ty, h in c.rows() if tr.kind == "audio"), c.mix_y())
+
+    def _remember_view(self):
+        vh = max(1, self.track_sa.viewport().height() - RULER_H)
+        self._anchor = (self._divider_y() - self.track_sa.verticalScrollBar().value() - RULER_H) / vh
+
+    def _apply_view(self):
+        """Put the Video / Audio line back where it was in the viewport."""
         c, bar = self.canvas, self.track_sa.verticalScrollBar()
-        y = next((ty for tr, ty, h in c.rows() if tr.kind == "audio"), None)
-        if y is None:
+        c.update_height()
+        if self._anchor is None:
             return
-        vh = self.track_sa.viewport().height()
-        bar.setValue(int(max(bar.minimum(), min(bar.maximum(), y - (RULER_H + (vh - RULER_H) / 2)))))
+        y = RULER_H + self._anchor * (self.track_sa.viewport().height() - RULER_H)
+        bar.setValue(int(max(bar.minimum(), min(bar.maximum(), self._divider_y() - y))))
+
+    def eventFilter(self, obj, e):
+        if obj is self.track_sa.viewport() and e.type() == QEvent.Type.Resize:
+            vh = e.size().height()
+            if vh != self.canvas.view_h:
+                self.canvas.view_h = vh
+                self.canvas.update_height()
+                QTimer.singleShot(0, self._apply_view)
+        return super().eventFilter(obj, e)
 
     def showEvent(self, e):
         super().showEvent(e)

@@ -593,14 +593,13 @@ class Clip:
 
 
 def default_tracks() -> list[Track]:
+    """A new sequence: V1, V2 and A1, A2 (more tracks appear when a clip is dragged past the last one;
+    the Captions track is added with the first caption)."""
     return [
-        Track("caption", "Captions"),
-        Track("video", "V3"),
         Track("video", "V2"),
         Track("video", "V1"),
         Track("audio", "A1"),
         Track("audio", "A2"),
-        Track("audio", "A3"),
     ]
 
 

@@ -170,6 +170,8 @@ check(os.path.isdir(pp.last_folder()), "a folder that is gone: a sensible fallba
 
 # ---------------------------------------------------------------- stacked video speed
 fresh()
+if len(pr().tracks_of("video")) < 3:
+    s.add_track("video")
 vids = list(reversed([t for t in pr().tracks if t.kind == "video"]))
 for i, tr in enumerate(vids):
     s.place_media(src, 0.0, None, in_point=i * 1.0, out_point=i * 1.0 + 5, vtrack=tr.id, audio=False)

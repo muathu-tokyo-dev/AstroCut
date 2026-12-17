@@ -1105,6 +1105,32 @@ class Session(QObject):
                and c.start <= t + 1e-6 and t < c.end - 1e-6]
         return sorted(out, key=lambda c: order[c.track_id])
 
+    def add_track(self, kind: str) -> Track:
+        """A new empty track (no commit): video goes on top of the video tracks, audio under the audio ones."""
+        pr = self.project
+        n = len(pr.tracks_of(kind)) + 1
+        tr = Track(kind, {"video": f"V{n}", "audio": f"A{n}"}.get(kind, f"Captions {n}"))
+        if kind == "audio":
+            pr.tracks.append(tr)
+        elif kind == "caption":
+            pr.tracks.insert(0, tr)
+        else:
+            idx = next((i for i, x in enumerate(pr.tracks) if x.kind == "video"), 0)
+            pr.tracks.insert(idx, tr)
+            self._renumber_video_tracks()
+        return tr
+
+    def remove_empty_track(self, track_id: str) -> bool:
+        """Drop a track again if nothing is on it (the temporary track shown while dragging past the last one)."""
+        pr = self.project
+        tr = pr.track(track_id)
+        if tr is None or any(c.track_id == track_id for c in pr.clips):
+            return False
+        pr.tracks.remove(tr)
+        if tr.kind == "video":
+            self._renumber_video_tracks()
+        return True
+
     def _renumber_video_tracks(self):
         vids = self.project.tracks_of("video")
         for i, tr in enumerate(vids):

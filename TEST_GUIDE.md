@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (63 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (64 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -69,6 +69,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | r3 | `model.asdict` = `dataclasses.asdict` (không chung list); `from_dict` không giữ list của đầu vào, `copy=False`; History nén zlib, undo/redo trả đúng mọi bước; `seq_duration`/`seq_head`; `neighbor_finder` = `neighbors`; nhập nhiều file (song song, đúng thứ tự, file hỏng báo lỗi) và undo/redo chỉ dựng lại Project panel 1 lần |
 | | r4 | `render_segments` (đường quét) = bản cũ trên 25 sequence ngẫu nhiên; playhead/chọn clip chỉ vẽ lại dải hẹp, vẽ một phần = vẽ toàn bộ (so pixel, `render(img, r.topLeft(), QRegion(r))`); `clone`; `_restore` chỉ trả clip đã đổi; Effect Controls một trang |
 | | r5 | `waveform` đọc theo khối = đọc cả file; encoder in nhiều MB ra stderr không chặn export, encoder lỗi vẫn báo log; stem đang map được xóa sau (`LiveMix._doomed`) |
+| Góp ý 18/12 | t1 | Track mặc định V1 V2 / A1 A2; kéo/thả quá track cuối tạo V3/A3 (chỉ khi thả ở đó, undo một bước), Mix ngay dưới audio; đường V1/A1 ở giữa, giữ chỗ khi đổi workspace; playhead chỉ trên thước, vùng trống = chọn hình chữ nhật, click khoảng trống + Delete = đóng khoảng trống; phím = / + / -; fade handle (audio fade, dissolve hình); nhãn fx bên phải; nút dưới timecode; panel kéo được tới dải tiêu đề; kéo mép Tools thu Project panel; Adjustment Layer trống |
 | Voice-over | h4 / k6 / k14 | Voice-over (bộ ghi giả); đếm ngược, pre-roll, hủy; nhiều take (`Clip.takes`, `Session.set_take`) |
 | Text | m6 | Text-Based Editing |
 | Tổng hợp 17/12 | o3 | Color Matte theo Motion; kéo clip đè = ghi đè; Linked Selection; menu Project (View đầu, Properties cuối); tốc độ video chồng (song song, decoder mỗi clip chồng, bỏ layer bị che — ảnh giống hệt); undo nhẹ; UI kiểu Premiere (Home, ≡ workspace, tiêu đề panel, "1 of N items selected", cột Frame Rate/Media Start, menu cờ lê) |

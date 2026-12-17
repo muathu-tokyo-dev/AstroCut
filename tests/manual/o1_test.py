@@ -123,7 +123,7 @@ def body_px(c):
     for tr, ty, h in cv.rows():
         if tr.id == c.track_id:
             r = cv.clip_rect(c, ty, h)
-            return img.pixelColor(int(r.right() - 4), int(r.y() + 5))     # name bar (body has thumbnails)
+            return img.pixelColor(int(r.center().x()), int(r.y() + 5))   # name bar (body has thumbnails)
 pa, pb = body_px(ca), body_px(cb)
 check(pa.red() > 120 and pa.green() < 60, f"offline clip is red on the timeline ({pa.name()})")
 check(not (pb.red() > 120 and pb.green() < 60), f"online clip keeps its colour ({pb.name()})")

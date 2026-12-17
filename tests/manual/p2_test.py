@@ -31,6 +31,9 @@ w.resize(1600, 900)
 w.show()
 s = w.s
 pr = s.project
+s.add_track("video")        # the checks below use three video and three audio tracks
+s.add_track("audio")
+s.commit()
 V = {t.name: t for t in pr.tracks}
 check(pr.patched("video") is V["V1"] and pr.patched("audio") is V["A1"], "default patch V1 / A1")
 check(all(t.targeted and t.sync_lock for t in pr.tracks), "tracks targeted + sync-locked by default")

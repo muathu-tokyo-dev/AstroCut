@@ -47,7 +47,6 @@ METER_RATE = 50   # mức âm mỗi giây
 
 VFX_KINDS = ("video", "image", "text", "shape", "color", "adjust", "nest", "bars", "leader")   # clip kinds that take video effects
 
-PANEL_MIN_H = 72   # min content height of every non-monitor panel
 
 class MainWindow(QMainWindow):
     mixReady = pyqtSignal(str, int, object)
@@ -126,10 +125,10 @@ class MainWindow(QMainWindow):
         d = QDockWidget(title, self)
         d.setObjectName(key)
         d.setWidget(widget)
-        if key not in ("source", "program"):
-            # Panels may be squeezed (content clips, like Premiere) instead of their layouts' minimum
-            # height stopping the splitter — so the monitors can be dragged far down.
-            widget.setMinimumHeight(PANEL_MIN_H)
+        # Every panel may be squeezed down to its title / tab strip (the content clips), so the splitter
+        # between the monitors and the Project panel / Timeline can be dragged all the way up or down,
+        # and the one between the Project panel and the Timeline all the way left or right.
+        widget.setMinimumSize(1, 1)
         d.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable |
                       QDockWidget.DockWidgetFeature.DockWidgetFloatable |
                       QDockWidget.DockWidgetFeature.DockWidgetClosable)
@@ -657,7 +656,7 @@ class MainWindow(QMainWindow):
         act(m, "Go to Start", lambda: self.seek(0), "Home")
         act(m, "Go to End", lambda: self.seek(s.project.duration()), "End")
         m.addSeparator()
-        act(m, "Zoom In", lambda: self.timeline.set_zoom(self.timeline.pps * 1.4), "=")
+        act(m, "Zoom In", lambda: self.timeline.set_zoom(self.timeline.pps * 1.4), ["=", "+"])
         act(m, "Zoom Out", lambda: self.timeline.set_zoom(self.timeline.pps / 1.4), "-")
         act(m, "Zoom to Sequence", self.timeline.zoom_fit, "\\")
         act(m, "Maximize / Restore Panel", self.toggle_maximize, "`")
@@ -1253,7 +1252,7 @@ class MainWindow(QMainWindow):
                 c = Clip("shape", tr.id, t, dur, shape=key, shape_w=0.3 if key == "rect" else 0.18,
                          shape_h=0.12 if key == "rect" else 0.32)
             else:
-                c = Clip("adjust", tr.id, t, dur, lumetri={"saturation": 110, "contrast": 10})
+                c = Clip("adjust", tr.id, t, dur)     # empty: it changes nothing until effects go on it
         if pos is not None:
             c.pos_x, c.pos_y = pos
         if size is not None and c.kind == "shape":
@@ -1758,16 +1757,7 @@ class MainWindow(QMainWindow):
         self.s.commit()
 
     def add_track(self, kind):
-        pr = self.s.project
-        n = len(pr.tracks_of(kind)) + 1
-        tr = Track(kind, {"video": f"V{n}", "audio": f"A{n}", "caption": f"Captions {n}"}[kind])
-        if kind == "audio":
-            pr.tracks.append(tr)
-        elif kind == "caption":
-            pr.tracks.insert(0, tr)
-        else:
-            idx = next((i for i, x in enumerate(pr.tracks) if x.kind == "video"), 0)
-            pr.tracks.insert(idx, tr)
+        self.s.add_track(kind)
         self.s.structure()
 
     # ================================================================ xem / phát
