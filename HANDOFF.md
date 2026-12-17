@@ -14,7 +14,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 - **QSettings** đi qua `editor/recent.settings()`; mặc định ghi registry `HKCU\Software\AstroCut`. Test **luôn** đặt `ASTROCUT_SETTINGS=<file .ini tạm>` và so registry trước/sau.
 - **Đánh giá test bằng mã thoát + dòng `FAILS: 0`/`OK`**, không chỉ grep FAIL: exception trong `paintEvent` làm abort cả tiến trình (mã 127) và mất output. Chạy `python -u`. Widget mới phải được vẽ thật trong test.
 - Mảng numpy từ `image_view(QImage)` dùng chung bộ nhớ với ảnh: `.copy()` trước khi ảnh bị giải phóng.
-- **Không bật micro thật** khi chưa hỏi người dùng (voice-over chỉ test bằng bộ ghi giả).
+- **Không bật micro thật** khi chưa hỏi người dùng. Bộ test tự động dùng bộ ghi giả; `tests/manual/mic_test.py` (không nằm trong `run_all.sh`) thử micro thật — người dùng đã cho phép và chạy đạt ngày 17/12/2026.
 - Offscreen: `QT_QPA_PLATFORM=offscreen`, `QT_QPA_FONTDIR=C:\Windows\Fonts`.
 - Commit message kết thúc bằng `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Mỗi phần một commit → push → báo cáo (tiếng Việt).
 
@@ -88,6 +88,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 - `QTreeWidget.itemChanged` bắn cả khi `setIcon`: dùng cờ `_building`. Đổi tên sequence trong `itemChanged` rồi dựng lại cây → segfault: `_on_sequences` hoãn khi `_in_item_change`.
 - Panel ẩn vẫn nhận signal; `EssentialSound` nạp lại ở `showEvent`.
 - **Không `setFixedWidth` theo bề rộng widget khác bên trong dock** (lỗi cũ ở `EffectControls._sync`): min-width của dock bị khóa theo cỡ lúc dock bị giãn, mỗi lần đổi workspace cửa sổ rộng thêm và che mép phải. Dùng `setMaximumWidth` + min 0.
+- PyQt6 6.12 **không connect được signal có tham số enum** của QtMultimedia (`QMediaRecorder.recorderStateChanged`, `errorOccurred`: "connect() failed … unislot()" với mọi kiểu slot). `MicRecorder` vì vậy dò `recorderState()`/`error()` bằng QTimer. Bộ ghi giả không phát hiện được lỗi này — voice-over với micro thật trước đây chưa từng chạy.
 - Khóa input `_Graph.add` của audio mix là `(clip.id, in_point, source_duration)` (hai bản sao nest có cùng id clip).
 
 ## 4. Giới hạn còn lại (đã biết, chưa làm)
@@ -102,7 +103,4 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 ## 5. Việc tiếp theo
 
-Mọi mục trong danh sách trước đã xong (17/12/2026). Còn lại:
-
-1. **Voice-over với micro thật**: mới chỉ test bằng bộ ghi giả. **Phải hỏi người dùng trước** khi bật micro.
-2. Có thể làm thêm (từ mục 4): tiếng trong nest lên track audio, send/submix/bus thật, Time Remapping cho tiếng, nhiều layer trong một graphic.
+Mọi mục trong danh sách đã xong (17/12/2026), kể cả thử voice-over với micro thật (`mic_test.py`). Có thể làm thêm (từ mục 4): tiếng trong nest lên track audio, send/submix/bus thật, Time Remapping cho tiếng, nhiều layer trong một graphic. Take thu thật ngắn hơn thời gian bấm khoảng 0,1–0,3 s (micro khởi động); chưa bù.

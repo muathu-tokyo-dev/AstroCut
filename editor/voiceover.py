@@ -75,6 +75,8 @@ class MicRecorder(QObject):
         self._rec = None
         self._session = None
         self._path = ""
+        self._poll = None
+        self._stopping = False
 
     @staticmethod
     def available() -> bool:
@@ -95,18 +97,35 @@ class MicRecorder(QObject):
         self._rec.setMediaFormat(fmt)
         self._rec.setQuality(QMediaRecorder.Quality.HighQuality)
         self._rec.setOutputLocation(QUrl.fromLocalFile(path))
-        self._rec.recorderStateChanged.connect(self._state)
-        self._rec.errorOccurred.connect(lambda _e, msg: self.failed.emit(msg or "Recording failed"))
+        # PyQt6 cannot connect QMediaRecorder's enum-typed signals (recorderStateChanged / errorOccurred:
+        # "connect() failed ... unislot()"), so the state is polled instead.
+        self._stopping = False
+        if self._poll is None:
+            self._poll = QTimer(self)
+            self._poll.setInterval(50)
+            self._poll.timeout.connect(self._check)
         self._rec.record()
+        self._poll.start()
 
     def stop(self):
         if self._rec is not None:
+            self._stopping = True
             self._rec.stop()
 
-    def _state(self, st):
+    def _check(self):
         from PyQt6.QtMultimedia import QMediaRecorder
-        if st == QMediaRecorder.RecorderState.StoppedState and self._rec is not None:
-            loc = self._rec.actualLocation().toLocalFile() or self._path
+        rec = self._rec
+        if rec is None:
+            self._poll.stop()
+            return
+        if rec.error() != QMediaRecorder.Error.NoError:
+            self._poll.stop()
+            self._rec = None
+            self.failed.emit(rec.errorString() or "Recording failed")
+            return
+        if self._stopping and rec.recorderState() == QMediaRecorder.RecorderState.StoppedState:
+            self._poll.stop()
+            loc = rec.actualLocation().toLocalFile() or self._path
             self._rec = None
             self.stopped.emit(loc)
 
