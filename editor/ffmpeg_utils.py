@@ -296,7 +296,7 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
               "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"]
         ch += sound.clip_filters(c)          # Essential Sound: repair, clarity, reverb
         auto_v, auto_p = sound.track_auto(tr, "volume"), sound.track_auto(tr, "pan")
-        fx = sound.track_filters(tr)
+        fx = sound.track_filters(tr, f"a{i}")
         bus = bool(fx or auto_v or auto_p)  # track processing runs after the clip's own chain
         gain = 1.0 if bus else tr.volume
         if c.animated("volume"):

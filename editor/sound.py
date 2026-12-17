@@ -234,13 +234,56 @@ def new_track_fx(kind: str, fid: str) -> dict:
     return {"id": fid, "type": kind, "on": True, "v": TRACK_FX[kind][2]}
 
 
-def track_filters(tr) -> list[str]:
-    """The track's effect rack (pre-fader), in slot order, skipping bypassed slots."""
+# Track effects whose value can follow automation: type -> (FFmpeg filter, runtime command, value -> argument)
+FX_COMMANDS = {
+    "lowcut": ("highpass", "frequency", lambda v: v),
+    "highcut": ("lowpass", "frequency", lambda v: v),
+    "bass": ("bass", "gain", lambda v: v),
+    "treble": ("treble", "gain", lambda v: v),
+    "compressor": ("acompressor", "threshold", lambda v: 10 ** (v / 20)),
+    "limiter": ("alimiter", "limit", lambda v: max(0.0625, 10 ** (v / 20))),
+}
+FX_LOG = {"lowcut", "highcut"}      # frequency parameters: drawn on a log scale
+AUTO_STEP = 0.05                    # s: ramps between automation points are sent as steps this far apart
+
+
+def fx_auto_key(e: dict) -> str:
+    return f"fx:{e['id']}"
+
+
+def fx_command_times(keys: list) -> list[tuple[float, float]]:
+    """(time, value) steps that follow linear automation keys (one step where the value is flat)."""
+    out = [(0.0, keys[0][1])]
+    for (t0, v0, *_), (t1, v1, *_) in zip(keys, keys[1:]):
+        if abs(v1 - v0) < 1e-9 or t1 - t0 < 1e-6:
+            out.append((t1, v1))
+            continue
+        n = max(1, int((t1 - t0) / AUTO_STEP))
+        out += [(t0 + (t1 - t0) * i / n, v0 + (v1 - v0) * i / n) for i in range(n + 1)]
+    return out
+
+
+def track_filters(tr, tag: str = "") -> list[str]:
+    """The track's effect rack (pre-fader), in slot order, skipping bypassed slots. A slot with automation
+    (and the track not Off) gets a named filter instance driven by ``asendcmd`` in sequence time;
+    ``tag`` keeps instance names unique per clip chain."""
     out = []
-    for e in getattr(tr, "effects", None) or []:
+    for n, e in enumerate(getattr(tr, "effects", None) or []):
         d = TRACK_FX.get(e.get("type"))
-        if d and e.get("on", True):
-            out.append(d[6](max(d[3], min(d[4], float(e.get("v", d[2]))))))
+        if not d or not e.get("on", True):
+            continue
+        clamp = lambda v: max(d[3], min(d[4], float(v)))
+        f = d[6](clamp(e.get("v", d[2])))
+        keys = track_auto(tr, fx_auto_key(e))
+        cmd = FX_COMMANDS.get(e["type"])
+        if keys and cmd:
+            name = f"{cmd[0]}@tfx{tag}x{n}"
+            steps = fx_command_times(keys)
+            arg = lambda v: _n(cmd[2](clamp(v)))
+            script = ";".join(f"{_n(t)} {name} {cmd[1]} {arg(v)}" for t, v in steps)
+            out.append(f"asendcmd=c='{script}'")
+            f = f.replace(cmd[0], name, 1)
+        out.append(f)
     return out
 
 

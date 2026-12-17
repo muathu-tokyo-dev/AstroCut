@@ -69,7 +69,11 @@ def stem_project(project: Project, tid: str | None, copy_: bool = True, all_trac
         t.solo = False
         if all_tracks or t.id == tid:
             t.muted = False
-            t.volume, t.pan, t.automation, t.auto_mode = 1.0, 0.0, {}, "off"
+            # effect automation stays (it is pre-fader, rendered into the stem); volume / pan go live
+            fx_auto = {k: v for k, v in (t.automation or {}).items() if k.startswith("fx:")}
+            t.volume, t.pan, t.automation = 1.0, 0.0, fx_auto
+            if not fx_auto:
+                t.auto_mode = "off"
         else:
             t.muted = True
     if tid is not None and not all_tracks:
@@ -86,7 +90,10 @@ def keys(project: Project) -> dict[str, str]:
               and not c.muted]
         if not cl:
             continue
-        sig = {"fx": tr.effects, "clips": [_clip_sig(c) for c in sorted(cl, key=lambda c: (c.start, c.id))]}
+        fx_auto = {k: v for k, v in (tr.automation or {}).items() if k.startswith("fx:")} \
+            if tr.auto_mode != "off" else {}
+        sig = {"fx": tr.effects, "fxauto": fx_auto,
+               "clips": [_clip_sig(c) for c in sorted(cl, key=lambda c: (c.start, c.id))]}
         out[tr.id] = hashlib.sha1(json.dumps(sig, sort_keys=True, default=str).encode()).hexdigest()
     nests = []
     for c in project.clips:

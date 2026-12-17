@@ -597,6 +597,7 @@ class AudioMixer(QWidget):
         tr, e = self._fx(tid, fid)
         if e is not None:
             tr.effects.remove(e)
+            tr.automation.pop(f"fx:{fid}", None)
             self._fx_changed()
 
     def _fx_changed(self):

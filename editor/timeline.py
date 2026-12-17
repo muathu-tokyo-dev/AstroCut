@@ -190,8 +190,35 @@ class TimelineCanvas(QWidget):
     # ------------------------------------------------ track automation on the timeline (Show Track Keyframes)
     AUTO_DB_TOP, AUTO_DB_BOT = 6.0, -48.0
 
+    def fx_spec(self, param):
+        """(track effect, TRACK_FX spec) for an "fx:<id>" automation lane, or (None, None)."""
+        if not param.startswith("fx:"):
+            return None, None
+        from .sound import TRACK_FX
+        fid = param[3:]
+        for tr in self.pr.tracks:
+            for e in tr.effects or []:
+                if e.get("id") == fid and e.get("type") in TRACK_FX:
+                    return e, TRACK_FX[e["type"]]
+        return None, None
+
+    def _fx_unit(self, param, v=None, u=None):
+        """fx lane: value -> 0..1 (top = 1) or back. Frequencies on a log scale."""
+        e, d = self.fx_spec(param)
+        if d is None:
+            return 0.5 if v is not None else 0.0
+        from .sound import FX_LOG
+        lo, hi = d[3], d[4]
+        lg = e["type"] in FX_LOG and lo > 0
+        if v is not None:
+            v = max(lo, min(hi, v))
+            return (math.log(v / lo) / math.log(hi / lo)) if lg else (v - lo) / (hi - lo)
+        return lo * (hi / lo) ** u if lg else lo + (hi - lo) * u
+
     def auto_y(self, param, v, ty, h) -> float:
         top, bot = ty + 5, ty + h - 5
+        if param.startswith("fx:"):
+            return top + (1 - self._fx_unit(param, v=v)) * (bot - top)
         if param == "pan":
             return top + (1 - (max(-1.0, min(1.0, v)) + 1) / 2) * (bot - top)
         db = 20 * math.log10(v) if v > 1e-6 else self.AUTO_DB_BOT
@@ -201,6 +228,8 @@ class TimelineCanvas(QWidget):
     def auto_v(self, param, y, ty, h) -> float:
         top, bot = ty + 5, ty + h - 5
         u = max(0.0, min(1.0, (y - top) / max(1.0, bot - top)))
+        if param.startswith("fx:"):
+            return round(self._fx_unit(param, u=1 - u), 2)
         if param == "pan":
             return round(1 - 2 * u, 4)
         if u >= 0.999:
@@ -214,10 +243,17 @@ class TimelineCanvas(QWidget):
     def auto_line_value(self, tr, param, t) -> float:
         from .sound import auto_value
         keys = self.auto_keys(tr, param)
-        return auto_value(keys, t) if keys else getattr(tr, param)
+        if keys:
+            return auto_value(keys, t)
+        if param.startswith("fx:"):
+            e, d = self.fx_spec(param)
+            return float(e.get("v", d[2])) if e else 0.0
+        return getattr(tr, param)
 
     def _paint_auto(self, p, tr, ty, h, W):
         param = self.s.auto_view[tr.id]
+        if param.startswith("fx:") and self.fx_spec(param)[0] is None:
+            return                              # the effect was removed
         keys = self.auto_keys(tr, param)
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -227,7 +263,7 @@ class TimelineCanvas(QWidget):
                       Qt.PenStyle.SolidLine if keys else Qt.PenStyle.DashLine))
         x0, x1 = float(HEADER_W), float(W)
         if not keys:
-            y = self.auto_y(param, getattr(tr, param), ty, h)
+            y = self.auto_y(param, self.auto_line_value(tr, param, 0.0), ty, h)
             p.drawLine(QPointF(x0, y), QPointF(x1, y))
         else:
             pts = [QPointF(x0, self.auto_y(param, keys[0][1], ty, h))]
@@ -246,7 +282,12 @@ class TimelineCanvas(QWidget):
         f.setPixelSize(10)
         p.setFont(f)
         p.setPen(QColor(240, 200, 60, 200))
-        tag = f"Track {'Volume' if param == 'volume' else 'Pan'}" + ("" if live or not keys else " (mode Off)")
+        if param.startswith("fx:"):
+            e, d = self.fx_spec(param)
+            name = f"{d[0]}: {d[1]}"
+        else:
+            name = f"Track {'Volume' if param == 'volume' else 'Pan'}"
+        tag = name + ("" if live or not keys else " (mode Off)")
         p.drawText(QPointF(HEADER_W + 6, ty + h - 6), tag)
         p.restore()
 
@@ -1394,7 +1435,11 @@ class TimelineCanvas(QWidget):
                 m.addAction("Voice-over Record Settings…", self._vo_settings)
                 sk = m.addMenu("Show Track Keyframes")
                 cur = self.s.auto_view.get(tr.id, "")
-                for key, name in (("", "None"), ("volume", "Track Volume"), ("pan", "Track Panner")):
+                from .sound import FX_COMMANDS, TRACK_FX
+                lanes = [("", "None"), ("volume", "Track Volume"), ("pan", "Track Panner")]
+                lanes += [(f"fx:{e_['id']}", f"{TRACK_FX[e_['type']][0]}: {TRACK_FX[e_['type']][1]}")
+                          for e_ in tr.effects or [] if e_.get("type") in FX_COMMANDS]
+                for key, name in lanes:
                     a = sk.addAction(name, lambda k=key: self.set_auto_view(tr, k))
                     a.setCheckable(True)
                     a.setChecked(cur == key)
