@@ -58,8 +58,9 @@ check(voiceover.settings_values() == (2, 1), "settings saved")
 voiceover.save_settings(9, -3)
 check(voiceover.settings_values() == (5, 0), "clamped to 0..5 s")
 
-proj_dir = os.path.join(out, "k6_proj")
-shutil.rmtree(proj_dir, ignore_errors=True)
+shutil.rmtree(os.path.join(out, "k6_proj"), ignore_errors=True)
+# a folder per run: Windows can keep the last run's files locked for a moment
+proj_dir = os.path.join(out, "k6_proj", str(os.getpid()))
 os.makedirs(proj_dir)
 path = os.path.join(proj_dir, "VO lead.hcproj")
 Project().save(path)
