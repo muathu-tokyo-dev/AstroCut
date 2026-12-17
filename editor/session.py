@@ -26,6 +26,7 @@ class Session(QObject):
     toolChanged = pyqtSignal(str)
     sequencesChanged = pyqtSignal()      # a sequence was added, renamed, removed or opened
     offlineChanged = pyqtSignal()        # a media file went missing (Media Offline) or came back
+    itemsChanged = pyqtSignal()          # a synthetic Project item was added or edited
 
     def __init__(self):
         super().__init__()
@@ -496,7 +497,7 @@ class Session(QObject):
         tr = pr.track(prefer) if prefer else None
         if tr is None or not tr.accepts(kind) or tr.locked:
             cands = [t for t in pr.tracks if t.accepts(kind) and not t.locked]
-            if kind in ("video", "image", "color", "adjust"):
+            if kind in ("video", "image", "color", "adjust", "bars", "leader"):
                 cands = list(reversed(cands))   # V1 trước
             tr = next((t for t in cands if pr.is_free(t.id, start, dur)), cands[0] if cands else None)
         if tr is None:
@@ -580,6 +581,97 @@ class Session(QObject):
                              in_point=in_point if m.kind != "image" else 0.0, link_id=link))
         for k, a_tr in enumerate(ats):
             made.append(Clip("audio", a_tr.id, t, dur, path=path, in_point=in_point, link_id=link, stream=k))
+        pr.clips += made
+        return made
+
+    # ------------------------------------------------ synthetic items (File > New: Color Matte…)
+    def add_synthetic(self, item: dict) -> dict:
+        self.project.synthetics.append(item)
+        self.commit()
+        self.itemsChanged.emit()
+        self.message.emit(f"{item['name']} added to the Project panel — drag it into a sequence.", 5000)
+        return item
+
+    def update_synthetic(self, sid: str, name: str | None = None, color: str | None = None,
+                         leader: dict | None = None, commit: bool = True) -> bool:
+        """Edit a synthetic item; every clip made from it (in all sequences) follows, like Premiere's
+        Color Matte: change its color once and every instance changes."""
+        from . import synthetic as sy
+        it = self.project.synthetic(sid)
+        if it is None:
+            return False
+        old_name = it["name"]
+        if name is not None and name.strip():
+            it["name"] = name.strip()
+        if color is not None and it["type"] == "color":
+            it["color"] = color
+        if leader is not None and it["type"] == "leader":
+            it["leader"] = {**it.get("leader", {}), **leader}
+        for c in self.project.synthetic_clips(sid):
+            obj = c if isinstance(c, Clip) else None
+            get = (lambda k, o=obj: getattr(o, k)) if obj else (lambda k, d=c: d.get(k))
+
+            def put(k, v, o=obj, d=c):
+                if o is not None:
+                    setattr(o, k, v)
+                else:
+                    d[k] = v
+            if get("label") in ("", old_name):
+                put("label", it["name"])
+            if get("kind") == "color" and "color" in it:
+                put("fill", it["color"])
+            if it["type"] == "leader":
+                if get("kind") == "leader":
+                    put("synth", {**it["leader"], "fps": it["fps"]})
+                elif get("kind") == "audio":
+                    put("path", sy.audio_path(it, always=True))
+        if commit:
+            self.audio_version += 1
+            self.commit()
+            self.itemsChanged.emit()
+        return True
+
+    def place_synthetic(self, sid: str, t: float, track_id: str | None = None, mode: str = "overwrite",
+                        video: bool = True, audio: bool = True, duration: float | None = None) -> list[Clip]:
+        """Put a synthetic item into the open sequence (with its tone / cue blips on an audio track)."""
+        from . import synthetic as sy
+        pr = self.project
+        it = pr.synthetic(sid)
+        if it is None:
+            return []
+        kind = sy.TYPES[it["type"]][1]
+        dur = max(MIN_CLIP, duration or it["duration"])
+        t = max(0.0, t)
+        vt = self._pick_track(kind, track_id, t, dur) if video else None
+        apath = sy.audio_path(it)
+        at = None
+        if apath and audio:
+            tr_pref = pr.track(track_id) if track_id else None
+            if vt is not None:
+                at = self._audio_partner_track(vt)
+            elif tr_pref is not None and tr_pref.kind == "audio":
+                at = tr_pref
+            else:
+                at = self._pick_track("audio", None, t, dur)
+        targets = [x for x in (vt, at) if x is not None]
+        if not targets:
+            return []
+        if mode == "insert":
+            self.ripple_insert_space(t, dur, [x.id for x in targets])
+        else:
+            for tr in targets:
+                self.clear_range(tr.id, t, t + dur)
+        link = new_id() if len(targets) > 1 else ""
+        made = []
+        if vt is not None:
+            c = Clip(kind, vt.id, t, dur, label=it["name"], syn_ref=sid, link_id=link)
+            if kind == "color":
+                c.fill = it["color"]
+            if kind == "leader":
+                c.synth = {**it["leader"], "fps": it["fps"]}
+            made.append(c)
+        if at is not None:
+            made.append(Clip("audio", at.id, t, dur, path=apath, label=it["name"], syn_ref=sid, link_id=link))
         pr.clips += made
         return made
 

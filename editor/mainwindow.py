@@ -46,7 +46,7 @@ WORKSPACES = ["Assembly", "Editing", "Color", "Effects", "Audio", "Graphics", "C
 METER_RATE = 50   # mức âm mỗi giây
 
 
-VFX_KINDS = ("video", "image", "text", "shape", "color", "adjust", "nest")   # clip kinds that take video effects
+VFX_KINDS = ("video", "image", "text", "shape", "color", "adjust", "nest", "bars", "leader")   # clip kinds that take video effects
 
 PANEL_MIN_H = 72   # min content height of every non-monitor panel
 
@@ -480,6 +480,12 @@ class MainWindow(QMainWindow):
         s = self.s
         m = mb.addMenu("&File")
         act(m, "New Project", self.new_project, "Ctrl+Alt+N")
+        nm = m.addMenu("New")
+        act(nm, "Sequence…", self.new_sequence_dialog)
+        nm.addSeparator()
+        from . import synthetic as sy
+        for t in sy.ORDER:
+            act(nm, sy.type_name(t) + "…", lambda _=False, t=t: self.new_synthetic(t))
         act(m, "Open Project…", self.open_project, "Ctrl+O")
         self.recent_menu = m.addMenu("Open Recent")
         self.recent_menu._dynamic = True        # rebuilt on use: not in Keyboard Shortcuts
@@ -574,8 +580,6 @@ class MainWindow(QMainWindow):
         act(m, "New Text Layer", lambda: self.new_item("text"), "Ctrl+T")
         act(m, "Rectangle", lambda: self.new_item("rect"))
         act(m, "Ellipse", lambda: self.new_item("ellipse"))
-        act(m, "Color Matte", lambda: self.new_item("color"))
-        act(m, "Adjustment Layer", lambda: self.new_item("adjust"))
 
         m = mb.addMenu("&View")
         act(m, "Play / Stop", self.toggle_play, "Space")
@@ -968,7 +972,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self.timeline.zoom_fit)
 
     def insert_paths(self, paths, mode):
-        first = next((p for p in paths if not p.startswith(("seq:", "sub:"))), None)
+        first = next((p for p in paths if not p.startswith(("seq:", "sub:", "syn:"))), None)
         if first is not None:
             self.s.conform_to_media(first)
         was_empty = not self.s.project.clips
@@ -979,6 +983,8 @@ class MainWindow(QMainWindow):
             if p.startswith("seq:"):
                 c = self.s.place_sequence(p[4:], t, None, mode)
                 made = [c] if c else []
+            elif p.startswith("syn:"):
+                made = self.s.place_synthetic(p[4:], t, None, mode)
             elif sc is not None:
                 made = self.s.place_media(sc["path"], t, None, sc["in"], sc["out"], mode=mode)
             else:
@@ -1050,6 +1056,9 @@ class MainWindow(QMainWindow):
         if path.startswith("seq:"):         # a sequence opens in the Timeline, not the Source Monitor
             self.s.switch_sequence(path[4:])
             return
+        if path.startswith("syn:"):         # synthetic item: edit it (color / leader setup) or Properties
+            self.edit_synthetic(path[4:])
+            return
         sc = self.s.project.subclip(path) if path.startswith("sub:") else None
         if sc is not None:
             path, in_pt, out_pt, at = sc["path"], sc["in"], sc["out"], sc["in"]
@@ -1067,7 +1076,13 @@ class MainWindow(QMainWindow):
         c = self.s.project.clip(cid)
         if c is None:
             return
-        if c.kind in ("video", "audio", "image"):
+        if c.syn_ref and self.s.project.synthetic(c.syn_ref) is not None:
+            it = self.s.project.synthetic(c.syn_ref)
+            if it["type"] in ("color", "leader"):        # Color Matte: color picker; leader: its setup
+                self.edit_synthetic(c.syn_ref)
+            else:
+                self.show_effect_controls()
+        elif c.kind in ("video", "audio", "image"):
             self.open_in_source(c.path, c.in_point, c.in_point + c.source_duration, c.in_point)
         elif c.kind in ("text", "shape"):
             self.show_panel("graphics")
@@ -1150,6 +1165,111 @@ class MainWindow(QMainWindow):
         if key == "text":
             self.show_panel("graphics")
         return c
+
+    # ---------------------------------------------------------------- synthetic Project items
+    def new_synthetic(self, t: str, values: dict | None = None, color: str | None = None,
+                      leader: dict | None = None) -> dict | None:
+        """File > New / Project panel > New Item: Adjustment Layer, Color Matte, Bars and Tone… The item goes
+        into the Project panel (drag it into a sequence). `values` / `color` / `leader` skip the dialogs."""
+        from . import synthetic as sy
+        from .panels.new_item import LeaderSetupDialog, SyntheticDialog, pick_color
+        pr = self.s.project
+        names = {x["name"] for x in pr.synthetics}
+        base = sy.type_name(t)
+        name = base if base not in names else next(f"{base} {i}" for i in range(2, 999) if f"{base} {i}" not in names)
+        if values is None:
+            dlg = SyntheticDialog(self, t, name, pr.width, pr.height, pr.fps)
+            if not dlg.exec():
+                return None
+            values = dlg.values()
+        values = {"name": name, "width": pr.width, "height": pr.height, "fps": pr.fps,
+                  "duration": sy.default_duration(t), **values}
+        if t == "color" and color is None:
+            color = pick_color(self, "#1f3a5f", f"{values['name']}: Color")
+            if color is None:
+                return None
+        if t == "leader" and leader is None:
+            dlg = LeaderSetupDialog(self, None, values["fps"])
+            if not dlg.exec():
+                return None
+            leader = dlg.values()
+        if t == "leader":
+            values["duration"] = sy.LEADER_LEN
+        item = sy.make_item(t, values["name"], values["width"], values["height"], values["fps"],
+                            values["duration"], color, leader)
+        self.s.add_synthetic(item)
+        self.show_panel("project")
+        self.project_panel.select_key("syn:" + item["id"])
+        return item
+
+    def edit_synthetic(self, sid: str, color: str | None = None, leader: dict | None = None) -> bool:
+        """Double-click / Edit…: a Color Matte's color, a Counting Leader's setup (every instance follows)."""
+        from .panels.new_item import LeaderSetupDialog, pick_color
+        it = self.s.project.synthetic(sid)
+        if it is None:
+            return False
+        if it["type"] == "color":
+            if color is None:
+                color = pick_color(self, it["color"], f"{it['name']}: Color")
+            return color is not None and self.s.update_synthetic(sid, color=color)
+        if it["type"] == "leader":
+            if leader is None:
+                dlg = LeaderSetupDialog(self, it["leader"], it["fps"])
+                if not dlg.exec():
+                    return False
+                leader = dlg.values()
+            return self.s.update_synthetic(sid, leader=leader)
+        self.show_properties("syn:" + sid)
+        return False
+
+    def properties_rows(self, key: str | None = None, clip_id: str | None = None) -> tuple[str, list]:
+        from .panels import new_item as ni
+        pr = self.s.project
+        if clip_id is not None:
+            c = pr.clip(clip_id)
+            return (c.name, ni.clip_rows(self.s, c, fmt_tc)) if c else ("", [])
+        if key.startswith("syn:"):
+            it = pr.synthetic(key)
+            return (it["name"], ni.item_rows(self.s, it)) if it else ("", [])
+        if key.startswith("seq:"):
+            m, d = pr.seq_meta(key[4:]), pr.seq_data(key[4:]) or {}
+            if m is None:
+                return "", []
+            return m["name"], [("Name", m["name"]), ("Type", "Sequence"),
+                               ("Frame Size", f"{d.get('width')} × {d.get('height')}"),
+                               ("Timebase", f"{d.get('fps')} frames/second"),
+                               ("Duration", fmt_tc(pr.seq_duration(key[4:]), pr.fps)),
+                               ("Clips", str(len(d.get("clips", []))))]
+        sc = pr.subclip(key) if key.startswith("sub:") else None
+        m = pr.media.get(sc["path"] if sc else key)
+        if m is None:
+            return "", []
+        rows = ni.media_rows(self.s, m)
+        if sc:
+            rows = [("Subclip", sc["name"]), ("Range", f"{fmt_tc(sc['in'], pr.fps)} – {fmt_tc(sc['out'], pr.fps)}")] + rows
+        return (sc["name"] if sc else m.display), rows
+
+    def reveal_in_project(self, key: str):
+        """Clip menu > Reveal in Project: show and select the clip's Project item."""
+        self.show_panel("project")
+        pp = self.project_panel
+        if pp.search.text():
+            pp.search.clear()
+        pp.select_key(key)
+
+    def show_properties(self, key: str | None = None, clip_id: str | None = None):
+        """Properties of a Project item or a timeline clip (read-only facts about it)."""
+        from .panels.new_item import PropertiesDialog
+        title, rows = self.properties_rows(key, clip_id)
+        if not rows:
+            return None
+        d = PropertiesDialog(self, title, rows)
+        hook = getattr(self, "_dialog_hook", None)
+        if hook is not None:
+            hook(d)
+        else:
+            d.exec()
+        return d
 
     def _shape_drawn(self, key, x, y, w, h):
         """Rectangle / Ellipse tool: drag in the Program Monitor draws a new shape layer."""

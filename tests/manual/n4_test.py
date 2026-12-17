@@ -175,14 +175,22 @@ pp.tree.clearSelection()
 pp.sender = lambda: pp.tree
 pp._menu(QPointF(5, 400).toPoint())
 a = acts(pp._last_menu)
-want = {"New Item/Sequence…", "New Item/Color Matte", "New Item/Adjustment Layer", "New Bin", "Import Media… (Ctrl+I)",
+want = {"New Item/Sequence…", "New Item/Color Matte…", "New Item/Adjustment Layer…", "New Item/Bars and Tone…",
+        "New Item/Black Video…", "New Item/Transparent Video…", "New Item/Universal Counting Leader…",
+        "New Bin", "Import Media… (Ctrl+I)",
         "View/List", "View/Icon", "View/Freeform"}
 check(want <= set(a), f"empty-area menu: {sorted(set(a))}")
 check(a["View/List"].isChecked(), "current view checked")
-nm0 = len(pr().clips)
-a["New Item/Color Matte"].trigger()
+nm0, ns0 = len(pr().clips), len(pr().synthetics)
+_ns = w.new_synthetic
+w.new_synthetic = lambda t, **k: _ns(t, values={}, color="#ff0000")     # (the dialogs: o2_test)
+a["New Item/Color Matte…"].trigger()
 pump()
-check(len(pr().clips) == nm0 + 1, "New Item > Color Matte from the right-click menu")
+w.new_synthetic = _ns
+check(len(pr().clips) == nm0 and len(pr().synthetics) == ns0 + 1,
+      "New Item > Color Matte… from the right-click menu goes to the Project panel, not the timeline")
+rows = {it.text(1).split(" (")[0]: it for it in pp._all_tree_items()}     # the list was rebuilt
+check("Color Matte" in rows, "the new Color Matte is listed")
 pp.tree.setCurrentItem(rows["Video"])
 rows["Video"].setSelected(True)
 pp._menu(QPointF(5, 5).toPoint())

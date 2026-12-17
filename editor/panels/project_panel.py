@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QInputDialog, QLabe
 
 from .. import ffmpeg_utils as fu
 from .. import recent, theme
+from .. import synthetic as sy
 from ..model import MediaInfo, media_kind_from_ext
 from ..session import Session
 from ..timeline import MEDIA_MIME, WAVE_RATE, fmt_tc, wave_key
@@ -82,6 +83,13 @@ class Assets(QObject):
         p.fillRect(0, fr.height() - 4, int(fr.width() * max(0.0, min(1.0, frac))), 4, QColor(theme.ACCENT))
         p.end()
         return fr
+
+    def request_generated(self, path: str):
+        """Waveform of a generated sound ("syn:…": a Bars and Tone tone, Counting Leader blips)."""
+        if path in self._started:
+            return
+        self._started.add(path)
+        self.pool.submit(self._wave_job, path, 0)
 
     def request(self, m: MediaInfo):
         if m.path in self._started:
@@ -188,7 +196,36 @@ OFFLINE_TEXT = "#ff6b5e"     # Project item names of Media Offline files
 
 # label colors by type: a thin stripe at the start of each List View row (like Premiere)
 LABEL_COLORS = {"Video": "#5b7be8", "Audio": "#2fb5a0", "Image": "#b07ad8", "Sequence": "#3fbf4a",
-                "Subclip": "#e0a040", "Bin": "#c8a040"}
+                "Subclip": "#e0a040", "Bin": "#c8a040", **{n: "#a68be0" for n, _ in sy.TYPES.values()}}
+
+
+def synthetic_thumb(it: dict, w: int = 96, h: int = 54) -> QPixmap:
+    """Project panel thumbnail of a synthetic item."""
+    t = it["type"]
+    if t == "bars":
+        return QPixmap.fromImage(sy.bars_image(w, h))
+    if t == "leader":
+        return QPixmap.fromImage(sy.leader_image(w, h, sy.LEADER_COUNT_START + 1.35, it["fps"], it["leader"]))
+    pm = QPixmap(w, h)
+    if t == "adjust":
+        pm.fill(QColor("#2a2a2a"))
+        p = QPainter(pm)
+        p.setPen(QPen(QColor("#a68be0"), 2))
+        p.drawRect(3, 3, w - 7, h - 7)
+        p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "fx")
+        p.end()
+        return pm
+    if it.get("color") == sy.TRANSPARENT:     # checkerboard
+        pm.fill(QColor("#9a9a9a"))
+        p = QPainter(pm)
+        for y in range(0, h, 8):
+            for x in range(0, w, 8):
+                if (x // 8 + y // 8) % 2:
+                    p.fillRect(x, y, 8, 8, QColor("#d0d0d0"))
+        p.end()
+        return pm
+    pm.fill(QColor(it.get("color", "#000000")))
+    return pm
 
 
 def label_color(kind: str) -> str | None:
@@ -532,6 +569,7 @@ class ProjectPanel(QWidget):
         session.projectReset.connect(self._on_reset)
         session.sequencesChanged.connect(self._on_sequences)
         session.offlineChanged.connect(self.rebuild)
+        session.itemsChanged.connect(self.rebuild)
         assets.updated.connect(self._refresh_icon)
         assets.scrubReady.connect(self._on_scrub_ready)
 
@@ -564,13 +602,32 @@ class ProjectPanel(QWidget):
         return out
 
     def new_item_menu(self, parent) -> QMenu:
+        """Like Premiere's New Item: each one asks for its settings, then lands in the Project panel."""
         nm = QMenu("New Item", parent)
         nm.addAction("Sequence…", lambda: self.window().new_sequence_dialog())
         nm.addSeparator()
-        for key, name in (("color", "Color Matte"), ("adjust", "Adjustment Layer"),
-                          ("text", "Text"), ("rect", "Rectangle"), ("ellipse", "Ellipse")):
-            nm.addAction(name, lambda k=key: self.newItem.emit(k))
+        for t in sy.ORDER:
+            a = nm.addAction(sy.type_name(t) + "…", lambda t=t: self.window().new_synthetic(t))
+            a.setToolTip(sy.TIPS[t])
+        nm.setToolTipsVisible(True)
         return nm
+
+    def select_key(self, key: str):
+        """Select (and scroll to) a Project item in the current view."""
+        if self.stack.currentIndex() == VIEW_LIST:
+            self.tree.clearSelection()
+            for it in self._all_tree_items():
+                if it.data(0, ROLE_PATH) == key:
+                    it.setSelected(True)
+                    self.tree.setCurrentItem(it)
+                    self.tree.scrollToItem(it)
+            return
+        view = self.free if self.stack.currentIndex() == VIEW_FREE else self.grid
+        view.clearSelection()
+        for i in range(view.count()):
+            if view.item(i).data(ROLE_PATH) == key:
+                view.item(i).setSelected(True)
+                view.scrollToItem(view.item(i))
 
     def set_thumb_size(self, w: int, save: bool = True):
         w = max(THUMB_MIN, min(THUMB_MAX, int(w)))
@@ -632,6 +689,8 @@ class ProjectPanel(QWidget):
         return self.s.is_offline(self._real(key))
 
     def _icon(self, m: MediaInfo) -> QIcon:
+        if m.kind == "synthetic":
+            return QIcon(synthetic_thumb(m.item))
         if m.kind in ("video", "audio", "image") and self.s.is_offline(m.path):
             return theme.icon({"video": "camera", "audio": "audio", "image": "grid"}[m.kind], 32, theme.OFFLINE_RED)
         pm = self.assets.thumbs.get(m.path)
@@ -659,6 +718,16 @@ class ProjectPanel(QWidget):
             kind = {"video": "Video", "audio": "Audio", "image": "Image"}[m.kind] + (" (proxy)" if m.proxy else "")
             fields = {k: getattr(m, k) for k in ("scene", "shot", "description", "log_note")}
             out.append((m.path, m, m.display, kind, dur, m.path, fields, m.bin))
+        for it in pr.synthetics:
+            key = "syn:" + it["id"]
+            m = SimpleNamespace(kind="synthetic", path=key, name=it["name"], width=it["width"], height=it["height"],
+                                fps=float(it["fps"]), duration=it["duration"], item=it)
+            tip = f"{sy.type_name(it['type'])}: {sy.TIPS[it['type']]}\nDrag it into a sequence" + \
+                ("; double-click to change its color" if it["type"] == "color" else
+                 "; double-click to change its setup" if it["type"] == "leader" else "")
+            fields = {k: it.get(k, "") for k in ("scene", "shot", "description", "log_note")}
+            out.append((key, m, it["name"], sy.type_name(it["type"]), fmt_tc(it["duration"], pr.fps), tip, fields,
+                        it.get("bin", "")))
         for sc in sorted(pr.subclips, key=lambda x: x["name"].lower()):
             m = pr.media.get(sc["path"])
             if m is None:
@@ -694,7 +763,7 @@ class ProjectPanel(QWidget):
                 continue
             n += 1
             res = f"{m.width}×{m.height}" if m.width else ""
-            fps = f"{m.fps:.2f}" if m.kind in ("video", "sequence") else ""
+            fps = f"{m.fps:.2f}" if m.kind in ("video", "sequence", "synthetic") else ""
             off = self.is_offline_key(key)
             if off:       # Media Offline: red, with what happened and how to fix it
                 kind = kind.split(" (")[0] + " (offline)"
@@ -869,6 +938,20 @@ class ProjectPanel(QWidget):
             if col != 0 or not self.s.rename_sequence(key[4:], text):
                 QTimer.singleShot(0, self.rebuild)     # sequences keep no metadata; undo a bad edit
             return
+        if key.startswith("syn:"):
+            it_ = pr.synthetic(key)
+            if it_ is None:
+                return
+            if col == 0:
+                if not text:
+                    QTimer.singleShot(0, self.rebuild)
+                    return
+                self.s.update_synthetic(it_["id"], name=text, commit=False)     # its clips are renamed too
+            else:
+                it_[META_COLS[col]] = text
+            self.s.commit()
+            QTimer.singleShot(0, self._refresh_names)
+            return
         sc = pr.subclip(key) if key.startswith("sub:") else None
         if sc is not None:
             if col == 0:
@@ -935,7 +1018,7 @@ class ProjectPanel(QWidget):
     def _scrub(self, view, g, frac):
         key = g.data(ROLE_PATH) if g is not None else None
         m, a, b = self._real_media(key)
-        if m is None or m.kind != "video":
+        if m is None or m.kind != "video" or self.s.is_offline(m.path):
             self._end_scrub()
             return
         if self._scrubbing is not None and self._scrubbing[1] is not g:
@@ -1016,9 +1099,16 @@ class ProjectPanel(QWidget):
             m.addAction("Link Media…", lambda: self.window().link_media(offline))
             m.addAction("Remove Missing Media…", lambda: self.window().remove_missing(offline))
             m.addSeparator()
-        if paths:
+        syn = self.s.project.synthetic(paths[0]) if paths and paths[0].startswith("syn:") else None
+        if syn is not None:
+            if syn["type"] == "color":
+                m.addAction("Edit Color…", lambda: self.window().edit_synthetic(syn["id"]))
+            elif syn["type"] == "leader":
+                m.addAction("Counting Leader Setup…", lambda: self.window().edit_synthetic(syn["id"]))
+        elif paths:
             m.addAction("Open Sequence" if paths[0].startswith("seq:") else "Open in Source Monitor",
                         lambda: self.openInSource.emit(paths[0]))
+        if paths:
             m.addAction("Insert at Playhead", lambda: self.window().insert_paths(paths, "insert"))
             m.addAction("Overwrite at Playhead", lambda: self.window().insert_paths(paths, "overwrite"))
             if paths[0].startswith("seq:"):
@@ -1026,12 +1116,13 @@ class ProjectPanel(QWidget):
             pm0 = self.s.project.media.get(paths[0])
             if pm0 is not None and pm0.kind == "video":
                 m.addAction("New Sequence From Clip", lambda: self.s.sequence_from_media(paths[0]))
-            if len(paths) == 1 and (paths[0].startswith(("seq:", "sub:")) or self.stack.currentIndex() == VIEW_LIST):
+            if len(paths) == 1 and (paths[0].startswith(("seq:", "sub:", "syn:")) or self.stack.currentIndex() == VIEW_LIST):
                 m.addAction("Rename (F2)", lambda: self.rename_item(paths[0]))
             mv = m.addMenu("Move to Bin")
             for b in [""] + self.s.project.bins:
                 mv.addAction(b or "(Root)", lambda b=b: self._move_to_bin(paths, b))
-            m.addAction("Create Proxies", lambda: self._proxy(paths))
+            if not paths[0].startswith(("seq:", "syn:")):
+                m.addAction("Create Proxies", lambda: self._proxy(paths))
             pm_, _, _ = self._real_media(paths[0])
             if pm_ is not None and pm_.kind == "video" and not paths[0].startswith("sub:"):
                 st = self.scrub_time() if self._scrubbing is not None and self._scrubbing[2] == paths[0] else None
@@ -1039,8 +1130,11 @@ class ProjectPanel(QWidget):
                 if pm_.poster >= 0:
                     m.addAction("Clear Poster Frame", lambda: self.clear_poster_frame(paths[0]))
             real = self._real(paths[0])
-            m.addAction("Reveal in Explorer", lambda: QDesktopServices.openUrl(
-                QUrl.fromLocalFile(os.path.dirname(real))))
+            if not real.startswith(("seq:", "syn:")):
+                m.addAction("Reveal in Explorer", lambda: QDesktopServices.openUrl(
+                    QUrl.fromLocalFile(os.path.dirname(real))))
+            if len(paths) == 1:
+                m.addAction("Properties…", lambda: self.window().show_properties(paths[0]))
             m.addSeparator()
             m.addAction("Remove from Project", self.remove_selected)
         m.addSeparator()
@@ -1082,6 +1176,8 @@ class ProjectPanel(QWidget):
                 self.s.project.seq_meta(p[4:])["bin"] = b
             elif sc is not None:
                 sc["bin"] = b
+            elif p.startswith("syn:") and self.s.project.synthetic(p) is not None:
+                self.s.project.synthetic(p)["bin"] = b
             elif p in self.s.project.media:
                 self.s.project.media[p].bin = b
         self.s.dirty = True
@@ -1103,6 +1199,20 @@ class ProjectPanel(QWidget):
         for p in [p for p in paths if p.startswith("seq:")]:
             self.s.delete_sequence(p[4:])
         paths = [p for p in paths if not p.startswith("seq:")]
+        syns = [p for p in paths if p.startswith("syn:")]
+        if syns:     # synthetic items: only when no clip uses them (like media)
+            pr = self.s.project
+            busy = [pr.synthetic(p)["name"] for p in syns if pr.synthetic(p) and pr.synthetic_clips(p[4:])]
+            if busy:
+                QMessageBox.information(self, "Project", "Cannot remove items that are used in a sequence:\n" +
+                                        "\n".join(busy[:10]))
+            gone = {p[4:] for p in syns if pr.synthetic(p) and not pr.synthetic_clips(p[4:])}
+            if gone:
+                pr.synthetics = [x for x in pr.synthetics if x["id"] not in gone]
+                for k in gone:
+                    pr.freeform.pop("syn:" + k, None)
+                self.s.commit()
+            paths = [p for p in paths if not p.startswith("syn:")]
         subs = {p[4:] for p in paths if p.startswith("sub:")}
         if subs:    # a subclip is only a saved range: removing it never touches the timeline
             self.s.project.subclips = [x for x in self.s.project.subclips if x["id"] not in subs]

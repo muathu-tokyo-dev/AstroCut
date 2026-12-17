@@ -117,11 +117,33 @@ def probe(path: str) -> MediaInfo:
     return info
 
 
-def waveform(path: str, per_second: int = 200, stream: int = 0) -> np.ndarray:
-    """Peak level (0..1, linear) of one audio stream, per_second values per second."""
+def src_input(path: str, ss: float | None = None, t: float | None = None) -> list[str]:
+    """FFmpeg input arguments for a media file, or for a generated sound ("syn:…", synthetic.py)."""
+    if path.startswith("syn:"):
+        # trimmed inside the source: input -ss on a lavfi source drops its first 1024 samples (21 ms early)
+        from .synthetic import lavfi
+        trim = []
+        if ss:
+            trim.append(f"start={_n(ss)}")
+        if t is not None:
+            trim.append(f"duration={_n(t)}")
+        tail = f",atrim={':'.join(trim)},asetpts=PTS-STARTPTS" if trim else ""
+        return ["-f", "lavfi", "-i", lavfi(path) + tail]
+    pre = (["-ss", _n(ss)] if ss is not None else []) + (["-t", _n(t)] if t is not None else [])
+    return pre + ["-i", path]
+
+
+def _src_key(path: str) -> str:
+    return path if path.startswith("syn:") else os.path.normcase(os.path.abspath(path))
+
+
+def waveform(path: str, per_second: int = 200, stream: int = 0, duration: float = 600.0) -> np.ndarray:
+    """Peak level (0..1, linear) of one audio stream, per_second values per second (a generated sound
+    never ends: `duration` seconds of it)."""
     sr = 16000
-    r = run([FFMPEG, "-v", "error", "-i", path, "-map", f"0:a:{int(stream)}", "-vn", "-ac", "1", "-ar", str(sr),
-             "-f", "s16le", "-"])
+    gen = path.startswith("syn:")
+    r = run([FFMPEG, "-v", "error", *src_input(path, t=duration if gen else None), "-map", f"0:a:{int(stream)}",
+             "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"])
     a = np.frombuffer(r.stdout, dtype=np.int16)
     per = sr // per_second
     n = len(a) // per
@@ -330,18 +352,18 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
     # twice with different input seeks and both streams meet in one amix
     spans: dict = {}
     for c in clips:
-        k = (os.path.normcase(os.path.abspath(c.path)), int(c.stream))
+        k = (_src_key(c.path), int(c.stream))
         lo, hi, n = spans.get(k, (c.in_point, c.in_point + c.source_duration, 0))
         spans[k] = (min(lo, c.in_point), max(hi, c.in_point + c.source_duration), n + 1)
     shared: dict = {}      # key -> [base, labels, next]
 
     for i, c in enumerate(clips):
         tr = getattr(c, "_tr", None) or project.track(c.track_id)
-        k = (os.path.normcase(os.path.abspath(c.path)), int(c.stream))
+        k = (_src_key(c.path), int(c.stream))
         lo, hi, uses = spans[k]
         if uses > 1:
             if k not in shared:
-                idx = g.add(("src",) + k, ["-ss", _n(lo), "-t", _n(hi - lo), "-i", c.path])
+                idx = g.add(("src",) + k, src_input(c.path, lo, hi - lo))
                 labs = [f"s{len(shared)}_{j}" for j in range(uses)]
                 g.filters.append(f"[{idx}:a:{k[1]}]asplit={uses}" + "".join(f"[{x}]" for x in labs))
                 shared[k] = [lo, labs, 0]
@@ -350,8 +372,7 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
             src = f"[{labs[nxt]}]"
             ch = [f"atrim=start={_n(c.in_point - base)}:duration={_n(c.source_duration)}"]
         else:
-            idx = g.add((c.id, c.in_point, c.source_duration),
-                        ["-ss", _n(c.in_point), "-t", _n(c.source_duration), "-i", c.path])
+            idx = g.add((c.id, c.in_point, c.source_duration), src_input(c.path, c.in_point, c.source_duration))
             src = f"[{idx}:a:{int(c.stream)}]"
             ch = []
         ch += ["asetpts=PTS-STARTPTS", *atempo_chain(c.speed),

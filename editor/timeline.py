@@ -6,8 +6,8 @@ import copy
 import math
 
 import numpy as np
-from PyQt6.QtCore import QEvent, QPointF, QTimer, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QKeySequence, QPainter, QPainterPath, QPen, QPolygonF, QShortcut
+from PyQt6.QtCore import QEvent, QPointF, QTimer, QRectF, QSize, Qt, QUrl, pyqtSignal
+from PyQt6.QtGui import QAction, QColor, QCursor, QDesktopServices, QFont, QKeySequence, QPainter, QPainterPath, QPen, QPolygonF, QShortcut
 from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QScrollArea,
                              QSizePolicy, QSlider, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
@@ -212,7 +212,7 @@ def fmt_tc(t: float, fps: int = 30) -> str:
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}:{f:02d}"
 
 
-VISUAL_KINDS = ("video", "image", "color", "adjust", "text", "shape", "nest")
+VISUAL_KINDS = ("video", "image", "color", "adjust", "text", "shape", "nest", "bars", "leader")
 RENDER_COLORS = {0: QColor(70, 185, 95), 1: QColor(222, 190, 48), 2: QColor(222, 64, 52)}
 
 
@@ -553,11 +553,14 @@ class TimelineCanvas(QWidget):
         tr, ty, h = self.track_at(pos.y())
         if tr is None or pos.x() < HEADER_W:
             return None, None, tr
+        near = None
         for c in self.pr.clips_on(tr.id):
             r = self.clip_rect(c, ty, h)
-            if r.adjusted(-3, 0, 3, 0).contains(pos):
+            if r.contains(pos):           # the clip under the mouse wins at a cut between two clips
                 return c, r, tr
-        return None, None, tr
+            if near is None and r.adjusted(-3, 0, 3, 0).contains(pos):
+                near = (c, r, tr)         # a few px outside a clip still grabs its edge
+        return near if near is not None else (None, None, tr)
 
     def visible_seconds(self):
         return max(1.0, (self.width() - HEADER_W) / self.pps)
@@ -910,6 +913,8 @@ class TimelineCanvas(QWidget):
         # dạng sóng
         if c.kind == "audio" and self.assets is not None and not offline:
             wave = self.assets.waves.get(wave_key(c.path, c.stream))
+            if wave is None and c.path.startswith("syn:") and hasattr(self.assets, "request_generated"):
+                self.assets.request_generated(c.path)
             if wave is not None and len(wave):
                 self._paint_wave(p, c, wave, QRectF(r.x(), r.y() + name_h, r.width(), r.height() - name_h - 1))
         # chữ trong clip phụ đề / đồ họa
@@ -1001,6 +1006,16 @@ class TimelineCanvas(QWidget):
         p.setPen(QPen(QColor(255, 255, 255), 1.4) if selected else QPen(QColor(0, 0, 0, 150), 1))
         p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        he = self._hover_edge
+        if he is not None and he[0] == c.id and self._drag is None:     # trim handle under the mouse: a bracket
+            col_h = QColor(theme.ACCENT_2)
+            left = he[1] == "l"
+            x = r.left() if left else r.right() - 3
+            p.fillRect(QRectF(x, r.top(), 3, r.height()), col_h)
+            stub = min(8.0, max(3.0, r.width() / 3))
+            xs = r.left() if left else r.right() - stub
+            p.fillRect(QRectF(xs, r.top(), stub, 2), col_h)
+            p.fillRect(QRectF(xs, r.bottom() - 2, stub, 2), col_h)
 
     def _paint_wave(self, p, c, wave, wr: QRectF):
         x0 = max(wr.left(), HEADER_W)
@@ -1043,11 +1058,17 @@ class TimelineCanvas(QWidget):
 
     # ------------------------------------------------ chuột
     def _edge_at(self, c, r, pos):
-        if r.width() < EDGE_PX * 2.5:
-            return None
-        if pos.x() - r.left() < EDGE_PX:
+        """Trim handle under the mouse: "l" (In), "r" (Out) or None (body). A clip too narrow on screen for
+        two full handles (zoomed out) still has them: its outer thirds, and the few pixels just outside."""
+        x = pos.x()
+        if x < r.left():
             return "l"
-        if r.right() - pos.x() < EDGE_PX:
+        if x > r.right():
+            return "r"
+        zone = EDGE_PX if r.width() >= EDGE_PX * 2.5 else r.width() / 3
+        if x - r.left() < zone:
+            return "l"
+        if r.right() - x < zone:
             return "r"
         return None
 
@@ -1534,7 +1555,18 @@ class TimelineCanvas(QWidget):
         elif e.position().y() < self.ruler_y() + RULER_H:
             self.zoom_fit()
 
+    def _set_hover_edge(self, he):
+        if he != self._hover_edge:
+            self._hover_edge = he
+            self.update()
+
+    def leaveEvent(self, e):
+        self._set_hover_edge(None)
+        super().leaveEvent(e)
+
     def _update_cursor(self, pos):
+        if self._track_edge(pos) is None and self.clip_at(pos)[0] is None:
+            self._set_hover_edge(None)
         if self._track_edge(pos) is not None:
             self.setCursor(Qt.CursorShape.SizeVerCursor)
             return
@@ -1550,6 +1582,7 @@ class TimelineCanvas(QWidget):
             self.setCursor(Qt.CursorShape.ArrowCursor)
             return
         edge = self._edge_at(c, r, pos)
+        self._set_hover_edge((c.id, edge) if edge and tool not in ("razor", "slip", "slide") else None)
         if tool == "razor":
             self.setCursor(Qt.CursorShape.IBeamCursor)
         elif tool in ("slip", "slide"):
@@ -1664,6 +1697,21 @@ class TimelineCanvas(QWidget):
         if c.id not in self.s.selected:
             self.s.select([c.id])
         win = self.window()
+        it = self.pr.synthetic(c.syn_ref) if c.syn_ref else None
+        if it is not None and it["type"] == "color":           # the item's own edits first
+            m.addAction("Edit Color…", lambda: win.edit_synthetic(it["id"]))
+        elif it is not None and it["type"] == "leader":
+            m.addAction("Counting Leader Setup…", lambda: win.edit_synthetic(it["id"]))
+        elif c.kind in ("text", "shape"):
+            m.addAction("Edit in Graphics Panel", lambda: self.clipDoubleClicked.emit(c.id))
+        if c.kind in ("video", "audio", "image") and self.s.is_offline(c.path):
+            m.addAction("Link Media…", lambda: win.link_media([c.path]))
+        if m.actions():
+            m.addSeparator()
+        en = m.addAction("Enable")
+        en.setCheckable(True)
+        en.setChecked(c.enabled)
+        en.triggered.connect(lambda: self.s.toggle_enabled())
         m.addAction("Add Edit (Ctrl+K)", lambda: self.s.razor(self.s.playhead))
         if c.start < self.s.playhead < c.end:     # delete from the playhead to the clip's start / end
             tm = m.addMenu("Trim to Playhead")
@@ -1709,9 +1757,20 @@ class TimelineCanvas(QWidget):
         tm.addAction("Remove All Transitions", lambda: win.apply_transition(None, "both"))
         if c.kind in ("video", "audio", "image"):
             m.addAction("Open in Source Monitor", lambda: self.clipDoubleClicked.emit(c.id))
+        key = ("syn:" + c.syn_ref if it is not None else
+               c.path if c.kind in ("video", "audio", "image") and c.path in self.pr.media else
+               "seq:" + c.seq_ref if c.kind == "nest" and c.seq_ref else "")
+        if key:
+            m.addAction("Reveal in Project", lambda: win.reveal_in_project(key))
+        if c.kind in ("video", "audio", "image") and c.path in self.pr.media and not self.s.is_offline(c.path):
+            m.addAction("Reveal in Explorer", lambda: QDesktopServices.openUrl(
+                QUrl.fromLocalFile(os.path.dirname(c.path))))
         m.addSeparator()
         m.addAction("Clear (Delete)", lambda: self.s.delete())
         m.addAction("Ripple Delete (Shift+Delete)", lambda: self.s.delete(ripple=True))
+        m.addSeparator()
+        m.addAction("Properties…", lambda: win.show_properties(clip_id=c.id))
+        self._last_menu = m           # tests read the entries
         m.exec(e.globalPos())
 
     def _toggle_mute(self):
@@ -1779,6 +1838,8 @@ class TimelineCanvas(QWidget):
                 m = self.pr.media.get(first[0])
                 if first[0].startswith("seq:"):
                     dur = max(MIN_CLIP, self.pr.seq_duration(first[0][4:]))
+                if first[0].startswith("syn:") and self.pr.synthetic(first[0]) is not None:
+                    dur = self.pr.synthetic(first[0])["duration"]
                 if m:
                     a = float(first[1]) if len(first) > 1 else 0.0
                     b = float(first[2]) if len(first) > 2 and float(first[2]) > a else m.duration
@@ -1844,12 +1905,15 @@ class TimelineCanvas(QWidget):
         insert = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
         made_ids = []
         for path, a, b, part in items:
-            if conform and not path.startswith("seq:"):
+            if conform and not path.startswith(("seq:", "syn:")):
                 self.s.conform_to_media(path)   # first clip into an untouched sequence sets its format
             conform = False
             if path.startswith("seq:"):     # a sequence dropped in: nest it
                 c = self.s.place_sequence(path[4:], t, tr.id if tr else None, "insert" if insert else "overwrite")
                 made = [c] if c else []
+            elif path.startswith("syn:"):   # Color Matte, Adjustment Layer, Bars and Tone… from the Project panel
+                made = self.s.place_synthetic(path[4:], t, tr.id if tr else None,
+                                              "insert" if insert else "overwrite", video=part != "a", audio=part != "v")
             else:
                 made = self.s.place_media(path, t, tr.id if tr else None, a, b if b > a else None,
                                           mode="insert" if insert else "overwrite",

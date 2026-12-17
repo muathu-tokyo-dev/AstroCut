@@ -16,7 +16,7 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter, QPolygonF, QTransform
 
 from . import ffmpeg_utils as fu
-from . import graphics
+from . import graphics, synthetic
 from .color import apply_lumetri, is_identity
 from .model import Clip, Project, media_missing
 
@@ -562,6 +562,13 @@ class Renderer:
             finally:
                 self._depth -= 1
                 self.boxes = boxes
+            fit = 1.0
+        elif c.kind == "bars":           # synthetic items (synthetic.py): full-frame layers
+            img = synthetic.bars_image(W, H)
+            fit = 1.0
+        elif c.kind == "leader":
+            img = synthetic.leader_image(W, H, c.in_point + (t - c.start) * c.speed,
+                                         float(c.synth.get("fps", project.fps)), c.synth)
             fit = 1.0
         else:  # text / shape
             img = graphics.layer(c, W, H)

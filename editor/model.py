@@ -18,8 +18,8 @@ MIN_CLIP = 1 / 30
 DEFAULT_STILL = 5.0
 INF = float("inf")
 
-VISUAL_KINDS = ("video", "image", "text", "shape", "color", "adjust", "nest")
-TIMED_KINDS = ("video", "audio", "nest")    # clips with an in point into a timed source
+VISUAL_KINDS = ("video", "image", "text", "shape", "color", "adjust", "nest", "bars", "leader")
+TIMED_KINDS = ("video", "audio", "nest", "leader")    # clips with an in point into a timed source
 ANIMATABLE = ("pos_x", "pos_y", "scale", "rotation", "anchor_x", "anchor_y", "opacity", "volume", "remap")
 # opacity mask (fractions of the layer): shape ellipse | rect | path
 # ("path" = Pen mask: "pts" is a list of points in layer fractions; x/y/w/h are unused). A point is
@@ -283,6 +283,10 @@ class Clip:
     # kind "nest" (Clip > Nest): the nested sequence {"tracks": [...], "clips": [...]}, times from 0
     nested: dict | None = None     # old projects only: moved into a real sequence when loaded
     seq_ref: str = ""              # kind "nest": id of the sequence it shows (Project.seq_data)
+    # made from a synthetic Project item (synthetic.py): the item's id, and what the clip needs to draw
+    # itself (kind "leader": the Counting Leader setup); color mattes keep their color in `fill`
+    syn_ref: str = ""
+    synth: dict = field(default_factory=dict)
     # chuyển động
     pos_x: float = 0.5
     pos_y: float = 0.5
@@ -370,6 +374,10 @@ class Clip:
             return "Adjustment Layer"
         if self.kind == "nest":
             return "Nested Sequence"
+        if self.kind == "bars":
+            return "Bars and Tone"
+        if self.kind == "leader":
+            return "Universal Counting Leader"
         return os.path.basename(self.path)
 
     # ------------------------------------------------ keyframe
@@ -573,6 +581,8 @@ class Project:
     subclips: list = field(default_factory=list)
     # Project panel Freeform View: item key (media path or "sub:<id>") -> [x, y]
     freeform: dict = field(default_factory=dict)
+    # File > New items (synthetic.py): Color Matte, Adjustment Layer, Bars and Tone… (key "syn:<id>")
+    synthetics: list = field(default_factory=list)
     # Sequences. The fields above from width to transcript (SEQ_FIELDS) belong to the OPEN sequence
     # (seq_id); every other sequence is kept serialized in `packed` (id -> dict of SEQ_FIELDS).
     # `seqs` lists all of them in order with their Project-panel data: {"id", "name", "bin"}.
@@ -684,8 +694,18 @@ class Project:
         for sid, d in self.packed.items():
             yield from d.get("clips", [])
 
+    def synthetic(self, key: str) -> dict | None:
+        sid = key[4:] if key.startswith("syn:") else key
+        return next((x for x in self.synthetics if x["id"] == sid), None)
+
+    def synthetic_clips(self, sid: str) -> list:
+        """Every clip (Clip objects and stored dicts of closed sequences) made from a synthetic item."""
+        return [c for c in self.all_clips() if (c.syn_ref if isinstance(c, Clip) else c.get("syn_ref")) == sid]
+
     def clip_uses(self, path: str) -> int:
-        """How many clips (in all sequences) and subclips use a media file."""
+        """How many clips (in all sequences) and subclips use a media file (or a "syn:<id>" item)."""
+        if path.startswith("syn:"):
+            return len(self.synthetic_clips(path[4:]))
         n = sum(1 for c in self.all_clips() if (c.path if isinstance(c, Clip) else c.get("path")) == path)
         return n + sum(1 for x in self.subclips if x.get("path") == path)
 
@@ -817,7 +837,7 @@ class Project:
             "app": "AstroCut", "version": 3, "active": self.seq_id, "sequences": seqs,
             "media": {k: asdict(v) for k, v in self.media.items()},
             "bins": list(self.bins), "subclips": copy.deepcopy(self.subclips),
-            "freeform": copy.deepcopy(self.freeform),
+            "freeform": copy.deepcopy(self.freeform), "synthetics": copy.deepcopy(self.synthetics),
         }
 
     @classmethod
@@ -843,6 +863,7 @@ class Project:
         p.bins = d.get("bins", [])
         p.subclips = copy.deepcopy(d.get("subclips", []))
         p.freeform = copy.deepcopy(d.get("freeform", {}))
+        p.synthetics = copy.deepcopy(d.get("synthetics", []))
         if d.get("version", 1) < 2 and not d.get("sequences"):
             p._migrate_v1(d)
         p._migrate_nests()
@@ -937,7 +958,7 @@ _FIELD_LABELS = (
     (("shape", "shape_w", "shape_h", "fill", "stroke_color", "stroke_width", "radius"), "Edit Shape"),
 )
 _KIND_NAMES = {"text": "Text", "shape": "Shape", "color": "Color Matte", "adjust": "Adjustment Layer",
-               "nest": "Nested Sequence"}
+               "nest": "Nested Sequence", "bars": "Bars and Tone", "leader": "Counting Leader"}
 
 
 def _flat(d: dict, sq: dict) -> dict:
@@ -1019,7 +1040,8 @@ def _describe_flat(prev: dict, cur: dict) -> str:
         if o is not None and o.get("effects") != t.get("effects"):
             return "Track Effect"
     for key, label in (("markers", "Marker"), ("tracks", "Track"), ("transcript", "Transcript"),
-                       ("bins", "Bin"), ("media", "Project Item"), ("subclips", "Subclip"),
+                       ("bins", "Bin"), ("media", "Project Item"), ("synthetics", "Project Item"),
+                       ("subclips", "Subclip"),
                        ("freeform", "Freeform Layout")):
         if prev.get(key) != cur.get(key):
             return label

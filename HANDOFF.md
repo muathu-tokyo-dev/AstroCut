@@ -2,7 +2,7 @@
 
 AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV, FFmpeg). Giao diện **tiếng Anh**. Repo GitHub **private** `muathu-tokyo-dev/AstroCut`, nhánh `main`; commit mới nhất xem `git log`.
 
-Đặc tả gốc là file PDF *"Giao diện Premiere Pro toàn bộ thành phần và chức năng"*. Toàn bộ bảng gap trong PDF đã xong; phiên 17/12 làm tiếp các mục "còn thiếu". Việc còn lại ở mục 5.
+Đặc tả gốc là file PDF *"Giao diện Premiere Pro toàn bộ thành phần và chức năng"*. Toàn bộ bảng gap trong PDF đã xong; phiên 17/12 làm tiếp các mục "còn thiếu", rồi 4 góp ý mới của người dùng (Media Offline, căn giữa cột Tools, New Item vào Project panel, sửa item trên timeline). Việc còn lại ở mục 5.
 
 ---
 
@@ -22,7 +22,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 **Chạy:** `bash tests/manual/run_all.sh <SCR>` trong Git Bash ở gốc repo (`<SCR>` = thư mục tạm). Script tự tạo `sample.mp4`, chạy mọi test (hoặc chỉ các tên truyền thêm: `run_all.sh <SCR> k1_test m3_test`), in `rc=` từng script, so registry (`REG_SAME`), kết thúc bằng `FAILED SCRIPTS: <n>`. Log ở `<SCR>/out/run_<tên>.log`. Test mới → thêm tên vào biến `ALL`.
 
-- Cả bộ (49 script) mất hơn 10 phút: chạy nền (`run_in_background`), **đọc kết quả trước khi commit**, và **không sửa code khi đang chạy**.
+- Cả bộ (52 script) mất hơn 10 phút: chạy nền (`run_in_background`), **đọc kết quả trước khi commit**, và **không sửa code khi đang chạy**.
 - `e2e.py` không in `FAILS`/`OK`, chỉ xem mã thoát. `home_test.py` nhận đối số 2 là `<SCR>/out`.
 
 | Script | Kiểm tra |
@@ -56,6 +56,8 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 | n6 | Keyboard Shortcuts: mọi lệnh menu + công cụ, phím chính + phím phụ, phím trùng bị từ chối, Clear, Undo, Reset, OK lưu phần đổi, cửa sổ mới nạp lại, phím lưu bị trùng về sau thì bỏ |
 | n7 | Trim to Playhead: Q/W ripple (đóng khoảng trống), Ctrl+Alt+Q/W (để khoảng trống), audio liên kết theo, bỏ qua track khóa, undo, menu clip > Trim to Playhead |
 | n2 | Bus track: limiter giữ tổng hai clip chồng nhau, clip pan rồi track pan nối tiếp (bus và không bus) = live mix, ducking vẫn chạy khi track nhạc có rack |
+| o1 | Media Offline: file bị chuyển/xóa khi đóng hoặc đang mở project → item Project đỏ "(offline)", clip timeline đỏ + chữ, khung "Media Offline" đỏ, tiếng câm, không thả/đặt/mở Source được; hộp Link Media tự mở (Locate + tự nối các file cùng thư mục, Search Folder, tìm thấy cạnh project, Remove Missing + undo/redo), lưu/mở lại, cảnh báo khi Export, file trở lại thì hết offline |
+| o2 | New Item (synthetic): File > New / Project > New Item → hộp thoại (Video Settings, chọn màu, Counting Leader Setup) → vào Project panel, không vào timeline; render bars/matte/black/transparent/leader; tone 1 kHz −20 dBFS, 2-pop đúng 9 s; sửa item → mọi clip (cả sequence đóng) theo, đổi tên, xóa; trim clip hẹp, kéo dài tự do, menu chuột phải (Edit Color…, Enable, Reveal in Project, Properties…), Properties |
 | u1 | Đổi workspace không làm min-width cửa sổ tăng dần; monitor kéo xuống được ≥ 75% chiều cao; track mặc định gọn; tên track bị cắt dần thay vì biến mất |
 
 ## 3. Bản đồ code
@@ -68,6 +70,9 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
   - Mask riêng của hiệu ứng: `effect["mask"]` (elip/chữ nhật, cùng trường với mask clip), keyframe qua `fx:<id>:mask:<trường>` (`base_value`/`set_base` xử lý), `Clip.fx_mask_at(e, t)`. `effects.apply_stack(..., pad)` trộn kết quả hiệu ứng với ảnh trước nó qua `_masked`. `Session.mask_focus = (clip id, effect id)` cho Program Monitor sửa mask đó (`ProgramView.mask_target` trả `(mask, tiền tố)`); nút "Edit in Program Monitor" trong Effect Controls.
 - `mask_point(m, sx, sy, aspect)` / `mask_local(m, u, v, aspect)`: điểm của mask elip/chữ nhật có xoay (xoay theo pixel, `aspect` = rộng/cao layer). Render (`render._shape_alpha`), viền + tay nắm (`ProgramView.mask_handles`, thêm `rot`) và kéo đổi cỡ đều dùng chung.
 - Sequence: `Session.sequence_from_media` (New Sequence From Clip), `conform_to_media` (clip đầu tiên thả vào sequence trống tên mặc định `Sequence NN` → lấy cỡ/fps/tên của clip; chỉ gọi từ UI: `insert_paths`, `TimelineCanvas.dropEvent`, không trong `place_media`). Marker: `TimelineCanvas.marker_at`/`edit_marker`/`marker_menu`, `info_panels.MarkerDialog`; test điền hộp thoại qua `canvas._dialog_hook`.
+- **Media Offline** (o1): `model.media_missing(path, fresh)` (cache 1 s; đường dẫn `seq:`/`sub:`/`syn:` không bao giờ offline) dùng chung cho render (`render.draw_offline`), trộn tiếng (`audible_clips` bỏ clip offline; `livemix._clip_sig` có cờ offline), timeline (clip đỏ, `theme.OFFLINE_RED`), Project panel (`is_offline_key`). `Session.offline` (tập path) + `offlineChanged`, `check_offline()` (MainWindow gọi mỗi 2 s qua `offline_timer` và khi app được kích hoạt), `relink(old, new)` (đổi path ở mọi sequence, subclip, freeform; probe lại; undo được — `restore` dùng `_relinks`/`_removed` để không để lại item thừa), `remove_media(paths)`. Hộp thoại `panels/link_media.py` (`LinkMediaDialog`, `find_by_name` duyệt BFS ≤ 40000 file, `confirm_remove`); `MainWindow.link_media` (test: `_link_hook`), File > Link Media…. `Renderer.close_idle(10 s)` đóng decoder không dùng — **cv2 giữ khóa file trên Windows**, nếu không người dùng không xóa/chuyển được file khi app mở.
+- **Synthetic items** (o2): `synthetic.py` (`TYPES`, `ORDER`, `make_item`, `bars_image`, `leader_image`, `audio_path`/`lavfi`). Item nằm ở `Project.synthetics` (lưu ở cấp project), khóa Project panel `syn:<id>`; clip có `Clip.syn_ref` (+ `fill` cho matte/black/transparent, `Clip.synth` cho leader) nên tự render được; kind mới `bars`, `leader` (leader thuộc `TIMED_KINDS`). Tiếng tạo sinh là clip audio có path tự mô tả (`syn:tone:1000:-20`, `syn:beeps:<fps>:<cờ out/2/all>:<dur>`) → `ffmpeg_utils.src_input` dùng nguồn lavfi (stereo, cắt bằng `atrim` bên trong, **không** dùng `-ss` cho lavfi: lệch 1024 mẫu). `Session.add_synthetic`/`update_synthetic` (mọi clip ở mọi sequence theo)/`place_synthetic`; `MainWindow.new_synthetic(t, values, color, leader)` (truyền giá trị = bỏ qua hộp thoại), `edit_synthetic`, `show_properties(key | clip_id)` (test: `_dialog_hook`), `reveal_in_project`. Hộp thoại ở `panels/new_item.py` (`SyntheticDialog`, `LeaderSetupDialog`, `pick_color`, `PropertiesDialog`, `*_rows`). Menu Graphics không còn Color Matte/Adjustment Layer; `new_item("color"|"adjust")` vẫn còn cho code/test cũ.
+- Timeline: `_edge_at` cho clip hẹp (1/3 hai đầu + vài px bên ngoài), `_hover_edge` vẽ ngoặc trim, `clip_at` ưu tiên clip chứa con trỏ ở điểm cắt (trước đây bấm 2 px trong clip phải lại trim clip trái).
 - `Track.effects` (≤ 5), `automation {"volume"|"pan": [[t, v]]}`, `auto_mode`, `height` (0 = `timeline.TRACK_H`).
   - `describe_change` → nhãn History.
 - **`session.py`**: thao tác + undo (trạng thái History = cả dự án trừ `active`). `sequence_settings`, `closed_tabs`, `auto_view` (trạng thái xem), `graphic_layers`, `text_cut`, `place_sequence`…
@@ -99,6 +104,8 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 - **Không `setFixedWidth` theo bề rộng widget khác bên trong dock** (lỗi cũ ở `EffectControls._sync`): min-width của dock bị khóa theo cỡ lúc dock bị giãn, mỗi lần đổi workspace cửa sổ rộng thêm và che mép phải. Dùng `setMaximumWidth` + min 0.
 - PyQt6 6.12 **không connect được signal có tham số enum** của QtMultimedia (`QMediaRecorder.recorderStateChanged`, `errorOccurred`: "connect() failed … unislot()" với mọi kiểu slot). `MicRecorder` vì vậy dò `recorderState()`/`error()` bằng QTimer. Bộ ghi giả không phát hiện được lỗi này — voice-over với micro thật trước đây chưa từng chạy.
 - Khóa input `_Graph.add` của audio mix là `(clip.id, in_point, source_duration)` (hai bản sao nest có cùng id clip).
+- `cv2.imwrite` không ghi được đường dẫn Unicode trên Windows (im lặng): test dùng `cv2.imencode(...)[1].tofile(path)`.
+- So sánh đường dẫn trong test: app chuẩn hóa path khi relink (`os.path.normpath`) — test nên dựng path bằng `normpath`.
 
 ## 4. Giới hạn còn lại (đã biết, chưa làm)
 
@@ -112,4 +119,4 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 ## 5. Việc tiếp theo
 
-12 góp ý UI của người dùng ngày 17/12/2026 đã xong hết (test n3–n7). Có thể làm thêm (mục 4): tiếng trong nest lên track audio, send/submix, nhiều layer trong một graphic, tracking xoay/scale. Take thu thật ngắn hơn thời gian bấm khoảng 0,1–0,3 s (micro khởi động); chưa bù.
+12 góp ý UI của người dùng ngày 17/12/2026 đã xong hết (test n3–n7). 4 góp ý tiếp theo (Media Offline, cột Tools căn giữa, New Item vào Project panel, sửa item trên timeline) xong (test n3, o1, o2). Có thể làm thêm: Offline File (New Item), Replace Footage, Pixel Aspect Ratio khác vuông, hiệu ứng Timecode cho Transparent Video, dạng sóng thật trên Project panel cho Bars and Tone. Có thể làm thêm (mục 4): tiếng trong nest lên track audio, send/submix, nhiều layer trong một graphic, tracking xoay/scale. Take thu thật ngắn hơn thời gian bấm khoảng 0,1–0,3 s (micro khởi động); chưa bù.
