@@ -16,12 +16,14 @@
 - `Clip.keyframes[attr] = [[t, v(, interp, infl)]]`. Tiền tố: `fx:<id>:<param>`, `mask:<trường>` (gồm `rotation`), `mask:pts`, `fx:<id>:mask:<trường>`; `base_value`/`set_base` hiểu các tiền tố. `mask_at(t)`, `fx_mask_at(e, t)`, `clear_mask()`, `remap_offset` (Time Remapping, bảng tích phân cache).
 - Điểm Pen: `[x, y]` góc, `[x, y, ox, oy]` mượt, `[x, y, ox, oy, ix, iy]` tách tay cầm; `pt_handles`, `lerp_path`, `path_outline(pts, n)`. `mask_point`/`mask_local(m, …, aspect)`: mask elip/chữ nhật có xoay theo pixel — render, tay nắm và kéo cỡ dùng chung.
 - `Track`: `effects` (≤ 5), `automation {"volume"|"pan"|"fx:<id>": [[t, v]]}`, `auto_mode`, `height` (0 = mặc định `timeline.TRACK_H`), `hidden/locked/muted/solo/targeted`.
+- Tốc độ (dự án lớn): `model.asdict` thay `dataclasses.asdict` (field kiểu JSON, copy bằng `_plain`, không deepcopy từng lá); `from_dict(d, copy=False)` cho dict riêng (History); `_unpack(own=True)`; `seq_duration`/`seq_head` của sequence đang mở không đóng gói; `neighbor_finder(track_id)` = `neighbors` cho cả track bằng chỉ mục (render gọi mỗi khung).
 - `master_volume` (dB; ≤ `MIX_MIN_DB` = câm), `db_gain`, `fmt_db`. `media_missing(path, fresh)` (cache 1 s; `seq:`/`sub:`/`syn:` không bao giờ offline). `describe_change` → nhãn History.
 
 ## 3. Session, undo (`session.py`)
 
-- `commit()` đẩy cả dự án (JSON, trừ `active`) vào History; `live()` = đổi liên tục, commit sau 500 ms (`_hist_timer`); `undo()` commit thay đổi đang chờ trước. `structure()` = commit + `structureChanged`.
+- `commit()` đẩy cả dự án (JSON, trừ `active`) vào History (lưu nén zlib, ~0,15 MB/bước với 600 clip; `History.state(i)` giải nén; chỉ bước hiện tại giữ bản chữ); `live()` = đổi liên tục, commit sau 500 ms (`_hist_timer`); `undo()` commit thay đổi đang chờ trước. `structure()` = commit + `structureChanged`.
 - `restore()` đặt `restoring = True` trong lúc phát `projectReset`: MainWindow không `renderer.clear()`/`zoom_fit`, Effect Controls và `center_tracks` bỏ qua (undo nhẹ, ~35–110 ms).
+- `batch()` (context): `batching` > 0 rồi `batchDone` — Project panel hoãn `rebuild` tới cuối (nhập file, undo/redo). `import_files` ffprobe song song (≤ 8 luồng) rồi thêm theo thứ tự; `ensure_media(path, info)`.
 - `audio_version` tăng khi tiếng có thể đổi (commit, `live(audio=True)`).
 - Khác: `sequence_settings`, `closed_tabs`, `auto_view`, `graphic_layers`, `text_cut`, `place_sequence`, `sequence_from_media`, `conform_to_media` (chỉ gọi từ UI: `insert_paths`, `TimelineCanvas.dropEvent`), `clear_range` (kéo clip đè = ghi đè), `linked_selection` (settings `linked_selection`, signal `linkedSelectionChanged`), `set_master_volume`.
 

@@ -303,9 +303,10 @@ class Mods:
         self.wipe = None   # (from, to) theo tỉ lệ chiều ngang
 
 
-def transition_mods(project: Project, c: Clip, t: float):
-    """Trả về (có hiển thị không, Mods) cho clip tại thời điểm t, tính cả vùng chuyển cảnh."""
-    prev, nxt = project.neighbors(c)
+def transition_mods(project: Project, c: Clip, t: float, nb=None):
+    """Trả về (có hiển thị không, Mods) cho clip tại thời điểm t, tính cả vùng chuyển cảnh.
+    nb: (prev, next) already found (Project.neighbor_finder), else looked up."""
+    prev, nxt = nb if nb is not None else project.neighbors(c)
     m = Mods()
     vis_start, vis_end = c.start, c.end
     tin = c.trans_in if c.kind != "audio" else None
@@ -579,10 +580,11 @@ class Renderer:
         for tr in project.visual_tracks_bottom_up():
             if tr.hidden:
                 continue
+            find = project.neighbor_finder(tr.id)
             for c in project.clips_on(tr.id):
                 if c.kind == "audio" or not c.enabled:
                     continue
-                visible, mods = transition_mods(project, c, t)
+                visible, mods = transition_mods(project, c, t, find(c))
                 if visible:
                     layers.append((c, mods))
         # a full-frame opaque layer hides everything under it: those layers are not decoded or drawn

@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (60 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (61 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -66,6 +66,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | q4 | Bù trễ voice-over: `MicRecorder.note_duration` đo trễ (không mở micro), cài đặt "Latency compensation (ms)" (Auto/số cố định/0), take dời muộn hơn, take vẫn xếp chồng (bộ ghi giả) |
 | Sửa từ báo cáo kiểm tra | r1 | `fu.run` không ném lỗi (lệnh quá dài/không có chương trình); trộn tiếng hỏng/không dựng được/stem lỗi → `_mixing` hết, phát câm; đóng cửa sổ xóa thư mục tạm + thumbnail; export xóa thư mục làm việc (cả khi lỗi); dọn thư mục cũ chỉ đúng tên của mình; xóa khi thoát |
 | | r2 | Trộn tiếng theo làn: clip vào đúng mẫu, clip chồng trên một track cộng đúng, 200 clip = 1 làn (không `adelay`); nguồn `amovie` trong script = cùng tiếng với `-i` (bus, duck, fade, keyframe, file dùng chung, đường dẫn có dấu/nháy/ngoặc); 400 file không vượt dòng lệnh và trộn đúng |
+| | r3 | `model.asdict` = `dataclasses.asdict` (không chung list); `from_dict` không giữ list của đầu vào, `copy=False`; History nén zlib, undo/redo trả đúng mọi bước; `seq_duration`/`seq_head`; `neighbor_finder` = `neighbors`; nhập nhiều file (song song, đúng thứ tự, file hỏng báo lỗi) và undo/redo chỉ dựng lại Project panel 1 lần |
 | Voice-over | h4 / k6 / k14 | Voice-over (bộ ghi giả); đếm ngược, pre-roll, hủy; nhiều take (`Clip.takes`, `Session.set_take`) |
 | Text | m6 | Text-Based Editing |
 | Tổng hợp 17/12 | o3 | Color Matte theo Motion; kéo clip đè = ghi đè; Linked Selection; menu Project (View đầu, Properties cuối); tốc độ video chồng (song song, decoder mỗi clip chồng, bỏ layer bị che — ảnh giống hệt); undo nhẹ; UI kiểu Premiere (Home, ≡ workspace, tiêu đề panel, "1 of N items selected", cột Frame Rate/Media Start, menu cờ lê) |

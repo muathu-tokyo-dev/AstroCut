@@ -2533,7 +2533,7 @@ class TimelinePanel(QWidget):
                 continue
             i = tb.addTab(m["name"])
             tb.setTabData(i, m["id"])
-            d = pr.seq_data(m["id"]) or {}
+            d = pr.seq_head(m["id"])
             tb.setTabToolTip(i, f"{m['name']} — {fmt_tc(pr.seq_duration(m['id']), pr.fps)} · "
                                 f"{d.get('width')}×{d.get('height')} {d.get('fps')} fps")
         if tb.count() == 1:     # the only tab cannot be closed

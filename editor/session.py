@@ -4,6 +4,8 @@ from __future__ import annotations
 import copy
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
@@ -21,6 +23,7 @@ class Session(QObject):
     selectionChanged = pyqtSignal()
     playheadChanged = pyqtSignal(float)
     mediaAdded = pyqtSignal(object)      # MediaInfo
+    batchDone = pyqtSignal()             # the end of a batch() (import, undo): views rebuild once
     mediaRemoved = pyqtSignal(str)
     message = pyqtSignal(str, int)
     toolChanged = pyqtSignal(str)
@@ -54,6 +57,7 @@ class Session(QObject):
         self._hist_timer.setSingleShot(True)
         self._hist_timer.setInterval(500)
         self._hist_timer.timeout.connect(self.commit)
+        self.batching = 0
 
     # ------------------------------------------------ dự án
     def reset(self, project: Project, path: str | None):
@@ -109,9 +113,25 @@ class Session(QObject):
         self.commit()
         self.structureChanged.emit()
 
+    @contextmanager
+    def batch(self):
+        """Several changes in a row (an import, an undo's signals): views that rebuild on each signal may
+        wait for batchDone instead (`batching` is non-zero until then)."""
+        self.batching = getattr(self, "batching", 0) + 1
+        try:
+            yield
+        finally:
+            self.batching -= 1
+            if not self.batching:
+                self.batchDone.emit()
+
     def restore(self, proj: Project | None):
         if proj is None:
             return
+        with self.batch():
+            self._restore(proj)
+
+    def _restore(self, proj: Project):
         # media imported after that state stays (undo never un-imports), except the new path of a Link
         # Media that is being undone: the old, offline path comes back instead
         olds = {v: k for k, v in self._relinks.items()}
@@ -547,7 +567,9 @@ class Session(QObject):
                 return k
         return path
 
-    def ensure_media(self, path: str) -> MediaInfo | None:
+    def ensure_media(self, path: str, info=None) -> MediaInfo | None:
+        """The Project item of a file, probing it the first time. `info`: an ffprobe result (or the
+        exception it raised) already fetched, e.g. by import_files in parallel."""
         path = self.canon(path)
         m = self.project.media.get(path)
         if m is not None:
@@ -560,7 +582,9 @@ class Session(QObject):
             self.message.emit("FFmpeg is not installed – cannot read media files.", 6000)
             return None
         try:
-            m = fu.probe(path)
+            if isinstance(info, Exception):
+                raise info
+            m = info if info is not None else fu.probe(path)
         except Exception as ex:
             self.message.emit(f"Skipped {os.path.basename(path)}: {ex}", 6000)
             return None
@@ -570,10 +594,23 @@ class Session(QObject):
         return m
 
     def import_files(self, paths, bin_name: str = "") -> int:
+        paths = [p for p in paths if os.path.isfile(p) and media_kind_from_ext(p)]
+        # ffprobe the new files several at a time (each is a process: threads just wait for it), then add
+        # them in order; the Project panel rebuilds once at the end (batch), not once per file
+        new = list(dict.fromkeys(c for c in (self.canon(p) for p in paths) if c not in self.project.media))
+        infos: dict = {}
+        if len(new) > 1 and fu.ffmpeg_ok():
+            def probe(p):
+                try:
+                    return fu.probe(p)
+                except Exception as ex:
+                    return ex
+            with ThreadPoolExecutor(max_workers=min(8, len(new))) as ex:
+                infos = dict(zip(new, ex.map(probe, new)))
         n = 0
-        for p in paths:
-            if os.path.isfile(p) and media_kind_from_ext(p):
-                m = self.ensure_media(p)
+        with self.batch():
+            for p in paths:
+                m = self.ensure_media(p, infos.get(self.canon(p)))
                 if m:
                     if bin_name:
                         m.bin = bin_name

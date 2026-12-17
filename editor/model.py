@@ -8,7 +8,44 @@ import os
 import re
 import time
 import uuid
-from dataclasses import asdict, dataclass, field, fields
+import zlib
+from dataclasses import dataclass, field, fields
+
+_ATOMS = {str, int, float, bool, type(None)}
+_FIELD_NAMES: dict = {}
+_FIELD_SETS: dict = {}
+
+
+def _plain(v):
+    """A copy of a JSON-like value (lists / dicts / tuples of plain values)."""
+    t = type(v)
+    if t in _ATOMS:
+        return v
+    if t is list:
+        return [_plain(x) for x in v]
+    if t is dict:
+        return {k: _plain(x) for k, x in v.items()}
+    if t is tuple:
+        return tuple(_plain(x) for x in v)
+    if hasattr(v, "__dataclass_fields__"):
+        return asdict(v)
+    return copy.deepcopy(v)
+
+
+def _field_set(klass) -> frozenset:
+    names = _FIELD_SETS.get(klass)
+    if names is None:
+        names = _FIELD_SETS[klass] = frozenset(f.name for f in fields(klass))
+    return names
+
+
+def asdict(obj) -> dict:
+    """dataclasses.asdict for these dataclasses (their fields hold JSON-like values), several times faster:
+    it does not deepcopy every number and string. History / save / sequence packing use it on every clip."""
+    names = _FIELD_NAMES.get(type(obj))
+    if names is None:
+        names = _FIELD_NAMES[type(obj)] = tuple(f.name for f in fields(obj))
+    return {n: _plain(getattr(obj, n)) for n in names}
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".flv", ".wmv", ".mts", ".ts", ".3gp", ".mxf"}
 AUDIO_EXT = {".mp3", ".wav", ".aac", ".m4a", ".flac", ".ogg", ".opus", ".wma", ".aiff"}
@@ -636,15 +673,19 @@ class Project:
     def _pack_active(self) -> dict:
         return {"width": self.width, "height": self.height, "fps": self.fps,
                 "tracks": [asdict(t) for t in self.tracks], "clips": [asdict(c) for c in self.clips],
-                "markers": copy.deepcopy(self.markers), "in_point": self.in_point, "out_point": self.out_point,
+                "markers": _plain(self.markers), "in_point": self.in_point, "out_point": self.out_point,
                 "patch_video": self.patch_video, "patch_audio": self.patch_audio,
-                "transcript": copy.deepcopy(self.transcript), "master_volume": self.master_volume,
-                "mix_keys": copy.deepcopy(self.mix_keys)}
+                "transcript": _plain(self.transcript), "master_volume": self.master_volume,
+                "mix_keys": _plain(self.mix_keys)}
 
-    def _unpack(self, d: dict) -> None:
+    def _unpack(self, d: dict, own: bool = False) -> None:
+        """Make `d` (a sequence's content) the live fields. own=True: `d` is a private copy nobody else
+        holds, so its lists and dicts are used as they are."""
+        cp = (lambda v: v) if own else _plain
+
         def build(klass, data):
-            names = {f.name for f in fields(klass)}
-            return klass(**{k: copy.deepcopy(v) for k, v in data.items() if k in names})
+            names = _field_set(klass)
+            return klass(**{k: cp(v) for k, v in data.items() if k in names})
         self.width, self.height, self.fps = d.get("width", 1920), d.get("height", 1080), d.get("fps", 30)
         tracks = []
         for t in d.get("tracks", []):
@@ -653,12 +694,12 @@ class Project:
             tracks.append(build(Track, t))
         self.tracks = tracks or default_tracks()
         self.clips = [build(Clip, c) for c in d.get("clips", [])]
-        self.markers = copy.deepcopy(d.get("markers", []))
+        self.markers = cp(d.get("markers", []))
         self.in_point = d.get("in_point", -1.0)
         self.out_point = d.get("out_point", -1.0)
         self.patch_video = d.get("patch_video", "")
         self.patch_audio = d.get("patch_audio", "")
-        self.transcript = copy.deepcopy(d.get("transcript", []))
+        self.transcript = cp(d.get("transcript", []))
         self.master_volume = float(d.get("master_volume", 0.0))
         self.mix_keys = [[float(k[0]), float(k[1])] for k in d.get("mix_keys", [])]
 
@@ -669,8 +710,17 @@ class Project:
         return self.packed.get(sid)
 
     def seq_duration(self, sid: str) -> float:
+        if sid == self.seq_id:          # the open one: from the live clips, without packing them
+            return max((c.start + c.duration for c in self.clips), default=0.0)
         d = self.seq_data(sid)
         return max((c["start"] + c["duration"] for c in (d or {}).get("clips", [])), default=0.0)
+
+    def seq_head(self, sid: str) -> dict:
+        """A sequence's frame size and rate (cheap: the open one is not packed)."""
+        if sid == self.seq_id:
+            return {"width": self.width, "height": self.height, "fps": self.fps}
+        d = self.packed.get(sid) or {}
+        return {k: d[k] for k in ("width", "height", "fps") if k in d}
 
     def switch(self, sid: str) -> bool:
         """Open another sequence: the current one is packed away, `sid` becomes the live fields."""
@@ -820,6 +870,29 @@ class Project:
     def track_end(self, track_id: str) -> float:
         return max((c.end for c in self.clips if c.track_id == track_id), default=0.0)
 
+    def neighbor_finder(self, track_id: str):
+        """neighbors() for many clips of one track at once: an index built once (O(n)) instead of a scan of
+        every clip per call (O(n²) over a render). Same answers, ties included (the later clip wins)."""
+        mine = [c for c in self.clips if c.track_id == track_id]
+        order = {id(c): i for i, c in enumerate(mine)}
+        ends: dict = {}
+        starts: dict = {}
+        for c in mine:
+            ends.setdefault(round(c.end * 1000), []).append(c)
+            starts.setdefault(round(c.start * 1000), []).append(c)
+
+        def pick(table, at, attr, clip):
+            k = round(at * 1000)
+            best = None
+            for kk in (k - 1, k, k + 1):
+                for o in table.get(kk, ()):
+                    if o.id != clip.id and abs(getattr(o, attr) - at) < 1e-3 and \
+                            (best is None or order[id(o)] > order[id(best)]):
+                        best = o
+            return best
+
+        return lambda clip: (pick(ends, clip.start, "end", clip), pick(starts, clip.end, "start", clip))
+
     def neighbors(self, clip: Clip):
         """(clip liền trước, clip liền sau) cùng track, chạm sát nhau."""
         prev = nxt = None
@@ -861,20 +934,24 @@ class Project:
         """Version 3: every sequence in "sequences" (in order), "active" = the open one."""
         seqs = []
         for m in self._metas():
-            content = self._pack_active() if m["id"] == self.seq_id else copy.deepcopy(self.packed[m["id"]])
-            seqs.append({**copy.deepcopy(m), **content})
+            content = self._pack_active() if m["id"] == self.seq_id else _plain(self.packed[m["id"]])
+            seqs.append({**_plain(m), **content})
         return {
             "app": "AstroCut", "version": 3, "active": self.seq_id, "sequences": seqs,
             "media": {k: asdict(v) for k, v in self.media.items()},
-            "bins": list(self.bins), "subclips": copy.deepcopy(self.subclips),
-            "freeform": copy.deepcopy(self.freeform), "synthetics": copy.deepcopy(self.synthetics),
+            "bins": list(self.bins), "subclips": _plain(self.subclips),
+            "freeform": _plain(self.freeform), "synthetics": _plain(self.synthetics),
         }
 
     @classmethod
-    def from_dict(cls, d: dict) -> "Project":
+    def from_dict(cls, d: dict, copy: bool = True) -> "Project":
+        """copy=False: `d` is a private dict (e.g. just decoded from JSON) whose lists and dicts the project
+        may keep as they are."""
+        cp = _plain if copy else (lambda v: v)
+
         def build(klass, data):
-            names = {f.name for f in fields(klass)}
-            return klass(**{k: copy.deepcopy(v) for k, v in data.items() if k in names})
+            names = _field_set(klass)
+            return klass(**{k: cp(v) for k, v in data.items() if k in names})
 
         p = cls()
         if d.get("sequences"):
@@ -882,18 +959,18 @@ class Project:
             for sq in d["sequences"]:
                 sid = sq.get("id") or new_id()
                 p.seqs.append({"id": sid, "name": sq.get("name", "Sequence"), "bin": sq.get("bin", "")})
-                p.packed[sid] = {k: copy.deepcopy(v) for k, v in sq.items() if k not in meta_keys}
+                p.packed[sid] = {k: cp(v) for k, v in sq.items() if k not in meta_keys}
             active = d.get("active") if d.get("active") in p.packed else p.seqs[0]["id"]
             p.seq_id = active
-            p._unpack(p.packed.pop(active))
+            p._unpack(p.packed.pop(active), own=True)       # packed holds a copy already
         else:       # version 1 / 2 (and nest contents): one sequence at the top level
-            p._unpack(d)
+            p._unpack(d, own=not copy)
             p.seqs = [{"id": p.seq_id, "name": "Sequence 01", "bin": ""}]
         p.media = {k: build(MediaInfo, v) for k, v in d.get("media", {}).items()}
-        p.bins = d.get("bins", [])
-        p.subclips = copy.deepcopy(d.get("subclips", []))
-        p.freeform = copy.deepcopy(d.get("freeform", {}))
-        p.synthetics = copy.deepcopy(d.get("synthetics", []))
+        p.bins = list(d.get("bins", []))
+        p.subclips = cp(d.get("subclips", []))
+        p.freeform = cp(d.get("freeform", {}))
+        p.synthetics = cp(d.get("synthetics", []))
         if d.get("version", 1) < 2 and not d.get("sequences"):
             p._migrate_v1(d)
         p._migrate_nests()
@@ -909,7 +986,7 @@ class Project:
                     continue
                 label = (c.label if isinstance(c, Clip) else c.get("label")) or "Nested Sequence"
                 content = {"width": self.width, "height": self.height, "fps": self.fps,
-                           **{k: copy.deepcopy(v) for k, v in nested.items() if k in ("tracks", "clips")}}
+                           **{k: _plain(v) for k, v in nested.items() if k in ("tracks", "clips")}}
                 sid = self.add_sequence(label, content)
                 if isinstance(c, Clip):
                     c.seq_ref, c.nested = sid, None
@@ -1081,48 +1158,64 @@ def _describe_flat(prev: dict, cur: dict) -> str:
 
 
 class History:
+    """Undo steps: the whole project as JSON, stored zlib-compressed (about a tenth of the size: a step of a
+    600-clip project is ~0.1 MB instead of ~1 MB). The current step is also kept as text to compare with."""
     def __init__(self, limit: int = 300):
-        self.states: list[str] = []
+        self.states: list[bytes] = []
         self.labels: list[str] = []
         self.index = -1
         self.limit = limit
         self._last: dict | None = None
+        self._cur: str | None = None        # states[index], uncompressed
+
+    @staticmethod
+    def _pack(s: str) -> bytes:
+        return zlib.compress(s.encode("utf-8"), 1)
+
+    def state(self, i: int) -> str:
+        return self._cur if i == self.index and self._cur is not None else \
+            zlib.decompress(self.states[i]).decode("utf-8")
 
     def reset(self, project: Project) -> None:
         d = project.to_dict()
         d.pop("active", None)
-        self.states = [json.dumps(d)]
+        s = json.dumps(d)
+        self.states = [self._pack(s)]
         self.labels = ["Open Project"]
         self.index = 0
         self._last = d
+        self._cur = s
 
     def push(self, project: Project) -> bool:
         d = project.to_dict()
         d.pop("active", None)       # which sequence is open is a view, not an edit
         s = json.dumps(d)
-        if self.index >= 0 and self.states[self.index] == s:
+        if self.index >= 0 and self.state(self.index) == s:
             return False
-        prev = self._last if self._last is not None else (json.loads(self.states[self.index]) if self.index >= 0
+        prev = self._last if self._last is not None else (json.loads(self.state(self.index)) if self.index >= 0
                                                            else None)
         label = describe_change(prev, d)
         self.states = self.states[: self.index + 1]
         self.labels = self.labels[: self.index + 1]
-        self.states.append(s)
+        self.states.append(self._pack(s))
         self.labels.append(label)
         if len(self.states) > self.limit:
             self.states.pop(0)
             self.labels.pop(0)
         self.index = len(self.states) - 1
         self._last = d
+        self._cur = s
         return True
 
     def goto(self, i: int) -> Project | None:
         """Jump to any state (History panel); later states stay available for redo."""
         if not 0 <= i < len(self.states) or i == self.index:
             return None
+        s = self.state(i)
         self.index = i
-        self._last = json.loads(self.states[i])
-        return Project.from_dict(copy.deepcopy(self._last))
+        self._cur = s
+        self._last = json.loads(s)
+        return Project.from_dict(json.loads(s), copy=False)     # a second decode (C) beats copying _last
 
     def undo(self) -> Project | None:
         if self.index <= 0:

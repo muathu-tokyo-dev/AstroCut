@@ -602,6 +602,7 @@ class ProjectPanel(QWidget):
         self.stack.setCurrentIndex(view if view in (VIEW_ICON, VIEW_LIST, VIEW_FREE) else VIEW_LIST)
         self.tree.setIndentation(14)
         session.mediaAdded.connect(lambda m: (self.assets.request(m), self.rebuild()))
+        session.batchDone.connect(self._on_batch_done)
         session.projectReset.connect(self._on_reset)
         session.sequencesChanged.connect(self._on_sequences)
         session.offlineChanged.connect(self.rebuild)
@@ -762,7 +763,7 @@ class ProjectPanel(QWidget):
         out = []
         blank = {k: "" for k in ("scene", "shot", "description", "log_note")}
         for meta in pr.seqs or [pr.seq_meta(pr.seq_id)]:
-            d = pr.seq_data(meta["id"]) or {}
+            d = pr.seq_head(meta["id"])
             key = "seq:" + meta["id"]
             dur = pr.seq_duration(meta["id"])
             m = SimpleNamespace(kind="sequence", path=key, name=meta["name"], width=d.get("width", pr.width),
@@ -796,6 +797,18 @@ class ProjectPanel(QWidget):
         return out
 
     def rebuild(self):
+        """Fill the List / Icon / Freeform views again (once at the end of a Session.batch)."""
+        if self.s.batching:
+            self._rebuild_pending = True
+            return
+        self._rebuild_pending = False
+        self._rebuild_now()
+
+    def _on_batch_done(self):
+        if getattr(self, "_rebuild_pending", False):
+            self.rebuild()
+
+    def _rebuild_now(self):
         q = self.search.text().strip().lower()
         pr = self.s.project
         self._building = True
