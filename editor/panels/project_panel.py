@@ -7,8 +7,8 @@ import tempfile
 from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 
-from PyQt6.QtCore import QMimeData, QObject, QPoint, QSize, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
+from PyQt6.QtCore import QMimeData, QObject, QPoint, QRect, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListView, QListWidget,
                              QListWidgetItem, QMenu, QMessageBox, QSlider, QStackedWidget, QStyledItemDelegate, QToolButton,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -258,6 +258,98 @@ class _Free(_Grid):
     def place(self, it, x, y):
         self.setPositionForIndex(QPoint(int(x), int(y)), self.indexFromItem(it))
 
+    # ---- groups: a frame with a title bar behind the cards; drag the title to move them all
+    panel = None
+    GROUP_PAD, GROUP_TITLE = 8, 20
+    _gdrag = None
+
+    def items_by_key(self) -> dict:
+        return {self.item(i).data(ROLE_PATH): self.item(i) for i in range(self.count())}
+
+    def group_rects(self) -> list[tuple[dict, QRect, QRect]]:
+        """[(group, frame, title bar)] in viewport coordinates."""
+        out = []
+        if self.panel is None:
+            return out
+        items = self.items_by_key()
+        for g in self.panel.groups():
+            rs = [self.visualItemRect(items[k]) for k in g["keys"] if k in items]
+            if not rs:
+                continue
+            r = rs[0]
+            for q in rs[1:]:
+                r = r.united(q)
+            p = self.GROUP_PAD
+            frame = r.adjusted(-p, -p - self.GROUP_TITLE, p, p)
+            out.append((g, frame, QRect(frame.x(), frame.y(), frame.width(), self.GROUP_TITLE)))
+        return out
+
+    def group_at(self, pt: QPoint):
+        for g, _, title in reversed(self.group_rects()):
+            if title.contains(pt):
+                return g
+        return None
+
+    def paintEvent(self, e):
+        groups = self.group_rects()
+        if groups:
+            p = QPainter(self.viewport())
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            for g, frame, title in groups:
+                col = QColor(g.get("color") or theme.ACCENT_2)
+                fill = QColor(col)
+                fill.setAlpha(34)
+                p.setPen(QPen(col, 1))
+                p.setBrush(fill)
+                p.drawRoundedRect(frame, 6, 6)
+                head = QColor(col)
+                head.setAlpha(110)
+                p.setBrush(head)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawRoundedRect(title, 6, 6)
+                p.setPen(QColor(235, 235, 235))
+                label = g.get("name", "Group") + ("  (stack)" if g.get("stacked") else "") + f"  · {len(g['keys'])}"
+                p.drawText(title.adjusted(8, 0, -6, 0), Qt.AlignmentFlag.AlignVCenter,
+                           p.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, max(10, title.width() - 14)))
+            p.end()
+        super().paintEvent(e)
+
+    def mousePressEvent(self, e):
+        g = self.group_at(e.position().toPoint()) if e.button() == Qt.MouseButton.LeftButton else None
+        if g is not None:
+            items = self.items_by_key()
+            self._gdrag = {"g": g, "p0": e.position().toPoint(),
+                           "pos": {k: self.item_pos(items[k]) for k in g["keys"] if k in items}}
+            return
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        d = self._gdrag
+        if d is not None:
+            dp = e.position().toPoint() - d["p0"]
+            items = self.items_by_key()
+            for k, p0 in d["pos"].items():
+                if k in items:
+                    self.place(items[k], max(0, p0.x() + dp.x()), max(0, p0.y() + dp.y()))
+            self.viewport().update()
+            return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self._gdrag is not None:
+            self._gdrag = None
+            if self.moved_cb:
+                self.moved_cb()
+            return
+        super().mouseReleaseEvent(e)
+
+    def mouseDoubleClickEvent(self, e):
+        g = self.group_at(e.position().toPoint())
+        if g is not None and self.panel is not None:
+            self.panel.rename_group(g["id"])
+            return
+        super().mouseDoubleClickEvent(e)
+
 
 class _MetaDelegate(QStyledItemDelegate):
     """Only the metadata columns of the List View can be edited."""
@@ -359,6 +451,7 @@ class ProjectPanel(QWidget):
         self.free.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.free.on_files = self.import_dropped
         self.free.moved_cb = self.save_freeform
+        self.free.panel = self
         self.free.itemDoubleClicked.connect(lambda it: self.openInSource.emit(it.data(ROLE_PATH)))
         self.free.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.free.customContextMenuRequested.connect(self._menu)
@@ -582,10 +675,89 @@ class ProjectPanel(QWidget):
             g = self.free.item(i)
             pt = self.free.item_pos(g)
             pos[g.data(ROLE_PATH)] = [pt.x(), pt.y()]
+        self.free.viewport().update()       # group frames follow their cards
         pr = self.s.project
         if pos != {k: v for k, v in pr.freeform.items() if k in pos}:
             pr.freeform.update(pos)
             self.s.commit()
+
+    # ------------------------------------------------ Freeform groups / stacks
+    # stored with the layout: project.freeform["__groups__"] = [{"id", "name", "keys", "stacked", "color"}]
+    STACK_STEP = 14
+
+    def groups(self) -> list[dict]:
+        return self.s.project.freeform.get("__groups__", [])
+
+    def _set_groups(self, groups, label_commit=True):
+        pr = self.s.project
+        if groups:
+            pr.freeform["__groups__"] = groups
+        else:
+            pr.freeform.pop("__groups__", None)
+        if label_commit:
+            self.s.commit()
+        self.free.viewport().update()
+
+    def group_selected(self, keys: list[str] | None = None, name: str | None = None) -> str | None:
+        """Freeform: put the selected cards (or ``keys``) in a new group (taken out of any other)."""
+        keys = list(keys if keys is not None else self.selected_paths())
+        if len(keys) < 2:
+            return None
+        self.save_freeform_silent()
+        gs = [{**g, "keys": [k for k in g["keys"] if k not in keys]} for g in self.groups()]
+        gs = [g for g in gs if len(g["keys"]) >= 2]
+        import uuid
+        gid = uuid.uuid4().hex[:8]
+        gs.append({"id": gid, "name": name or f"Group {len(gs) + 1}", "keys": keys, "stacked": False,
+                   "color": ""})
+        self._set_groups(gs)
+        return gid
+
+    def _group(self, gid):
+        return next((g for g in self.groups() if g["id"] == gid), None)
+
+    def ungroup(self, gid):
+        self._set_groups([g for g in self.groups() if g["id"] != gid])
+
+    def rename_group(self, gid, name: str | None = None):
+        g = self._group(gid)
+        if g is None:
+            return
+        if name is None:
+            name, ok = QInputDialog.getText(self, "Rename Group", "Group name:", text=g["name"])
+            if not ok:
+                return
+        name = name.strip()
+        if name and name != g["name"]:
+            self._set_groups([{**x, "name": name} if x["id"] == gid else x for x in self.groups()])
+
+    def stack_group(self, gid, on: bool):
+        """Stack: the cards pile up (small cascade, like a deck) on the first one; Unstack lays them out in
+        a row again. One undo step with the new positions."""
+        g = self._group(gid)
+        if g is None:
+            return
+        items = self.free.items_by_key()
+        keys = [k for k in g["keys"] if k in items]
+        if not keys:
+            return
+        x0, y0 = min(self.free.item_pos(items[k]).x() for k in keys), min(self.free.item_pos(items[k]).y() for k in keys)
+        isz = self.free.iconSize()
+        cell_w = isz.width() + 24
+        for i, k in enumerate(keys):
+            if on:
+                self.free.place(items[k], x0 + i * self.STACK_STEP, y0 + i * self.STACK_STEP)
+            else:
+                self.free.place(items[k], x0 + i * cell_w, y0)
+        self.save_freeform_silent()
+        self._set_groups([{**x, "stacked": bool(on)} if x["id"] == gid else x for x in self.groups()])
+
+    def save_freeform_silent(self):
+        """Positions into the project without an undo step of their own (part of the next commit)."""
+        for i in range(self.free.count()):
+            it = self.free.item(i)
+            pt = self.free.item_pos(it)
+            self.s.project.freeform[it.data(ROLE_PATH)] = [pt.x(), pt.y()]
 
     def reset_freeform(self):
         if self.s.project.freeform:
@@ -789,6 +961,17 @@ class ProjectPanel(QWidget):
             m.addAction("New Bin", self.new_bin)
         if self.stack.currentIndex() == VIEW_FREE:
             m.addSeparator()
+            g = self.free.group_at(pos)
+            if g is not None:
+                gid = g["id"]
+                m.addAction("Rename Group…", lambda: self.rename_group(gid))
+                if g.get("stacked"):
+                    m.addAction("Unstack", lambda: self.stack_group(gid, False))
+                else:
+                    m.addAction("Stack", lambda: self.stack_group(gid, True))
+                m.addAction("Ungroup", lambda: self.ungroup(gid))
+            elif len(paths) >= 2:
+                m.addAction("Group", lambda: self.group_selected())
             m.addAction("Reset Freeform Layout", self.reset_freeform)
         m.exec(self.sender().viewport().mapToGlobal(pos))
 
