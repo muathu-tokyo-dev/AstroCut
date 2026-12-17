@@ -366,6 +366,8 @@ class Clip:
             e = self.effect(fid)
             if e is None:
                 return 0.0
+            if key.startswith("mask:"):     # the effect's own mask: "fx:<id>:mask:<field>"
+                return (e.get("mask") or {}).get(key[5:], MASK_DEFAULT.get(key[5:], 0.0))
             if key not in e["params"]:
                 from .effects import param_spec
                 spec = param_spec(e["type"], key)
@@ -381,7 +383,10 @@ class Clip:
         if attr.startswith("fx:"):
             _, fid, key = attr.split(":", 2)
             e = self.effect(fid)
-            if e is not None:
+            if e is not None and key.startswith("mask:"):
+                if e.get("mask") is not None:
+                    e["mask"] = {**e["mask"], key[5:]: v}
+            elif e is not None:
                 e["params"][key] = v
             return
         if attr.startswith("mask:"):
@@ -415,6 +420,17 @@ class Clip:
                     return lerp_path(v0, v1, u)
                 return v0 + (v1 - v0) * u
         return keys[-1][1]
+
+    def fx_mask_at(self, e: dict, t_abs: float) -> dict | None:
+        """An effect's own mask (limits where the effect shows) with keyframes evaluated, or None."""
+        if not e.get("mask"):
+            return None
+        m = {**MASK_DEFAULT, **e["mask"]}
+        pre = f"fx:{e['id']}:mask:"
+        for attr in self.keyframes:
+            if attr.startswith(pre):
+                m[attr[len(pre):]] = self.value(attr, t_abs)
+        return m
 
     def mask_at(self, t_abs: float) -> dict | None:
         """The mask with its keyframed geometry evaluated at sequence time t_abs."""

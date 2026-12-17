@@ -793,12 +793,12 @@ class ProgramView(FrameView):
             for q in pts:
                 p.drawRect(QRectF(q.x() - 4, q.y() - 4, 8, 8))
             c = self.monitor.session.primary()
-            if c is not None and c.mask:
-                from ..model import MASK_DEFAULT
-                m = {**MASK_DEFAULT, **c.mask_at(self.monitor.session.playhead)}
+            tgt = self.mask_target(c)
+            if tgt is not None:
+                m = tgt[0]
                 u0, v0 = pts[1] - pts[0], pts[3] - pts[0]
                 rx, ry = m["w"] / 2 + m["expansion"], m["h"] / 2 + m["expansion"]
-                path_pts = (m.get("pts") or []) if m["shape"] == "path" else []
+                path_pts = (m.get("pts") or []) if m["shape"] == "path" and tgt[1] == "mask:" else []
                 from ..model import path_outline
                 outline = [self.from_layer(u, v, pts) for u, v in path_outline(path_pts)] if path_pts else []
                 from ..model import mask_point
@@ -868,11 +868,12 @@ class ProgramView(FrameView):
                     "tl": (-1, -1), "tr": (1, -1), "bl": (-1, 1), "br": (1, 1)}
 
     def mask_handles(self, c, pts) -> dict:
-        if c is None or not c.mask or c.mask.get("shape") == "path" or pts is None \
+        tgt = self.mask_target(c)
+        if tgt is None or tgt[0]["shape"] == "path" or pts is None \
                 or self.monitor.session.tool not in ("select", "track_fwd"):
             return {}
-        from ..model import MASK_DEFAULT, mask_point
-        m = {**MASK_DEFAULT, **c.mask_at(self.monitor.session.playhead)}
+        from ..model import mask_point
+        m = tgt[0]
         asp = self._aspect(pts)
         out = {k: self.from_layer(*mask_point(m, sx, sy, asp), pts) for k, (sx, sy) in self.MASK_HANDLES.items()}
         # rotate handle: 22 px outside the top edge, on the line from the centre (like the layer's)
@@ -895,10 +896,27 @@ class ProgramView(FrameView):
                 return name
         return None
 
+    def mask_target(self, c):
+        """(mask at the playhead, attribute prefix) the monitor shows / edits: the effect mask that has focus
+        in Effect Controls ("fx:<id>:mask:"), else the clip's own mask ("mask:"); None if there is none."""
+        if c is None:
+            return None
+        from ..model import MASK_DEFAULT
+        ses = self.monitor.session
+        foc = getattr(ses, "mask_focus", None)
+        if foc and foc[0] == c.id:
+            e = c.effect(foc[1])
+            if e is not None and e.get("mask"):
+                return c.fx_mask_at(e, ses.playhead), f"fx:{e['id']}:mask:"
+        if c.mask:
+            return {**MASK_DEFAULT, **c.mask_at(ses.playhead)}, "mask:"
+        return None
+
     def _mask_drag(self, d, pos, mods):
         c = self.monitor.session.primary()
-        if c is None or not c.mask:
+        if self.mask_target(c) is None:
             return
+        pre = d.get("pre", "mask:")
         t = self.monitor.session.playhead
         u, v = self.to_layer(pos, d["pts"])
         m0 = d["m0"]
@@ -910,14 +928,14 @@ class ProgramView(FrameView):
             rot = m0.get("rotation", 0.0) + delta
             if mods & Qt.KeyboardModifier.ShiftModifier:
                 rot = round(rot / 15) * 15
-            c.set_value("mask:rotation", t, round(rot, 2))
+            c.set_value(pre + "rotation", t, round(rot, 2))
             self.transformEdited.emit()
             return
         sx, sy = self.MASK_HANDLES[d["h"]]
         if d["h"] == "c":
             u0, v0 = d["uv0"]
-            c.set_value("mask:x", t, round(m0["x"] + u - u0, 4))
-            c.set_value("mask:y", t, round(m0["y"] + v - v0, 4))
+            c.set_value(pre + "x", t, round(m0["x"] + u - u0, 4))
+            c.set_value(pre + "y", t, round(m0["y"] + v - v0, 4))
         else:
             from ..model import mask_local
             e = m0["expansion"]
@@ -928,9 +946,9 @@ class ProgramView(FrameView):
                 k = max(w / m0["w"], h / max(1e-6, m0["h"]))     # Shift on a corner: keep the proportions
                 w, h = m0["w"] * k, m0["h"] * k
             if sx:
-                c.set_value("mask:w", t, round(max(0.005, w), 4))
+                c.set_value(pre + "w", t, round(max(0.005, w), 4))
             if sy:
-                c.set_value("mask:h", t, round(max(0.005, h), 4))
+                c.set_value(pre + "h", t, round(max(0.005, h), 4))
         self.transformEdited.emit()
 
     def _hit_mode(self, pos, pts):
@@ -980,9 +998,9 @@ class ProgramView(FrameView):
         if e.button() == Qt.MouseButton.LeftButton:
             h = self._hit_mask(c, pos, pts)
             if h is not None:
-                from ..model import MASK_DEFAULT
+                m0, pre = self.mask_target(c)
                 self._drag = {"mode": "mask", "h": h, "pts": pts, "uv0": self.to_layer(pos, pts),
-                              "m0": {**MASK_DEFAULT, **c.mask_at(mon.session.playhead)}}
+                              "m0": m0, "pre": pre}
                 return
         ctr = self._pivot_view(pts, r)
         mode = self._hit_mode(pos, pts)

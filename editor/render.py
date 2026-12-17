@@ -225,7 +225,7 @@ def apply_effects(img: QImage, c, tk: float, k: float, pad: int = 0) -> QImage:
         q.end()
     else:
         out = img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
-    a = effects.apply_stack(np.array(image_view(out)), c, tk, k)
+    a = effects.apply_stack(np.array(image_view(out)), c, tk, k, pad)
     res = QImage(a.data, a.shape[1], a.shape[0], a.strides[0], QImage.Format.Format_ARGB32_Premultiplied)
     res._keep = a
     return res

@@ -22,7 +22,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 **Chạy:** `bash tests/manual/run_all.sh <SCR>` trong Git Bash ở gốc repo (`<SCR>` = thư mục tạm). Script tự tạo `sample.mp4`, chạy mọi test (hoặc chỉ các tên truyền thêm: `run_all.sh <SCR> k1_test m3_test`), in `rc=` từng script, so registry (`REG_SAME`), kết thúc bằng `FAILED SCRIPTS: <n>`. Log ở `<SCR>/out/run_<tên>.log`. Test mới → thêm tên vào biến `ALL`.
 
-- Cả bộ (37 script) mất hơn 10 phút: chạy nền (`run_in_background`), **đọc kết quả trước khi commit**, và **không sửa code khi đang chạy**.
+- Cả bộ (38 script) mất hơn 10 phút: chạy nền (`run_in_background`), **đọc kết quả trước khi commit**, và **không sửa code khi đang chạy**.
 - `e2e.py` không in `FAILS`/`OK`, chỉ xem mã thoát. `home_test.py` nhận đối số 2 là `<SCR>/out`.
 
 | Script | Kiểm tra |
@@ -44,6 +44,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 | k8 | Transform effect, Warp Stabilizer (đo độ rung giảm), Track Forward cho mask (elip và path) |
 | k9 | Trộn tiếng trực tiếp: stem từng track + fader/pan/automation/mute/solo khớp bản trộn FFmpeg; kéo fader khi đang phát không dừng và nghe ngay; sửa clip chỉ dựng lại stem của track đó |
 | k10 | Xoay mask (render theo pixel, dòng Mask Rotation, tay xoay trên Program Monitor, Shift 15°, đổi cỡ theo khung đã xoay, keyframe) và Track Backward |
+| k11 | Mask riêng của hiệu ứng (render trong/ngoài mask, pad, keyframe, dòng Effect Controls, sửa trên Program Monitor, xóa/undo, lưu) |
 | u1 | Đổi workspace không làm min-width cửa sổ tăng dần; monitor kéo xuống được ≥ 75% chiều cao; track mặc định gọn; tên track bị cắt dần thay vì biến mất |
 
 ## 3. Bản đồ code
@@ -53,7 +54,8 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
   - `Project`: các trường sequence đang mở (`SEQ_FIELDS`), sequence khác đóng gói trong `packed[id]`; `seqs`, `switch`, `add_sequence`, `seq_data`, `reaches` (vòng lặp), `nest_source`. File v3 `{"version": 3, "active", "sequences": [...], "media", "bins", "subclips", "freeform"}`; v1/v2 vẫn mở được.
   - `Clip.keyframes[attr] = [[t, v(, interp, infl)]]`. Tiền tố thuộc tính: `fx:<id>:<param>` (tham số hiệu ứng), `mask:<trường>` (gồm `rotation` độ, chỉ elip/chữ nhật), `mask:pts` (path, list điểm nội suy từng điểm). `base_value`/`set_base` xử lý các tiền tố; `mask_at(t)`, `clear_mask()`.
   - Điểm Pen: `[x, y]` (góc), `[x, y, ox, oy]` (mượt đối xứng), `[x, y, ox, oy, ix, iy]` (tách tay cầm); `pt_handles`, `lerp_path`, `path_outline(pts, n)`.
-  - `mask_point(m, sx, sy, aspect)` / `mask_local(m, u, v, aspect)`: điểm của mask elip/chữ nhật có xoay (xoay theo pixel, `aspect` = rộng/cao layer). Render (`render._shape_alpha`), viền + tay nắm (`ProgramView.mask_handles`, thêm `rot`) và kéo đổi cỡ đều dùng chung.
+  - Mask riêng của hiệu ứng: `effect["mask"]` (elip/chữ nhật, cùng trường với mask clip), keyframe qua `fx:<id>:mask:<trường>` (`base_value`/`set_base` xử lý), `Clip.fx_mask_at(e, t)`. `effects.apply_stack(..., pad)` trộn kết quả hiệu ứng với ảnh trước nó qua `_masked`. `Session.mask_focus = (clip id, effect id)` cho Program Monitor sửa mask đó (`ProgramView.mask_target` trả `(mask, tiền tố)`); nút "Edit in Program Monitor" trong Effect Controls.
+- `mask_point(m, sx, sy, aspect)` / `mask_local(m, u, v, aspect)`: điểm của mask elip/chữ nhật có xoay (xoay theo pixel, `aspect` = rộng/cao layer). Render (`render._shape_alpha`), viền + tay nắm (`ProgramView.mask_handles`, thêm `rot`) và kéo đổi cỡ đều dùng chung.
 - `Track.effects` (≤ 5), `automation {"volume"|"pan": [[t, v]]}`, `auto_mode`, `height` (0 = `timeline.TRACK_H`).
   - `describe_change` → nhãn History.
 - **`session.py`**: thao tác + undo (trạng thái History = cả dự án trừ `active`). `sequence_settings`, `closed_tabs`, `auto_view` (trạng thái xem), `graphic_layers`, `text_cut`, `place_sequence`…
@@ -89,13 +91,12 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 - Hiệu ứng track chạy trên từng clip trong stem (chưa phải bus thật). Clip pan và track pan nhân nối tiếp ở live mix (bản xuất cộng hai giá trị khi track không có hiệu ứng/automation) nên khác nhẹ khi cả hai cùng khác 0. Reverb là `aecho`, Reduce Reverb là expander.
 - Color Match chỉ khớp trung bình/tương phản. Transcript không tự cập nhật khi sửa timeline ngoài panel Text.
 - Graphics: mỗi clip một chữ/hình (chưa có nhiều layer trong một graphic). Pen chưa vẽ shape layer.
-- Warp Stabilizer chỉ bù dịch + xoay + scale (không rolling shutter); tracking chỉ dịch (không xoay/scale). Mask path (Pen) không có trường xoay (sửa bằng điểm).
+- Warp Stabilizer chỉ bù dịch + xoay + scale (không rolling shutter); tracking chỉ dịch (không xoay/scale). Mask path (Pen) không có trường xoay (sửa bằng điểm); mask của hiệu ứng chỉ có elip/chữ nhật.
 - QDrag thật (kéo thả bằng chuột) không test tự động được; test gửi sự kiện Drop trực tiếp.
 
 ## 5. Việc tiếp theo
 
 1. **Automation tham số hiệu ứng track** trên timeline.
-2. **Mask riêng cho từng hiệu ứng**.
-3. **Âm thanh**: convolution reverb (`afir`), EQ preset.
-4. **Project panel**: nhóm/stack trong Freeform View.
-5. **Voice-over**: nhiều take; thử micro thật (**phải hỏi người dùng trước**).
+2. **Âm thanh**: convolution reverb (`afir`), EQ preset.
+3. **Project panel**: nhóm/stack trong Freeform View.
+4. **Voice-over**: nhiều take; thử micro thật (**phải hỏi người dùng trước**).

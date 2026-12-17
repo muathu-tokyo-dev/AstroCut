@@ -55,6 +55,7 @@ class Session(QObject):
         self.playhead = 0.0
         self._playheads = {}
         self.closed_tabs = set()
+        self.mask_focus = None      # (clip id, effect id): the Program Monitor edits that effect's mask
         self.history.reset(project)
         self.dirty = False
         self.audio_version += 1

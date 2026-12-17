@@ -469,14 +469,34 @@ PROCESS = {"gaussian_blur": gaussian_blur, "sharpen": sharpen, "crop": crop, "mi
 TIME_AWARE = {"noise"}          # processors that also take the clip time (tk)
 
 
-def apply_stack(arr: np.ndarray, clip, tk: float, k: float) -> np.ndarray:
-    """Run the clip's enabled effects, top to bottom, on a premultiplied BGRA array."""
+def apply_stack(arr: np.ndarray, clip, tk: float, k: float, pad: int = 0) -> np.ndarray:
+    """Run the clip's enabled effects, top to bottom, on a premultiplied BGRA array. An effect with its own
+    mask is only seen inside it (``pad`` = transparent margin around the layer, outside the mask's frame)."""
     a = np.ascontiguousarray(arr)
     for e in active(clip):
+        before = a
         if e["type"] == "warp_stabilizer":
             a = np.ascontiguousarray(warp_stabilize(a, clip, e, tk))
-            continue
-        fn = PROCESS[e["type"]]
-        p = resolved_params(clip, e, tk)
-        a = np.ascontiguousarray(fn(a, p, k, tk) if e["type"] in TIME_AWARE else fn(a, p, k))
+        else:
+            fn = PROCESS[e["type"]]
+            p = resolved_params(clip, e, tk)
+            a = np.ascontiguousarray(fn(a, p, k, tk) if e["type"] in TIME_AWARE else fn(a, p, k))
+        if e.get("mask"):
+            a = _masked(before, a, clip.fx_mask_at(e, tk), pad)
     return a
+
+
+def _masked(before: np.ndarray, after: np.ndarray, m: dict, pad: int) -> np.ndarray:
+    """Blend an effect's result into the image through the effect's mask (premultiplied, so linear)."""
+    from .render import mask_alpha
+    h, w = before.shape[:2]
+    if after.shape != before.shape:
+        return after
+    al = mask_alpha(max(1, w - 2 * pad), max(1, h - 2 * pad), m)
+    if pad:
+        full = np.full((h, w), int(255 * float(m.get("opacity", 1.0))) if m.get("invert") else 0, np.uint8)
+        full[pad:pad + al.shape[0], pad:pad + al.shape[1]] = al
+        al = full
+    f = (al.astype(np.float32) / 255.0)[:, :, None]
+    out = before.astype(np.float32) + (after.astype(np.float32) - before.astype(np.float32)) * f
+    return np.ascontiguousarray(np.clip(out + 0.5, 0, 255).astype(np.uint8))

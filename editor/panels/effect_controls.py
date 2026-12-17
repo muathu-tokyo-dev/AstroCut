@@ -1,7 +1,7 @@
 """Effect Controls: thuộc tính bên trái, một timeline keyframe chung bên phải (như Premiere)."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, QMimeData, QObject, QPoint, QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QMimeData, QObject, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QActionGroup, QColor, QDrag, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout,
                              QInputDialog, QLabel, QMenu, QPushButton, QScrollArea, QSizePolicy, QSplitter,
@@ -846,6 +846,7 @@ class EffectControls(QWidget):
                 ed.clicked.connect(lambda _, k=p["key"]: self.fx_eyedropper(fid, k))
                 g.addWidget(ed, row, 3, Qt.AlignmentFlag.AlignLeft)
             row += 1
+        row = self._fx_mask_rows(g, row, c, e)
         if e["type"] == "warp_stabilizer":
             busy = hasattr(self.ctl, "stabilizing") and self.ctl.stabilizing(c.id, fid)
             n = len((e.get("analysis") or {}).get("traj", []))
@@ -863,6 +864,76 @@ class EffectControls(QWidget):
             lab = QLabel("No settings — turns the clip black and white.")
             lab.setObjectName("Dim")
             g.addWidget(lab, 0, 1, 1, 3)
+
+    FX_MASK_FIELDS = (("x", "Center X", -100, 200), ("y", "Center Y", -100, 200), ("w", "Width", 0, 300),
+                      ("h", "Height", 0, 300), ("feather", "Feather", 0, 100), ("expansion", "Expansion", -50, 50),
+                      ("opacity", "Opacity", 0, 100))
+
+    def _fx_mask_rows(self, g, row, c, e) -> int:
+        """Mask of one effect (Premiere: the effect only shows inside it). Ellipse / rectangle."""
+        fid = e["id"]
+        g.addWidget(QLabel("Mask"), row, 1)
+        shape = QComboBox()
+        shape.setObjectName("FxMaskShape")
+        for name, val in (("None", None), ("Ellipse", "ellipse"), ("Rectangle", "rect")):
+            shape.addItem(name, val)
+        m = e.get("mask")
+        shape.setCurrentIndex(max(0, shape.findData(m["shape"] if m else None)))
+        shape.setToolTip("Limit this effect to an area of the clip")
+        shape.currentIndexChanged.connect(lambda _: self.fx_set_mask(fid, shape.currentData()))
+        g.addWidget(shape, row, 2, 1, 2)
+        row += 1
+        if not m:
+            return row
+        for key, label, lo, hi in self.FX_MASK_FIELDS:
+            self._row(g, row, "Mask " + label, fx_attr(e, "mask:" + key), lo, hi, 0.5, 1, factor=100, suffix=" %")
+            row += 1
+            if key == "h":
+                self._row(g, row, "Mask Rotation", fx_attr(e, "mask:rotation"), -3600, 3600, 1, 1, suffix="°")
+                row += 1
+        inv = QCheckBox("Inverted")
+        inv.setChecked(bool(m.get("invert")))
+        inv.toggled.connect(lambda v: self.fx_mask_field(fid, "invert", bool(v)))
+        g.addWidget(inv, row, 1)
+        ed = QPushButton("Edit in Program Monitor")
+        ed.setObjectName("FxMaskEdit")
+        ed.setCheckable(True)
+        ed.setChecked(self.s.mask_focus == (c.id, fid))
+        ed.setToolTip("Show this effect's mask handles in the Program Monitor (Selection tool)")
+        ed.toggled.connect(lambda v: self.fx_mask_focus(c.id, fid, v))
+        g.addWidget(ed, row, 2, 1, 2)
+        return row + 1
+
+    def fx_set_mask(self, fid, shape):
+        """None removes the effect's mask (and its keyframes); a shape adds / changes it."""
+        c, e = self._fx_target(fid)
+        if e is None:
+            return
+        pre = f"fx:{fid}:mask:"
+        for a in [a for a in c.keyframes if a.startswith(pre)]:
+            if shape is None or (e.get("mask") or {}).get("shape") != shape:
+                del c.keyframes[a]
+        if shape is None:
+            e.pop("mask", None)
+            if self.s.mask_focus == (c.id, fid):
+                self.s.mask_focus = None
+        else:
+            from ..model import MASK_DEFAULT
+            e["mask"] = {**MASK_DEFAULT, **(e.get("mask") or {}), "shape": shape}
+            self.s.mask_focus = (c.id, fid)     # ready to place it on the monitor
+        self.s.commit()
+        QTimer.singleShot(0, self.rebuild)
+
+    def fx_mask_field(self, fid, key, v):
+        c, e = self._fx_target(fid)
+        if e is None or not e.get("mask"):
+            return
+        e["mask"] = {**e["mask"], key: v}
+        self.s.commit()
+
+    def fx_mask_focus(self, cid, fid, on):
+        self.s.mask_focus = (cid, fid) if on else None
+        self.s.changed.emit()
 
     def _fx_pick_color(self, fid, key, cur):
         from PyQt6.QtWidgets import QColorDialog
