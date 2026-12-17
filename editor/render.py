@@ -2,6 +2,7 @@
 Dùng chung cho màn hình Program và khi xuất video, nên xem trước và thành phẩm giống nhau."""
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 from collections import OrderedDict
@@ -183,7 +184,13 @@ def _shape_alpha(w: int, h: int, m: dict) -> np.ndarray:
     ys = (ys + 0.5) / h
     rx = max(1e-3, m["w"] / 2 + m["expansion"])
     ry = max(1e-3, m["h"] / 2 + m["expansion"] * w / max(1, h))
-    nx, ny = (xs - m["x"]) / rx, (ys - m["y"]) / ry
+    rot = math.radians(float(m.get("rotation", 0.0)))
+    if abs(rot) > 1e-6:     # rotate in pixels (not fractions) so the shape keeps its proportions
+        dx, dy = (xs - m["x"]) * w, (ys - m["y"]) * h
+        ca, sa = math.cos(rot), math.sin(rot)
+        nx, ny = (dx * ca + dy * sa) / (rx * w), (-dx * sa + dy * ca) / (ry * h)
+    else:
+        nx, ny = (xs - m["x"]) / rx, (ys - m["y"]) / ry
     d = np.sqrt(nx * nx + ny * ny) if m["shape"] == "ellipse" else np.maximum(np.abs(nx), np.abs(ny))
     f = max(1e-3, m["feather"]) / min(rx, ry) / 2
     t = np.clip((1 + f - d) / (2 * f), 0.0, 1.0)

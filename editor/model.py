@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import json
 import os
 import re
@@ -24,7 +25,26 @@ ANIMATABLE = ("pos_x", "pos_y", "scale", "rotation", "anchor_x", "anchor_y", "op
 # [x, y] (corner), [x, y, ox, oy] (smooth: out-handle offset, in-handle mirrored) or
 # [x, y, ox, oy, ix, iy] (handles moved independently); segments between points are cubic Beziers.
 MASK_DEFAULT = {"shape": "ellipse", "x": 0.5, "y": 0.5, "w": 0.5, "h": 0.5, "feather": 0.05, "expansion": 0.0,
-                "opacity": 1.0, "invert": False}
+                "opacity": 1.0, "invert": False, "rotation": 0.0}
+
+
+def mask_point(m: dict, sx: float, sy: float, aspect: float) -> tuple[float, float]:
+    """Layer fractions (u, v) of the point (sx, sy) in an ellipse / rectangle mask's own unit frame
+    (-1..1 across, before rotation). ``aspect`` = layer width / height: rotation happens in pixels so the
+    shape does not skew. Rotation is in degrees, clockwise on screen."""
+    rx, ry = m["w"] / 2 + m["expansion"], m["h"] / 2 + m["expansion"]
+    a = math.radians(float(m.get("rotation", 0.0)))
+    dx, dy = sx * rx * aspect, sy * ry
+    return (m["x"] + (dx * math.cos(a) - dy * math.sin(a)) / aspect,
+            m["y"] + dx * math.sin(a) + dy * math.cos(a))
+
+
+def mask_local(m: dict, u: float, v: float, aspect: float) -> tuple[float, float]:
+    """Inverse of the rotation in ``mask_point``: offset of layer point (u, v) from the mask centre, in the
+    mask's unrotated frame (layer-width fractions across, layer-height fractions down)."""
+    a = math.radians(float(m.get("rotation", 0.0)))
+    dx, dy = (u - m["x"]) * aspect, v - m["y"]
+    return (dx * math.cos(a) + dy * math.sin(a)) / aspect, -dx * math.sin(a) + dy * math.cos(a)
 # keyframe interpolation (stored as an optional 3rd item of a key; missing = "bezier", the old behaviour)
 INTERPOLATIONS = {"linear": "Linear", "bezier": "Bezier", "hold": "Hold", "ease_in": "Ease In", "ease_out": "Ease Out"}
 # blend modes -> label (QPainter composition modes are picked in render.py)

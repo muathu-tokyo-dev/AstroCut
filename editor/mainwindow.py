@@ -54,7 +54,7 @@ class MainWindow(QMainWindow):
     mixReady = pyqtSignal(str, int, object)
     stemsReady = pyqtSignal(object)
     stabilized = pyqtSignal(str, str, object)      # clip id, effect id, analysis (None = failed)
-    maskTracked = pyqtSignal(str, float, object)   # clip id, start (clip time), [(src t, cx, cy)]
+    maskTracked = pyqtSignal(str, float, object, bool)   # clip id, start (clip time), [(src t, cx, cy)], backward
     backToStart = pyqtSignal()
     transcribeDone = pyqtSignal(object, str)
 
@@ -1046,8 +1046,9 @@ class MainWindow(QMainWindow):
         self.effect_controls.rebuild()
         return True
 
-    def track_mask(self, clip_id: str | None = None) -> bool:
-        """Effect Controls > Mask > Track Forward: follow the mask from the playhead to the clip end."""
+    def track_mask(self, clip_id: str | None = None, backward: bool = False) -> bool:
+        """Effect Controls > Mask > Track Forward / Backward: follow the mask from the playhead to the clip's
+        end (or back to its start)."""
         c = self.s.project.clip(clip_id) if clip_id else self.s.primary()
         if c is None or c.kind != "video" or not c.mask or not c.path:
             self.statusBar().showMessage("Mask tracking needs a video clip with a mask.", 4000)
@@ -1061,7 +1062,7 @@ class MainWindow(QMainWindow):
         from .tracking import mask_box, track
         box = mask_box(c.mask_at(c.start + t_rel))
         src_from = c.in_point + c.remap_offset(t_rel) * c.speed
-        src_to = c.in_point + c.duration * c.speed
+        src_to = c.in_point + (0.0 if backward else c.duration * c.speed)
         self._track_jobs.add(c.id)
         self.statusBar().showMessage("Tracking mask…")
         path, cid = c.path, c.id
@@ -1071,7 +1072,7 @@ class MainWindow(QMainWindow):
                 res = track(path, src_from, src_to, box)
             except Exception:
                 res = []
-            self.maskTracked.emit(cid, t_rel, res)
+            self.maskTracked.emit(cid, t_rel, res, backward)
         threading.Thread(target=job, daemon=True).start()
         self.effect_controls.rebuild()
         return True
@@ -1079,7 +1080,7 @@ class MainWindow(QMainWindow):
     def tracking(self, clip_id: str) -> bool:
         return clip_id in getattr(self, "_track_jobs", set())
 
-    def _on_mask_tracked(self, clip_id, t_rel0, res):
+    def _on_mask_tracked(self, clip_id, t_rel0, res, backward=False):
         self._track_jobs.discard(clip_id)
         c = self.s.project.clip(clip_id)
         if c is None or not c.mask or len(res) < 2:
@@ -1089,16 +1090,21 @@ class MainWindow(QMainWindow):
         from .tracking import mask_box
         speed = max(1e-6, c.speed)
         pts = [(round((t - c.in_point) / speed, 4), x, y) for t, x, y in res]
-        pts = [q for q in pts if t_rel0 - 1e-3 <= q[0] <= c.duration + 1e-3]
-        keep = lambda attr: [k for k in c.keyframes.get(attr, []) if k[0] < t_rel0 - 1e-3]
+        if backward:
+            pts = sorted(q for q in pts if -1e-3 <= q[0] <= t_rel0 + 1e-3)
+            keep = lambda attr: [k for k in c.keyframes.get(attr, []) if k[0] > t_rel0 + 1e-3]
+        else:
+            pts = [q for q in pts if t_rel0 - 1e-3 <= q[0] <= c.duration + 1e-3]
+            keep = lambda attr: [k for k in c.keyframes.get(attr, []) if k[0] < t_rel0 - 1e-3]
+        merge = (lambda old, new: new + old) if backward else (lambda old, new: old + new)
         if c.mask.get("shape") == "path":
             base = c.mask_at(c.start + t_rel0)["pts"]
             bx, by, _, _ = mask_box({"shape": "path", "pts": base})
             new = [[t, [[q[0] + x - bx, q[1] + y - by] + list(q[2:]) for q in base]] for t, x, y in pts]
-            c.keyframes["mask:pts"] = keep("mask:pts") + new
+            c.keyframes["mask:pts"] = merge(keep("mask:pts"), new)
         else:
-            c.keyframes["mask:x"] = keep("mask:x") + [[t, x] for t, x, _ in pts]
-            c.keyframes["mask:y"] = keep("mask:y") + [[t, y] for t, _, y in pts]
+            c.keyframes["mask:x"] = merge(keep("mask:x"), [[t, x] for t, x, _ in pts])
+            c.keyframes["mask:y"] = merge(keep("mask:y"), [[t, y] for t, _, y in pts])
         self.s.commit()
         self.statusBar().showMessage(f"Mask tracked over {len(pts)} frames.", 4000)
         self.effect_controls.rebuild()

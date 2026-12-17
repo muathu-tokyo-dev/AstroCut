@@ -1223,14 +1223,21 @@ class EffectControls(QWidget):
                 continue                       # a Pen path is placed by its points
             self._row(g, r, label, "mask:" + key, lo, hi, 0.5, 1, factor=100, suffix=" %")
             r += 1
+            if key == "h" and m["shape"] != "path":
+                self._row(g, r, "Mask Rotation", "mask:rotation", -3600, 3600, 1, 1, suffix="°")
+                r += 1
         if c.kind == "video":
             busy = hasattr(self.ctl, "tracking") and self.ctl.tracking(c.id)
-            tb = QPushButton("Tracking…" if busy else "Track Forward ▶")
-            tb.setToolTip("Follow the image under the mask from the playhead to the end of the clip "
-                          "(adds Mask position keyframes on every frame)")
-            tb.setEnabled(not busy)
-            tb.clicked.connect(lambda: self.ctl.track_mask(c.id))
-            g.addWidget(tb, r, 2, 1, 2)
+            trow = QHBoxLayout()
+            trow.setContentsMargins(0, 0, 0, 0)
+            for txt, back, tip in (("◀ Track Backward", True, "from the playhead back to the start of the clip"),
+                                   ("Track Forward ▶", False, "from the playhead to the end of the clip")):
+                tb = QPushButton("Tracking…" if busy else txt)
+                tb.setToolTip(f"Follow the image under the mask {tip} (adds Mask position keyframes on every frame)")
+                tb.setEnabled(not busy)
+                tb.clicked.connect(lambda _, b=back: self.ctl.track_mask(c.id, backward=b))
+                trow.addWidget(tb)
+            g.addLayout(trow, r, 2, 1, 2)
             r += 1
         inv = QCheckBox("Inverted")
         inv.setChecked(bool(m["invert"]))

@@ -801,15 +801,15 @@ class ProgramView(FrameView):
                 path_pts = (m.get("pts") or []) if m["shape"] == "path" else []
                 from ..model import path_outline
                 outline = [self.from_layer(u, v, pts) for u, v in path_outline(path_pts)] if path_pts else []
+                from ..model import mask_point
+                asp = self._aspect(pts)
                 for i in range(0 if m["shape"] == "path" else 64):
                     a_ = 2 * math.pi * i / 64
-                    if m["shape"] == "ellipse":
-                        ux, vy = math.cos(a_), math.sin(a_)
-                    else:
-                        ux, vy = math.cos(a_), math.sin(a_)
+                    ux, vy = math.cos(a_), math.sin(a_)
+                    if m["shape"] != "ellipse":
                         k = max(abs(ux), abs(vy))
                         ux, vy = ux / k, vy / k
-                    fu, fv = m["x"] + rx * ux, m["y"] + ry * vy
+                    fu, fv = mask_point(m, ux, vy, asp)
                     outline.append(pts[0] + u0 * fu + v0 * fv)
                 p.save()
                 p.setBrush(Qt.BrushStyle.NoBrush)
@@ -829,8 +829,10 @@ class ProgramView(FrameView):
                 if handles:
                     p.setPen(QPen(QColor(40, 40, 40), 1))
                     p.setBrush(QColor(240, 200, 60))
+                    if "rot" in handles:
+                        p.drawLine(handles["t"], handles["rot"])
                     for name, q in handles.items():
-                        if name == "c":
+                        if name in ("c", "rot"):
                             p.drawEllipse(q, 4.5, 4.5)
                         else:
                             p.drawRect(QRectF(q.x() - 3.5, q.y() - 3.5, 7, 7))
@@ -869,11 +871,23 @@ class ProgramView(FrameView):
         if c is None or not c.mask or c.mask.get("shape") == "path" or pts is None \
                 or self.monitor.session.tool not in ("select", "track_fwd"):
             return {}
-        from ..model import MASK_DEFAULT
+        from ..model import MASK_DEFAULT, mask_point
         m = {**MASK_DEFAULT, **c.mask_at(self.monitor.session.playhead)}
-        rx, ry = m["w"] / 2 + m["expansion"], m["h"] / 2 + m["expansion"]
-        return {k: self.from_layer(m["x"] + sx * rx, m["y"] + sy * ry, pts)
-                for k, (sx, sy) in self.MASK_HANDLES.items()}
+        asp = self._aspect(pts)
+        out = {k: self.from_layer(*mask_point(m, sx, sy, asp), pts) for k, (sx, sy) in self.MASK_HANDLES.items()}
+        # rotate handle: 22 px outside the top edge, on the line from the centre (like the layer's)
+        ctr, top = out["c"], out["t"]
+        dx, dy = top.x() - ctr.x(), top.y() - ctr.y()
+        n = math.hypot(dx, dy) or 1.0
+        out["rot"] = QPointF(top.x() + dx / n * 22, top.y() + dy / n * 22)
+        return out
+
+    @staticmethod
+    def _aspect(pts) -> float:
+        """Layer width / height from its corners in the view (the mask rotates in pixels)."""
+        u = math.hypot(pts[1].x() - pts[0].x(), pts[1].y() - pts[0].y())
+        v = math.hypot(pts[3].x() - pts[0].x(), pts[3].y() - pts[0].y())
+        return u / v if v > 1e-6 else 1.0
 
     def _hit_mask(self, c, pos, pts):
         for name, q in self.mask_handles(c, pts).items():
@@ -888,15 +902,28 @@ class ProgramView(FrameView):
         t = self.monitor.session.playhead
         u, v = self.to_layer(pos, d["pts"])
         m0 = d["m0"]
+        asp = self._aspect(d["pts"])
+        if d["h"] == "rot":
+            # angle of the pointer around the mask centre, in pixels; added to the rotation at the press
+            ang = lambda uu, vv: math.degrees(math.atan2(vv - m0["y"], (uu - m0["x"]) * asp))
+            delta = (ang(u, v) - ang(*d["uv0"]) + 180) % 360 - 180
+            rot = m0.get("rotation", 0.0) + delta
+            if mods & Qt.KeyboardModifier.ShiftModifier:
+                rot = round(rot / 15) * 15
+            c.set_value("mask:rotation", t, round(rot, 2))
+            self.transformEdited.emit()
+            return
         sx, sy = self.MASK_HANDLES[d["h"]]
         if d["h"] == "c":
             u0, v0 = d["uv0"]
             c.set_value("mask:x", t, round(m0["x"] + u - u0, 4))
             c.set_value("mask:y", t, round(m0["y"] + v - v0, 4))
         else:
+            from ..model import mask_local
             e = m0["expansion"]
-            w = 2 * abs(u - m0["x"]) - 2 * e if sx else m0["w"]
-            h = 2 * abs(v - m0["y"]) - 2 * e if sy else m0["h"]
+            lu, lv = mask_local(m0, u, v, asp)      # in the mask's own (unrotated) frame
+            w = 2 * abs(lu) - 2 * e if sx else m0["w"]
+            h = 2 * abs(lv) - 2 * e if sy else m0["h"]
             if sx and sy and mods & Qt.KeyboardModifier.ShiftModifier and m0["w"] > 1e-6:
                 k = max(w / m0["w"], h / max(1e-6, m0["h"]))     # Shift on a corner: keep the proportions
                 w, h = m0["w"] * k, m0["h"] * k

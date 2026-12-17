@@ -24,24 +24,36 @@ def mask_box(m: dict) -> tuple[float, float, float, float]:
     return m.get("x", 0.5), m.get("y", 0.5), m.get("w", 0.5), m.get("h", 0.5)
 
 
+def _frames(cap, n):
+    """Up to n grey frames (scaled to TRACK_W) read forward from the capture's position."""
+    for _ in range(n):
+        ok, frame = cap.read()
+        if not ok:
+            return
+        h, w = frame.shape[:2]
+        sc = TRACK_W / w if w > TRACK_W else 1.0
+        yield cv2.cvtColor(cv2.resize(frame, (int(w * sc), int(h * sc))) if sc < 1 else frame, cv2.COLOR_BGR2GRAY)
+
+
 def track(path: str, t_from: float, t_to: float, box: tuple, progress=None) -> list[tuple[float, float, float]]:
-    """[(source time, cx, cy), ...] from t_from (the given box) to t_to, one per source frame."""
+    """[(source time, cx, cy), ...] from t_from (the given box) to t_to, one per source frame.
+    t_to < t_from tracks backward (the frames are read forward once, then walked in reverse)."""
     cap = cv2.VideoCapture(path)
     if not cap.isOpened():
         return []
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, t_from) * 1000)
-    n = max(1, int(round((t_to - t_from) * fps)) + 1)
+    back = t_to < t_from
+    n = max(1, int(round(abs(t_to - t_from) * fps)) + 1)
+    cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, t_to if back else t_from) * 1000)
+    frames = _frames(cap, n)
+    if back:
+        frames = list(frames)[::-1]
+        n = len(frames)
+    step = -1.0 / fps if back else 1.0 / fps
     cx, cy, bw, bh = box
     tmpl = None
     out = []
-    for i in range(n):
-        ok, frame = cap.read()
-        if not ok:
-            break
-        h, w = frame.shape[:2]
-        sc = TRACK_W / w if w > TRACK_W else 1.0
-        g = cv2.cvtColor(cv2.resize(frame, (int(w * sc), int(h * sc))) if sc < 1 else frame, cv2.COLOR_BGR2GRAY)
+    for i, g in enumerate(frames):
         H, W = g.shape
         tw, th = max(8, int(bw * W)), max(8, int(bh * H))
         if tmpl is None:
@@ -64,7 +76,7 @@ def track(path: str, t_from: float, t_to: float, box: tuple, progress=None) -> l
                     cur = g[ny:ny + tmpl.shape[0], nx:nx + tmpl.shape[1]].astype(np.float32)
                     if cur.shape == tmpl.shape:
                         tmpl = tmpl * 0.85 + cur * 0.15
-        out.append((round(t_from + i / fps, 4), round(cx, 5), round(cy, 5)))
+        out.append((round(t_from + i * step, 4), round(cx, 5), round(cy, 5)))
         if progress is not None:
             progress((i + 1) / n)
     cap.release()

@@ -78,7 +78,7 @@ pump(30)
 pv = w.program.view
 pts = pv.layer_pts()
 h = pv.mask_handles(pr().clip(clip.id), pts)
-check(set(h) == set(pv.MASK_HANDLES), "nine mask handles with the Selection tool")
+check(set(h) == set(pv.MASK_HANDLES) | {"rot"}, "nine mask handles + rotate handle with the Selection tool")
 s.set_tool("pen")
 check(pv.mask_handles(pr().clip(clip.id), pts) == {}, "no ellipse handles with the Pen tool")
 s.set_tool("select")
