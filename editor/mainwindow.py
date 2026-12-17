@@ -393,13 +393,14 @@ class MainWindow(QMainWindow):
 
     def update_panel_titles(self):
         """Panel names say what they show, like Premiere: "Project: Lesson", "Source: clip.mp4",
-        "Program: Sequence 01" (tabbed panels show it in the tab)."""
+        "Program: Sequence 01", "Timeline: Sequence 01" (tabbed panels show it in the tab)."""
         if not hasattr(self, "docks"):
             return
         name = os.path.splitext(os.path.basename(self.s.path))[0] if self.s.path else "Untitled"
         src = self.source.media.name if self.source.media is not None else "(no clips)"
         titles = {"project": f"Project: {name}", "source": f"Source: {src}",
-                  "program": f"Program: {self.s.project.seq_name}"}
+                  "program": f"Program: {self.s.project.seq_name}",
+                  "timeline": f"Timeline: {self.s.project.seq_name}"}
         pp = self.project_panel
         pp.proj_name.setText(os.path.basename(self.s.path) if self.s.path else "Untitled.hcproj")
         pp.proj_name.setToolTip(self.s.path or "Not saved yet")
