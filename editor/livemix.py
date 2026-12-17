@@ -1,0 +1,282 @@
+"""Live audio mix for playback.
+
+Instead of one pre-mixed WAV (where every fader move meant re-rendering and stopping playback), each audio
+track is rendered once by FFmpeg as a *pre-fader stem*: the clips' own processing (Essential Sound, clip
+volume/pan keyframes, fades) and the track effect rack, but with the track's volume = 1, pan = 0, no
+automation, not muted / soloed. Audio inside nests goes to one extra "rest" stem. The stems are raw float32
+files read through ``np.memmap`` (no memory cost), and the track fader, pan, automation, mute and solo are
+applied live in numpy while playing — so moving a fader, muting or recording automation is heard at once.
+
+Only clip-level changes (move, trim, clip effects, Essential Sound…) change a stem; ``LiveMix.keys``
+tells which stems are out of date, and only those are rendered again.
+
+Not covered (``supported`` is False → the old pre-mixed path is used): music ducking under dialogue,
+because the side-chain spans tracks.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+
+import numpy as np
+from PyQt6.QtCore import QObject, QTimer
+from PyQt6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
+
+from . import ffmpeg_utils as fu
+from . import sound
+from .model import Project
+
+SR = 48000
+REST = "__rest__"       # stem key of the audio inside nests
+
+
+# ------------------------------------------------------------------ what goes into which stem
+def _clip_sig(c) -> dict:
+    d = asdict(c)
+    tr = getattr(c, "_tr", None)
+    if tr is not None:
+        d["_tr"] = [tr.volume, tr.pan, tr.effects]
+    return d
+
+
+def supported(project: Project) -> bool:
+    clips = [c for c in project.clips if c.kind == "audio" and c.enabled and not c.muted]
+    ducked = any(c.role == "music" and c.duck for c in clips)
+    return not (ducked and any(c.role == "dialogue" for c in clips))
+
+
+def has_audio(project: Project) -> bool:
+    """Any audio at all, whatever the track mute / solo state (those are applied live)."""
+    return bool(fu.audible_clips(stem_project(project, None, copy_=False, all_tracks=True)))
+
+
+def stem_project(project: Project, tid: str | None, copy_: bool = True, all_tracks: bool = False) -> Project:
+    """The project as FFmpeg should render one stem: track ``tid`` pre-fader (or, ``tid`` None, only the
+    audio inside nests). ``all_tracks``: every audio track un-muted (to ask whether there is any audio)."""
+    if not copy_:
+        # cheap view for has_audio(): same clips, tracks swapped for neutral copies
+        p = copy.copy(project)
+        p.tracks = [copy.copy(t) for t in project.tracks]
+    else:
+        p = Project.from_dict(project.to_dict())
+    for t in p.tracks:
+        if t.kind != "audio":
+            continue
+        t.solo = False
+        if all_tracks or t.id == tid:
+            t.muted = False
+            t.volume, t.pan, t.automation, t.auto_mode = 1.0, 0.0, {}, "off"
+        else:
+            t.muted = True
+    if tid is not None and not all_tracks:
+        p.clips = [c for c in p.clips if c.kind != "nest"]
+    return p
+
+
+def keys(project: Project) -> dict[str, str]:
+    """Stem key → content hash, for every stem with audio. A key changes only when what that stem
+    sounds like changes (not with the track's fader / pan / automation / mute / solo)."""
+    out = {}
+    for tr in project.tracks_of("audio"):
+        cl = [c for c in project.clips if c.track_id == tr.id and c.kind == "audio" and c.enabled
+              and not c.muted]
+        if not cl:
+            continue
+        sig = {"fx": tr.effects, "clips": [_clip_sig(c) for c in sorted(cl, key=lambda c: (c.start, c.id))]}
+        out[tr.id] = hashlib.sha1(json.dumps(sig, sort_keys=True, default=str).encode()).hexdigest()
+    nests = []
+    for c in project.clips:
+        if c.kind == "nest" and c.enabled and not c.muted:
+            nests += fu._nest_audio(project, c, 0)
+    if nests:
+        sig = [_clip_sig(c) for c in nests]
+        out[REST] = hashlib.sha1(json.dumps(sig, sort_keys=True, default=str).encode()).hexdigest()
+    return out
+
+
+def render_stem(project: Project, tid: str | None, out_raw: str, work: str) -> bool:
+    """Render one stem to raw float32 stereo 48 kHz (blocking)."""
+    p = stem_project(project, tid)
+    args = fu.build_audio_mix_command(p, out_raw + ".wav", work)
+    i = args.index("pcm_s16le")
+    args[i] = "pcm_f32le"
+    args = args[:-1] + ["-f", "f32le", out_raw]
+    r = fu.run(args)
+    return r.returncode == 0 and os.path.exists(out_raw)
+
+
+def _open(path: str):
+    n = os.path.getsize(path) // 8
+    if n <= 0:
+        return None
+    return np.memmap(path, np.float32, "r", shape=(n, 2))
+
+
+# ------------------------------------------------------------------ mixer + output
+class LiveMix(QObject):
+    """Holds the stems of the open sequence, mixes them with the live track settings and plays them."""
+
+    BUFFER_S = 0.12         # audio device buffer (latency of a fader move)
+
+    def __init__(self, work_dir: str, parent=None):
+        super().__init__(parent)
+        self.work = work_dir
+        self.stems: dict[str, np.memmap | None] = {}     # stem key → samples
+        self.files: dict[str, str] = {}                   # content hash → raw file
+        self.current: dict[str, str] = {}                 # stem key → content hash installed
+        self.project: Project | None = None
+        self.running = False
+        self.volume = 0.85
+        self._cursor = 0                                  # next sample to write
+        self._sink = None
+        self._dev = None
+        self._feed = QTimer(self)
+        self._feed.setInterval(10)
+        self._feed.timeout.connect(self._pump)
+
+    # ---------------------------------------------------------- stems
+    def missing(self, project: Project) -> dict[str, str]:
+        """Stems (key → hash) that must be rendered before ``project`` can play live."""
+        return {k: h for k, h in keys(project).items() if h not in self.files}
+
+    def valid(self, project: Project) -> bool:
+        return keys(project) == self.current
+
+    def render(self, project: Project, todo: dict[str, str]) -> dict[str, str]:
+        """Render the stems in ``todo`` (blocking; run off the UI thread on a snapshot). → hash → file."""
+        def one(item):
+            k, h = item
+            out = os.path.join(self.work, f"stem_{h[:16]}.f32")
+            ok = render_stem(project, None if k == REST else k, out, self.work)
+            return h, (out if ok else "")
+        if not todo:
+            return {}
+        with ThreadPoolExecutor(max_workers=min(4, len(todo))) as ex:
+            return dict(ex.map(one, todo.items()))
+
+    def install(self, project: Project, made: dict[str, str]) -> bool:
+        """Use the freshly rendered files; drop stems no longer used. False if a render failed."""
+        if any(not f for f in made.values()):
+            return False
+        self.files.update(made)
+        want = keys(project)
+        if any(h not in self.files for h in want.values()):
+            return False
+        self.stems = {k: _open(self.files[h]) for k, h in want.items()}
+        self.current = want
+        keep = set(want.values())
+        for h in [h for h in self.files if h not in keep]:
+            try:
+                os.remove(self.files.pop(h))
+            except OSError:
+                pass
+        return True
+
+    # ---------------------------------------------------------- mixing
+    def mix(self, project: Project, s0: int, n: int) -> np.ndarray:
+        """n stereo frames from sample s0, with the tracks' current fader / pan / automation / mute / solo."""
+        out = np.zeros((n, 2), np.float32)
+        if n <= 0 or s0 < 0:
+            return out
+        tracks = project.tracks_of("audio")
+        solo = any(t.solo for t in tracks)
+        t = None
+        for tr in tracks:
+            a = self.stems.get(tr.id)
+            if a is None or tr.muted or (solo and not tr.solo) or s0 >= len(a):
+                continue
+            seg = np.asarray(a[s0:s0 + n], np.float32)
+            m = len(seg)
+            if t is None or len(t) != m:
+                t = (s0 + np.arange(m)) / SR
+            kv = sound.track_auto(tr, "volume")
+            g = np.interp(t, [k[0] for k in kv], [k[1] for k in kv]).astype(np.float32) if kv else tr.volume
+            kp = sound.track_auto(tr, "pan")
+            p = (np.interp(t, [k[0] for k in kp], [k[1] for k in kp]) if kp
+                 else np.full(m, tr.pan)).clip(-1, 1).astype(np.float32)
+            out[:m, 0] += seg[:, 0] * g * np.minimum(1, 1 - p)
+            out[:m, 1] += seg[:, 1] * g * np.minimum(1, 1 + p)
+        a = self.stems.get(REST)
+        if a is not None and s0 < len(a):
+            seg = np.asarray(a[s0:s0 + n], np.float32)
+            out[:len(seg)] += seg
+        return out
+
+    def levels(self, project: Project, t: float, rate: int = 60) -> tuple[float, float]:
+        """Meter levels (dBFS per channel) around time t, from the live mix."""
+        n = SR // rate
+        blk = self.mix(project, int(t * SR), n)
+        rms = np.sqrt((blk ** 2).mean(axis=0)) if len(blk) else np.zeros(2)
+        lv = 20 * np.log10(np.maximum(rms * 1.41, 1e-5))
+        return float(lv[0]), float(lv[1])
+
+    # ---------------------------------------------------------- output
+    def start(self, project: Project, t: float):
+        self.project = project
+        self._cursor = max(0, int(round(t * SR)))
+        self.running = True
+        if self._sink is None:
+            fmt = QAudioFormat()
+            fmt.setSampleRate(SR)
+            fmt.setChannelCount(2)
+            fmt.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+            dev = QMediaDevices.defaultAudioOutput()
+            if dev.isNull():
+                self._sink = False          # no output device: the mix still runs (meters), silently
+            else:
+                self._sink = QAudioSink(dev, fmt, self)
+                self._sink.setBufferSize(int(SR * 4 * self.BUFFER_S))
+        if self._sink:
+            self._sink.setVolume(self.volume)
+            self._dev = self._sink.start()
+        self._pump()
+        self._feed.start()
+
+    def stop(self):
+        self.running = False
+        self._feed.stop()
+        if self._sink:
+            self._sink.stop()
+        self._dev = None
+
+    def seek(self, t: float):
+        if self.running:
+            self.stop()
+            self.start(self.project, t)
+
+    def has_output(self) -> bool:
+        return bool(self._sink)
+
+    def release(self):
+        """Stop and delete every stem file (window closing)."""
+        self.stop()
+        self.stems, self.current = {}, {}
+        for f in self.files.values():
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        self.files = {}
+
+    def position(self) -> float:
+        """Time (s) being heard now: written samples minus what still waits in the device buffer."""
+        queued = 0
+        if self._sink and self._dev is not None:
+            queued = max(0, self._sink.bufferSize() - self._sink.bytesFree()) // 4
+        return max(0, self._cursor - queued) / SR
+
+    def _pump(self):
+        if not self.running or self.project is None:
+            return
+        if not self._sink or self._dev is None:
+            return
+        frames = self._sink.bytesFree() // 4
+        if frames <= 0:
+            return
+        blk = self.mix(self.project, self._cursor, frames)
+        self._cursor += frames
+        self._dev.write((np.clip(blk, -1, 1) * 32767).astype(np.int16).tobytes())

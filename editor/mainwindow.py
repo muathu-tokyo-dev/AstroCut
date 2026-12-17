@@ -31,6 +31,8 @@ from .panels.text_panels import CaptionsPanel, EssentialGraphics
 from .panels.transcript_panel import TranscriptPanel
 from .panels.info_panels import HistoryPanel, InfoPanel, MarkersPanel
 from . import transcript as tx
+from . import livemix
+from .livemix import LiveMix
 from .render import Renderer
 from .session import Session
 from .timeline import TOOLS, TimelinePanel, fmt_tc
@@ -50,6 +52,7 @@ PANEL_MIN_H = 72   # min content height of every non-monitor panel
 
 class MainWindow(QMainWindow):
     mixReady = pyqtSignal(str, int, object)
+    stemsReady = pyqtSignal(object)
     stabilized = pyqtSignal(str, str, object)      # clip id, effect id, analysis (None = failed)
     maskTracked = pyqtSignal(str, float, object)   # clip id, start (clip time), [(src t, cx, cy)]
     backToStart = pyqtSignal()
@@ -85,6 +88,11 @@ class MainWindow(QMainWindow):
         self._audio_pending = False
         self._use_audio = False
         self.mixReady.connect(self._on_mix_ready)
+        # live mix: per-track pre-fader stems, fader / pan / automation / mute / solo applied while playing
+        self.live = LiveMix(self.tmp, self)
+        self._live_on = False
+        self._live_checked = -1
+        self.stemsReady.connect(self._on_stems_ready)
         self.transcribeDone.connect(self._on_transcribed)
 
         self._render_timer = QTimer(self)
@@ -631,7 +639,13 @@ class MainWindow(QMainWindow):
         self.request_render()
 
     def _on_changed(self):
-        if self.playing and self.mixed_version != self.s.audio_version:
+        if self.playing and self._live_on:
+            # fader / pan / automation / mute / solo are heard at once; only a changed stem stops playback
+            if self._live_checked != self.s.audio_version:
+                self._live_checked = self.s.audio_version
+                if not self.live.valid(self.s.project):
+                    self.stop()
+        elif self.playing and self.mixed_version != self.s.audio_version:
             self.stop()
         self._update_title()
         self.request_render()
@@ -783,6 +797,7 @@ class MainWindow(QMainWindow):
         if self._confirm_discard():
             self.stop()
             self.player.setSource(QUrl())
+            self.live.release()
             self.source.player.setSource(QUrl())
             self.renderer.clear()
             e.accept()
@@ -1446,6 +1461,13 @@ class MainWindow(QMainWindow):
             return
         if self.shuttle > 0 and self.s.playhead >= dur - 0.05:
             self.s.set_playhead(0.0)
+        pr = self.s.project
+        if self.shuttle == 1.0 and fu.ffmpeg_ok() and livemix.supported(pr) and livemix.has_audio(pr):
+            if self.live.valid(pr) or (not self.live.missing(pr) and self.live.install(pr, {})):
+                self._begin_live()
+            else:
+                self._start_stems()
+            return
         if self.shuttle == 1.0 and self._has_audio() and fu.ffmpeg_ok():
             if self.mixed_version != self.s.audio_version:
                 self._start_mix()
@@ -1485,6 +1507,41 @@ class MainWindow(QMainWindow):
             self.mixReady.emit(out if r.returncode == 0 else "", ver, levels)
         threading.Thread(target=job, daemon=True).start()
 
+    def _start_stems(self):
+        """Render the stems that changed (in the background), then play with the live mix."""
+        if self._mixing:
+            return
+        self._mixing = True
+        self._mix_cancelled = False
+        pr = self.s.project
+        snap = Project.from_dict(pr.to_dict())
+        todo = self.live.missing(pr)
+        self.statusBar().showMessage("Preparing preview audio…")
+        threading.Thread(target=lambda: self.stemsReady.emit(self.live.render(snap, todo)), daemon=True).start()
+
+    def _on_stems_ready(self, made):
+        self._mixing = False
+        self.statusBar().clearMessage()
+        cancelled = getattr(self, "_mix_cancelled", False)
+        self._mix_cancelled = False
+        if any(not f for f in made.values()):
+            if not cancelled:
+                self.statusBar().showMessage("Could not render preview audio — playing silently.", 5000)
+                self._begin(False)
+            return
+        if not self.live.install(self.s.project, made):
+            if not cancelled:           # edited while rendering: render what is still missing
+                self.play()
+            return
+        if not cancelled:
+            self._begin_live()
+
+    def _begin_live(self):
+        self._begin(False)
+        self._live_on = True
+        self._live_checked = self.s.audio_version
+        self.live.start(self.s.project, self.s.playhead)
+
     def _on_mix_ready(self, path, ver, levels):
         self._mixing = False
         self.statusBar().clearMessage()
@@ -1518,6 +1575,12 @@ class MainWindow(QMainWindow):
             self.player.play()
 
     def _sync_audio_mode(self):
+        if self._live_on:
+            if self.shuttle == 1.0:
+                self.live.start(self.s.project, self.s.playhead)
+            else:
+                self.live.stop()
+            return
         want = self.shuttle == 1.0 and self.mixed_version == self.s.audio_version and self.mix_file is not None
         self._use_audio = want
         if want:
@@ -1552,6 +1615,12 @@ class MainWindow(QMainWindow):
                 self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
             if abs(self.player.position() / 1000 - t) > 0.25:
                 self.player.setPosition(int(t * 1000))
+        if self._live_on and self.live.running:
+            if self.live.has_output() and abs(self.live.position() - t) > 0.25:
+                self.live.seek(t)
+            l, r = self.live.levels(pr, t, METER_RATE)
+            self.meter.set_levels(l, r)
+            self.mixer.master.set_levels(l, r)
         if self.meter_levels is not None and self._use_audio:
             i = int(t * METER_RATE)
             if 0 <= i < len(self.meter_levels):
@@ -1572,6 +1641,8 @@ class MainWindow(QMainWindow):
         if not self.playing:
             return
         self.playing = False
+        self._live_on = False
+        self.live.stop()
         self._audio_pending = False
         self.play_timer.stop()
         self.player.pause()

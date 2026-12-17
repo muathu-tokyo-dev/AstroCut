@@ -22,7 +22,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 **Chạy:** `bash tests/manual/run_all.sh <SCR>` trong Git Bash ở gốc repo (`<SCR>` = thư mục tạm). Script tự tạo `sample.mp4`, chạy mọi test (hoặc chỉ các tên truyền thêm: `run_all.sh <SCR> k1_test m3_test`), in `rc=` từng script, so registry (`REG_SAME`), kết thúc bằng `FAILED SCRIPTS: <n>`. Log ở `<SCR>/out/run_<tên>.log`. Test mới → thêm tên vào biến `ALL`.
 
-- Cả bộ (35 script) mất hơn 10 phút: chạy nền (`run_in_background`), **đọc kết quả trước khi commit**, và **không sửa code khi đang chạy**.
+- Cả bộ (36 script) mất hơn 10 phút: chạy nền (`run_in_background`), **đọc kết quả trước khi commit**, và **không sửa code khi đang chạy**.
 - `e2e.py` không in `FAILS`/`OK`, chỉ xem mã thoát. `home_test.py` nhận đối số 2 là `<SCR>/out`.
 
 | Script | Kiểm tra |
@@ -42,6 +42,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 | k6 | Voice-over đếm ngược, pre-roll, hủy |
 | k7 | Pen Bezier (kéo tạo tay cầm, Ctrl+click đổi góc/mượt, Alt tách tay cầm, render đường cong) |
 | k8 | Transform effect, Warp Stabilizer (đo độ rung giảm), Track Forward cho mask (elip và path) |
+| k9 | Trộn tiếng trực tiếp: stem từng track + fader/pan/automation/mute/solo khớp bản trộn FFmpeg; kéo fader khi đang phát không dừng và nghe ngay; sửa clip chỉ dựng lại stem của track đó |
 | u1 | Đổi workspace không làm min-width cửa sổ tăng dần; monitor kéo xuống được ≥ 75% chiều cao; track mặc định gọn; tên track bị cắt dần thay vì biến mất |
 
 ## 3. Bản đồ code
@@ -60,6 +61,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 - **`tracking.py`**: `mask_box`, `track` (template match theo khung). `MainWindow.track_mask` → signal `maskTracked` → đặt keyframe mask.
 - **`fx_presets.py`**: preset hiệu ứng (settings key `fx_presets`).
 - **`sound.py`**: `clip_filters` (Essential Sound: DeHum, DeEss, Reverb, Rumble, Dereverb, Gate/Comp/Limiter), `PRESETS`, `TRACK_FX`, automation (`track_auto`, `write_auto`, `thin_auto`).
+- **`livemix.py`**: trộn tiếng khi phát. Mỗi track audio = một stem pre-fader (FFmpeg, raw float32, `np.memmap`), tiếng trong nest = stem `__rest__`. `keys(project)` băm nội dung từng stem (không gồm fader/pan/automation/mute/solo) → chỉ dựng lại stem đổi. `LiveMix.mix` áp volume/pan/automation (`np.interp`)/mute/solo theo model hiện tại, phát qua `QAudioSink` (push, bộ đệm 0,12 s). `MainWindow.play` → `_start_stems`/`_begin_live`; `_on_changed` chỉ dừng khi stem đổi. Ducking nhạc theo thoại khác track → `supported` False → dùng đường cũ (WAV trộn sẵn `_start_mix`).
 - **`ffmpeg_utils.py`**: `build_audio_mix_command`, `audible_clips` (+ `_nest_audio`), `scrub_sprite`, `_keyframe_expr`.
 - **`voiceover.py`**: `MicRecorder`, `VoiceOver` (arming → đếm ngược trên Program Monitor `overlay_text` → pre-roll → ghi), `SettingsDialog`.
 - **`timeline.py`**: `TOOLS` (nguồn duy nhất cho cột Tools và phím tắt), `TRACK_H` (video 40, audio 38), `TimelineCanvas` (`rows()`, `_paint_headers`, `_paint_auto`/`auto_hit`/`_auto_sel`), `ZoomScrollBar`, `TimelinePanel` (tab sequence).
@@ -69,7 +71,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 ### Bẫy đã gặp (đọc trước khi sửa)
 
 - `MainWindow._on_changed` **dừng phát** khi `Session.audio_version` đổi; ghi automation sửa model trực tiếp và chỉ `commit` khi đã dừng.
-- Tiếng khi xem trước là WAV trộn sẵn (`_start_mix`): không nghe được thay đổi track ngay khi đang phát.
+- Sửa ở mức track trong lúc phát (fader, pan, mute, solo, automation) phải **không** đổi `livemix.keys`; nếu thêm trường mới ở Track ảnh hưởng tiếng trước fader, đưa nó vào `keys` (nếu không stem cũ sẽ bị dùng lại).
 - `processEvents()` trong test không chạy `deleteLater()`.
 - Khi rebuild panel, chuyển widget cũ vào `_trash` rồi `deleteLater()`; đừng `setParent(None)` (sập nếu đang trong signal của chính nó). Menu bấm từ nút sắp bị dựng lại: `QTimer.singleShot(0, ...)`.
 - `KeyLanes`/view nhận `ShortcutOverride` cho Delete, nếu không Delete sẽ xóa clip.
@@ -82,7 +84,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 - Time Remapping chỉ tác động lên hình. Ease keyframe âm lượng khi xuất xấp xỉ tuyến tính.
 - Nest: tiếng bên trong không có trên track audio / mixer / dạng sóng.
-- Hiệu ứng track chạy trên từng clip, không phải bus thật. Reverb là `aecho`, Reduce Reverb là expander.
+- Hiệu ứng track chạy trên từng clip trong stem (chưa phải bus thật). Clip pan và track pan nhân nối tiếp ở live mix (bản xuất cộng hai giá trị khi track không có hiệu ứng/automation) nên khác nhẹ khi cả hai cùng khác 0. Reverb là `aecho`, Reduce Reverb là expander.
 - Color Match chỉ khớp trung bình/tương phản. Transcript không tự cập nhật khi sửa timeline ngoài panel Text.
 - Graphics: mỗi clip một chữ/hình (chưa có nhiều layer trong một graphic). Pen chưa vẽ shape layer.
 - Warp Stabilizer chỉ bù dịch + xoay + scale (không rolling shutter); tracking chỉ dịch (không xoay/scale).
@@ -90,9 +92,8 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 ## 5. Việc tiếp theo
 
-1. **Trộn tiếng trực tiếp khi phát**: stem từng track (pre-fader) dựng bằng FFmpeg, trộn trong numpy qua `QAudioSink` với fader/pan/automation/mute/solo theo thời gian thực.
-2. **Automation tham số hiệu ứng track** trên timeline.
-3. **Mask**: xoay mask; Track Backward; mask riêng cho từng hiệu ứng.
-4. **Âm thanh**: convolution reverb (`afir`), EQ preset.
-5. **Project panel**: nhóm/stack trong Freeform View.
-6. **Voice-over**: nhiều take; thử micro thật (**phải hỏi người dùng trước**).
+1. **Automation tham số hiệu ứng track** trên timeline.
+2. **Mask**: xoay mask; Track Backward; mask riêng cho từng hiệu ứng.
+3. **Âm thanh**: convolution reverb (`afir`), EQ preset.
+4. **Project panel**: nhóm/stack trong Freeform View.
+5. **Voice-over**: nhiều take; thử micro thật (**phải hỏi người dùng trước**).

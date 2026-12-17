@@ -655,7 +655,7 @@ class AudioMixer(QWidget):
         if param == "pan" and "pan_lab" in refs:
             refs["pan_lab"].setText(self._pan_text(v))
         if self.recording(tr, param):
-            return          # the next playback tick writes it (heard on the next pass)
+            return          # the next playback tick writes it (the live mix plays it right away)
         setattr(tr, param, v)
         self.s.live(audio=True)
 
