@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 import os
 import re
@@ -139,6 +140,32 @@ def src_input(path: str, ss: float | None = None, t: float | None = None) -> lis
         return ["-f", "lavfi", "-i", lavfi(path) + tail]
     pre = (["-ss", _n(ss)] if ss is not None else []) + (["-t", _n(t)] if t is not None else [])
     return pre + ["-i", path]
+
+
+AFMT = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
+SR = 48000
+_script_no = itertools.count(1)
+CMDLINE_MAX = 30000      # Windows allows 32 767 characters; past this the sources move into the filter script
+
+
+def fesc(value: str) -> str:
+    """A filter option value (paths: spaces, ':', quotes, brackets, Vietnamese…) for a filtergraph script:
+    escaped for the option parser, then quoted for the graph parser."""
+    v1 = value.replace("\\", "/").replace("'", "\\'").replace(":", "\\:")
+    return "'" + v1.replace("'", "'\\''") + "'"
+
+
+def src_filter(path: str, ss: float | None = None, t: float | None = None, stream: int = 0) -> str:
+    """The same sound as ``src_input`` (timestamps from 0), as a source filter chain inside the graph: no
+    command-line argument per file, so any number of files fits."""
+    if path.startswith("syn:"):
+        return src_input(path, ss, t)[-1]
+    opts = [f"filename={fesc(path)}", f"streams={fesc(f'a:{int(stream)}')}"]
+    if ss:
+        opts.insert(1, f"seek_point={_n(ss)}")
+    trim = ([f"start={_n(ss)}"] if ss else []) + ([f"duration={_n(t)}"] if t is not None else [])
+    return ("amovie=" + ":".join(opts) + f",{AFMT}" + (f",atrim={':'.join(trim)}" if trim else "")
+            + ",asetpts=PTS-STARTPTS")
 
 
 def _src_key(path: str) -> str:
@@ -297,10 +324,30 @@ def audible_clips(project: Project, depth: int = 0) -> list[Clip]:
 
 
 class _Graph:
-    def __init__(self):
+    def __init__(self, movie: bool = False):
         self.inputs: list[list[str]] = []
         self.keys: dict[str, int] = {}
         self.filters: list[str] = []
+        self.movie = movie          # sources as amovie filters in the script instead of -i arguments
+        self._n = 0
+
+    def label(self, prefix: str) -> str:
+        self._n += 1
+        return f"{prefix}{self._n}"
+
+    def source(self, key, path: str, ss: float | None = None, t: float | None = None, stream: int = 0) -> str:
+        """An input pad label for a media file (or "syn:" sound); each call's label is used once."""
+        if not self.movie:
+            return f"[{self.add(key, src_input(path, ss, t))}:a:{int(stream)}]"
+        lab = self.label("m")
+        self.filters.append(f"{src_filter(path, ss, t, stream)}[{lab}]")
+        return f"[{lab}]"
+
+    def silence(self, n_samples: int | None = None, seconds: float | None = None) -> str:
+        lab = self.label("z")
+        trim = f"atrim=end_sample={n_samples}" if n_samples is not None else f"atrim=duration={_n(seconds)}"
+        self.filters.append(f"anullsrc=r={SR}:cl=stereo,{trim},{AFMT}[{lab}]")
+        return f"[{lab}]"
 
     def add(self, key, args) -> int:
         if key not in self.keys:
@@ -323,9 +370,9 @@ def _chain(g: _Graph, ch: list[str], lab: str) -> str:
     for f in ch:
         if f.startswith("@afir="):
             path = f[6:]
-            idx = g.add(("ir", lab, n), ["-i", path])
+            ir = g.source(("ir", lab, n), path)
             tag = f"{lab}ir{n}"
-            out += ("" if out else "anull") + f"[{tag}];[{tag}][{idx}:a]afir=irnorm=-1:irgain=1:dry=1:wet=1"
+            out += ("" if out else "anull") + f"[{tag}];[{tag}]{ir}afir=irnorm=-1:irgain=1:dry=1:wet=1"
             n += 1
         else:
             out += ("," if out else "") + f
@@ -348,12 +395,49 @@ def monitor_gains(solo) -> tuple[float, float]:
     return (1.0, 0.0) if l else (0.0, 1.0)
 
 
+def _lanes(g: _Graph, items: list, base: str) -> list[str]:
+    """Clips (start sample, end sample, label) laid end to end on as few lanes as possible, with exact
+    silences between them (concat). Each lane is processed once over its length: per-clip delays made the
+    whole mix grow with clips × sequence length."""
+    lanes: list = []                                   # [end sample, [segment labels]]
+    for s0, s1, lab in sorted(items, key=lambda x: x[0]):
+        ln = next((x for x in lanes if x[0] <= s0), None)
+        if ln is None:
+            ln = [0, []]
+            lanes.append(ln)
+        if s0 > ln[0]:
+            ln[1].append(g.silence(s0 - ln[0]))
+        ln[1].append(lab)
+        ln[0] = s1
+    out = []
+    for j, (_, segs) in enumerate(lanes):
+        name = f"{base}L{j}"
+        if len(segs) == 1:
+            g.filters.append(f"{segs[0]}anull[{name}]")
+        else:
+            g.filters.append(f"{''.join(segs)}concat=n={len(segs)}:v=0:a=1[{name}]")
+        out.append(f"[{name}]")
+    return out
+
+
 def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start: float = 0.0,
                             end: float | None = None, loudnorm: float | None = None,
-                            monitor_solo=None) -> list[str]:
+                            monitor_solo=None, sources: str = "auto") -> list[str]:
+    """The FFmpeg command that renders the sequence's sound to a WAV. sources: "inputs" (one -i per file),
+    "movie" (files opened inside the filter script) or "auto" (inputs unless the command line gets too
+    long for Windows)."""
+    if sources != "auto":
+        return _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, sources == "movie")
+    cmd = _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, False)
+    if len(subprocess.list2cmdline(cmd)) > CMDLINE_MAX:
+        cmd = _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, True)
+    return cmd
+
+
+def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, movie) -> list[str]:
     total = max(project.duration(), 0.1)
     end = total if end is None else end
-    g = _Graph()
+    g = _Graph(movie)
     groups: dict[str, list[str]] = {"dialogue": [], "duck": [], "other": []}
     duck_amount = 0.0
     buses: dict = {}       # tracks with an effect rack / automation: their clips are summed first
@@ -380,17 +464,17 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
         lo, hi, uses = spans[k]
         if uses > 1:
             if k not in shared:
-                idx = g.add(("src",) + k, src_input(c.path, lo, hi - lo))
+                sl = g.source(("src",) + k, c.path, lo, hi - lo, k[1])
                 labs = [f"s{len(shared)}_{j}" for j in range(uses)]
-                g.filters.append(f"[{idx}:a:{k[1]}]asplit={uses}" + "".join(f"[{x}]" for x in labs))
+                g.filters.append(f"{sl}asplit={uses}" + "".join(f"[{x}]" for x in labs))
                 shared[k] = [lo, labs, 0]
             base, labs, nxt = shared[k]
             shared[k][2] += 1
             src = f"[{labs[nxt]}]"
             ch = [f"atrim=start={_n(c.in_point - base)}:duration={_n(c.source_duration)}"]
         else:
-            idx = g.add((c.id, c.in_point, c.source_duration), src_input(c.path, c.in_point, c.source_duration))
-            src = f"[{idx}:a:{int(c.stream)}]"
+            src = g.source((c.id, c.in_point, c.source_duration), c.path, c.in_point, c.source_duration,
+                           int(c.stream))
             ch = []
         ch += ["asetpts=PTS-STARTPTS", *atempo_chain(c.speed),
               "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"]
@@ -412,10 +496,11 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
             ch.append(f"afade=t=in:st=0:d={_n(c.audio_fade_in)}")
         if c.audio_fade_out > 0:
             ch.append(f"afade=t=out:st={_n(max(0, c.duration - c.audio_fade_out))}:d={_n(c.audio_fade_out)}")
-        ch.append(f"atrim=duration={_n(c.duration)}")
-        ms = int(round(c.start * 1000))
-        if ms > 0:
-            ch.append(f"adelay={ms}:all=1")
+        # exactly the clip's samples in sequence time (cut, or padded when the source runs short), so the
+        # lanes below line every clip up to the sample
+        s0 = int(round(c.start * SR))
+        s1 = max(s0 + 1, int(round(c.end * SR)))
+        ch += [f"atrim=end_sample={s1 - s0}", f"apad=whole_len={s1 - s0}", AFMT]
         lab = f"a{i}"
         g.filters.append(f"{src}{_chain(g, ch, lab)}[{lab}]")
         grp = group_of(c)
@@ -423,9 +508,14 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
             duck_amount = max(duck_amount, c.duck_amount)
         if bus:
             key = id(tr) if getattr(c, "_tr", None) is not None else tr.id
-            buses.setdefault(key, (tr, {}))[1].setdefault(grp, []).append(f"[{lab}]")
+            buses.setdefault(key, (tr, {}))[1].setdefault(grp, []).append((s0, s1, f"[{lab}]"))
         else:
-            groups[grp].append(f"[{lab}]")
+            groups[grp].append((s0, s1, f"[{lab}]"))
+    for grp in groups:
+        groups[grp] = _lanes(g, groups[grp], grp[:2])
+    for bi, (tr, by_group) in enumerate(buses.values()):
+        for grp in by_group:
+            by_group[grp] = _lanes(g, by_group[grp], f"b{bi}{grp[:2]}")
 
     # track buses: the rack, the fader (automation) and the panner run once on the sum of the track's clips
     # (per role group, so ducking still knows dialogue from music); t is sequence time here
@@ -480,12 +570,16 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
         tail += f",pan=stereo|c0={_n(gl)}*c0|c1={_n(gr)}*c1"
     if loudnorm is not None:
         tail += f",loudnorm=I={_n(loudnorm)}:TP=-1.5:LRA=11,aresample=48000"
-    idx = g.add("__silence", ["-f", "lavfi", "-t", _n(end), "-i", "anullsrc=r=48000:cl=stereo"])
-    g.filters.append(f"[{idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[bed]")
+    if g.movie:
+        g.filters.append(f"{g.silence(seconds=end)}anull[bed]")
+    else:
+        idx = g.add("__silence", ["-f", "lavfi", "-t", _n(end), "-i", "anullsrc=r=48000:cl=stereo"])
+        g.filters.append(f"[{idx}:a]{AFMT}[bed]")
     _mix(g, finals + ["[bed]"], "mixed")
     g.filters.append(f"[mixed]{tail}[aout]")
 
-    script = os.path.join(work_dir, f"audio_graph_{os.getpid()}_{id(g)}.txt")
+    # a name of its own per command (id() of a freed graph comes back: one command overwrote another's script)
+    script = os.path.join(work_dir, f"audio_graph_{os.getpid()}_{next(_script_no)}.txt")
     with open(script, "w", encoding="utf-8") as f:
         f.write(";\n".join(g.filters))
     fc = ["-/filter_complex", script] if ffmpeg_major() >= 7 else ["-filter_complex_script", script]
