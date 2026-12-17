@@ -6,13 +6,13 @@ import copy
 import math
 
 import numpy as np
-from PyQt6.QtCore import QEvent, QPointF, QTimer, QRectF, QSize, Qt, QUrl, pyqtSignal
+from PyQt6.QtCore import QEvent, QPointF, QRect, QTimer, QRectF, QSize, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QCursor, QDesktopServices, QFont, QKeySequence, QPainter, QPainterPath, QPen, QPolygonF, QShortcut
 from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QScrollArea,
                              QSizePolicy, QSlider, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
 from . import theme
-from .model import MIN_CLIP, TIMED_KINDS, TRANSITIONS, Clip, Track
+from .model import MIN_CLIP, TIMED_KINDS, TRANSITIONS, Clip, Track, clone
 from .session import Session
 
 HEADER_W = 244
@@ -245,14 +245,27 @@ def render_segments(pr) -> list[tuple[float, float, int]]:
     AstroCut has no preview-render cache, so green means "nothing to render" rather than "rendered"."""
     hidden = {t.id for t in pr.tracks if getattr(t, "hidden", False)}
     vis = [c for c in pr.clips if c.kind in VISUAL_KINDS and c.track_id not in hidden]
-    cuts = sorted({round(x, 6) for c in vis for x in (c.start, c.end)})
+    # sweep over the cut points (each clip adds its cost where it starts, takes it off where it ends):
+    # O(n log n) instead of looking at every clip for every cut (painted on each timeline repaint)
+    ev: dict = {}
+    for c in vis:
+        a, b = round(c.start, 6), round(c.end, 6)
+        ea, eb = ev.setdefault(a, [0, 0]), ev.setdefault(b, [0, 0])
+        if b > a:
+            k = clip_cost(c)
+            ea[0] += k
+            ea[1] += 1
+            eb[0] -= k
+            eb[1] -= 1
+    cuts = sorted(ev)
     out: list[tuple[float, float, int]] = []
+    cost = n = 0
     for a, b in zip(cuts, cuts[1:]):
-        mid = (a + b) / 2
-        on = [c for c in vis if c.start <= mid < c.end]
-        if not on:
+        cost += ev[a][0]
+        n += ev[a][1]
+        if n <= 0:
             continue
-        total = sum(clip_cost(c) for c in on) + max(0, len(on) - 2)
+        total = cost + max(0, n - 2)
         level = 0 if total == 0 else (1 if total <= 2 else 2)
         if out and out[-1][2] == level and abs(out[-1][1] - a) < 1e-6:
             out[-1] = (out[-1][0], b, level)
@@ -285,9 +298,12 @@ class TimelineCanvas(QWidget):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.DefaultContextMenu)
         session.projectReset.connect(self.update_height)
         session.structureChanged.connect(self.update_height)
-        for sig in (session.changed, session.selectionChanged, session.toolChanged):
+        for sig in (session.changed, session.toolChanged):
             sig.connect(self.update)
-        session.playheadChanged.connect(lambda _: self.update())
+        session.selectionChanged.connect(self._on_selection)
+        self._sel_drawn = None      # the selection the clips were last painted with
+        session.playheadChanged.connect(self._on_playhead)
+        self._ph_t = None           # where the playhead was last drawn (time)
 
     @property
     def pr(self):
@@ -778,10 +794,41 @@ class TimelineCanvas(QWidget):
             self.offset = max(0.0, t - vis * 0.1)
             self.viewChanged.emit()
 
+    def _on_selection(self):
+        """Repaint only the clips whose selected look changed (a full repaint of a long timeline is slow)."""
+        new = set(self.s.selected)
+        old, self._sel_drawn = self._sel_drawn, new
+        diff = new if old is None else old ^ new
+        if old is None or len(diff) > 40:
+            self.update()
+            return
+        rows = {tr.id: (ty, h) for tr, ty, h in self.rows()}
+        for cid in diff:
+            c = self.pr.clip(cid)
+            if c is None or c.track_id not in rows:
+                self.update()
+                return
+            ty, h = rows[c.track_id]
+            ext = int(((c.trans_in or {}).get("dur", 0) + (c.trans_out or {}).get("dur", 0)) * self.pps) + 4
+            self.update(self.clip_rect(c, ty, h).toAlignedRect().adjusted(-ext, -2, ext, 2))
+
+    def _on_playhead(self, t):
+        """Only the strips under the old and the new playhead are repainted (a full repaint of a long
+        timeline costs tens of ms, and the playhead moves every frame while playing)."""
+        H = self.height()
+        for tt in (self._ph_t, t):
+            if tt is not None:
+                x = int(self.x_of(tt))
+                self.update(QRect(x - 9, 0, 19, H))
+        self._ph_t = t
+
     # ------------------------------------------------ vẽ
     def paintEvent(self, e):
         p = QPainter(self)
         W, H = self.width(), self.height()
+        self._ph_t = self.s.playhead
+        er = e.rect()               # only what needs repainting: clips and rows outside it are skipped
+        ex0, ex1, ey0, ey1 = er.left() - 4, er.right() + 4, er.top(), er.bottom()
         p.fillRect(self.rect(), QColor(theme.TIMELINE_BG))
         sel = set(self.s.selected)
         # vùng In/Out
@@ -807,8 +854,13 @@ class TimelineCanvas(QWidget):
         dragged = set(self._drag["ids"]) if self._drag and self._drag.get("mode") == "move" and \
             self._drag.get("moved") else set()
         for tr, ty, h in self.rows():
+            if ty > ey1 or ty + h < ey0:
+                continue
             cl = pr.clips_on(tr.id)      # clips being moved on top: they overwrite what they cover
             for c in [x for x in cl if x.id not in dragged] + [x for x in cl if x.id in dragged]:
+                ext = ((c.trans_in or {}).get("dur", 0) + (c.trans_out or {}).get("dur", 0)) * self.pps
+                if self.x_of(c.end) + ext < ex0 or self.x_of(c.start) - ext > ex1:
+                    continue
                 self._paint_clip(p, c, tr, ty, h, c.id in sel)
             if tr.locked:
                 p.fillRect(QRectF(HEADER_W, ty, W - HEADER_W, h), QColor(0, 0, 0, 90))
@@ -1341,7 +1393,7 @@ class TimelineCanvas(QWidget):
         was_selected = c.id in self.s.selected and len(self.s.selected) > len(self.pr.linked(c))
         if c.id not in self.s.selected or shift:
             self.s.select([c.id], add=shift, linked=self.s.linked_selection and not alt, grouped=not alt)
-        snap_all = {x.id: copy.deepcopy(x) for x in self.pr.clips}
+        snap_all = {x.id: clone(x) for x in self.pr.clips}
         group = self.s.selected_clips()
         d = {"x0": pos.x(), "y0": pos.y(), "clip": c.id, "orig": snap_all, "moved": False,
              "ids": [x.id for x in group], "edge": edge}
@@ -1394,7 +1446,7 @@ class TimelineCanvas(QWidget):
             return
         grab = c if c is not None and c.id in ids else self.pr.clip(min(ids, key=lambda i: self.pr.clip(i).start))
         self._drag = {"mode": "move", "x0": pos.x(), "y0": pos.y(), "clip": grab.id, "moved": False,
-                      "orig": {x.id: copy.deepcopy(x) for x in self.pr.clips}, "ids": ids, "edge": None,
+                      "orig": {x.id: clone(x) for x in self.pr.clips}, "ids": ids, "edge": None,
                       "was_selected": False, "same_track": True}
 
     def event(self, e):
@@ -1520,8 +1572,8 @@ class TimelineCanvas(QWidget):
         """Khôi phục trạng thái gốc trước khi áp dụng độ lệch mới (tránh sai số cộng dồn)."""
         for c in self.pr.clips:
             o = d["orig"].get(c.id)
-            if o is not None:
-                c.__dict__.update(copy.deepcopy(o.__dict__))
+            if o is not None and c.__dict__ != o.__dict__:     # only the clips the last move changed
+                c.__dict__.update(clone(o).__dict__)
 
     def _do_move(self, d, dt, pos):
         pr = self.pr
@@ -1598,7 +1650,7 @@ class TimelineCanvas(QWidget):
 
     def _restore_one(self, d, cid):
         c = self.pr.clip(cid)
-        c.__dict__.update(copy.deepcopy(d["orig"][cid].__dict__))
+        c.__dict__.update(clone(d["orig"][cid]).__dict__)
 
     def _apply_trim_exact(self, c, o, edge, delta):
         if edge == "l":

@@ -32,6 +32,13 @@ def _plain(v):
     return copy.deepcopy(v)
 
 
+def clone(obj):
+    """A deep copy of a Clip / Track (JSON-like fields; extra attributes too), much faster than deepcopy."""
+    new = object.__new__(type(obj))
+    new.__dict__.update({k: _plain(v) for k, v in obj.__dict__.items()})
+    return new
+
+
 def _field_set(klass) -> frozenset:
     names = _FIELD_SETS.get(klass)
     if names is None:

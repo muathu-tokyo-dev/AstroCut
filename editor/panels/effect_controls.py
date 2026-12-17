@@ -626,14 +626,21 @@ class EffectControls(QWidget):
     # ------------------------------------------------ dựng
     def rebuild(self):
         self._building = True
-        v = self.left_layout
-        while v.count():
-            it = v.takeAt(0)
+        outer = self.left_layout
+        # everything sits on one page widget: moving that single widget out (instead of every section,
+        # ~3 ms each) is what keeps a selection change quick
+        while outer.count():
+            it = outer.takeAt(0)
             old = it.widget()
             if old is not None:
                 old.hide()
                 old.setParent(self._trash)       # out of the panel now; Qt deletes it later
                 old.deleteLater()
+        page = QWidget()
+        v = QVBoxLayout(page)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        outer.addWidget(page, 1)
         self.rows = {}
         self.row_boxes = {}
         c = self.s.primary()

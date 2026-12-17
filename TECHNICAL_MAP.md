@@ -46,6 +46,7 @@
 
 ## 6. Timeline (`timeline.py`)
 
+- Vẽ nhanh: `playheadChanged` → `_on_playhead` chỉ `update` 2 dải 19 px; `selectionChanged` → `_on_selection` chỉ vùng các clip đổi trạng thái chọn (> 40 thì vẽ hết); `paintEvent` bỏ qua hàng/clip ngoài `e.rect()`; `render_segments` = đường quét O(n log n); kéo clip: snapshot `model.clone`, `_restore` chỉ trả clip có `__dict__` khác. Effect Controls dựng mọi section trên một trang (`rebuild` dời một widget). Test PyQt6: đừng lặp `QRegion` (crash), dùng `contains`.
 - `TOOLS` (nguồn duy nhất cho cột Tools + phím tắt), `TOOL_GROUPS`/`ToolGroupButton`/`_ToolPopup`, `set_tools_width` (settings `tools_width`). `TimelineCanvas`: `rows()`, `_paint_headers`, `_header_buttons`, `clip_at` (ưu tiên clip chứa con trỏ ở điểm cắt), `_edge_at` (clip hẹp: 1/3 hai đầu), `_hover_edge`, automation (`_paint_auto`, `auto_hit`, `fx_spec`, `_fx_unit` thang log), marker (`marker_at`, `edit_marker`, `marker_menu`), `_do_move` (đè → `overwrite`). Hàng Mix: `MIX_H`, `mix_y`, `mix_value_rect`, `in_mix_row`, `start_mix_edit`, drag `mix_vol`.
 - `TimelinePanel`: tab sequence (`seq_tabs`, đổi tên tại chỗ), `btn_link`, `center_tracks`, `ZoomScrollBar`, đồng hồ âm thanh `AudioMeter(solo_buttons=True)`.
 
