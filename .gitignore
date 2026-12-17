@@ -7,3 +7,6 @@ ffmpeg/
 *.mp4
 *.mov
 *.wav
+# Claude Code: agent worktrees and personal settings stay local (the skill and CLAUDE.md are shared)
+.claude/worktrees/
+.claude/settings.local.json

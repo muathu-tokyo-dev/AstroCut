@@ -8,12 +8,7 @@ Trình dựng video kiểu Premiere Pro cho người dùng cá nhân: Python 3.1
 
 ## 2. Quy tắc bắt buộc
 
-- Python: `.venv\Scripts\python.exe` (hoặc `py`); `python` trần là stub Microsoft Store. FFmpeg 9.1 (winget), `ffmpeg_utils._find` tự tìm. Máy không có trình biên dịch C/C++.
-- Sửa nhiều chỗ: script Python `assert` mỗi chuỗi cũ xuất hiện đúng 1 lần. Không thay chuỗi bằng mảng lồng PowerShell (từng hỏng file).
-- Mọi test/script mở app phải đặt `ASTROCUT_SETTINGS=<.ini tạm>` (nếu không ghi registry thật `HKCU\Software\AstroCut`) và kiểm tra `REG_SAME`.
-- Test đạt = mã thoát 0 **và** dòng `FAILS: 0`/`OK`. Cả bộ > 10 phút: chạy nền, không sửa code khi đang chạy, đọc kết quả trước khi commit.
-- **Không bật micro thật** khi chưa hỏi người dùng (test dùng bộ ghi giả).
-- Commit kết thúc bằng `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Không commit `.claude/`.
+Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp mỗi phiên) — đọc ở đó, không chép lại đây. Quy trình phiên/compact/bàn giao: skill `/astrocut-workflow`. FFmpeg 9.1 (winget), `ffmpeg_utils._find` tự tìm.
 
 ## 3. Trạng thái (17/12/2026)
 
