@@ -297,6 +297,7 @@ class ProjectPanel(QWidget):
 
         self._building = False
         self._scrubbing = None
+        self._in_item_change = False
         self.tree = _Tree()
         self.tree.project = lambda: self.s.project
         self.tree.setHeaderLabels(COLUMNS)
@@ -416,7 +417,7 @@ class ProjectPanel(QWidget):
         self.set_thumb_size(self.thumb_size.value(), save=False)
         session.mediaAdded.connect(lambda m: (self.assets.request(m), self.rebuild()))
         session.projectReset.connect(self._on_reset)
-        session.sequencesChanged.connect(self.rebuild)
+        session.sequencesChanged.connect(self._on_sequences)
         assets.updated.connect(self._refresh_icon)
         assets.scrubReady.connect(self._on_scrub_ready)
 
@@ -593,9 +594,24 @@ class ProjectPanel(QWidget):
             self.rebuild()
 
     # ------------------------------------------------ metadata (List View)
+    def _on_sequences(self):
+        # a rename typed in the List View arrives inside that item's own itemChanged: rebuilding the
+        # tree right then deletes the item under Qt's feet (intermittent segfault) -> rebuild later
+        if self._in_item_change:
+            QTimer.singleShot(0, self.rebuild)
+        else:
+            self.rebuild()
+
     def _on_item_changed(self, it, col):
         if self._building or col not in META_COLS:
             return
+        self._in_item_change = True
+        try:
+            self._item_changed(it, col)
+        finally:
+            self._in_item_change = False
+
+    def _item_changed(self, it, col):
         key = it.data(0, ROLE_PATH)
         if not key:
             return

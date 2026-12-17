@@ -244,6 +244,7 @@ Mọi mục dưới đây đã làm. Phần "Giới hạn" / "Chưa có" trong t
 - Panel bị ẩn (dock chưa hiện) vẫn nhận signal; `EssentialSound` bỏ qua cập nhật khi ẩn và nạp lại ở `showEvent`. Test kiểm tra hiển thị nên dùng `isVisibleTo(panel)` hoặc cho dock nổi (`setFloating(True)`) trước khi chụp.
 - Menu bấm từ một nút trên strip mixer mà dựng lại strip ngay sẽ xóa chính nút đó: dùng `QTimer.singleShot(0, self.build)`.
 - `QTreeWidget.itemChanged` cũng bắn khi `setIcon` sau khi item đã vào cây: `ProjectPanel` dùng cờ `_building` để bỏ qua.
+- Đổi tên sequence ngay trong List View: `rename_sequence` phát `sequencesChanged` khi đang ở trong `itemChanged` của chính item; dựng lại cây lúc đó gây segfault ngẫu nhiên (s1_test). `ProjectPanel._on_sequences` hoãn rebuild khi `_in_item_change`.
 - Khóa input trong `_Graph.add` của audio mix là `(clip.id, in_point, source_duration)` vì clip bên trong hai bản sao của cùng một nest có cùng id.
 
 ## 5. Gợi ý cho phiên sau
