@@ -137,6 +137,7 @@ class LiveMix(QObject):
         self.work = work_dir
         self.stems: dict[str, np.memmap | None] = {}     # stem key → samples
         self.files: dict[str, str] = {}                   # content hash → raw file
+        self._doomed: list[str] = []                     # unused stem files not deleted yet (still mapped)
         self.current: dict[str, str] = {}                 # stem key → content hash installed
         self.project: Project | None = None
         self.running = False
@@ -181,11 +182,20 @@ class LiveMix(QObject):
         self.current = want
         keep = set(want.values())
         for h in [h for h in self.files if h not in keep]:
-            try:
-                os.remove(self.files.pop(h))
-            except OSError:
-                pass
+            self._doomed.append(self.files.pop(h))
+        self._sweep()
         return True
+
+    def _sweep(self):
+        """Delete stem files no longer used; one still mapped (Windows refuses) is tried again later."""
+        left = []
+        for f in self._doomed:
+            try:
+                if os.path.exists(f):
+                    os.remove(f)
+            except OSError:
+                left.append(f)
+        self._doomed = left
 
     # ---------------------------------------------------------- mixing
     def mix(self, project: Project, s0: int, n: int) -> np.ndarray:
@@ -272,12 +282,9 @@ class LiveMix(QObject):
         """Stop and delete every stem file (window closing)."""
         self.stop()
         self.stems, self.current = {}, {}
-        for f in self.files.values():
-            try:
-                os.remove(f)
-            except OSError:
-                pass
+        self._doomed += list(self.files.values())
         self.files = {}
+        self._sweep()
 
     def position(self) -> float:
         """Time (s) being heard now: written samples minus what still waits in the device buffer."""

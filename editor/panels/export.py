@@ -66,7 +66,9 @@ class ExportJob(QThread):
             fps = pr.fps
             n = max(1, int(math.ceil((b - a) * fps - 1e-6)))
             cmd = fu.encode_command(fmt, W, H, fps, out, wav, crf=st["crf"], preset=st["preset"], hw=st["hw"])
-            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            err_path = os.path.join(work, "encoder_log.txt")
+            errf = open(err_path, "wb")     # a file, not a pipe: an encoder that prints a lot can never block
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errf, stdout=subprocess.DEVNULL,
                                     creationflags=fu.NO_WINDOW)
             rend = Renderer(export=True)
             t_start = time.time()
@@ -82,13 +84,16 @@ class ExportJob(QThread):
                         eta = el / (i + 1) * (n - i - 1)
                         self.progress.emit((i + 1) / n, f"Frame {i + 1}/{n} • about {int(eta // 60)}:{int(eta % 60):02d}")
                 proc.stdin.close()
-                err = proc.stderr.read().decode("utf-8", "ignore")
                 code = proc.wait()
             finally:
                 rend.clear()
                 if proc.poll() is None:
                     proc.kill()
+                    proc.wait()
+                errf.close()
             if code != 0:
+                with open(err_path, "rb") as f:
+                    err = f.read().decode("utf-8", "ignore")
                 raise RuntimeError("FFmpeg error:\n" + err[-1000:])
             if st.get("srt"):
                 caps = sorted((c for c in pr.clips if pr.track(c.track_id) and pr.track(c.track_id).kind == "caption"),

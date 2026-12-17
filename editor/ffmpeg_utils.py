@@ -177,14 +177,30 @@ def waveform(path: str, per_second: int = 200, stream: int = 0, duration: float 
     never ends: `duration` seconds of it)."""
     sr = 16000
     gen = path.startswith("syn:")
-    r = run([FFMPEG, "-v", "error", *src_input(path, t=duration if gen else None), "-map", f"0:a:{int(stream)}",
-             "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"])
-    a = np.frombuffer(r.stdout, dtype=np.int16)
     per = sr // per_second
-    n = len(a) // per
-    if n == 0:
+    cmd = [FFMPEG, "-v", "error", *src_input(path, t=duration if gen else None), "-map", f"0:a:{int(stream)}",
+           "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"]
+    # read and reduce in blocks: a whole hour at 16 kHz would be ~115 MB of output plus a bigger int32 copy
+    block = per * 2 * 4096
+    parts, rest = [], b""
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+    except OSError:
         return np.zeros(0, np.float32)
-    peaks = np.abs(a[: n * per].reshape(n, per).astype(np.int32)).max(axis=1) / 32768.0
+    with proc:
+        while True:
+            buf = proc.stdout.read(block)
+            if not buf:
+                break
+            data = rest + buf
+            use = len(data) // (per * 2) * (per * 2)
+            rest = data[use:]
+            if use:
+                a = np.frombuffer(data[:use], dtype=np.int16).reshape(-1, per)
+                parts.append(np.abs(a.astype(np.int32)).max(axis=1))
+    if not parts:
+        return np.zeros(0, np.float32)
+    peaks = np.concatenate(parts) / 32768.0
     return np.clip(peaks, 0, 1).astype(np.float32)
 
 
