@@ -988,7 +988,7 @@ class MainWindow(QMainWindow):
         base = {**MASK_DEFAULT, "feather": 0.01, **(c.mask or {})}
         for a in [a for a in c.keyframes if a.startswith("mask:")]:
             del c.keyframes[a]                 # a newly drawn path replaces the animated one
-        c.mask = {**base, "shape": "path", "pts": [[float(x), float(y)] for x, y in pts]}
+        c.mask = {**base, "shape": "path", "pts": [[float(x) for x in q] for q in pts]}
         self.s.commit()
         self.show_effect_controls()
 

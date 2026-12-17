@@ -584,7 +584,28 @@ class ProgramView(FrameView):
             self.cancel_pen()
         self.update()
 
-    def _pen_press(self, pos):
+    def path_handles(self, c, pts):
+        """[(point index, "o" | "i", handle QPointF, point QPointF)] of the clip's Pen mask (Bezier handles)."""
+        from ..model import pt_handles
+        if c is None or not c.mask or c.mask.get("shape") != "path" or pts is None:
+            return []
+        out = []
+        for i, q in enumerate(c.mask_at(self.monitor.session.playhead).get("pts") or []):
+            ox, oy, ix, iy = pt_handles(q)
+            if abs(ox) + abs(oy) + abs(ix) + abs(iy) < 1e-9:
+                continue
+            base = self.from_layer(q[0], q[1], pts)
+            out.append((i, "o", self.from_layer(q[0] + ox, q[1] + oy, pts), base))
+            out.append((i, "i", self.from_layer(q[0] + ix, q[1] + iy, pts), base))
+        return out
+
+    @staticmethod
+    def _smooth_default(pl, i):
+        """Handles for a corner made smooth: along the neighbours' direction, a quarter of their distance."""
+        a, b = pl[i - 1], pl[(i + 1) % len(pl)]
+        return [pl[i][0], pl[i][1], (b[0] - a[0]) / 4, (b[1] - a[1]) / 4]
+
+    def _pen_press(self, pos, mods=Qt.KeyboardModifier.NoModifier):
         ses = self.monitor.session
         c = ses.primary()
         pts = self.layer_pts()
@@ -593,18 +614,32 @@ class ProgramView(FrameView):
                              "to draw a mask.", 4000)
             return
         if not self._pen and c.mask and c.mask.get("shape") == "path":
-            for i, (u, v) in enumerate(c.mask_at(ses.playhead).get("pts") or []):
-                q = self.from_layer(u, v, pts)
-                if abs(q.x() - pos.x()) < 8 and abs(q.y() - pos.y()) < 8:
+            for i, side, hq, _ in self.path_handles(c, pts):
+                if abs(hq.x() - pos.x()) < 6 and abs(hq.y() - pos.y()) < 6:
+                    self._drag = {"mode": "handle", "i": i, "side": side, "pts": pts}
+                    return
+            cur = c.mask_at(ses.playhead).get("pts") or []
+            for i, q in enumerate(cur):
+                vq = self.from_layer(q[0], q[1], pts)
+                if abs(vq.x() - pos.x()) < 8 and abs(vq.y() - pos.y()) < 8:
+                    if mods & Qt.KeyboardModifier.ControlModifier:     # Ctrl+click: corner <-> smooth
+                        pl = [list(x) for x in cur]
+                        pl[i] = pl[i][:2] if len(pl[i]) > 2 else self._smooth_default(pl, i)
+                        c.set_value("mask:pts", ses.playhead, pl)
+                        self.transformEdited.emit()
+                        self.transformDone.emit()
+                        self.update()
+                        return
                     self._drag = {"mode": "vertex", "i": i, "pts": pts}
                     return
         if len(self._pen) >= 3:
-            q = self.from_layer(*self._pen[0], pts)
+            q = self.from_layer(self._pen[0][0], self._pen[0][1], pts)
             if abs(q.x() - pos.x()) < 9 and abs(q.y() - pos.y()) < 9:
                 self.finish_pen()
                 return
         self._pen_clip = c.id
         self._pen.append(list(self.to_layer(pos, pts)))
+        self._drag = {"mode": "pen_new", "p0": QPointF(pos), "pts": pts}    # dragging pulls out handles
         self.setFocus()
         self.update()
 
@@ -652,11 +687,24 @@ class ProgramView(FrameView):
         ses = self.monitor.session
         pts = self.layer_pts(r)
         if self._pen and pts is not None:
-            vp = [self.from_layer(u, v, pts) for u, v in self._pen]
+            from ..model import path_outline, pt_handles
+            vp = [self.from_layer(q[0], q[1], pts) for q in self._pen]
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(QColor(240, 200, 60), 1.4))
-            for a, b in zip(vp, vp[1:]):
-                p.drawLine(a, b)
+            for a, b in zip(self._pen, self._pen[1:]):
+                seg = path_outline([a, b], 16)
+                k = next((j for j, x in enumerate(seg) if j and x == (b[0], b[1])), len(seg))
+                line = [self.from_layer(x, y, pts) for x, y in seg[:k]] + [self.from_layer(b[0], b[1], pts)]
+                p.drawPolyline(QPolygonF(line))
+            p.setPen(QPen(QColor(240, 200, 60, 200), 1))
+            for q in self._pen:
+                ox, oy, ix, iy = pt_handles(q)
+                if abs(ox) + abs(oy) > 1e-9:
+                    base = self.from_layer(q[0], q[1], pts)
+                    for hx, hy in ((ox, oy), (ix, iy)):
+                        hq = self.from_layer(q[0] + hx, q[1] + hy, pts)
+                        p.drawLine(base, hq)
+                        p.drawEllipse(hq, 3, 3)
             if self._hover is not None:
                 p.setPen(QPen(QColor(240, 200, 60, 160), 1, Qt.PenStyle.DashLine))
                 p.drawLine(vp[-1], self._hover)
@@ -751,7 +799,8 @@ class ProgramView(FrameView):
                 u0, v0 = pts[1] - pts[0], pts[3] - pts[0]
                 rx, ry = m["w"] / 2 + m["expansion"], m["h"] / 2 + m["expansion"]
                 path_pts = (m.get("pts") or []) if m["shape"] == "path" else []
-                outline = [self.from_layer(u, v, pts) for u, v in path_pts]
+                from ..model import path_outline
+                outline = [self.from_layer(u, v, pts) for u, v in path_outline(path_pts)] if path_pts else []
                 for i in range(0 if m["shape"] == "path" else 64):
                     a_ = 2 * math.pi * i / 64
                     if m["shape"] == "ellipse":
@@ -767,10 +816,15 @@ class ProgramView(FrameView):
                 p.setPen(QPen(QColor(240, 200, 60), 1.2, Qt.PenStyle.DashLine))
                 p.drawPolygon(QPolygonF(outline))
                 if path_pts and self.monitor.session.tool == "pen":
+                    p.setPen(QPen(QColor(240, 200, 60, 200), 1))
+                    for _, _, hq, base in self.path_handles(c, pts):
+                        p.drawLine(base, hq)
+                        p.drawEllipse(hq, 3, 3)
                     p.setPen(QPen(QColor(40, 40, 40), 1))
                     p.setBrush(QColor(240, 200, 60))
-                    for q in outline:
-                        p.drawRect(QRectF(q.x() - 3.5, q.y() - 3.5, 7, 7))
+                    for q in path_pts:
+                        vq = self.from_layer(q[0], q[1], pts)
+                        p.drawRect(QRectF(vq.x() - 3.5, vq.y() - 3.5, 7, 7))
                 handles = self.mask_handles(c, pts)
                 if handles:
                     p.setPen(QPen(QColor(40, 40, 40), 1))
@@ -888,7 +942,7 @@ class ProgramView(FrameView):
             self._shape_drag = {"key": tool, "p0": QPointF(pos), "p1": QPointF(pos), "r": r}
             return
         if e.button() == Qt.MouseButton.LeftButton and tool == "pen":
-            self._pen_press(pos)
+            self._pen_press(pos, e.modifiers())
             return
         c = mon.session.primary()
         if c is None or self.box is None or c.kind == "audio":
@@ -928,9 +982,35 @@ class ProgramView(FrameView):
             if c is not None and c.mask and c.mask.get("shape") == "path":
                 t = self.monitor.session.playhead
                 pl = [list(q) for q in c.mask_at(t)["pts"]]
-                pl[d["i"]] = [round(x, 4) for x in self.to_layer(pos, d["pts"])]
+                pl[d["i"]] = [round(x, 4) for x in self.to_layer(pos, d["pts"])] + pl[d["i"]][2:]
                 c.set_value("mask:pts", t, pl)       # a keyframe at the playhead when Mask Path is animated
                 self.transformEdited.emit()
+            return
+        if d is not None and d["mode"] == "handle":
+            c = self.monitor.session.primary()
+            if c is not None and c.mask and c.mask.get("shape") == "path":
+                from ..model import pt_handles
+                t = self.monitor.session.playhead
+                pl = [list(q) for q in c.mask_at(t)["pts"]]
+                q = pl[d["i"]]
+                u, v = self.to_layer(pos, d["pts"])
+                hx, hy = round(u - q[0], 4), round(v - q[1], 4)
+                ox, oy, ix, iy = pt_handles(q)
+                if e.modifiers() & Qt.KeyboardModifier.AltModifier or len(q) >= 6:   # Alt: break the handles
+                    ox, oy, ix, iy = (hx, hy, ix, iy) if d["side"] == "o" else (ox, oy, hx, hy)
+                    pl[d["i"]] = [q[0], q[1], ox, oy, ix, iy]
+                else:
+                    pl[d["i"]] = [q[0], q[1], hx, hy] if d["side"] == "o" else [q[0], q[1], -hx, -hy]
+                c.set_value("mask:pts", t, pl)
+                self.transformEdited.emit()
+            return
+        if d is not None and d["mode"] == "pen_new":
+            if self._pen and math.hypot(pos.x() - d["p0"].x(), pos.y() - d["p0"].y()) > 3:
+                q = self._pen[-1]
+                u, v = self.to_layer(pos, d["pts"])
+                self._pen[-1] = [q[0], q[1], round(u - q[0], 4), round(v - q[1], 4)]
+            self._hover = QPointF(pos)
+            self.update()
             return
         if d is not None and d["mode"] == "mask":
             self._mask_drag(d, pos, e.modifiers())
@@ -1002,8 +1082,9 @@ class ProgramView(FrameView):
             self.update()
             return
         if self._drag is not None:
-            self._drag = None
-            self.transformDone.emit()
+            d, self._drag = self._drag, None
+            if d["mode"] != "pen_new":
+                self.transformDone.emit()
 
 
 class ProgramMonitor(QWidget):

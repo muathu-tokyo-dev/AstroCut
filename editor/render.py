@@ -160,10 +160,11 @@ def mask_alpha(w: int, h: int, m: dict) -> np.ndarray:
 def _path_alpha(w: int, h: int, m: dict) -> np.ndarray:
     """Free-form (Pen) mask: polygon through m["pts"] (fractions of the layer), grown or shrunk by
     expansion (fraction of the width) and softened by feather (fraction of the shorter side)."""
+    from .model import path_outline
     pts = m.get("pts") or []
     out = np.zeros((h, w), np.uint8)
     if len(pts) >= 3:
-        poly = np.array([[x * w * 4, y * h * 4] for x, y in pts], np.float64).round().astype(np.int32)
+        poly = np.array([[x * w * 4, y * h * 4] for x, y in path_outline(pts, 24)], np.float64).round().astype(np.int32)
         cv2.fillPoly(out, [poly], 255, lineType=cv2.LINE_AA, shift=2)     # sub-pixel (2 bits)
     grow = int(round(float(m["expansion"]) * w))
     if grow:

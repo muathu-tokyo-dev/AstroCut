@@ -20,7 +20,9 @@ VISUAL_KINDS = ("video", "image", "text", "shape", "color", "adjust", "nest")
 TIMED_KINDS = ("video", "audio", "nest")    # clips with an in point into a timed source
 ANIMATABLE = ("pos_x", "pos_y", "scale", "rotation", "anchor_x", "anchor_y", "opacity", "volume", "remap")
 # opacity mask (fractions of the layer): shape ellipse | rect | path
-# ("path" = Pen mask: "pts" is a list of [x, y] layer fractions; x/y/w/h are unused)
+# ("path" = Pen mask: "pts" is a list of points in layer fractions; x/y/w/h are unused). A point is
+# [x, y] (corner), [x, y, ox, oy] (smooth: out-handle offset, in-handle mirrored) or
+# [x, y, ox, oy, ix, iy] (handles moved independently); segments between points are cubic Beziers.
 MASK_DEFAULT = {"shape": "ellipse", "x": 0.5, "y": 0.5, "w": 0.5, "h": 0.5, "feather": 0.05, "expansion": 0.0,
                 "opacity": 1.0, "invert": False}
 # keyframe interpolation (stored as an optional 3rd item of a key; missing = "bezier", the old behaviour)
@@ -96,6 +98,52 @@ TRANSITIONS = {
 
 AUDIO_ROLES = {"": "Unassigned", "dialogue": "Dialogue", "music": "Music", "sfx": "SFX",
                "ambience": "Ambience"}
+
+
+def pt_handles(q) -> tuple[float, float, float, float]:
+    """(ox, oy, ix, iy): out / in handle offsets of a path point."""
+    if len(q) >= 6:
+        return q[2], q[3], q[4], q[5]
+    if len(q) >= 4:
+        return q[2], q[3], -q[2], -q[3]
+    return 0.0, 0.0, 0.0, 0.0
+
+
+def _norm_pt(q) -> list:
+    ox, oy, ix, iy = pt_handles(q)
+    return [q[0], q[1], ox, oy, ix, iy]
+
+
+def lerp_path(a: list, b: list, u: float) -> list:
+    """Point-by-point blend of two paths with the same point count (handles included)."""
+    out = []
+    for p, q in zip(a, b):
+        if len(p) <= 2 and len(q) <= 2:
+            out.append([p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u])
+        else:
+            pn, qn = _norm_pt(p), _norm_pt(q)
+            out.append([x + (y - x) * u for x, y in zip(pn, qn)])
+    return out
+
+
+def path_outline(pts: list, steps: int = 16) -> list[tuple[float, float]]:
+    """The closed path as a polygon: straight segments stay single, Bezier ones are sampled."""
+    n = len(pts)
+    out = []
+    for i in range(n):
+        p, q = pts[i], pts[(i + 1) % n]
+        out.append((p[0], p[1]))
+        ox, oy, _, _ = pt_handles(p)
+        _, _, ix, iy = pt_handles(q)
+        if abs(ox) + abs(oy) + abs(ix) + abs(iy) < 1e-9:
+            continue
+        c1 = (p[0] + ox, p[1] + oy)
+        c2 = (q[0] + ix, q[1] + iy)
+        for k in range(1, steps):
+            s = k / steps
+            a, b, c, d = (1 - s) ** 3, 3 * (1 - s) ** 2 * s, 3 * (1 - s) * s * s, s ** 3
+            out.append((a * p[0] + b * c1[0] + c * c2[0] + d * q[0], a * p[1] + b * c1[1] + c * c2[1] + d * q[1]))
+    return out
 
 
 def new_id() -> str:
@@ -344,7 +392,7 @@ class Clip:
                 if isinstance(v0, list):     # a mask path: point by point (same point count), else hold
                     if len(v0) != len(v1):
                         return v0
-                    return [[a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u] for a, b in zip(v0, v1)]
+                    return lerp_path(v0, v1, u)
                 return v0 + (v1 - v0) * u
         return keys[-1][1]
 
