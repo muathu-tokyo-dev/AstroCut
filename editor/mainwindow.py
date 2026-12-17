@@ -533,6 +533,8 @@ class MainWindow(QMainWindow):
         act(m, "Add Edit to All Tracks", lambda: s.razor(s.playhead, all_tracks=True), "Ctrl+Shift+K")
         act(m, "Ripple Trim Previous Edit to Playhead", lambda: s.ripple_trim("prev"), "Q")
         act(m, "Ripple Trim Next Edit to Playhead", lambda: s.ripple_trim("next"), "W")
+        act(m, "Trim Previous Edit to Playhead", lambda: s.ripple_trim("prev", ripple=False), "Ctrl+Alt+Q")
+        act(m, "Trim Next Edit to Playhead", lambda: s.ripple_trim("next", ripple=False), "Ctrl+Alt+W")
         m.addSeparator()
         act(m, "Insert", lambda: self.source.send("insert"), ",")
         act(m, "Overwrite", lambda: self.source.send("overwrite"), ".")

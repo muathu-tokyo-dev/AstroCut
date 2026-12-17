@@ -576,12 +576,18 @@ class Session(QObject):
         self.selectionChanged.emit()
         self.structure()
 
-    def ripple_trim(self, which: str):
-        """Q: cắt phần trước đầu phát và dồn; W: cắt phần sau đầu phát và dồn."""
+    def ripple_trim(self, which: str, ripple: bool = True):
+        """Q / W: remove the part of the clips under the playhead before / after it and close the gap.
+        ripple=False (Ctrl+Alt+Q / W): remove it and leave the gap."""
         t = self.playhead
         pr = self.project
         under = [c for c in pr.clips if c.start < t < c.end and not self.track_locked(c.track_id)]
         if not under:
+            return
+        if not ripple:
+            for c in under:
+                (self._trim_start if which == "prev" else self._trim_end)(c, t)
+            self.structure()
             return
         if which == "prev":
             a = min(c.start for c in under)

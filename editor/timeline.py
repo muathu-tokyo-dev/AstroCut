@@ -1651,6 +1651,13 @@ class TimelineCanvas(QWidget):
             self.s.select([c.id])
         win = self.window()
         m.addAction("Add Edit (Ctrl+K)", lambda: self.s.razor(self.s.playhead))
+        if c.start < self.s.playhead < c.end:     # delete from the playhead to the clip's start / end
+            tm = m.addMenu("Trim to Playhead")
+            tm.addAction("Ripple Trim Previous Edit to Playhead (Q)", lambda: self.s.ripple_trim("prev"))
+            tm.addAction("Ripple Trim Next Edit to Playhead (W)", lambda: self.s.ripple_trim("next"))
+            tm.addSeparator()
+            tm.addAction("Trim Previous Edit to Playhead (Ctrl+Alt+Q)", lambda: self.s.ripple_trim("prev", ripple=False))
+            tm.addAction("Trim Next Edit to Playhead (Ctrl+Alt+W)", lambda: self.s.ripple_trim("next", ripple=False))
         m.addAction("Speed / Duration… (Ctrl+R)", self.requestSpeedDialog.emit)
         m.addSeparator()
         if c.link_id:

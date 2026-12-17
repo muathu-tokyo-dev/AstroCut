@@ -22,7 +22,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 **Chạy:** `bash tests/manual/run_all.sh <SCR>` trong Git Bash ở gốc repo (`<SCR>` = thư mục tạm). Script tự tạo `sample.mp4`, chạy mọi test (hoặc chỉ các tên truyền thêm: `run_all.sh <SCR> k1_test m3_test`), in `rc=` từng script, so registry (`REG_SAME`), kết thúc bằng `FAILED SCRIPTS: <n>`. Log ở `<SCR>/out/run_<tên>.log`. Test mới → thêm tên vào biến `ALL`.
 
-- Cả bộ (48 script) mất hơn 10 phút: chạy nền (`run_in_background`), **đọc kết quả trước khi commit**, và **không sửa code khi đang chạy**.
+- Cả bộ (49 script) mất hơn 10 phút: chạy nền (`run_in_background`), **đọc kết quả trước khi commit**, và **không sửa code khi đang chạy**.
 - `e2e.py` không in `FAILS`/`OK`, chỉ xem mã thoát. `home_test.py` nhận đối số 2 là `<SCR>/out`.
 
 | Script | Kiểm tra |
@@ -54,6 +54,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 | n4 | Marker (hộp thoại Name/Color/Duration/Comments, M trên marker mở nó, menu chuột phải, nhấp đúp trên thước), Project panel (mặc định List, sọc màu theo loại, menu chuột phải New Item/View/New Sequence From Clip/Rename), bỏ nút + ở tab, đổi tên tab tại chỗ (F2/bấm tab đang mở), clip đầu tiên khớp sequence chưa dùng |
 | n5 | Menu panel khi chuột phải (tiêu đề, tab, vùng trống trong panel) và nút ≡ (Maximize/Restore, Undock/Dock, Close, Close Other Panels in Group); Full Screen Program Monitor (Ctrl+`, nút, Esc, ← →, render theo cỡ màn hình); mở project thì đường giữa Video/Audio nằm giữa vùng track |
 | n6 | Keyboard Shortcuts: mọi lệnh menu + công cụ, phím chính + phím phụ, phím trùng bị từ chối, Clear, Undo, Reset, OK lưu phần đổi, cửa sổ mới nạp lại, phím lưu bị trùng về sau thì bỏ |
+| n7 | Trim to Playhead: Q/W ripple (đóng khoảng trống), Ctrl+Alt+Q/W (để khoảng trống), audio liên kết theo, bỏ qua track khóa, undo, menu clip > Trim to Playhead |
 | n2 | Bus track: limiter giữ tổng hai clip chồng nhau, clip pan rồi track pan nối tiếp (bus và không bus) = live mix, ducking vẫn chạy khi track nhạc có rack |
 | u1 | Đổi workspace không làm min-width cửa sổ tăng dần; monitor kéo xuống được ≥ 75% chiều cao; track mặc định gọn; tên track bị cắt dần thay vì biến mất |
 
@@ -111,8 +112,4 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 ## 5. Việc tiếp theo
 
-Góp ý của người dùng (17/12/2026), làm lần lượt (1–10, 12 đã xong: cây Effects, nhóm Tools, kéo rộng cột Tools, menu chuột phải Project, marker, sequence từ media, List + sọc màu):
-
-11. Xóa từ playhead đến đầu/cuối clip (Ripple Trim Previous/Next Edit to Playhead, Q/W) — kiểm tra đã có chưa, chưa thì thêm.
-
-Còn có thể làm thêm (mục 4): tiếng trong nest lên track audio, send/submix, nhiều layer trong một graphic, tracking xoay/scale. Take thu thật ngắn hơn thời gian bấm khoảng 0,1–0,3 s (micro khởi động); chưa bù.
+12 góp ý UI của người dùng ngày 17/12/2026 đã xong hết (test n3–n7). Có thể làm thêm (mục 4): tiếng trong nest lên track audio, send/submix, nhiều layer trong một graphic, tracking xoay/scale. Take thu thật ngắn hơn thời gian bấm khoảng 0,1–0,3 s (micro khởi động); chưa bù.
