@@ -149,7 +149,7 @@ class TimelineCanvas(QWidget):
         self.pps = 60.0
         self.offset = 0.0
         self._drag = None
-        self._auto_sel = None      # (track id, key index) of the selected automation point
+        self._auto_sel = None      # (track id, {key indices}) of the selected automation points
         self._drop_hint = None
         self._hover_edge = None
         self.setMouseTracking(True)
@@ -239,7 +239,7 @@ class TimelineCanvas(QWidget):
                 q = QPointF(self.x_of(k[0]), self.auto_y(param, k[1], ty, h))
                 if q.x() < x0 - 4 or q.x() > x1 + 4:
                     continue
-                p.setBrush(QColor(255, 255, 255) if sel and sel[1] == i else col)
+                p.setBrush(QColor(255, 255, 255) if sel and i in sel[1] else col)
                 p.drawRect(QRectF(q.x() - 3.5, q.y() - 3.5, 7, 7))
         f = QFont(theme.UI_FONT)
         f.setPixelSize(10)
@@ -291,7 +291,15 @@ class TimelineCanvas(QWidget):
             self.s.commit()
             self.update()
             return True
+        if i >= 0 and ctrl:                              # Ctrl+click a point: add to / remove from the selection
+            cur = set(self._auto_sel[1]) if self._auto_sel and self._auto_sel[0] == tr.id else set()
+            cur ^= {i}
+            self._auto_sel = (tr.id, cur) if cur else None
+            self.setFocus()
+            self.update()
+            return True
         if i < 0 and not ctrl and self.s.tool != "pen":
+            self._auto_sel = None
             return False                                 # a plain click on the line selects clips as usual
         if i < 0:                                        # Ctrl+click (or Pen) on the line: add a point there
             t = round(max(0.0, self.t_of(pos.x())), 4)
@@ -303,25 +311,67 @@ class TimelineCanvas(QWidget):
             if tr.auto_mode == "off":
                 tr.auto_mode = "read"                    # drawn points should be heard
             self.s.commit()
-        self._auto_sel = (tr.id, i)
-        k = tr.automation[param][i]
-        self._drag = {"mode": "autopt", "tr": tr.id, "param": param, "i": i, "ty": ty, "h": h,
-                      "x0": pos.x(), "y0": pos.y(), "t0": k[0], "v0": k[1], "moved": False}
+        if not (self._auto_sel and self._auto_sel[0] == tr.id and i in self._auto_sel[1]):
+            self._auto_sel = (tr.id, {i})                # a point outside the selection: select just it
+        keys = tr.automation[param]
+        idx = sorted(j for j in self._auto_sel[1] if j < len(keys))
+        self._drag = {"mode": "autopt", "tr": tr.id, "param": param, "idx": idx, "ty": ty, "h": h,
+                      "x0": pos.x(), "y0": pos.y(), "orig": {j: (keys[j][0], keys[j][1]) for j in idx},
+                      "moved": False}
+        self.setFocus()
         self.update()
         return True
 
+    def delete_auto_selection(self) -> bool:
+        sel = self._auto_sel
+        tr = self.pr.track(sel[0]) if sel else None
+        param = self.s.auto_view.get(tr.id) if tr else None
+        keys = (tr.automation or {}).get(param) if param else None
+        if not keys:
+            self._auto_sel = None
+            return False
+        keep = [k for j, k in enumerate(keys) if j not in sel[1]]
+        if len(keep) == len(keys):
+            return False
+        if keep:
+            tr.automation[param] = keep
+        else:
+            del tr.automation[param]
+        self._auto_sel = None
+        self.s.commit()
+        self.update()
+        return True
+
+    def keyPressEvent(self, e):
+        if self._auto_sel and e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            if self.delete_auto_selection():
+                return
+        super().keyPressEvent(e)
+
     def _auto_move(self, d, pos, mods):
+        """Move the selected points together; they never pass an unselected neighbour (order kept)."""
         tr = self.pr.track(d["tr"])
         keys = self.auto_keys(tr, d["param"]) if tr else []
-        if d["i"] >= len(keys):
+        idx = [j for j in d["idx"] if j < len(keys)]
+        if not idx:
             return
-        k = keys[d["i"]]
-        lo = keys[d["i"] - 1][0] + 1e-3 if d["i"] > 0 else 0.0
-        hi = keys[d["i"] + 1][0] - 1e-3 if d["i"] + 1 < len(keys) else 1e9
+        sel = set(idx)
+        dt = 0.0
         if not mods & Qt.KeyboardModifier.ShiftModifier:          # Shift: value only
-            k[0] = round(max(lo, min(hi, d["t0"] + (pos.x() - d["x0"]) / self.pps)), 4)
-        k[1] = self.auto_v(d["param"], self.auto_y(d["param"], d["v0"], d["ty"], d["h"]) + pos.y() - d["y0"],
-                           d["ty"], d["h"])
+            dt = (pos.x() - d["x0"]) / self.pps
+            for j in idx:
+                t0 = d["orig"][j][0]
+                prev = next((keys[q][0] for q in range(j - 1, -1, -1) if q not in sel), None)
+                nxt = next((keys[q][0] for q in range(j + 1, len(keys)) if q not in sel), None)
+                dt = max(dt, (prev + 1e-3 if prev is not None else 0.0) - t0)
+                if nxt is not None:
+                    dt = min(dt, nxt - 1e-3 - t0)
+        dy = pos.y() - d["y0"]
+        for j in idx:
+            t0, v0 = d["orig"][j]
+            keys[j][0] = round(t0 + dt, 4)
+            keys[j][1] = self.auto_v(d["param"], self.auto_y(d["param"], v0, d["ty"], d["h"]) + dy,
+                                     d["ty"], d["h"])
         d["moved"] = True
         self.s.live(audio=True)
         self.update()
@@ -928,6 +978,10 @@ class TimelineCanvas(QWidget):
                       "was_selected": False, "same_track": True}
 
     def event(self, e):
+        if e.type() == QEvent.Type.ShortcutOverride and self._auto_sel and e.key() in (
+                Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            e.accept()               # Delete removes the selected automation points, not the clips
+            return True
         if e.type() == QEvent.Type.ToolTip:
             pos = QPointF(e.pos())
             tr, ty, h = self.track_at(pos.y()) if pos.x() < HEADER_W else (None, 0, 0)

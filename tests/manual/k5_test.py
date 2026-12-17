@@ -127,6 +127,35 @@ check(len(s.project.track(a1.id).automation["volume"]) == 1, "Alt+click deletes 
 s.undo()
 pump()
 check(len(s.project.track(a1.id).automation["volume"]) == 2, "undo the delete")
+# multi-select (Ctrl+click points), move together, Delete key
+from PyQt6.QtGui import QKeyEvent
+tr_ = s.project.track(a1.id)
+tr_.automation["volume"] = [[1.0, 1.0], [2.0, 1.0], [3.0, 1.0], [6.0, 1.0]]
+s.commit()
+pump()
+yv = tl.auto_y("volume", 1.0, ty, h)
+click(tl, tl.x_of(2.0), yv)                                   # select one
+click(tl, tl.x_of(3.0), yv, Qt.KeyboardModifier.ControlModifier)   # add one
+check(tl._auto_sel == (a1.id, {1, 2}), f"Ctrl+click adds to the selection ({tl._auto_sel})")
+drag(tl, tl.x_of(3.0), yv, tl.x_of(3.0) + 0.5 * tl.pps, yv + 15)
+ks = s.project.track(a1.id).automation["volume"]
+check(abs(ks[1][0] - 2.5) < 0.02 and abs(ks[2][0] - 3.5) < 0.02 and ks[1][1] < 1.0 and ks[2][1] < 1.0
+      and ks[0][0] == 1.0, f"selected points move together ({ks})")
+drag(tl, tl.x_of(3.5), tl.auto_y("volume", ks[2][1], ty, h), tl.x_of(3.5) + 10 * tl.pps, tl.auto_y("volume", ks[2][1], ty, h))
+ks = s.project.track(a1.id).automation["volume"]
+check(ks[2][0] < 6.0 and ks[1][0] < ks[2][0], f"the group stops at the next unselected point ({ks})")
+n = len(s.history.labels)
+ov = QKeyEvent(QEvent.Type.ShortcutOverride, Qt.Key.Key_Delete, NM)
+QApplication.sendEvent(tl, ov)
+check(ov.isAccepted(), "Delete is taken by the selected points")
+QApplication.sendEvent(tl, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Delete, NM))
+pump()
+ks = s.project.track(a1.id).automation["volume"]
+check([k[0] for k in ks] == [1.0, 6.0] and len(s.history.labels) == n + 1, f"Delete removes them ({ks})")
+check(len(s.project.clips) >= 2, "clips untouched")
+ov = QKeyEvent(QEvent.Type.ShortcutOverride, Qt.Key.Key_Delete, NM)
+QApplication.sendEvent(tl, ov)
+check(not ov.isAccepted(), "nothing selected: Delete goes back to clips")
 # pan view
 tl.set_auto_view(a1, "pan")
 pump()
