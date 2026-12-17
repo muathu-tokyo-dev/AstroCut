@@ -22,7 +22,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 **Chạy:** `bash tests/manual/run_all.sh <SCR>` trong Git Bash ở gốc repo (`<SCR>` = thư mục tạm). Script tự tạo `sample.mp4`, chạy mọi test (hoặc chỉ các tên truyền thêm: `run_all.sh <SCR> k1_test m3_test`), in `rc=` từng script, so registry (`REG_SAME`), kết thúc bằng `FAILED SCRIPTS: <n>`. Log ở `<SCR>/out/run_<tên>.log`. Test mới → thêm tên vào biến `ALL`.
 
-- Cả bộ (47 script) mất hơn 10 phút: chạy nền (`run_in_background`), **đọc kết quả trước khi commit**, và **không sửa code khi đang chạy**.
+- Cả bộ (48 script) mất hơn 10 phút: chạy nền (`run_in_background`), **đọc kết quả trước khi commit**, và **không sửa code khi đang chạy**.
 - `e2e.py` không in `FAILS`/`OK`, chỉ xem mã thoát. `home_test.py` nhận đối số 2 là `<SCR>/out`.
 
 | Script | Kiểm tra |
@@ -53,6 +53,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 | n3 | Cột Tools: nhóm công cụ (nút đại diện + tam giác, rê chuột hiện hàng ngang), kéo mép phải rộng ra (nhiều cột, lưu settings); cây Effects (k2) |
 | n4 | Marker (hộp thoại Name/Color/Duration/Comments, M trên marker mở nó, menu chuột phải, nhấp đúp trên thước), Project panel (mặc định List, sọc màu theo loại, menu chuột phải New Item/View/New Sequence From Clip/Rename), bỏ nút + ở tab, đổi tên tab tại chỗ (F2/bấm tab đang mở), clip đầu tiên khớp sequence chưa dùng |
 | n5 | Menu panel khi chuột phải (tiêu đề, tab, vùng trống trong panel) và nút ≡ (Maximize/Restore, Undock/Dock, Close, Close Other Panels in Group); Full Screen Program Monitor (Ctrl+`, nút, Esc, ← →, render theo cỡ màn hình); mở project thì đường giữa Video/Audio nằm giữa vùng track |
+| n6 | Keyboard Shortcuts: mọi lệnh menu + công cụ, phím chính + phím phụ, phím trùng bị từ chối, Clear, Undo, Reset, OK lưu phần đổi, cửa sổ mới nạp lại, phím lưu bị trùng về sau thì bỏ |
 | n2 | Bus track: limiter giữ tổng hai clip chồng nhau, clip pan rồi track pan nối tiếp (bus và không bus) = live mix, ducking vẫn chạy khi track nhạc có rack |
 | u1 | Đổi workspace không làm min-width cửa sổ tăng dần; monitor kéo xuống được ≥ 75% chiều cao; track mặc định gọn; tên track bị cắt dần thay vì biến mất |
 
@@ -81,6 +82,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 - **`ffmpeg_utils.py`** — keyframe âm lượng có ease được chia thành đoạn thẳng ngắn theo đúng `seg_ease` (`_dense_keys`; hình dạng một đoạn phụ thuộc kiểu ra của key đầu **và** kiểu vào của key sau); trước mỗi `volume` có biểu thức là `SMALL_FRAMES` (frame 10 ms, nếu không biểu thức chỉ tính mỗi frame dài và trễ ~60 ms): Track có hiệu ứng/automation là **bus thật**: clip của track được cộng trước (theo nhóm vai trò cho ducking), rồi rack → fader → pan chạy một lần trên tổng. File dùng cho nhiều clip được mở **một lần** rồi `asplit` + `atrim`; độ dài bản trộn do nền im lặng `anullsrc` quyết định — **không dùng `apad` sau `amix`** (FFmpeg 9.1 treo khi một nguồn tỏa nhiều nhánh có `adelay`). `build_audio_mix_command`, `audible_clips` (+ `_nest_audio`), `scrub_sprite`, `_keyframe_expr`.
 - **`voiceover.py`**: `MicRecorder`, `VoiceOver` (arming → đếm ngược trên Program Monitor `overlay_text` → pre-roll → ghi), `SettingsDialog`. Take mới thu đè lên clip voice-over cũ (cùng track, punch-in nằm trong clip; clip có `takes` hoặc file thuộc thư mục Voice-over) thay hẳn clip cũ, `takes` = các take cũ + take mới; menu clip > Takes, badge `[take n/m]`, `Session.set_take`.
 - **`timeline.py`**: `TOOLS` (nguồn duy nhất cho cột Tools và phím tắt), `TOOL_GROUPS` (mỗi nhóm một `ToolGroupButton`; `tool_buttons[k]` là nút từng công cụ, nằm trong `_ToolPopup` của nhóm), `set_tools_width` (`_ToolsGrip`, `TOOLS_W`, settings `tools_width`), `TRACK_H` (video 40, audio 38), `TimelineCanvas` (`rows()`, `_paint_headers`, `_paint_auto`/`auto_hit`/`_auto_sel`), `ZoomScrollBar`, `TimelinePanel` (tab sequence, `center_tracks` khi `projectReset`).
+- **`shortcuts.py`**: `Registry` (id `Menu/Sub/Lệnh`, mặc định lấy từ `QAction.shortcuts()`, settings `shortcuts` = JSON chỉ các lệnh đã đổi; menu có `_dynamic` bị bỏ qua), `ShortcutsDialog` (Edit > Keyboard Shortcuts…, Ctrl+Alt+K, F1). `MainWindow.tool_actions`. Lệnh mới thêm bằng `act(...)` trong `_build_menus` tự có mặt trong trình sửa.
 - **`mainwindow.py`**: `fill_panel_menu`/`panel_menu`/`dock_at` + `contextMenuEvent` (chuột phải trong panel không có menu riêng → menu panel), `toggle_fullscreen` (`monitors.FullScreenView`), `set_workspace` (gỡ và dựng lại dock rồi `resizeDocks`), `_dock` (panel trừ monitor có min-height `PANEL_MIN_H` = 72 để monitor kéo xuống được).
 - **Panels** (`editor/panels/`): `monitors.py` (`ProgramView`: tay xoay, Comparison, tay nắm mask, Pen/Bezier `path_handles`, eyedropper `start_pick`), `effect_controls.py` (trái thuộc tính, phải `KeyLanes` + `EcRuler`; `_FxHeaderDrag`; nút Analyze/Track), `project_panel.py` (List/Icon/Freeform, khóa `path`/`sub:<id>`/`seq:<id>`, poster frame; nhóm Freeform lưu ở `project.freeform["__groups__"]` = `[{id, name, keys, stacked, color}]`, `_Free.group_rects`/`paintEvent` vẽ khung, kéo tiêu đề dời cả nhóm, `ProjectPanel.group_selected`/`stack_group`/`rename_group`/`ungroup`), `audio_panels.py` (`EssentialSound`, `AudioMixer`), `info_panels.py`, `transcript_panel.py`, `text_panels.py` (Graphics, Layers, Captions), `seq_settings.py`, `color_widgets.py`.
 
@@ -109,9 +111,8 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 ## 5. Việc tiếp theo
 
-Góp ý của người dùng (17/12/2026), làm lần lượt (1–9, 12 đã xong: cây Effects, nhóm Tools, kéo rộng cột Tools, menu chuột phải Project, marker, sequence từ media, List + sọc màu):
+Góp ý của người dùng (17/12/2026), làm lần lượt (1–10, 12 đã xong: cây Effects, nhóm Tools, kéo rộng cột Tools, menu chuột phải Project, marker, sequence từ media, List + sọc màu):
 
-10. Keyboard Shortcuts: tùy chỉnh phím, mỗi lệnh 1 phím chính + 1 phím phụ (trống mặc định); trùng phím → báo và không cho gán; undo về phím trước.
 11. Xóa từ playhead đến đầu/cuối clip (Ripple Trim Previous/Next Edit to Playhead, Q/W) — kiểm tra đã có chưa, chưa thì thêm.
 
 Còn có thể làm thêm (mục 4): tiếng trong nest lên track audio, send/submix, nhiều layer trong một graphic, tracking xoay/scale. Take thu thật ngắn hơn thời gian bấm khoảng 0,1–0,3 s (micro khởi động); chưa bù.

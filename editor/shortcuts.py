@@ -1,21 +1,273 @@
-"""Keyboard shortcut reference, shown from the editor and the Home screen."""
-from PyQt6.QtWidgets import QMessageBox
+"""Keyboard shortcuts: every menu command (and every tool) has a shortcut and an alternate, both editable in
+Edit > Keyboard Shortcuts… A key used by another command is refused; changes can be undone one by one.
+Settings key "shortcuts": JSON {command id: [shortcut, alternate]} for the commands changed from the defaults."""
+from __future__ import annotations
 
-TEXT = """
-Playback: Space • J / K / L (reverse / stop / forward, press repeatedly to go faster)
-Frames: ← / → (Shift: 5 frames) • ↑ / ↓ previous / next edit point • Home / End
-Marking: I / O mark in / out • Shift+I / Shift+O go to in / out • Ctrl+Shift+X clear • M marker
-Tools: V selection • A track select forward • B ripple edit • N rolling edit • R rate stretch • C razor • Y slip • U slide • P pen • H hand • Z zoom • T type
-Editing: Ctrl+K add edit • Ctrl+Shift+K add edit to all tracks • Q / W ripple trim previous / next
-Delete: Delete • Shift+Delete ripple delete
-Source: , insert • . overwrite (to patched tracks) • Program: ; lift • ' extract (In–Out on targeted tracks)
-Edit: Ctrl+Z / Ctrl+Shift+Z • Ctrl+C / Ctrl+V • Ctrl+Alt+V paste attributes • Ctrl+L link
-Clip: Ctrl+R speed / duration • Ctrl+D video transition • Ctrl+Shift+D audio transition • Ctrl+U make subclip • Ctrl+G / Ctrl+Shift+G group / ungroup
-Graphics: Ctrl+T new text layer
-Timeline: = / - zoom in / out • \\ zoom to sequence • S toggle snapping • Alt+wheel zoom
-Interface: ` maximize panel • Alt+Shift+1…7 switch workspace
-File: Ctrl+I import • Ctrl+S save • Ctrl+M export media • Ctrl+Shift+E export frame""".strip()
+import json
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QAction, QKeySequence
+from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QKeySequenceEdit,
+                             QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
+                             QWidget)
+
+from .recent import settings
+
+
+def norm(seq) -> str:
+    """A key sequence as portable text ("Ctrl+Shift+Z"); "" for none."""
+    if not seq:
+        return ""
+    ks = seq if isinstance(seq, QKeySequence) else QKeySequence(seq)
+    return ks.toString(QKeySequence.SequenceFormat.PortableText)
+
+
+def native(seq: str) -> str:
+    return QKeySequence(seq).toString(QKeySequence.SequenceFormat.NativeText) if seq else ""
+
+
+class Registry:
+    """The editable commands of a window: id -> (QAction, label, default [shortcut, alternate])."""
+
+    def __init__(self):
+        self.items: dict[str, tuple] = {}
+
+    def add(self, cid: str, action: QAction, label: str):
+        keys = [norm(k) for k in action.shortcuts()][:2]
+        self.items[cid] = (action, label, (keys + ["", ""])[:2])
+
+    def add_menu(self, menu, path=""):
+        """Every action of a menu tree; id = "Menu/Sub/Command" (ampersands and ellipses dropped)."""
+        clean = lambda t: t.replace("&", "").replace("…", "").strip()
+        for a in menu.actions():
+            if a.isSeparator() or not a.text():
+                continue
+            if a.menu() is not None:
+                if getattr(a.menu(), "_dynamic", False):
+                    continue
+                self.add_menu(a.menu(), f"{path}{clean(a.text())}/")
+            else:
+                cid = path + clean(a.text())
+                if cid not in self.items:
+                    self.add(cid, a, f"{path.replace('/', ' › ')}{clean(a.text())}")
+
+    def current(self) -> dict:
+        return {cid: ([norm(k) for k in a.shortcuts()][:2] + ["", ""])[:2] for cid, (a, _, _) in self.items.items()}
+
+    def defaults(self) -> dict:
+        return {cid: list(d) for cid, (_, _, d) in self.items.items()}
+
+    def apply(self, mapping: dict):
+        for cid, pair in mapping.items():
+            if cid in self.items:
+                self.items[cid][0].setShortcuts([QKeySequence(k) for k in pair if k])
+
+    def load(self):
+        """Apply the user's saved shortcuts over the defaults (unknown or clashing entries are skipped)."""
+        try:
+            saved = json.loads(settings().value("shortcuts", "{}") or "{}")
+        except (TypeError, ValueError):
+            saved = {}
+        mapping = self.defaults()
+        mine = [cid for cid, pair in saved.items() if cid in mapping and isinstance(pair, list)]
+        for cid in mine:
+            mapping[cid] = ([str(k or "") for k in saved[cid]] + ["", ""])[:2]
+        for cid in mine:                   # a saved key that now clashes (e.g. a new default): drop it
+            for slot, k in enumerate(mapping[cid]):
+                if k and self.conflict(mapping, cid, k, slot):
+                    mapping[cid][slot] = ""
+        self.apply(mapping)
+
+    def save(self, mapping: dict):
+        d = self.defaults()
+        changed = {cid: pair for cid, pair in mapping.items() if cid in d and list(pair) != d[cid]}
+        settings().setValue("shortcuts", json.dumps(changed))
+
+    def conflict(self, mapping: dict, cid: str, key: str, slot: int) -> str | None:
+        """Label of the command already using ``key`` (other than this command's own ``slot``), else None."""
+        if not key:
+            return None
+        for other, pair in mapping.items():
+            for s, k in enumerate(pair):
+                if k == key and (other != cid or s != slot):
+                    return self.items[other][1] if other in self.items else other
+        return None
+
+
+class ShortcutsDialog(QDialog):
+    """Command | Shortcut | Alternate. Pick a row, press keys in a field; a key in use is refused with a
+    message. Undo steps back through the changes; Reset restores the defaults. OK applies and saves."""
+
+    def __init__(self, reg: Registry, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Keyboard Shortcuts")
+        self.resize(720, 560)
+        self.reg = reg
+        self.map = reg.current()
+        self.undo_stack: list[dict] = []
+        self.quiet = False          # tests: no message boxes
+        self.last_conflict = None
+        v = QVBoxLayout(self)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search commands or keys…")
+        self.search.textChanged.connect(self.fill)
+        v.addWidget(self.search)
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Command", "Shortcut", "Alternate"])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.setColumnWidth(1, 150)
+        self.table.setColumnWidth(2, 150)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.currentCellChanged.connect(lambda *_: self._load_editors())
+        v.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        self.cmd = QLabel("")
+        self.cmd.setMinimumWidth(200)
+        row.addWidget(self.cmd, 1)
+        self.edits = []
+        for slot, name in enumerate(("Shortcut", "Alternate")):
+            row.addWidget(QLabel(name + ":"))
+            ed = QKeySequenceEdit()
+            try:
+                ed.setMaximumSequenceLength(1)
+            except AttributeError:
+                pass
+            ed.setFixedWidth(130)
+            ed.editingFinished.connect(lambda s=slot: self._edited(s))
+            row.addWidget(ed)
+            clr = QPushButton("Clear")
+            clr.clicked.connect(lambda _, s=slot: self.assign(self.current_id(), s, ""))
+            row.addWidget(clr)
+            self.edits.append(ed)
+        v.addLayout(row)
+        bottom = QHBoxLayout()
+        self.undo_b = QPushButton("Undo")
+        self.undo_b.setToolTip("Step back to the shortcut before the last change")
+        self.undo_b.clicked.connect(self.undo)
+        bottom.addWidget(self.undo_b)
+        reset = QPushButton("Reset to Defaults")
+        reset.clicked.connect(self.reset_defaults)
+        bottom.addWidget(reset)
+        bottom.addStretch(1)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        bottom.addWidget(bb)
+        v.addLayout(bottom)
+        self.fill()
+
+    # ------------------------------------------------ table
+    def fill(self, *_):
+        q = self.search.text().strip().lower()
+        cur = self.current_id()
+        rows = [(cid, lab) for cid, (_, lab, _) in self.reg.items.items()
+                if not q or q in lab.lower() or any(q in native(k).lower() for k in self.map[cid])]
+        self.table.setRowCount(len(rows))
+        for r, (cid, lab) in enumerate(rows):
+            it = QTableWidgetItem(lab)
+            it.setData(Qt.ItemDataRole.UserRole, cid)
+            self.table.setItem(r, 0, it)
+            for slot in (0, 1):
+                k = self.map[cid][slot]
+                cell = QTableWidgetItem(native(k))
+                if k != self.reg.items[cid][2][slot]:
+                    f = cell.font()
+                    f.setBold(True)
+                    cell.setFont(f)
+                    cell.setToolTip(f"Default: {native(self.reg.items[cid][2][slot]) or '(none)'}")
+                self.table.setItem(r, 1 + slot, cell)
+            if cid == cur:
+                self.table.setCurrentCell(r, 0)
+        self.undo_b.setEnabled(bool(self.undo_stack))
+        self._load_editors()
+
+    def row_of(self, cid):
+        for r in range(self.table.rowCount()):
+            if self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) == cid:
+                return r
+        return -1
+
+    def select(self, cid):
+        r = self.row_of(cid)
+        if r < 0:
+            self.search.setText("")
+            r = self.row_of(cid)
+        self.table.setCurrentCell(r, 0)
+
+    def current_id(self):
+        it = self.table.item(self.table.currentRow(), 0) if self.table.currentRow() >= 0 else None
+        return it.data(Qt.ItemDataRole.UserRole) if it is not None else None
+
+    def _load_editors(self):
+        cid = self.current_id()
+        self.cmd.setText(self.reg.items[cid][1] if cid else "")
+        for slot, ed in enumerate(self.edits):
+            ed.blockSignals(True)
+            ed.setKeySequence(QKeySequence(self.map[cid][slot]) if cid else QKeySequence())
+            ed.setEnabled(cid is not None)
+            ed.blockSignals(False)
+
+    def _edited(self, slot):
+        cid = self.current_id()
+        if cid is not None:
+            self.assign(cid, slot, norm(self.edits[slot].keySequence()))
+
+    # ------------------------------------------------ changes
+    def assign(self, cid, slot, key) -> str | None:
+        """Set a shortcut; returns the label of the command that already uses the key (nothing changes)."""
+        if cid is None:
+            return None
+        key = norm(key)
+        other = self.reg.conflict(self.map, cid, key, slot)
+        self.last_conflict = other
+        if other:
+            if not self.quiet:
+                QMessageBox.warning(self, "Keyboard Shortcuts",
+                                    f"{native(key)} is already used by “{other}”.\n"
+                                    "Clear it there first, or choose another key.")
+            self._load_editors()
+            return other
+        if self.map[cid][slot] == key:
+            return None
+        self.undo_stack.append({cid: list(self.map[cid])})
+        self.map[cid][slot] = key
+        self.fill()
+        return None
+
+    def undo(self):
+        if not self.undo_stack:
+            return
+        snap = self.undo_stack.pop()
+        for cid, pair in snap.items():
+            self.map[cid] = list(pair)
+        if len(snap) == 1:
+            self.select(next(iter(snap)))
+        self.fill()
+
+    def reset_defaults(self):
+        d = self.reg.defaults()
+        if d == self.map:
+            return
+        self.undo_stack.append({cid: list(p) for cid, p in self.map.items()})
+        self.map = d
+        self.fill()
+
+    def accept(self):
+        self.reg.apply(self.map)
+        self.reg.save(self.map)
+        super().accept()
+
+
+TEXT = """Every command's keys can be changed in Edit > Keyboard Shortcuts… (Ctrl+Alt+K).
+Playback: Space • J / K / L • ← / → step • ↑ / ↓ edit points • Home / End
+Marking: I / O • M marker • Tools: V A B N R C Y U P H Z T
+Editing: Ctrl+K add edit • Q / W ripple trim previous / next to the playhead
+File: Ctrl+I import • Ctrl+S save • Ctrl+M export"""
 
 
 def show(parent):
+    """Reference card (Home screen); the editor opens from the editor window."""
     QMessageBox.information(parent, "Keyboard Shortcuts", TEXT)

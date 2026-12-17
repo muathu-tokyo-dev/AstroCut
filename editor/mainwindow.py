@@ -475,6 +475,7 @@ class MainWindow(QMainWindow):
         act(m, "New Project", self.new_project, "Ctrl+Alt+N")
         act(m, "Open Project…", self.open_project, "Ctrl+O")
         self.recent_menu = m.addMenu("Open Recent")
+        self.recent_menu._dynamic = True        # rebuilt on use: not in Keyboard Shortcuts
         self._fill_recent()
         act(m, "Save", self.save_project, "Ctrl+S")
         act(m, "Save As…", lambda: self.save_project(True), "Ctrl+Shift+S")
@@ -504,6 +505,8 @@ class MainWindow(QMainWindow):
         act(m, "Ripple Delete", lambda: s.delete(ripple=True), ["Shift+Delete", "Alt+Backspace"])
         act(m, "Select All", lambda: s.select([c.id for c in s.project.clips], linked=False), "Ctrl+A")
         act(m, "Deselect All", lambda: s.select([]), "Ctrl+Shift+A")
+        m.addSeparator()
+        act(m, "Keyboard Shortcuts…", self.show_shortcuts, "Ctrl+Alt+K")
 
         m = mb.addMenu("C&lip")
         act(m, "Speed / Duration…", self.speed_dialog, "Ctrl+R")
@@ -584,13 +587,14 @@ class MainWindow(QMainWindow):
         act(m, "Maximize / Restore Panel", self.toggle_maximize, "`")
         act(m, "Full Screen", self.toggle_fullscreen, "Ctrl+`")
         m.addSeparator()
-        for key, _, sc in TOOLS:
-            if not sc:
-                continue
-            a = QAction(self)
-            a.setShortcut(QKeySequence(sc))
+        self.tool_actions = {}
+        for key, tip, sc in TOOLS:          # window-wide tool keys (editable in Keyboard Shortcuts)
+            a = QAction(tip.split("\n")[0].split(" (")[0], self)
+            if sc:
+                a.setShortcut(QKeySequence(sc))
             a.triggered.connect(lambda _, k=key: s.set_tool(k))
             self.addAction(a)
+            self.tool_actions[key] = a
 
         m = mb.addMenu("&Window")
         wm = m.addMenu("Workspace")
@@ -605,6 +609,14 @@ class MainWindow(QMainWindow):
 
         m = mb.addMenu("&Help")
         act(m, "Keyboard Shortcuts", self.show_shortcuts, "F1")
+        # every command above (and the tools) can be re-keyed; the user's keys are applied now
+        self.shortcut_reg = shortcuts.Registry()
+        for a in mb.actions():
+            if a.menu() is not None:
+                self.shortcut_reg.add_menu(a.menu(), a.text().replace("&", "") + "/")
+        for key, a in self.tool_actions.items():
+            self.shortcut_reg.add(f"Tools/{a.text()}", a, f"Tools › {a.text()}")
+        self.shortcut_reg.load()
         act(m, "About AstroCut", lambda: QMessageBox.about(
             self, "AstroCut", "AstroCut – non-linear video editor.\nPython + PyQt6 + FFmpeg."))
 
@@ -1960,4 +1972,5 @@ class MainWindow(QMainWindow):
         self.statusBar().clearMessage()
 
     def show_shortcuts(self):
-        shortcuts.show(self)
+        dlg = shortcuts.ShortcutsDialog(self.shortcut_reg, self)
+        dlg.exec()
