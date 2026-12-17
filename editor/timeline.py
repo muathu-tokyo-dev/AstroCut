@@ -1876,6 +1876,8 @@ class TimelineCanvas(QWidget):
             m.addAction("Un-nest", lambda: self.s.unnest(c))
         if c.kind in ("video", "audio"):
             m.addAction("Make Subclip… (Ctrl+U)", lambda: win.make_subclip())
+        if c.kind in ("video", "audio", "image") and c.path in self.pr.media:
+            m.addAction("Replace Footage… (Ctrl+H)", lambda: win.replace_footage(c.path))
         m.addAction("Copy (Ctrl+C)", self.s.copy_selection)
         m.addAction("Paste Attributes (Ctrl+Alt+V)", self.s.paste_attributes)
         m.addAction("Rename…", lambda: self._rename_clip(c))

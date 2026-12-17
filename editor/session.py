@@ -229,6 +229,67 @@ class Session(QObject):
             self.message.emit(f"{m.display} is shorter than before: clips past its end show nothing.", 6000)
         return True
 
+    def replace_footage(self, old: str, new: str) -> bool:
+        """Replace Footage: the Project item `old` (and every clip in every sequence and every subclip that
+        uses it) now uses the file `new`. In / out points are clamped to the new file's duration. One undo step."""
+        pr = self.project
+        m = pr.media.get(old)
+        if m is None or not new or not os.path.isfile(new):
+            return False
+        new = self.canon(os.path.normpath(new))
+        if new == old:
+            return False
+        info = None
+        if fu.ffmpeg_ok():
+            try:
+                info = fu.probe(new)
+            except Exception as ex:
+                self.message.emit(f"Cannot use {os.path.basename(new)}: {ex}", 6000)
+                return False
+        if info is not None and info.kind != m.kind:
+            self.message.emit(f"{os.path.basename(new)} is {info.kind}, but {m.display} is {m.kind}.", 6000)
+            return False
+        pr.media.pop(old)
+        if new in pr.media:              # the file is in the project already: its item takes over
+            m = pr.media[new]
+        else:
+            m.path = new
+            if info is not None:
+                for k in ("duration", "width", "height", "fps", "has_audio", "audio_streams"):
+                    setattr(m, k, getattr(info, k))
+            m.proxy = ""                 # the proxy was made from the old file
+            m.poster = -1.0
+            pr.media[new] = m
+        self._replace_path(old, new)
+        if m.kind in ("video", "audio") and m.duration > 0:
+            dur = m.duration
+
+            def clamp(inp, sd, speed):
+                sp = max(1e-6, speed)
+                inp = min(max(0.0, inp), max(0.0, dur - MIN_CLIP * sp))
+                return inp, max(MIN_CLIP, min(sd, (dur - inp) / sp))
+            for c in pr.clips:
+                if c.path == new and c.kind in ("video", "audio"):
+                    c.in_point, c.duration = clamp(c.in_point, c.duration, c.speed)
+            for d in pr.packed.values():
+                for c in d.get("clips", []):
+                    if c.get("path") == new and c.get("kind") in ("video", "audio"):
+                        c["in_point"], c["duration"] = clamp(c.get("in_point", 0.0), c.get("duration", 0.0),
+                                                             c.get("speed", 1.0))
+            for x in pr.subclips:
+                if x.get("path") == new:
+                    a = min(max(0.0, x.get("in", 0.0)), max(0.0, dur - MIN_CLIP))
+                    x["in"], x["out"] = round(a, 4), round(max(a + MIN_CLIP, min(x.get("out", dur), dur)), 4)
+        self._relinks[new] = old
+        media_missing(new, fresh=True)
+        self.offline.discard(old)
+        self.audio_version += 1
+        self.commit()
+        self.structureChanged.emit()
+        self.offlineChanged.emit()
+        self.selectionChanged.emit()
+        return True
+
     def remove_media(self, paths) -> int:
         """Remove Project items and every clip / subclip that uses them (all sequences); returns the number
         of clips removed. Used for offline media nobody wants back (undo restores them)."""
