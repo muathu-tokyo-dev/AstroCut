@@ -7,7 +7,8 @@ import os
 from PyQt6.QtCore import QEvent, QElapsedTimer, QMimeData, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QDrag, QImage, QPainter, QPen, QPixmap, QPolygonF
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
-from PyQt6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget, QStyle
+from PyQt6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMenu, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
+                             QStyle)
 
 from .. import theme
 from ..model import MediaInfo
@@ -309,6 +310,7 @@ class DragHandle(QToolButton):
 
 class SourceMonitor(QWidget):
     insertRequested = pyqtSignal(str, float, float, str)   # path, in, out, mode
+    loaded = pyqtSignal(str)                                # the clip's name (panel title "Source: <name>")
 
     def __init__(self, assets=None):
         super().__init__()
@@ -401,6 +403,7 @@ class SourceMonitor(QWidget):
         self.media = m
         self.in_pt, self.out_pt = in_pt, out_pt
         self.name.setText(m.name)
+        self.loaded.emit(m.name)
         self.view.native = (m.width, m.height) if m.width and m.height else None
         self.view.pan = QPointF(0, 0)
         self.drag_v.setEnabled(m.kind in ("video", "image"))
@@ -1205,7 +1208,16 @@ class ProgramMonitor(QWidget):
         self.dur = QLabel("00:00:00:00")
         self.dur.setObjectName("Duration")
         self.zoom = _zoom_combo(self.view)
-        v.addLayout(_info_row(self.tc, self.zoom, None, self.quality, self.proxy, self.dur))
+        # Settings (wrench), like Premiere's monitor settings menu
+        self.wrench = QToolButton()
+        self.wrench.setObjectName("MonitorSettings")
+        self.wrench.setIcon(theme.icon("wrench", 16, "#b4b4b4"))
+        self.wrench.setToolTip("Settings")
+        self.wrench.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.settings_menu = QMenu(self.wrench)
+        self.settings_menu.aboutToShow.connect(self._fill_settings)
+        self.wrench.setMenu(self.settings_menu)
+        v.addLayout(_info_row(self.tc, self.zoom, None, self.quality, self.wrench, self.proxy, self.dur))
         # Comparison View bar (shown while comparing)
         self.ref_t = 0.0
         self.compare_bar = QWidget()
@@ -1269,6 +1281,26 @@ class ProgramMonitor(QWidget):
         v.addLayout(ctr)
 
     compareChanged = pyqtSignal()
+
+    def _fill_settings(self):
+        """The wrench menu: playback resolution and the monitor's view options."""
+        m = self.settings_menu
+        m.clear()
+        res = m.addMenu("Playback Resolution")
+        for i in range(self.quality.count()):
+            a = res.addAction(self.quality.itemText(i), lambda i=i: self.quality.setCurrentIndex(i))
+            a.setCheckable(True)
+            a.setChecked(i == self.quality.currentIndex())
+        m.addSeparator()
+        for text, btn, fn in (("Safe Margins", self.btn_safe, self._toggle_safe),
+                              ("Comparison View", self.btn_compare, self.toggle_compare),
+                              ("Enable Proxies", self.proxy, self.proxy.toggle)):
+            a = m.addAction(text, fn)
+            a.setCheckable(True)
+            a.setChecked(btn.isChecked())
+        m.addSeparator()
+        m.addAction("Export Frame…", lambda: self.ctl.export_frame())
+        m.addAction("Full Screen", lambda: self.ctl.toggle_fullscreen())
 
     def toggle_compare(self):
         on = not self.view.compare

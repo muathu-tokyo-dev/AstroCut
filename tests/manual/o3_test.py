@@ -15,7 +15,7 @@ sys.path.insert(0, app_dir)
 sys.stdout.reconfigure(encoding="utf-8")
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QMenu
+from PyQt6.QtWidgets import QApplication, QMenu, QTabBar
 app = QApplication(sys.argv)
 from editor.theme import apply_theme
 apply_theme(app)
@@ -236,6 +236,61 @@ check(ms < 500, f"undo is quick ({ms:.0f} ms)")
 s.dirty = False
 fresh()
 check(not w.renderer.readers, "opening another project still closes the decoders")
+
+# ---------------------------------------------------------------- UI like Premiere
+from editor.panels.project_panel import COLUMNS
+bar = w._ws_layout
+check(w.home_button.isVisible() and bar.indexOf(w.home_button) == 0, "Home button at the left of the top bar")
+backs = []
+w.backToStart.connect(lambda: backs.append(1))
+s.dirty = False
+w.home_button.click()
+check(backs == [1], "Home goes back to the start screen")
+w.show()
+pump()
+w.set_workspace("Color")
+check(bar.indexOf(w.ws_menu_button) == bar.indexOf(w.ws_buttons["Color"]) + 1, "≡ sits next to the open workspace")
+m = QMenu()
+w._fill_ws_menu(m)
+acts = [a_ for a_ in m.actions() if a_.text()]
+check([a_.text() for a_ in acts if a_.isChecked()] == ["Color"] and "Reset to Saved Layout" in [a_.text() for a_ in acts],
+      "workspace menu: switch, reset, panels")
+w.set_workspace("Editing")
+pump()
+fresh()
+s.import_files([src])
+pump()
+D = w.docks
+check(D["project"].windowTitle() == "Project: Untitled" and D["program"].windowTitle() == f"Program: {pr().seq_name}"
+      and D["source"].windowTitle() == "Source: (no clips)", "panel titles say what they show")
+w.open_in_source(src)
+pump()
+check(D["source"].windowTitle() == "Source: sample.mp4" and D["source"]._label.text() == "Source: sample.mp4",
+      "Source title follows the clip")
+check(D["effects"].windowTitle() == "Effects", "other panels keep their names")
+tb = next((b for b in w.findChildren(QTabBar) if any(b.tabText(i) == "Source: sample.mp4" for i in range(b.count()))), None)
+check(tb is not None and w.dock_at(tb.mapToGlobal(tb.tabRect(
+    next(i for i in range(tb.count()) if tb.tabText(i) == "Source: sample.mp4")).center())) is D["source"],
+      "tabs show it, and the panel under a tab is still found")
+pp.rebuild()
+pp.set_view(1)
+check(pp.proj_name.text() == "Untitled.hcproj", "project file row")
+check(pp.count.text() == "2 items", f"count ({pp.count.text()})")
+pp.select_key(src)
+pump()
+check(pp.count.text() == "1 of 2 items selected", f"selection count ({pp.count.text()})")
+hdr = pp.tree.header()
+check(COLUMNS[4] == "Frame Rate" and hdr.visualIndex(COLUMNS.index("Media Start")) == 5, "Frame Rate, then Media Start")
+row = next(it for it in pp._all_tree_items() if it.data(0, ROLE_PATH) == src)
+check(row.text(COLUMNS.index("Media Start")) == "00:00:00:00", "Media Start value")
+pg = w.program
+pg._fill_settings()
+names = [a_.text() for a_ in pg.settings_menu.actions() if a_.text()]
+check(names[0] == "Playback Resolution" and "Safe Margins" in names, f"Program wrench menu ({names})")
+next(a_ for a_ in pg.settings_menu.actions() if a_.text() == "Safe Margins").trigger()
+check(pg.view.safe and pg.btn_safe.isChecked(), "wrench: Safe Margins")
+pg._toggle_safe()
+w.grab().save(os.path.join(out, "o3_window.png"))
 
 w.link_action.setChecked(True)
 s.set_linked_selection(True)

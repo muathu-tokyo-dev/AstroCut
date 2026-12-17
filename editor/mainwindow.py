@@ -155,6 +155,8 @@ class MainWindow(QMainWindow):
         tl.addWidget(menu_btn)
         tl.addStretch(1)
         d._title_widget = title_w
+        d._base_title = title
+        d._label = lab
         d._empty_title = QWidget()
         d.setTitleBarWidget(title_w)
         self.docks[key] = d
@@ -209,8 +211,17 @@ class MainWindow(QMainWindow):
         bar = QWidget()
         bar.setObjectName("WorkspaceBar")
         bl = QHBoxLayout(bar)
-        bl.setContentsMargins(10, 0, 10, 0)
+        bl.setContentsMargins(6, 0, 10, 0)
         bl.setSpacing(0)
+        home = QToolButton()
+        home.setObjectName("HomeButton")
+        home.setIcon(theme.icon("home", 18, "#c8c8c8"))
+        home.setToolTip("Home — back to the start screen")
+        home.setCursor(Qt.CursorShape.PointingHandCursor)
+        home.clicked.connect(self.back_to_start)
+        self.home_button = home
+        bl.addWidget(home)
+        bl.addSpacing(8)
         icon_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icon.png")
         if os.path.exists(icon_path):
             mark = QLabel()
@@ -238,6 +249,16 @@ class MainWindow(QMainWindow):
             self.ws_group.addButton(b)
             self.ws_buttons[name] = b
             bl.addWidget(b)
+        self.ws_menu_button = QToolButton()
+        self.ws_menu_button.setObjectName("WsMenu")
+        self.ws_menu_button.setIcon(theme.icon("menu", 14, "#4da3ff"))
+        self.ws_menu_button.setToolTip("Workspace options")
+        self.ws_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        wsm = QMenu(self.ws_menu_button)
+        wsm.aboutToShow.connect(lambda m=wsm: self._fill_ws_menu(m))
+        self.ws_menu_button.setMenu(wsm)
+        bl.addWidget(self.ws_menu_button)
+        self._ws_layout = bl
         bl.addStretch(1)
         exp = QPushButton(" Export")
         exp.setObjectName("Primary")
@@ -258,6 +279,9 @@ class MainWindow(QMainWindow):
         self.settings.setValue("workspace", name)
         if name in self.ws_buttons:
             self.ws_buttons[name].setChecked(True)
+            bl = self._ws_layout
+            bl.removeWidget(self.ws_menu_button)
+            bl.insertWidget(bl.indexOf(self.ws_buttons[name]) + 1, self.ws_menu_button)
         D = self.docks
         for d in D.values():
             self.removeDockWidget(d)
@@ -351,6 +375,38 @@ class MainWindow(QMainWindow):
             self.resizeDocks([D["captions"], D["program"]], [int(W * 0.4), int(W * 0.6)], H)
             self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.6), int(Hh * 0.4)], V)
         QTimer.singleShot(0, self._update_titles)
+
+    def _fill_ws_menu(self, m: QMenu):
+        """The ≡ next to the open workspace: switch, reset it, or open the Window menu's panels."""
+        m.clear()
+        cur = self.settings.value("workspace", "Editing")
+        for name in WORKSPACES:
+            a = m.addAction(name, lambda n=name: self.set_workspace(n))
+            a.setCheckable(True)
+            a.setChecked(name == cur)
+        m.addSeparator()
+        m.addAction("Reset to Saved Layout", lambda: self.set_workspace(cur))
+        pm = m.addMenu("Panels")
+        for key, d in self.docks.items():
+            pm.addAction(d._base_title, lambda k=key: self.show_panel(k))
+
+    def update_panel_titles(self):
+        """Panel names say what they show, like Premiere: "Project: Lesson", "Source: clip.mp4",
+        "Program: Sequence 01" (tabbed panels show it in the tab)."""
+        if not hasattr(self, "docks"):
+            return
+        name = os.path.splitext(os.path.basename(self.s.path))[0] if self.s.path else "Untitled"
+        src = self.source.media.name if self.source.media is not None else "(no clips)"
+        titles = {"project": f"Project: {name}", "source": f"Source: {src}",
+                  "program": f"Program: {self.s.project.seq_name}"}
+        pp = self.project_panel
+        pp.proj_name.setText(os.path.basename(self.s.path) if self.s.path else "Untitled.hcproj")
+        pp.proj_name.setToolTip(self.s.path or "Not saved yet")
+        for key, d in self.docks.items():
+            t = titles.get(key, d._base_title)
+            if d.windowTitle() != t:
+                d.setWindowTitle(t)
+                d._label.setText(t)
 
     def _update_titles(self):
         """Panel đang ghép tab: ẩn tiêu đề riêng (tab đã hiện tên) — giống Premiere."""
@@ -622,7 +678,7 @@ class MainWindow(QMainWindow):
             lambda: self.set_workspace(self.settings.value("workspace", "Editing")))
         m.addSeparator()
         for key, d in self.docks.items():
-            act(m, d.windowTitle(), lambda _, k=key: self.show_panel(k))
+            act(m, d._base_title, lambda _, k=key: self.show_panel(k))
 
         m = mb.addMenu("&Help")
         act(m, "Keyboard Shortcuts", self.show_shortcuts, "F1")
@@ -716,6 +772,7 @@ class MainWindow(QMainWindow):
         self.program.quality.currentIndexChanged.connect(lambda _: self.request_render())
         self.program.zoom.currentIndexChanged.connect(lambda _: self.request_render())
         self.program.proxy.toggled.connect(self._toggle_proxy)
+        self.source.loaded.connect(lambda _: self.update_panel_titles())
         self.effects.applyRequested.connect(self.apply_effect)
         self.graphics_panel.newGraphic.connect(self.new_item)
         self.captions.importSrt.connect(self.import_srt)
@@ -768,6 +825,7 @@ class MainWindow(QMainWindow):
         name = os.path.basename(self.s.path) if self.s.path else "Untitled"
         self.setWindowTitle(f"{'*' if self.s.dirty else ''}{name} — AstroCut")
         self.project_label.setText(f"{name}{' — Edited' if self.s.dirty else ''}  ›  {self.s.project.seq_name}")
+        self.update_panel_titles()
 
     # ================================================================ dự án
     def _confirm_discard(self) -> bool:

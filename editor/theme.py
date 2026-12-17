@@ -123,6 +123,13 @@ QToolBar {{ background: {GUTTER}; border: none; spacing: 0; }}
             border-radius: 0; }}
 #WsButton:hover {{ color: #ffffff; background: transparent; }}
 #WsButton:checked {{ color: {ACCENT_2}; background: transparent; }}
+#WsMenu {{ background: transparent; border: none; padding: 2px; margin-left: -6px; margin-right: 6px; }}
+#WsMenu::menu-indicator {{ image: none; width: 0; }}
+#HomeButton {{ background: transparent; border: none; border-radius: 4px; padding: 5px; }}
+#HomeButton:hover {{ background: #2e2e2e; }}
+#MonitorSettings {{ background: transparent; border: none; padding: 3px; }}
+#MonitorSettings::menu-indicator {{ image: none; width: 0; }}
+#MonitorSettings:hover {{ background: #2e2e2e; border-radius: 3px; }}
 #WsMenuGlyph {{ color: {ACCENT_2}; }}
 
 QMenu {{ background: #262626; border: 1px solid #3a3a3a; padding: 4px 0; }}

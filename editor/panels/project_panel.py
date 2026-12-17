@@ -25,7 +25,9 @@ ROLE_BIN = Qt.ItemDataRole.UserRole + 1
 ROLE_TIP = Qt.ItemDataRole.UserRole + 2
 
 # List View columns; the editable ones map to MediaInfo / subclip fields (Name -> label / name)
-COLUMNS = ["Name", "Type", "Duration", "Frame Size", "FPS", "Scene", "Shot", "Description", "Log Note"]
+# (Media Start is stored last but shown next to Frame Rate, like Premiere)
+COLUMNS = ["Name", "Type", "Duration", "Frame Size", "Frame Rate", "Scene", "Shot", "Description", "Log Note",
+           "Media Start"]
 META_COLS = {0: "label", 5: "scene", 6: "shot", 7: "description", 8: "log_note"}
 SCRUB_FRAMES = 20
 THUMB_MIN, THUMB_MAX = 80, 300      # Icon View thumbnail width range (slider)
@@ -427,9 +429,22 @@ class ProjectPanel(QWidget):
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
+        # the project file, like Premiere's first row ("Lesson.prproj")
+        prow = QWidget()
+        prow.setObjectName("ProjectFileRow")
+        pl = QHBoxLayout(prow)
+        pl.setContentsMargins(8, 5, 8, 1)
+        pl.setSpacing(6)
+        pic = QLabel()
+        pic.setPixmap(theme.icon("filmstrip", 14, "#9a9a9a").pixmap(14, 14))
+        pl.addWidget(pic)
+        self.proj_name = QLabel("Untitled")
+        self.proj_name.setObjectName("Dim")
+        pl.addWidget(self.proj_name, 1)
+        v.addWidget(prow)
         top = QWidget()
         tl = QHBoxLayout(top)
-        tl.setContentsMargins(6, 4, 6, 4)
+        tl.setContentsMargins(6, 3, 6, 4)
         self.count = QLabel("")
         self.count.setObjectName("Dim")
         self.search = QLineEdit()
@@ -460,6 +475,7 @@ class ProjectPanel(QWidget):
         self.tree = _Tree()
         self.tree.project = lambda: self.s.project
         self.tree.setHeaderLabels(COLUMNS)
+        self.tree.header().moveSection(len(COLUMNS) - 1, 5)     # Media Start next to Frame Rate
         self.tree.setColumnWidth(0, 200)
         for c in (5, 6):
             self.tree.setColumnWidth(c, 60)
@@ -525,6 +541,8 @@ class ProjectPanel(QWidget):
         self.free.setMouseTracking(True)
         self.free.scrub_cb = self._scrub
 
+        for view in (self.tree, self.grid, self.free):
+            view.itemSelectionChanged.connect(self.update_count)
         self.stack = QStackedWidget()
         self.stack.addWidget(self.grid)
         self.stack.addWidget(self.tree)
@@ -601,6 +619,7 @@ class ProjectPanel(QWidget):
     def set_view(self, view: int):
         self.stack.setCurrentIndex(view)
         recent.settings().setValue("project_view", view)
+        self.update_count()
 
     def rename_item(self, key: str):
         """Rename a sequence, subclip, bin or clip name (List View edits in place, like F2)."""
@@ -793,8 +812,13 @@ class ProjectPanel(QWidget):
             if off:       # Media Offline: red, with what happened and how to fix it
                 kind = kind.split(" (")[0] + " (offline)"
                 tip = self.s.offline_text(m.path)
+            if key.startswith("sub:"):
+                sc = next((x for x in pr.subclips if "sub:" + x["id"] == key), None)
+                mstart = fmt_tc(sc["in"], pr.fps) if sc else ""
+            else:
+                mstart = "" if m.kind == "image" else fmt_tc(0, pr.fps)
             it = QTreeWidgetItem([name, kind, dur, res, fps, fields["scene"], fields["shot"],
-                                  fields["description"], fields["log_note"]])
+                                  fields["description"], fields["log_note"], mstart])
             it.setData(0, ROLE_PATH, key)
             it.setIcon(0, self._icon(m))
             it.setToolTip(0, tip)
@@ -821,7 +845,24 @@ class ProjectPanel(QWidget):
         self.tree.setSortingEnabled(sorting)
         self._layout_free(placed)
         self._building = False
-        self.count.setText(f"{n} item" if n == 1 else f"{n} items")
+        self._shown = n
+        path = getattr(self.s, "path", None)
+        self.proj_name.setText(os.path.basename(path) if path else "Untitled.hcproj")
+        self.proj_name.setToolTip(path or "Not saved yet")
+        self.update_count()
+
+    def update_count(self):
+        """ "7 items", or "1 of 7 items selected" while something is selected (like Premiere)."""
+        n = getattr(self, "_shown", 0)
+        view = self.stack.currentWidget()
+        if view is self.tree:
+            k = sum(1 for it in self.tree.selectedItems() if it.data(0, ROLE_PATH))
+        else:
+            k = len(view.selectedItems())
+        if k:
+            self.count.setText(f"{k} of {n} item selected" if n == 1 else f"{k} of {n} items selected")
+        else:
+            self.count.setText(f"{n} item" if n == 1 else f"{n} items")
 
     def _layout_free(self, placed):
         """Saved Freeform positions; new items go in rows below everything placed so far."""
