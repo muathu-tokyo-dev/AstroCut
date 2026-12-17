@@ -1224,6 +1224,8 @@ class ProjectPanel(QWidget):
                     m.addAction("Clear Poster Frame", lambda: self.clear_poster_frame(paths[0]))
             if not paths[0].startswith(("seq:", "syn:")):
                 m.addAction("Create Proxies", lambda: self._proxy(paths))
+            if len(paths) == 1 and self._real(paths[0]) in pr.media:
+                m.addAction("Replace Footage…", lambda: self.window().replace_footage(paths[0]))
         # new
         m.addSeparator()
         m.addMenu(self.new_item_menu(m))

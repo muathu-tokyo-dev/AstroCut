@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (54 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (58 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -60,6 +60,10 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | n1 / n2 | Bản xuất theo đường cong keyframe âm lượng (sai số < 0,01); bus track (limiter, pan nối tiếp, ducking) |
 | | o4 | Hàng Mix (dB, kéo/gõ/Alt/bánh xe/menu, undo, mỗi sequence riêng, lưu); fader Master; live mix + bản xuất đúng −6 dB; nút S trên đồng hồ âm thanh; nút thư mục Project một nút |
 | Phát video | o5 | `StreamReader` (khung đúng như `CvReader`, đọc trước `AHEAD`, nhảy ngắn không khởi động lại, lùi/nhảy xa thì khởi động lại, quá cuối file, lùi về phần mềm, đóng tiến trình); `hw_capture`; Renderer warm/preroll ở điểm cắt/`stop_streams`; MainWindow phát bằng stream, thumbnail không dừng phát / không tạo bước History, công tắc GPU |
+| Media & tiếng (18/12) | q1 | Replace Footage (menu chuột phải Project, menu Clip Ctrl+H, menu clip timeline): mọi clip ở mọi sequence (cả sequence đóng) và subclip dùng file mới, in/out kẹp theo độ dài mới, khác loại bị từ chối, một bước undo/redo, lưu/mở |
+| | q2 | Keyframe âm lượng trên hàng Mix (dải cao su dB): Ctrl+click/Pen thêm điểm, kéo, Ctrl+click chọn nhiều, Delete/Alt+click xóa, undo; mỗi sequence riêng, lưu/mở; không vào stem; live mix và bản xuất đo đúng (0/−6/−12 dB, cộng với Mix) |
+| | q3 | Tiêu đề panel Timeline = "Timeline: <tên sequence>" (đổi tên, sequence mới/chuyển/xóa, undo, đổi workspace, mở project); menu Window vẫn là "Timeline" |
+| | q4 | Bù trễ voice-over: `MicRecorder.note_duration` đo trễ (không mở micro), cài đặt "Latency compensation (ms)" (Auto/số cố định/0), take dời muộn hơn, take vẫn xếp chồng (bộ ghi giả) |
 | Voice-over | h4 / k6 / k14 | Voice-over (bộ ghi giả); đếm ngược, pre-roll, hủy; nhiều take (`Clip.takes`, `Session.set_take`) |
 | Text | m6 | Text-Based Editing |
 | Tổng hợp 17/12 | o3 | Color Matte theo Motion; kéo clip đè = ghi đè; Linked Selection; menu Project (View đầu, Properties cuối); tốc độ video chồng (song song, decoder mỗi clip chồng, bỏ layer bị che — ảnh giống hệt); undo nhẹ; UI kiểu Premiere (Home, ≡ workspace, tiêu đề panel, "1 of N items selected", cột Frame Rate/Media Start, menu cờ lê) |

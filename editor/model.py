@@ -568,6 +568,14 @@ def db_gain(db: float) -> float:
     return 0.0 if db <= MIX_MIN_DB + 1e-9 else 10 ** (db / 20)
 
 
+def mix_curve_gain(keys: list, t):
+    """Linear gain of the Mix row's volume keyframes at time(s) t (numpy array or float); dB interpolated
+    linearly, held before the first / after the last key, <= MIX_MIN_DB = silent."""
+    import numpy as np
+    db = np.interp(t, [k[0] for k in keys], [k[1] for k in keys])
+    return np.where(db <= MIX_MIN_DB + 1e-6, 0.0, np.power(10.0, db / 20.0))
+
+
 def fmt_db(db: float) -> str:
     """Mix volume as Premiere shows it: "0.0", "-6.0", "+3.5"… and "-∞" when silent."""
     if db <= MIX_MIN_DB + 1e-9:
@@ -594,6 +602,8 @@ class Project:
     transcript: list = field(default_factory=list)
     # the sequence's Mix track (master) volume in dB, like Premiere's "Mix 0.0"; <= MIX_MIN_DB = silent
     master_volume: float = 0.0
+    # volume keyframes on the Mix row: [[t (sequence time), dB], ...], linear in dB, added to master_volume
+    mix_keys: list = field(default_factory=list)
     # Clip > Make Subclip: {"id", "name", "path", "in", "out", "bin"} (a range of a media file)
     subclips: list = field(default_factory=list)
     # Project panel Freeform View: item key (media path or "sub:<id>") -> [x, y]
@@ -628,7 +638,8 @@ class Project:
                 "tracks": [asdict(t) for t in self.tracks], "clips": [asdict(c) for c in self.clips],
                 "markers": copy.deepcopy(self.markers), "in_point": self.in_point, "out_point": self.out_point,
                 "patch_video": self.patch_video, "patch_audio": self.patch_audio,
-                "transcript": copy.deepcopy(self.transcript), "master_volume": self.master_volume}
+                "transcript": copy.deepcopy(self.transcript), "master_volume": self.master_volume,
+                "mix_keys": copy.deepcopy(self.mix_keys)}
 
     def _unpack(self, d: dict) -> None:
         def build(klass, data):
@@ -649,6 +660,7 @@ class Project:
         self.patch_audio = d.get("patch_audio", "")
         self.transcript = copy.deepcopy(d.get("transcript", []))
         self.master_volume = float(d.get("master_volume", 0.0))
+        self.mix_keys = [[float(k[0]), float(k[1])] for k in d.get("mix_keys", [])]
 
     def seq_data(self, sid: str) -> dict | None:
         """A sequence's content (SEQ_FIELDS). The open one is packed fresh; others are the stored dicts."""

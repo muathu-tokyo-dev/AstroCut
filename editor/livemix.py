@@ -28,7 +28,7 @@ from PyQt6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 
 from . import ffmpeg_utils as fu
 from . import sound
-from .model import Project, db_gain, media_missing
+from .model import Project, db_gain, media_missing, mix_curve_gain
 
 SR = 48000
 REST = "__rest__"       # stem key of the audio inside nests
@@ -65,6 +65,7 @@ def stem_project(project: Project, tid: str | None, copy_: bool = True, all_trac
     else:
         p = Project.from_dict(project.to_dict())
     p.master_volume = 0.0          # the Mix track is applied live, like the faders
+    p.mix_keys = []
     for t in p.tracks:
         if t.kind != "audio":
             continue
@@ -217,6 +218,9 @@ class LiveMix(QObject):
         mg = db_gain(getattr(project, "master_volume", 0.0))     # the sequence's Mix track
         if abs(mg - 1) > 1e-6:
             out *= mg
+        mk = getattr(project, "mix_keys", None)
+        if mk:                                                   # its volume keyframes
+            out *= mix_curve_gain(mk, (s0 + np.arange(n)) / SR).astype(np.float32)[:, None]
         return out
 
     def levels(self, project: Project, t: float, rate: int = 60) -> tuple[float, float]:

@@ -12,9 +12,9 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (17/12/2026)
 
-**Xong và có test:** toàn bộ bảng gap của đặc tả PDF "Giao diện Premiere Pro…"; các đợt góp ý của người dùng: cột Tools, Effects tree, phím tắt, markers, Full Screen, Trim to Playhead, Media Offline + Link Media, New Item synthetic, trim/menu/Properties clip; Color Matte theo Motion, undo nhẹ, video chồng nhanh, kéo clip đè = ghi đè, Linked Selection, giao diện kiểu Premiere; hàng Mix (master) + nút S đồng hồ âm thanh; **phát video bằng GPU** (`editor/playback.py`: FFmpeg `-hwaccel d3d11va` chạy nền, preroll ở điểm cắt, công tắc "Hardware Decoding (GPU)" trong menu cờ lê; 1080p 28,6 → ~7 ms/khung, 4K phát được, điểm cắt 457 → 35 ms) — test `o5`. Cả bộ 54 test đạt (commit chứa dòng này).
+**Xong và có test:** toàn bộ bảng gap của đặc tả PDF "Giao diện Premiere Pro…"; các đợt góp ý của người dùng: cột Tools, Effects tree, phím tắt, markers, Full Screen, Trim to Playhead, Media Offline + Link Media, New Item synthetic, trim/menu/Properties clip; Color Matte theo Motion, undo nhẹ, video chồng nhanh, kéo clip đè = ghi đè, Linked Selection, giao diện kiểu Premiere; hàng Mix (master) + nút S đồng hồ âm thanh; **phát video bằng GPU** (`editor/playback.py`: FFmpeg `-hwaccel d3d11va` chạy nền, preroll ở điểm cắt, công tắc "Hardware Decoding (GPU)" trong menu cờ lê; 1080p 28,6 → ~7 ms/khung, 4K phát được, điểm cắt 457 → 35 ms) — test `o5`; Replace Footage (Ctrl+H), keyframe âm lượng trên hàng Mix, tiêu đề "Timeline: <sequence>", bù trễ take voice-over (Auto/ms) — test `q1…q4`. Cả bộ 58 test đạt (commit chứa dòng này).
 
-**Nhánh worktree của agent (chưa merge, xem `git worktree list`):** Replace Footage, keyframe âm lượng trên hàng Mix, tab Timeline mang tên sequence, bù trễ take voice-over — test `q1…q4`. Agent đó có thể sửa HANDOFF theo bố cục cũ: khi merge, chuyển nội dung vào đúng file mới.
+**Chưa thử với thiết bị thật:** bù trễ voice-over chỉ chạy với bộ ghi giả — lần đầu thu bằng micro thật (hỏi người dùng trước) cần kiểm tra take có khớp hình không.
 
 **Báo cáo agent kiểm tra (17/12, đã kiểm chứng bằng đo, chưa sửa):** (1) trộn tiếng toàn bộ chậm O(n²) vì `adelay` mỗi clip trong một `amix` (600 clip: 117 s); (2) >~330 file thì dòng lệnh FFmpeg vượt 32 767 ký tự → `_start_mix`/luồng stem không bắt lỗi, `_mixing` kẹt True, không phát được nữa; (3) không xóa thư mục tạm (`MainWindow.tmp`, `Assets.tmp`, `astrocut_export_*`); (4) nhập nhiều file chặn UI (ffprobe trên luồng UI + dựng lại Project panel mỗi file); (5) undo 600 clip ~600 ms (3 lần dựng lại panel, `_pack_active` lặp); (6) mỗi bước History ~1 MB; (7) timeline vẽ lại toàn bộ mỗi lần playhead đi; (8) kéo clip deepcopy mọi clip mỗi lần di chuột; (9) `neighbors` O(n²) trong `transition_mods`; (10) Effect Controls dựng lại khi chọn clip. Không mục nào cần C/C++.
 
@@ -27,16 +27,15 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo (theo thứ tự)
 
-1. Review rồi merge nhánh worktree; chạy cả bộ; cập nhật 3 tài liệu.
-2. Sửa các mục báo cáo kiểm tra ở §3, ưu tiên (2) kẹt `_mixing` và (3) thư mục tạm, rồi (1), (4), (5), (7)–(9); mỗi mục kèm test/đo trước–sau.
-3. Cân nhắc: xuất video giải mã bằng GPU (`PipeReader` + `playback.hw_args()`), ghép layer trên GPU (OpenGL) nếu đo thấy cần.
+1. Sửa các mục báo cáo kiểm tra ở §3, ưu tiên (2) kẹt `_mixing` và (3) thư mục tạm, rồi (1), (4), (5), (7)–(9); mỗi mục kèm test/đo trước–sau.
+2. Cân nhắc: xuất video giải mã bằng GPU (`PipeReader` + `playback.hw_args()`), ghép layer trên GPU (OpenGL) nếu đo thấy cần.
 
 **Tùy chọn (chưa ai yêu cầu):** Offline File (New Item), Pixel Aspect Ratio khác vuông, hiệu ứng Timecode, dạng sóng thật cho Bars and Tone trong Project, tiếng nest lên track audio, send/submix, nhiều layer trong một graphic, tracking xoay/scale, hai hàng nút transport, Button Editor "+" trên monitor. Giới hạn đã biết: TECHNICAL_MAP §10.
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 54 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 58 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

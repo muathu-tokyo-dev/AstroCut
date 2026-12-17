@@ -393,13 +393,14 @@ class MainWindow(QMainWindow):
 
     def update_panel_titles(self):
         """Panel names say what they show, like Premiere: "Project: Lesson", "Source: clip.mp4",
-        "Program: Sequence 01" (tabbed panels show it in the tab)."""
+        "Program: Sequence 01", "Timeline: Sequence 01" (tabbed panels show it in the tab)."""
         if not hasattr(self, "docks"):
             return
         name = os.path.splitext(os.path.basename(self.s.path))[0] if self.s.path else "Untitled"
         src = self.source.media.name if self.source.media is not None else "(no clips)"
         titles = {"project": f"Project: {name}", "source": f"Source: {src}",
-                  "program": f"Program: {self.s.project.seq_name}"}
+                  "program": f"Program: {self.s.project.seq_name}",
+                  "timeline": f"Timeline: {self.s.project.seq_name}"}
         pp = self.project_panel
         pp.proj_name.setText(os.path.basename(self.s.path) if self.s.path else "Untitled.hcproj")
         pp.proj_name.setToolTip(self.s.path or "Not saved yet")
@@ -588,6 +589,7 @@ class MainWindow(QMainWindow):
         act(m, "Enable / Disable Clip", lambda: s.toggle_enabled(), "Shift+E")
         m.addSeparator()
         act(m, "Make Subclip…", self.make_subclip, "Ctrl+U")
+        act(m, "Replace Footage…", lambda: self.replace_footage(), "Ctrl+H")
         act(m, "Group", s.group_selected, "Ctrl+G")
         act(m, "Ungroup", s.ungroup_selected, "Ctrl+Shift+G")
         act(m, "Nest…", self.nest)
@@ -908,6 +910,35 @@ class MainWindow(QMainWindow):
         paths = [p for p in paths if self.s.is_offline(p)]
         if paths and confirm_remove(self, self.s, paths):
             self.s.remove_media(paths)
+
+    def replace_footage(self, key: str | None = None) -> bool:
+        """Replace Footage (Project panel right-click, Clip menu): choose another file for a Project item;
+        every clip and subclip using it follows. `key` = media path or "sub:<id>" (None = the selected
+        clip's media). Tests set `_replace_hook(old_path) -> new path` instead of the file dialog."""
+        if key is None:
+            c = next((self.s.project.clip(i) for i in self.s.selected), None)
+            key = c.path if c is not None and c.kind in ("video", "audio", "image") else ""
+        if key and key.startswith("sub:"):
+            sc = self.s.project.subclip(key)
+            key = sc["path"] if sc else ""
+        m = self.s.project.media.get(key) if key else None
+        if m is None:
+            self.statusBar().showMessage("Replace Footage: select a clip or a Project item of a media file.", 4000)
+            return False
+        hook = getattr(self, "_replace_hook", None)
+        if hook is not None:
+            new = hook(key)
+        else:
+            start = os.path.dirname(key) if os.path.isdir(os.path.dirname(key)) else self.project_panel.last_folder()
+            new, _ = QFileDialog.getOpenFileName(self, f"Replace Footage: {m.display}", start, MEDIA_FILTER)
+        if not new:
+            return False
+        ok = self.s.replace_footage(key, new)
+        if ok:
+            self.renderer.clear()
+            self.request_render()
+            self.statusBar().showMessage(f"Replaced {os.path.basename(key)} with {os.path.basename(new)}.", 5000)
+        return ok
 
     def offline_in_sequence(self) -> list:
         return [c for c in self.s.project.clips if c.kind in ("video", "audio", "image") and c.enabled

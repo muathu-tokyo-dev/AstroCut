@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from . import sound
-from .model import Clip, MediaInfo, Project, Track, db_gain, media_kind_from_ext, media_missing
+from .model import MIX_MIN_DB, Clip, MediaInfo, Project, Track, db_gain, media_kind_from_ext, media_missing
 
 APP_DIR = Path(__file__).resolve().parent.parent
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
@@ -459,6 +459,11 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
     # a silent bed sets the length: apad after amix can stall ffmpeg when one source feeds several
     # branches (split / delay), so the mix is never padded afterwards
     tail = f"atrim=start={_n(start)}:end={_n(end)},asetpts=PTS-STARTPTS"
+    mk = getattr(project, "mix_keys", None)
+    if mk:      # Mix row volume keyframes (dB, sequence time: before the trim), linear in dB like LiveMix
+        e = _keyframe_expr(mk, 1.0)
+        tail = (f"{SMALL_FRAMES},volume='if(lte({e},{_n(MIX_MIN_DB + 1e-6)}),0,pow(10,({e})/20))'"
+                f":eval=frame,{tail}")
     mv = getattr(project, "master_volume", 0.0)
     if abs(mv) > 1e-3:                       # the sequence's Mix track
         tail += f",volume={_n(db_gain(mv))}"
