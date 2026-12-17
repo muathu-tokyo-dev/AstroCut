@@ -293,7 +293,7 @@ def _chain(g: _Graph, ch: list[str], lab: str) -> str:
             path = f[6:]
             idx = g.add(("ir", lab, n), ["-i", path])
             tag = f"{lab}ir{n}"
-            out += f"[{tag}];[{tag}][{idx}:a]afir=irnorm=-1:irgain=1:dry=1:wet=1"
+            out += ("" if out else "anull") + f"[{tag}];[{tag}][{idx}:a]afir=irnorm=-1:irgain=1:dry=1:wet=1"
             n += 1
         else:
             out += ("," if out else "") + f
@@ -315,15 +315,47 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
     g = _Graph()
     groups: dict[str, list[str]] = {"dialogue": [], "duck": [], "other": []}
     duck_amount = 0.0
-    for i, c in enumerate(audible_clips(project)):
+    buses: dict = {}       # tracks with an effect rack / automation: their clips are summed first
+    PAN = lambda p_: f"pan=stereo|c0={_n(min(1, 1 - p_))}*c0|c1={_n(min(1, 1 + p_))}*c1"
+
+    def group_of(c):
+        if c.role == "dialogue":
+            return "dialogue"
+        return "duck" if c.role == "music" and c.duck else "other"
+
+    clips = audible_clips(project)
+    # a file used by several clips is opened once and split: ffmpeg can stall when the same file is opened
+    # twice with different input seeks and both streams meet in one amix
+    spans: dict = {}
+    for c in clips:
+        k = (os.path.normcase(os.path.abspath(c.path)), int(c.stream))
+        lo, hi, n = spans.get(k, (c.in_point, c.in_point + c.source_duration, 0))
+        spans[k] = (min(lo, c.in_point), max(hi, c.in_point + c.source_duration), n + 1)
+    shared: dict = {}      # key -> [base, labels, next]
+
+    for i, c in enumerate(clips):
         tr = getattr(c, "_tr", None) or project.track(c.track_id)
-        idx = g.add((c.id, c.in_point, c.source_duration), ["-ss", _n(c.in_point), "-t", _n(c.source_duration), "-i", c.path])
-        ch = ["asetpts=PTS-STARTPTS", *atempo_chain(c.speed),
+        k = (os.path.normcase(os.path.abspath(c.path)), int(c.stream))
+        lo, hi, uses = spans[k]
+        if uses > 1:
+            if k not in shared:
+                idx = g.add(("src",) + k, ["-ss", _n(lo), "-t", _n(hi - lo), "-i", c.path])
+                labs = [f"s{len(shared)}_{j}" for j in range(uses)]
+                g.filters.append(f"[{idx}:a:{k[1]}]asplit={uses}" + "".join(f"[{x}]" for x in labs))
+                shared[k] = [lo, labs, 0]
+            base, labs, nxt = shared[k]
+            shared[k][2] += 1
+            src = f"[{labs[nxt]}]"
+            ch = [f"atrim=start={_n(c.in_point - base)}:duration={_n(c.source_duration)}"]
+        else:
+            idx = g.add((c.id, c.in_point, c.source_duration),
+                        ["-ss", _n(c.in_point), "-t", _n(c.source_duration), "-i", c.path])
+            src = f"[{idx}:a:{int(c.stream)}]"
+            ch = []
+        ch += ["asetpts=PTS-STARTPTS", *atempo_chain(c.speed),
               "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"]
         ch += sound.clip_filters(c)          # Essential Sound: repair, clarity, reverb
-        auto_v, auto_p = sound.track_auto(tr, "volume"), sound.track_auto(tr, "pan")
-        fx = sound.track_filters(tr, f"a{i}")
-        bus = bool(fx or auto_v or auto_p)  # track processing runs after the clip's own chain
+        bus = bool(sound.track_filters(tr) or sound.track_auto(tr, "volume") or sound.track_auto(tr, "pan"))
         gain = 1.0 if bus else tr.volume
         if c.animated("volume"):
             # short frames: the expression is evaluated once per frame (default frames step audibly late)
@@ -331,9 +363,11 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
             ch.append(f"volume='{_keyframe_expr(_dense_keys(c.keyframes['volume']), gain)}':eval=frame")
         elif abs(c.volume * gain - 1) > 1e-3:
             ch.append(f"volume={_n(c.volume * gain)}")
-        pan = max(-1.0, min(1.0, c.pan + (0.0 if bus else tr.pan)))
-        if abs(pan) > 1e-3:
-            ch.append(f"pan=stereo|c0={_n(min(1, 1 - pan))}*c0|c1={_n(min(1, 1 + pan))}*c1")
+        # clip panner, then track panner (in series, like the live mix and Premiere)
+        if abs(c.pan) > 1e-3:
+            ch.append(PAN(max(-1.0, min(1.0, c.pan))))
+        if not bus and abs(tr.pan) > 1e-3:
+            ch.append(PAN(max(-1.0, min(1.0, tr.pan))))
         if c.audio_fade_in > 0:
             ch.append(f"afade=t=in:st=0:d={_n(c.audio_fade_in)}")
         if c.audio_fade_out > 0:
@@ -343,31 +377,40 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
         if ms > 0:
             ch.append(f"adelay={ms}:all=1")
         lab = f"a{i}"
-        if bus:     # from here on t is sequence time, which is what track automation is keyed to
-            ch += fx
+        g.filters.append(f"{src}{_chain(g, ch, lab)}[{lab}]")
+        grp = group_of(c)
+        if c.role == "music" and c.duck:
+            duck_amount = max(duck_amount, c.duck_amount)
+        if bus:
+            key = id(tr) if getattr(c, "_tr", None) is not None else tr.id
+            buses.setdefault(key, (tr, {}))[1].setdefault(grp, []).append(f"[{lab}]")
+        else:
+            groups[grp].append(f"[{lab}]")
+
+    # track buses: the rack, the fader (automation) and the panner run once on the sum of the track's clips
+    # (per role group, so ducking still knows dialogue from music); t is sequence time here
+    for bi, (tr, by_group) in enumerate(buses.values()):
+        auto_v, auto_p = sound.track_auto(tr, "volume"), sound.track_auto(tr, "pan")
+        for grp, labs in by_group.items():
+            blab = f"b{bi}{grp[:2]}"
+            _mix(g, labs, blab + "in")
+            ch = list(sound.track_filters(tr, blab))
             if auto_v:
                 ch += [SMALL_FRAMES, f"volume='{_keyframe_expr(auto_v, 1.0)}':eval=frame"]
             elif abs(tr.volume - 1) > 1e-3:
                 ch.append(f"volume={_n(tr.volume)}")
             if not auto_p and abs(tr.pan) > 1e-3:
-                p_ = max(-1.0, min(1.0, tr.pan))
-                ch.append(f"pan=stereo|c0={_n(min(1, 1 - p_))}*c0|c1={_n(min(1, 1 + p_))}*c1")
-        if auto_p:  # pan automation: one gain curve per channel
-            P = _keyframe_expr(auto_p, 1.0)
-            g.filters.append(f"[{idx}:a:{int(c.stream)}]{_chain(g, ch, lab)},{SMALL_FRAMES},channelsplit=channel_layout=stereo"
-                             f"[{lab}l][{lab}r]")
-            g.filters.append(f"[{lab}l]volume='min(1,1-({P}))':eval=frame[{lab}l2]")
-            g.filters.append(f"[{lab}r]volume='min(1,1+({P}))':eval=frame[{lab}r2]")
-            g.filters.append(f"[{lab}l2][{lab}r2]join=inputs=2:channel_layout=stereo[{lab}]")
-        else:
-            g.filters.append(f"[{idx}:a:{int(c.stream)}]{_chain(g, ch, lab)}[{lab}]")
-        if c.role == "dialogue":
-            groups["dialogue"].append(f"[{lab}]")
-        elif c.role == "music" and c.duck:
-            groups["duck"].append(f"[{lab}]")
-            duck_amount = max(duck_amount, c.duck_amount)
-        else:
-            groups["other"].append(f"[{lab}]")
+                ch.append(PAN(max(-1.0, min(1.0, tr.pan))))
+            if auto_p:  # pan automation: one gain curve per channel
+                P = _keyframe_expr(auto_p, 1.0)
+                g.filters.append(f"[{blab}in]{_chain(g, ch + [SMALL_FRAMES], blab)},channelsplit=channel_layout=stereo"
+                                 f"[{blab}l][{blab}r]")
+                g.filters.append(f"[{blab}l]volume='min(1,1-({P}))':eval=frame[{blab}l2]")
+                g.filters.append(f"[{blab}r]volume='min(1,1+({P}))':eval=frame[{blab}r2]")
+                g.filters.append(f"[{blab}l2][{blab}r2]join=inputs=2:channel_layout=stereo[{blab}]")
+            else:
+                g.filters.append(f"[{blab}in]{_chain(g, ch or ['anull'], blab)}[{blab}]")
+            groups[grp].append(f"[{blab}]")
 
     finals = []
     if groups["duck"] and groups["dialogue"]:
@@ -381,13 +424,14 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
         finals += groups["dialogue"] + groups["duck"]
     finals += groups["other"]
 
-    tail = f"apad,atrim=start={_n(start)}:end={_n(end)},asetpts=PTS-STARTPTS"
+    # a silent bed sets the length: apad after amix can stall ffmpeg when one source feeds several
+    # branches (split / delay), so the mix is never padded afterwards
+    tail = f"atrim=start={_n(start)}:end={_n(end)},asetpts=PTS-STARTPTS"
     if loudnorm is not None:
         tail += f",loudnorm=I={_n(loudnorm)}:TP=-1.5:LRA=11,aresample=48000"
-    if not finals:
-        idx = g.add("__silence", ["-f", "lavfi", "-t", _n(end), "-i", "anullsrc=r=48000:cl=stereo"])
-        finals = [f"[{idx}:a]"]
-    _mix(g, finals, "mixed")
+    idx = g.add("__silence", ["-f", "lavfi", "-t", _n(end), "-i", "anullsrc=r=48000:cl=stereo"])
+    g.filters.append(f"[{idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[bed]")
+    _mix(g, finals + ["[bed]"], "mixed")
     g.filters.append(f"[mixed]{tail}[aout]")
 
     script = os.path.join(work_dir, f"audio_graph_{os.getpid()}_{id(g)}.txt")

@@ -22,7 +22,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 **Chạy:** `bash tests/manual/run_all.sh <SCR>` trong Git Bash ở gốc repo (`<SCR>` = thư mục tạm). Script tự tạo `sample.mp4`, chạy mọi test (hoặc chỉ các tên truyền thêm: `run_all.sh <SCR> k1_test m3_test`), in `rc=` từng script, so registry (`REG_SAME`), kết thúc bằng `FAILED SCRIPTS: <n>`. Log ở `<SCR>/out/run_<tên>.log`. Test mới → thêm tên vào biến `ALL`.
 
-- Cả bộ (42 script) mất hơn 10 phút: chạy nền (`run_in_background`), **đọc kết quả trước khi commit**, và **không sửa code khi đang chạy**.
+- Cả bộ (44 script) mất hơn 10 phút: chạy nền (`run_in_background`), **đọc kết quả trước khi commit**, và **không sửa code khi đang chạy**.
 - `e2e.py` không in `FAILS`/`OK`, chỉ xem mã thoát. `home_test.py` nhận đối số 2 là `<SCR>/out`.
 
 | Script | Kiểm tra |
@@ -50,6 +50,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 | k14 | Voice-over nhiều take: thu đè lên clip voice-over cũ = xếp take (`Clip.takes`), bỏ phần đuôi take cũ, đổi take (`Session.set_take`, undo, không đè clip kế), lưu/mở |
 | k15 | Automation tham số hiệu ứng track (asendcmd theo thời gian sequence, đo High Cut quét bằng FFT, Off bỏ qua, khóa stem live mix, lane timeline thang log, Ctrl+click, xóa hiệu ứng thì xóa automation) |
 | n1 | Bản xuất theo đúng đường cong keyframe âm lượng (Bezier/Ease/Linear/Hold, sai số < 0,01) |
+| n2 | Bus track: limiter giữ tổng hai clip chồng nhau, clip pan rồi track pan nối tiếp (bus và không bus) = live mix, ducking vẫn chạy khi track nhạc có rack |
 | u1 | Đổi workspace không làm min-width cửa sổ tăng dần; monitor kéo xuống được ≥ 75% chiều cao; track mặc định gọn; tên track bị cắt dần thay vì biến mất |
 
 ## 3. Bản đồ code
@@ -73,7 +74,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
   - Reverb là convolution: `impulse(kind, amount)` tổng hợp IR (trực tiếp + phản xạ sớm + đuôi nhiễu tắt dần theo RT60, tối dần, trái/phải khác nhau; cache WAV int32 trong `%TEMP%/astrocut_ir`); `reverb_filter` trả marker `@afir=<file>`, `ffmpeg_utils._chain` biến marker thành input `-i` riêng cho mỗi lần dùng + `afir=irnorm=-1`.
   - Automation tham số hiệu ứng track: khóa `Track.automation["fx:<id>"]`; `track_filters(tr, tag)` đặt tên instance (`lowpass@tfx<tag>x<n>`) và chèn `asendcmd` (bậc 50 ms, `fx_command_times`); chỉ các loại trong `FX_COMMANDS` (Reverb không có). Lane timeline: `TimelineCanvas.fx_spec`/`_fx_unit` (tần số thang log). Trong live mix, automation hiệu ứng nằm trong stem (sửa = dựng lại stem đó).
 - **`livemix.py`**: trộn tiếng khi phát. Mỗi track audio = một stem pre-fader (FFmpeg, raw float32, `np.memmap`), tiếng trong nest = stem `__rest__`. `keys(project)` băm nội dung từng stem (không gồm fader/pan/automation/mute/solo) → chỉ dựng lại stem đổi. `LiveMix.mix` áp volume/pan/automation (`np.interp`)/mute/solo theo model hiện tại, phát qua `QAudioSink` (push, bộ đệm 0,12 s). `MainWindow.play` → `_start_stems`/`_begin_live`; `_on_changed` chỉ dừng khi stem đổi. Ducking nhạc theo thoại khác track → `supported` False → dùng đường cũ (WAV trộn sẵn `_start_mix`).
-- **`ffmpeg_utils.py`** — keyframe âm lượng có ease được chia thành đoạn thẳng ngắn theo đúng `seg_ease` (`_dense_keys`; hình dạng một đoạn phụ thuộc kiểu ra của key đầu **và** kiểu vào của key sau); trước mỗi `volume` có biểu thức là `SMALL_FRAMES` (frame 10 ms, nếu không biểu thức chỉ tính mỗi frame dài và trễ ~60 ms): `build_audio_mix_command`, `audible_clips` (+ `_nest_audio`), `scrub_sprite`, `_keyframe_expr`.
+- **`ffmpeg_utils.py`** — keyframe âm lượng có ease được chia thành đoạn thẳng ngắn theo đúng `seg_ease` (`_dense_keys`; hình dạng một đoạn phụ thuộc kiểu ra của key đầu **và** kiểu vào của key sau); trước mỗi `volume` có biểu thức là `SMALL_FRAMES` (frame 10 ms, nếu không biểu thức chỉ tính mỗi frame dài và trễ ~60 ms): Track có hiệu ứng/automation là **bus thật**: clip của track được cộng trước (theo nhóm vai trò cho ducking), rồi rack → fader → pan chạy một lần trên tổng. File dùng cho nhiều clip được mở **một lần** rồi `asplit` + `atrim`; độ dài bản trộn do nền im lặng `anullsrc` quyết định — **không dùng `apad` sau `amix`** (FFmpeg 9.1 treo khi một nguồn tỏa nhiều nhánh có `adelay`). `build_audio_mix_command`, `audible_clips` (+ `_nest_audio`), `scrub_sprite`, `_keyframe_expr`.
 - **`voiceover.py`**: `MicRecorder`, `VoiceOver` (arming → đếm ngược trên Program Monitor `overlay_text` → pre-roll → ghi), `SettingsDialog`. Take mới thu đè lên clip voice-over cũ (cùng track, punch-in nằm trong clip; clip có `takes` hoặc file thuộc thư mục Voice-over) thay hẳn clip cũ, `takes` = các take cũ + take mới; menu clip > Takes, badge `[take n/m]`, `Session.set_take`.
 - **`timeline.py`**: `TOOLS` (nguồn duy nhất cho cột Tools và phím tắt), `TRACK_H` (video 40, audio 38), `TimelineCanvas` (`rows()`, `_paint_headers`, `_paint_auto`/`auto_hit`/`_auto_sel`), `ZoomScrollBar`, `TimelinePanel` (tab sequence).
 - **`mainwindow.py`**: `set_workspace` (gỡ và dựng lại dock rồi `resizeDocks`), `_dock` (panel trừ monitor có min-height `PANEL_MIN_H` = 72 để monitor kéo xuống được).
@@ -96,7 +97,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 - Time Remapping chỉ tác động lên hình (giống Premiere).
 - Nest: tiếng bên trong không có trên track audio / mixer / dạng sóng.
-- Hiệu ứng track chạy trên từng clip trong stem (chưa phải bus thật). Clip pan và track pan nhân nối tiếp ở live mix (bản xuất cộng hai giá trị khi track không có hiệu ứng/automation) nên khác nhẹ khi cả hai cùng khác 0. Reduce Reverb là expander. Chưa có send/submix.
+- Reduce Reverb là expander. Chưa có send/submix.
 - Color Match chỉ khớp trung bình/tương phản. Transcript không tự cập nhật khi sửa timeline ngoài panel Text.
 - Graphics: mỗi clip một chữ/hình (chưa có nhiều layer trong một graphic). Pen chưa vẽ shape layer.
 - Warp Stabilizer chỉ bù dịch + xoay + scale (không rolling shutter); tracking chỉ dịch (không xoay/scale). Mask path (Pen) không có trường xoay (sửa bằng điểm); mask của hiệu ứng chỉ có elip/chữ nhật.
@@ -104,4 +105,19 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 ## 5. Việc tiếp theo
 
-Mọi mục trong danh sách đã xong (17/12/2026), kể cả thử voice-over với micro thật (`mic_test.py`). Có thể làm thêm (từ mục 4): tiếng trong nest lên track audio, send/submix/bus thật, Time Remapping cho tiếng, nhiều layer trong một graphic. Take thu thật ngắn hơn thời gian bấm khoảng 0,1–0,3 s (micro khởi động); chưa bù.
+Góp ý của người dùng (17/12/2026), làm lần lượt, mỗi mục một commit:
+
+1. Effects panel: cây thư mục thật (Video Effects > Blur & Sharpen > hiệu ứng), không phải "Video Effects -> Blur & Sharpen".
+2. Cột Tools: gom công cụ liên quan thành một nút đại diện có tam giác nhỏ; rê chuột hiện các công cụ cùng nhóm theo hàng ngang.
+3. Cột Tools kéo rộng/hẹp theo chiều ngang, chỉ kéo về phía timeline (mép phải).
+4. Project panel: menu chuột phải có thêm New Item (Sequence, Color Matte, Adjustment Layer, Bars, Title…), Import, New Bin…
+5. Marker: đổi màu, đặt tên, mô tả.
+6. Bỏ nút "+" trên tab Timeline; tạo sequence từ Project. Kéo media vào timeline khi chưa có sequence → tự tạo sequence theo thông số và tên của media. Đổi tên sequence bằng F2 / bấm vào tên.
+7. Project panel mặc định dạng List; cột màu nhỏ ở đầu dòng phân loại (Sequence, video, audio, item…), giống ảnh mẫu.
+8. Chuột phải trên tab/vùng panel → menu Undock / Close / Maximize… như nút ≡.
+9. Monitor: nút Full Screen.
+10. Keyboard Shortcuts: tùy chỉnh phím, mỗi lệnh 1 phím chính + 1 phím phụ (trống mặc định); trùng phím → báo và không cho gán; undo về phím trước.
+11. Xóa từ playhead đến đầu/cuối clip (Ripple Trim Previous/Next Edit to Playhead, Q/W) — kiểm tra đã có chưa, chưa thì thêm.
+12. Mở project: timeline cuộn tới đường giữa Video 1 và Audio 1.
+
+Còn có thể làm thêm (mục 4): tiếng trong nest lên track audio, send/submix, nhiều layer trong một graphic, tracking xoay/scale. Take thu thật ngắn hơn thời gian bấm khoảng 0,1–0,3 s (micro khởi động); chưa bù.
