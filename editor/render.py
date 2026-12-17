@@ -7,6 +7,7 @@ import os
 import time
 import subprocess
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
@@ -372,6 +373,9 @@ class Renderer:
         self.boxes: dict[str, QPolygonF] = {}
         self._nests: dict = {}      # nest clip id -> (its nested dict, Project built from it)
         self._depth = 0
+        self._frame_readers: dict = {}   # clip id -> decoder for the frame being rendered
+        self._pool = None                # decodes the video layers of a frame in parallel
+        self.stats = {"layers": 0, "decoded": 0}     # last frame: layers drawn, videos decoded
 
     def clear(self):
         for r in self.readers.values():
@@ -382,12 +386,15 @@ class Renderer:
         self.lumetri_images.clear()
 
     # ------------------------------------------------ nguồn hình
-    def _reader(self, project: Project, clip: Clip):
+    def _reader(self, project: Project, clip: Clip, slot: int = 0):
+        """Decoder of a clip's file. In preview one decoder per file is shared by its clips one after another;
+        `slot` > 0 = another decoder of the same file, for clips of one file shown at the same time (stacked):
+        sharing one would seek back and forth on every frame."""
         m = project.media.get(clip.path)
         path = clip.path
         if not self.export and self.use_proxy and m and m.proxy and os.path.exists(m.proxy):
             path = m.proxy
-        key = clip.id if self.export else path
+        key = clip.id if self.export else (path if not slot else f"{path}#{slot}")
         self._used[key] = time.monotonic()
         r = self.readers.get(key)
         if r is not None:
@@ -403,7 +410,7 @@ class Renderer:
             except Exception:
                 r = PipeReader(path, w, h, fps, PREVIEW_DECODE_W)
         self.readers[key] = r
-        limit = 64 if self.export else 10
+        limit = 64 if self.export else 16
         while len(self.readers) > limit:
             k_old, old = self.readers.popitem(last=False)
             self._used.pop(k_old, None)
@@ -480,6 +487,7 @@ class Renderer:
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         self.boxes = {}
+        layers = []
         for tr in project.visual_tracks_bottom_up():
             if tr.hidden:
                 continue
@@ -487,8 +495,19 @@ class Renderer:
                 if c.kind == "audio" or not c.enabled:
                     continue
                 visible, mods = transition_mods(project, c, t)
-                if not visible:
-                    continue
+                if visible:
+                    layers.append((c, mods))
+        # a full-frame opaque layer hides everything under it: those layers are not decoded or drawn
+        for i in range(len(layers) - 1, 0, -1):
+            if self._covers(project, layers[i][0], layers[i][1], t):
+                layers = layers[i:]
+                break
+        frame_readers = self._prefetch(project, layers, t)
+        saved = self._frame_readers
+        self._frame_readers = frame_readers
+        self.stats = {"layers": len(layers), "decoded": len(frame_readers)}
+        try:
+            for c, mods in layers:
                 tk = min(max(t, c.start), c.end - 1e-4)
                 opacity = max(0.0, min(1.0, c.value("opacity", tk))) * mods.opacity
                 if c.kind == "adjust":
@@ -512,12 +531,64 @@ class Renderer:
                 if opacity <= 0.001:
                     continue
                 self._draw_clip(p, project, c, t, tk, W, H, opacity, mods)
+        finally:
+            self._frame_readers = saved
         p.end()
         return canvas, arr
 
+    def _covers(self, project: Project, c: Clip, mods, t: float) -> bool:
+        """Does this layer fill the whole frame with opaque pixels (so the layers under it cannot show)?"""
+        if (mods.opacity < 0.999 or mods.overlay > 0.001 or mods.wipe is not None or abs(mods.dx) > 1e-9
+                or abs(mods.scale - 1) > 1e-9):
+            return False
+        if c.kind not in ("video", "color", "bars", "leader") or c.mask or c.blend != "normal" or effects.active(c):
+            return False
+        if c.kind == "color" and QColor(c.fill).alpha() < 255:
+            return False
+        tk = min(max(t, c.start), c.end - 1e-4)
+        if c.value("opacity", tk) < 0.999 or abs(c.value("rotation", tk)) > 1e-6 or c.value("scale", tk) < 1 - 1e-6:
+            return False
+        if any(abs(c.value(a, tk) - 0.5) > 1e-6 for a in ("pos_x", "pos_y", "anchor_x", "anchor_y")):
+            return False
+        if c.kind == "video":
+            if media_missing(c.path):
+                return True                     # the full-frame Media Offline card
+            m = project.media.get(c.path)
+            if m is None or m.width <= 0 or m.height <= 0:
+                return False
+            return abs(m.width / m.height - project.width / max(1, project.height)) < 0.005
+        return True
+
+    def _prefetch(self, project: Project, layers, t: float) -> dict:
+        """Pick a decoder for each video layer and decode their frames at the same time (OpenCV / FFmpeg let
+        go of the GIL while decoding, so stacked videos cost about as much as the slowest one)."""
+        slots: dict = {}
+        jobs = []
+        out = {}
+        for c, _ in layers:
+            if c.kind != "video" or media_missing(c.path):
+                continue
+            slot = slots.get(c.path, 0)
+            slots[c.path] = slot + 1
+            r = self._reader(project, c, 0 if self.export else slot)
+            out[c.id] = r
+            jobs.append((r, self.source_time(project, c, t)))
+        if len(jobs) > 1:
+            if self._pool is None:
+                self._pool = ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2))
+            for f in [self._pool.submit(r.frame_at, st) for r, st in jobs]:
+                try:
+                    f.result()
+                except Exception:
+                    pass
+        return out
+
     def _draw_clip(self, p: QPainter, project: Project, c: Clip, t: float, tk: float, W: int, H: int,
                    opacity: float, mods: Mods):
-        if c.kind == "color" and not c.mask and not effects.active(c):
+        plain = (not c.keyframes and c.blend == "normal" and abs(c.scale - 1) < 1e-9 and abs(c.rotation) < 1e-9
+                 and abs(c.pos_x - 0.5) < 1e-9 and abs(c.pos_y - 0.5) < 1e-9 and abs(c.anchor_x - 0.5) < 1e-9
+                 and abs(c.anchor_y - 0.5) < 1e-9 and mods.wipe is None and abs(mods.scale - 1) < 1e-9)
+        if c.kind == "color" and plain and not c.mask and not effects.active(c):     # fast path: a plain fill
             p.save()
             p.setOpacity(opacity)
             p.fillRect(QRectF(mods.dx * W, 0, W, H), QColor(c.fill))
@@ -529,7 +600,8 @@ class Renderer:
             self.boxes[c.id] = QPolygonF(QRectF(0, 0, W, H))
             return
         if c.kind == "video":
-            frame = self._reader(project, c).frame_at(self.source_time(project, c, t))
+            r = self._frame_readers.get(c.id) or self._reader(project, c)
+            frame = r.frame_at(self.source_time(project, c, t))
             if frame is None:
                 return
             if not is_identity(c.lumetri):

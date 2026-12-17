@@ -562,6 +562,9 @@ class MainWindow(QMainWindow):
         act(m, "Clear In and Out", self.clear_marks, "Ctrl+Shift+X")
         m.addSeparator()
         self.snap_action = act(m, "Snap in Timeline", self._toggle_snap, "S", checkable=True, checked=True)
+        self.link_action = act(m, "Linked Selection", lambda v: s.set_linked_selection(v), checkable=True,
+                               checked=s.linked_selection)
+        s.linkedSelectionChanged.connect(self.link_action.setChecked)
         act(m, "Add Video Track", lambda: self.add_track("video"))
         act(m, "Add Audio Track", lambda: self.add_track("audio"))
         act(m, "Add Caption Track", lambda: self.add_track("caption"))
@@ -726,11 +729,15 @@ class MainWindow(QMainWindow):
 
     def _on_reset(self):
         self.stop()
-        self.renderer.clear()
         pr = self.s.project
         self.program.view.aspect = pr.width / pr.height
         self.timeline.update_height()
         self.timeline_panel.sync_scroll()
+        if self.s.restoring:     # undo / redo: keep the open decoders and the timeline view as they are
+            self._update_title()
+            self.request_render()
+            return
+        self.renderer.clear()
         if pr.clips:
             QTimer.singleShot(0, self.timeline.zoom_fit)
         self._update_title()
@@ -962,7 +969,7 @@ class MainWindow(QMainWindow):
                             "Or copy ffmpeg.exe and ffprobe.exe into an ffmpeg\\bin folder next to main.py.")
 
     def import_dialog(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, "Import Media", self.settings.value("media_dir", ""), MEDIA_FILTER)
+        paths, _ = QFileDialog.getOpenFileNames(self, "Import Media", self.project_panel.last_folder(), MEDIA_FILTER)
         if paths:
             self.settings.setValue("media_dir", os.path.dirname(paths[0]))
             self.s.import_files(paths)

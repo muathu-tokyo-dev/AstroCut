@@ -26,6 +26,7 @@ class Session(QObject):
     toolChanged = pyqtSignal(str)
     sequencesChanged = pyqtSignal()      # a sequence was added, renamed, removed or opened
     offlineChanged = pyqtSignal()        # a media file went missing (Media Offline) or came back
+    linkedSelectionChanged = pyqtSignal(bool)
     itemsChanged = pyqtSignal()          # a synthetic Project item was added or edited
 
     def __init__(self):
@@ -38,11 +39,13 @@ class Session(QObject):
         self.playhead = 0.0
         self.tool = "select"
         self.snapping = True
-        self.linked_selection = True
+        from .recent import settings
+        self.linked_selection = str(settings().value("linked_selection", "true")).lower() not in ("false", "0")
         self.audio_version = 0
         self.clipboard: list[dict] = []
         self._playheads: dict[str, float] = {}     # playhead of each sequence while another is open
         self.closed_tabs: set[str] = set()         # sequences whose Timeline tab is closed (view state only)
+        self.restoring = False                     # True while projectReset is sent for an undo / redo
         self.auto_view: dict[str, str] = {}        # audio track id -> "volume" | "pan" shown on the Timeline
         self.offline: set[str] = set()             # media paths whose file is missing (Media Offline)
         self._relinks: dict[str, str] = {}         # Link Media: new path -> old path (for undo)
@@ -108,7 +111,11 @@ class Session(QObject):
         self.dirty = True
         self.audio_version += 1
         self.offline = {p for p in self.media_paths() if media_missing(p)}
-        self.projectReset.emit()
+        self.restoring = True       # undo / redo / History: the same project, not a newly opened one
+        try:
+            self.projectReset.emit()
+        finally:
+            self.restoring = False
         self.selectionChanged.emit()
         self.sequencesChanged.emit()
         self.offlineChanged.emit()
@@ -231,10 +238,12 @@ class Session(QObject):
         return n
 
     def undo(self):
-        self._hist_timer.stop()
+        if self._hist_timer.isActive():     # a slider / scrub change not recorded yet: record it, then undo it
+            self.commit()
         self.restore(self.history.undo())
 
     def redo(self):
+        self._hist_timer.stop()
         self.restore(self.history.redo())
 
     # ------------------------------------------------ sequences
@@ -430,6 +439,13 @@ class Session(QObject):
         if new != self.selected:
             self.selected = new
             self.selectionChanged.emit()
+
+    def set_linked_selection(self, on: bool):
+        """Timeline > Linked Selection (kept in settings)."""
+        self.linked_selection = bool(on)
+        from .recent import settings
+        settings().setValue("linked_selection", self.linked_selection)
+        self.linkedSelectionChanged.emit(self.linked_selection)
 
     def set_playhead(self, t: float):
         t = max(0.0, t)
@@ -675,11 +691,11 @@ class Session(QObject):
         pr.clips += made
         return made
 
-    def clear_range(self, track_id: str, a: float, b: float):
-        """Xóa nội dung trên một track trong khoảng [a, b) (dùng cho ghi đè)."""
+    def clear_range(self, track_id: str, a: float, b: float, ignore=()):
+        """Xóa nội dung trên một track trong khoảng [a, b) (dùng cho ghi đè); `ignore`: clip ids kept."""
         pr = self.project
         for c in list(pr.clips):
-            if c.track_id != track_id or c.end <= a + 1e-6 or c.start >= b - 1e-6:
+            if c.id in ignore or c.track_id != track_id or c.end <= a + 1e-6 or c.start >= b - 1e-6:
                 continue
             if c.start >= a - 1e-6 and c.end <= b + 1e-6:
                 pr.clips.remove(c)

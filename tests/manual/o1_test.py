@@ -107,8 +107,9 @@ pp.tree.clearSelection()
 ia.setSelected(True)
 pp._no_exec_menu = True
 pp._menu(QPoint(5, 5))
-names = [a.text() for a in pp._last_menu.actions()]
-check(names[:2] == ["Link Media…", "Remove Missing Media…"], f"right-click: fixes first ({names[:3]})")
+names = [a.text() for a in pp._last_menu.actions() if a.text()]
+check(names[0] == "View" and names[1:3] == ["Link Media…", "Remove Missing Media…"] and names[-1] == "Properties…",
+      f"right-click: View, then the fixes, Properties last ({names[:3]} … {names[-1:]})")
 
 # timeline: red clips with the reason
 cv = w.timeline

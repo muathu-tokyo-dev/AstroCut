@@ -293,7 +293,19 @@ def icon(name: str, size: int = 20, color: str = "#c8c8c8", on_color: str | None
     return ic
 
 
+_ICON_CACHE: dict = {}
+
+
 def _icon_pixmap(name: str, size: int, color: str) -> QPixmap:
+    """Cached: panels that rebuild (Effect Controls after every undo) ask for the same icons again and again."""
+    key = (name, size, color)
+    pm = _ICON_CACHE.get(key)
+    if pm is None:
+        pm = _ICON_CACHE[key] = _draw_icon(name, size, color)
+    return pm
+
+
+def _draw_icon(name: str, size: int, color: str) -> QPixmap:
     pm = QPixmap(size * 2, size * 2)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)

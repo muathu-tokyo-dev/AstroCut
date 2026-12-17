@@ -438,6 +438,18 @@ class ProjectPanel(QWidget):
         self.search.setMaximumWidth(260)
         self.search.textChanged.connect(self.rebuild)
         tl.addWidget(self.search, 1)
+        # Browse: File Explorer's file picker at the folder media was last imported from (menu: open that
+        # folder in File Explorer itself, to drag files in from there)
+        self.browse = QToolButton()
+        self.browse.setIcon(theme.icon("folder", 18, "#e0b050"))
+        self.browse.setToolTip("Import from a folder — opens at the folder you imported from last")
+        self.browse.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.browse.clicked.connect(self.importRequested.emit)
+        bm = QMenu(self.browse)
+        bm.addAction("Import Media… (Ctrl+I)", self.importRequested.emit)
+        bm.addAction("Open Last Folder in File Explorer", self.open_last_folder)
+        self.browse.setMenu(bm)
+        tl.addWidget(self.browse)
         tl.addStretch(1)
         tl.addWidget(self.count)
         v.addWidget(top)
@@ -572,6 +584,19 @@ class ProjectPanel(QWidget):
         session.itemsChanged.connect(self.rebuild)
         assets.updated.connect(self._refresh_icon)
         assets.scrubReady.connect(self._on_scrub_ready)
+
+    def last_folder(self) -> str:
+        """Folder media was last imported from (else the project's folder, else Videos)."""
+        d = str(recent.settings().value("media_dir", "") or "")
+        if d and os.path.isdir(d):
+            return d
+        if self.s.path and os.path.isdir(os.path.dirname(self.s.path)):
+            return os.path.dirname(self.s.path)
+        v = os.path.join(os.path.expanduser("~"), "Videos")
+        return v if os.path.isdir(v) else os.path.expanduser("~")
+
+    def open_last_folder(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(self.last_folder()))
 
     def set_view(self, view: int):
         self.stack.setCurrentIndex(view)
@@ -1092,60 +1117,62 @@ class ProjectPanel(QWidget):
             self.rebuild()
 
     def _menu(self, pos):
+        """Right-click menu, in a fixed order: View on top, then what to do with the item (open, edit, put into
+        the sequence), organise it, new items, file actions, Remove, and Properties always last."""
         paths = self.selected_paths()
+        pr = self.s.project
         m = QMenu(self)
+        vm = m.addMenu("View")
+        for view, name in ((VIEW_LIST, "List"), (VIEW_ICON, "Icon"), (VIEW_FREE, "Freeform")):
+            a = vm.addAction(name, lambda v=view: self.set_view(v))
+            a.setCheckable(True)
+            a.setChecked(self.stack.currentIndex() == view)
+        m.addSeparator()
         offline = [self._real(p) for p in paths if self.is_offline_key(p)]
-        if offline:       # Media Offline: the fixes come first
+        if offline:       # Media Offline: the fixes come first among the item's actions
             m.addAction("Link Media…", lambda: self.window().link_media(offline))
             m.addAction("Remove Missing Media…", lambda: self.window().remove_missing(offline))
             m.addSeparator()
-        syn = self.s.project.synthetic(paths[0]) if paths and paths[0].startswith("syn:") else None
-        if syn is not None:
-            if syn["type"] == "color":
-                m.addAction("Edit Color…", lambda: self.window().edit_synthetic(syn["id"]))
-            elif syn["type"] == "leader":
-                m.addAction("Counting Leader Setup…", lambda: self.window().edit_synthetic(syn["id"]))
-        elif paths:
-            m.addAction("Open Sequence" if paths[0].startswith("seq:") else "Open in Source Monitor",
-                        lambda: self.openInSource.emit(paths[0]))
+        syn = pr.synthetic(paths[0]) if paths and paths[0].startswith("syn:") else None
         if paths:
-            m.addAction("Insert at Playhead", lambda: self.window().insert_paths(paths, "insert"))
-            m.addAction("Overwrite at Playhead", lambda: self.window().insert_paths(paths, "overwrite"))
+            # open / edit
+            if syn is not None:
+                if syn["type"] == "color":
+                    m.addAction("Edit Color…", lambda: self.window().edit_synthetic(syn["id"]))
+                elif syn["type"] == "leader":
+                    m.addAction("Counting Leader Setup…", lambda: self.window().edit_synthetic(syn["id"]))
+            else:
+                m.addAction("Open Sequence" if paths[0].startswith("seq:") else "Open in Source Monitor",
+                            lambda: self.openInSource.emit(paths[0]))
             if paths[0].startswith("seq:"):
                 m.addAction("Sequence Settings…", lambda: self.window().sequence_settings(paths[0][4:]))
-            pm0 = self.s.project.media.get(paths[0])
+            # into the sequence
+            m.addSeparator()
+            m.addAction("Insert at Playhead", lambda: self.window().insert_paths(paths, "insert"))
+            m.addAction("Overwrite at Playhead", lambda: self.window().insert_paths(paths, "overwrite"))
+            pm0 = pr.media.get(paths[0])
             if pm0 is not None and pm0.kind == "video":
                 m.addAction("New Sequence From Clip", lambda: self.s.sequence_from_media(paths[0]))
+            # organise
+            m.addSeparator()
             if len(paths) == 1 and (paths[0].startswith(("seq:", "sub:", "syn:")) or self.stack.currentIndex() == VIEW_LIST):
                 m.addAction("Rename (F2)", lambda: self.rename_item(paths[0]))
             mv = m.addMenu("Move to Bin")
-            for b in [""] + self.s.project.bins:
-                mv.addAction(b or "(Root)", lambda b=b: self._move_to_bin(paths, b))
-            if not paths[0].startswith(("seq:", "syn:")):
-                m.addAction("Create Proxies", lambda: self._proxy(paths))
+            for b_ in [""] + pr.bins:
+                mv.addAction(b_ or "(Root)", lambda b_=b_: self._move_to_bin(paths, b_))
             pm_, _, _ = self._real_media(paths[0])
             if pm_ is not None and pm_.kind == "video" and not paths[0].startswith("sub:"):
                 st = self.scrub_time() if self._scrubbing is not None and self._scrubbing[2] == paths[0] else None
                 m.addAction("Set Poster Frame (Shift+P)", lambda: self.set_poster_frame(paths[0], st))
                 if pm_.poster >= 0:
                     m.addAction("Clear Poster Frame", lambda: self.clear_poster_frame(paths[0]))
-            real = self._real(paths[0])
-            if not real.startswith(("seq:", "syn:")):
-                m.addAction("Reveal in Explorer", lambda: QDesktopServices.openUrl(
-                    QUrl.fromLocalFile(os.path.dirname(real))))
-            if len(paths) == 1:
-                m.addAction("Properties…", lambda: self.window().show_properties(paths[0]))
-            m.addSeparator()
-            m.addAction("Remove from Project", self.remove_selected)
+            if not paths[0].startswith(("seq:", "syn:")):
+                m.addAction("Create Proxies", lambda: self._proxy(paths))
+        # new
         m.addSeparator()
         m.addMenu(self.new_item_menu(m))
         m.addAction("New Bin", self.new_bin)
         m.addAction("Import Media… (Ctrl+I)", self.importRequested.emit)
-        vm = m.addMenu("View")
-        for view, name in ((VIEW_LIST, "List"), (VIEW_ICON, "Icon"), (VIEW_FREE, "Freeform")):
-            a = vm.addAction(name, lambda v=view: self.set_view(v))
-            a.setCheckable(True)
-            a.setChecked(self.stack.currentIndex() == view)
         if self.stack.currentIndex() == VIEW_FREE:
             m.addSeparator()
             g = self.free.group_at(pos)
@@ -1160,6 +1187,16 @@ class ProjectPanel(QWidget):
             elif len(paths) >= 2:
                 m.addAction("Group", lambda: self.group_selected())
             m.addAction("Reset Freeform Layout", self.reset_freeform)
+        if paths:
+            m.addSeparator()
+            real = self._real(paths[0])
+            if not real.startswith(("seq:", "syn:")):
+                m.addAction("Reveal in Explorer", lambda: QDesktopServices.openUrl(
+                    QUrl.fromLocalFile(os.path.dirname(real))))
+            m.addAction("Remove from Project", self.remove_selected)
+            if len(paths) == 1:
+                m.addSeparator()
+                m.addAction("Properties…", lambda: self.window().show_properties(paths[0]))
         self._last_menu = m           # tests read the entries
         if getattr(self, "_no_exec_menu", False):
             return

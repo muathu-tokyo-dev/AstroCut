@@ -610,8 +610,11 @@ class TimelineCanvas(QWidget):
         p.save()
         p.setClipRect(QRectF(HEADER_W, RULER_H, W - HEADER_W, H - RULER_H))
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        dragged = set(self._drag["ids"]) if self._drag and self._drag.get("mode") == "move" and \
+            self._drag.get("moved") else set()
         for tr, ty, h in self.rows():
-            for c in pr.clips_on(tr.id):
+            cl = pr.clips_on(tr.id)      # clips being moved on top: they overwrite what they cover
+            for c in [x for x in cl if x.id not in dragged] + [x for x in cl if x.id in dragged]:
                 self._paint_clip(p, c, tr, ty, h, c.id in sel)
             if tr.locked:
                 p.fillRect(QRectF(HEADER_W, ty, W - HEADER_W, h), QColor(0, 0, 0, 90))
@@ -1125,13 +1128,14 @@ class TimelineCanvas(QWidget):
         t = self.t_of(pos.x())
         if tool == "razor":
             tcut = self._snap(t)
-            targets = [c] if alt else self.pr.linked(c)
+            # Linked Selection off (or Alt): cut only the clicked clip (video or audio alone)
+            targets = self.pr.linked(c) if self.s.linked_selection and not alt else [c]
             self.s.razor(tcut, targets, all_tracks=shift)
             return
         edge = self._edge_at(c, r, pos)
         was_selected = c.id in self.s.selected and len(self.s.selected) > len(self.pr.linked(c))
         if c.id not in self.s.selected or shift:
-            self.s.select([c.id], add=shift, linked=not alt, grouped=not alt)
+            self.s.select([c.id], add=shift, linked=self.s.linked_selection and not alt, grouped=not alt)
         snap_all = {x.id: copy.deepcopy(x) for x in self.pr.clips}
         group = self.s.selected_clips()
         d = {"x0": pos.x(), "y0": pos.y(), "clip": c.id, "orig": snap_all, "moved": False,
@@ -1161,7 +1165,7 @@ class TimelineCanvas(QWidget):
         if d["mode"] in ("trim", "ripple", "rate"):
             # các clip liên kết có cùng cạnh sẽ cắt theo
             et = c.start if edge == "l" else c.end
-            d["ids"] = [x.id for x in (self.pr.linked(c) if not alt else [c])
+            d["ids"] = [x.id for x in (self.pr.linked(c) if self.s.linked_selection and not alt else [c])
                         if abs((x.start if edge == "l" else x.end) - et) < 1e-3]
         self._drag = d
 
@@ -1326,7 +1330,8 @@ class TimelineCanvas(QWidget):
                     if 0 <= ni < len(kind_tracks) and kind_tracks[ni].accepts(c.kind):
                         c.track_id = kind_tracks[ni].id
         ids = set(d["ids"])
-        d["invalid"] = any(not pr.is_free(c.track_id, c.start, c.duration, ids) for c in group)
+        # dropped over other clips: they are overwritten on release (like Premiere), not refused
+        d["overwrite"] = any(not pr.is_free(c.track_id, c.start, c.duration, ids) for c in group)
 
     def _trim_one(self, c: Clip, o: Clip, edge, dt, ignore):
         pr = self.pr
@@ -1512,12 +1517,20 @@ class TimelineCanvas(QWidget):
         if not d["moved"]:
             if d.get("was_selected"):
                 alt = bool(e.modifiers() & Qt.KeyboardModifier.AltModifier)
-                self.s.select([d["clip"]], linked=not alt, grouped=not alt)
+                self.s.select([d["clip"]], linked=self.s.linked_selection and not alt, grouped=not alt)
             return
         if d.get("invalid"):
             self._restore(d)
             self.s.message.emit("Clips cannot overlap.", 2500)
             self.s.changed.emit()
+            return
+        if d.get("mode") == "move" and d.get("overwrite"):
+            ids = set(d["ids"])
+            for c in [self.pr.clip(i) for i in d["ids"]]:
+                if c is not None:
+                    self.s.clear_range(c.track_id, c.start, c.end, ignore=ids)
+            self.s.message.emit("Overwrote the clips under the moved clip.", 2500)
+            self.s.structure()
             return
         self.s.commit()
 
@@ -2207,8 +2220,10 @@ class TimelinePanel(QWidget):
             bl.addWidget(b)
             return b
         self.btn_snap = tbtn("snap", "Snap in Timeline (S)", lambda v: setattr(self.s, "snapping", v), True, True)
-        self.btn_link = tbtn("link", "Linked Selection",
-                             lambda v: setattr(self.s, "linked_selection", v), True, True)
+        self.btn_link = tbtn("link", "Linked Selection (on: clicking, cutting or trimming a clip takes its linked "
+                             "video / audio too; off: each one alone — Alt does the opposite for one click)",
+                             lambda v: self.s.set_linked_selection(v), True, self.s.linked_selection)
+        self.s.linkedSelectionChanged.connect(self.btn_link.setChecked)
         tbtn("marker", "Add Marker (M)", lambda: self.s.add_marker())
         tbtn("wrench", "Timeline Display Settings", self._settings_menu)
         bl.addStretch(1)
@@ -2230,7 +2245,7 @@ class TimelinePanel(QWidget):
         sa.verticalScrollBar().valueChanged.connect(lambda _: self.canvas.update())   # sticky ruler
         mv.addWidget(sa, 1)
         self.track_sa = sa
-        session.projectReset.connect(lambda: QTimer.singleShot(0, self.center_tracks))
+        session.projectReset.connect(lambda: None if session.restoring else QTimer.singleShot(0, self.center_tracks))
         self._centred_once = False
         self.hbar = ZoomScrollBar()
         hrow = QHBoxLayout()

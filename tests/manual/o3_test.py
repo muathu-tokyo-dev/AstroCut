@@ -1,0 +1,248 @@
+"""User fixes of 17/12 (second round): Color Matte follows Motion; a moved clip overwrites what it lands on;
+Linked Selection on / off for select, razor and trim (kept in settings); Project panel menu order (View first,
+Properties last) and the Browse folder button; speed: stacked videos (parallel decode, one decoder per stacked
+clip of the same file, layers hidden under a full-frame layer are skipped) and a light undo (decoders and the
+timeline view kept, a change still pending in the history timer is undone alone).
+argv: app_dir scratch_dir"""
+import os, sys, time
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ["QT_QPA_FONTDIR"] = r"C:\Windows\Fonts"
+app_dir, scratch = sys.argv[1], sys.argv[2]
+out = os.path.join(scratch, "out")
+os.makedirs(out, exist_ok=True)
+os.environ["ASTROCUT_SETTINGS"] = os.path.join(out, "o3_settings.ini")
+sys.path.insert(0, app_dir)
+sys.stdout.reconfigure(encoding="utf-8")
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QMenu
+app = QApplication(sys.argv)
+from editor.theme import apply_theme
+apply_theme(app)
+from editor import recent
+from editor.mainwindow import MainWindow
+from editor.render import Renderer
+from editor.panels.project_panel import ROLE_PATH
+
+fails = []
+def check(c, m):
+    print(("PASS " if c else "FAIL ") + m, flush=True)
+    if not c:
+        fails.append(m)
+def pump(n=10):
+    for _ in range(n):
+        app.processEvents()
+QMenu.exec = lambda self, *a: None
+src = os.path.join(scratch, "sample.mp4")
+
+w = MainWindow()
+w.resize(1600, 900)
+w.show()
+pump()
+s = w.s
+pr = lambda: s.project
+cv = w.timeline
+def fresh():
+    s.dirty = False
+    s.reset(type(pr())(), None)
+    pump()
+def rect(c):
+    for tr, ty, h in cv.rows():
+        if tr.id == c.track_id:
+            return cv.clip_rect(c, ty, h)
+def show(c_id):
+    return sorted((c.kind, pr().track(c.track_id).name, round(c.start, 2), round(c.duration, 2)) for c in pr().clips)
+
+# ---------------------------------------------------------------- Color Matte follows Motion
+fresh()
+it = w.new_synthetic("color", values={}, color="#ff8800")
+cm = s.place_synthetic(it["id"], 0.0)[0]
+s.structure()
+_, arr = w.renderer.render(pr(), 1.0, 320, 180)
+check(tuple(arr[5, 5][:3]) == (0, 136, 255), "matte fills the frame")
+cm.scale = 0.5
+cm.pos_x = 0.25
+_, arr = w.renderer.render(pr(), 1.0, 320, 180)
+check(tuple(arr[5, 5][:3]) == (0, 0, 0) and tuple(arr[90, 80][:3]) == (0, 136, 255) and tuple(arr[90, 250][:3]) == (0, 0, 0),
+      "Scale / Position move the matte")
+cm.scale, cm.pos_x = 1.0, 0.5
+cm.keyframes = {"opacity": [[0.0, 0.0], [2.0, 1.0]]}
+_, arr = w.renderer.render(pr(), 1.0, 320, 180)
+check(80 < arr[90, 160][2] < 180, f"opacity keyframes too ({arr[90, 160][:3]})")
+
+# ---------------------------------------------------------------- a moved clip overwrites
+fresh()
+s.place_media(src, 0.0)
+s.structure()
+s.razor(4.0)
+cv.zoom_fit()
+pump()
+right = next(c for c in pr().clips if c.kind == "video" and c.start > 3)
+r = rect(right)
+p0 = QPoint(int(r.center().x()), int(r.center().y()))
+dx = int(-1.0 * cv.pps)
+QTest.mousePress(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p0)
+for k in (0.3, 0.7, 1.0):
+    QTest.mouseMove(cv, p0 + QPoint(int(dx * k), 0))
+QTest.mouseRelease(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p0 + QPoint(dx, 0))
+vs = sorted((round(c.start, 2), round(c.end, 2), pr().track(c.track_id).name) for c in pr().clips if c.kind == "video")
+au = sorted((round(c.start, 2), round(c.end, 2), pr().track(c.track_id).name) for c in pr().clips if c.kind == "audio")
+check(len(vs) == 2 and vs[0][1] == vs[1][0] and vs[1][0] < 3.5 and {v[2] for v in vs} == {"V1"},
+      f"moved left onto its neighbour: overwrites it, stays on V1 ({vs})")
+check(len(au) == 2 and au[0][1] == au[1][0] and {a[2] for a in au} == {"A1"}, f"linked audio too, stays on A1 ({au})")
+s.undo()
+check(sorted(round(c.start, 2) for c in pr().clips if c.kind == "video") == [0.0, 4.0], "undo")
+
+# ---------------------------------------------------------------- Linked Selection
+fresh()
+s.place_media(src, 0.0)
+s.structure()
+cv.zoom_fit()
+pump()
+check(w.timeline_panel.btn_link.isChecked() and w.link_action.isChecked() and s.linked_selection, "on by default")
+v = next(c for c in pr().clips if c.kind == "video")
+r = rect(v)
+QTest.mouseClick(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, r.center().toPoint())
+check(len(s.selected) == 2, "on: clicking the video selects its audio too")
+w.timeline_panel.btn_link.click()
+check(not s.linked_selection and not w.link_action.isChecked(), "button turns it off (menu follows)")
+check(str(recent.settings().value("linked_selection")).lower() in ("false", "0"), "kept in settings")
+s.select([])
+QTest.mouseClick(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, r.center().toPoint())
+check(s.selected == [v.id], "off: only the video is selected")
+s.set_tool("razor")
+QTest.mouseClick(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                 QPoint(int(cv.x_of(3.0)), int(r.center().y())))
+s.set_tool("select")
+nv = sum(1 for c in pr().clips if c.kind == "video")
+na = sum(1 for c in pr().clips if c.kind == "audio")
+check(nv == 2 and na == 1, f"off: the razor cuts only the video ({nv} video, {na} audio)")
+s.undo()
+v = next(c for c in pr().clips if c.kind == "video")
+a = next(c for c in pr().clips if c.kind == "audio")
+r = rect(v)
+p0 = QPoint(int(r.right() - 2), int(r.center().y()))
+QTest.mousePress(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p0)
+QTest.mouseMove(cv, p0 + QPoint(-int(2 * cv.pps), 0))
+QTest.mouseRelease(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p0 + QPoint(-int(2 * cv.pps), 0))
+check(pr().clip(v.id).duration < 7 and abs(pr().clip(a.id).duration - 8) < 1e-6, "off: trimming the video leaves the audio")
+s.undo()
+w.link_action.trigger()
+check(s.linked_selection and w.timeline_panel.btn_link.isChecked(), "menu turns it back on (button follows)")
+s.set_tool("razor")
+QTest.mouseClick(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                 QPoint(int(cv.x_of(3.0)), int(r.center().y())))
+s.set_tool("select")
+check(sum(1 for c in pr().clips if c.kind == "audio") == 2, "on: the razor cuts video and audio")
+QTest.mouseClick(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.AltModifier,
+                 QPoint(int(cv.x_of(1.0)), int(r.center().y())))
+check(len(s.selected) == 1, "on + Alt: one side only")
+
+# ---------------------------------------------------------------- Project panel menu, Browse button
+pp = w.project_panel
+s.import_files([src])
+pp.set_view(1)          # List
+pp.rebuild()
+pp.select_key(next(k for k in pr().media))
+pp._no_exec_menu = True
+pp.sender = lambda: pp.tree
+pp._menu(QPoint(5, 5))
+names = [a_.text() for a_ in pp._last_menu.actions() if a_.text()]
+check(names[0] == "View" and names[-1] == "Properties…", f"View first, Properties last ({names[0]} … {names[-1]})")
+check(names.index("Open in Source Monitor") < names.index("Insert at Playhead") < names.index("Rename (F2)")
+      < names.index("New Item") < names.index("Remove from Project") < names.index("Properties…"),
+      f"open, place, organise, new, remove, properties ({names})")
+pp.tree.clearSelection()
+pp._menu(QPoint(5, 400))
+names = [a_.text() for a_ in pp._last_menu.actions() if a_.text()]
+check(names[0] == "View" and "Properties…" not in names, f"empty area: View first ({names})")
+check(pp.browse.isVisible() and pp.browse.parent() is pp.search.parent(), "folder button next to the search box")
+asked = []
+w.import_dialog = lambda: asked.append(1)
+pp.importRequested.disconnect()
+pp.importRequested.connect(w.import_dialog)
+pp.browse.click()
+check(asked == [1], "folder button opens Import (File Explorer)")
+recent.settings().setValue("media_dir", os.path.dirname(src))
+check(os.path.normcase(pp.last_folder()) == os.path.normcase(os.path.dirname(src)), "at the folder used last time")
+recent.settings().setValue("media_dir", os.path.join(scratch, "no such folder"))
+check(os.path.isdir(pp.last_folder()), "a folder that is gone: a sensible fallback")
+
+# ---------------------------------------------------------------- stacked video speed
+fresh()
+vids = list(reversed([t for t in pr().tracks if t.kind == "video"]))
+for i, tr in enumerate(vids):
+    s.place_media(src, 0.0, None, in_point=i * 1.0, out_point=i * 1.0 + 5, vtrack=tr.id, audio=False)
+s.structure()
+R = Renderer()
+for c in pr().clips:
+    if c.track_id != vids[0].id:
+        c.scale = 0.4
+R.render(pr(), 0.5, 640, 360)
+check(R.stats == {"layers": 3, "decoded": 3}, f"picture-in-picture: all three decoded ({R.stats})")
+keys = sorted(R.readers)
+check(len(keys) == 3 and sum(1 for k in keys if "#" in k) == 2, f"one decoder per stacked clip of a file ({keys})")
+t0 = time.perf_counter()
+for i in range(30):
+    R.render(pr(), 0.5 + i / 30, 640, 360)
+ms = (time.perf_counter() - t0) / 30 * 1000
+check(ms < 120, f"stacked playback is fast enough ({ms:.1f} ms/frame)")
+for c in pr().clips:
+    c.scale = 1.0
+R.render(pr(), 1.0, 640, 360)
+check(R.stats == {"layers": 1, "decoded": 1}, f"full-frame top layer: the ones under it are skipped ({R.stats})")
+top = next(c for c in pr().clips if c.track_id == vids[-1].id)
+top.opacity = 0.5
+R.render(pr(), 1.0, 640, 360)
+check(R.stats["layers"] == 2, f"a half-transparent top layer shows the one under it ({R.stats})")
+top.opacity = 1.0
+top.pos_x = 0.6
+R.render(pr(), 1.0, 640, 360)
+check(R.stats["layers"] == 2, "a moved top layer does not hide the others")
+top.pos_x = 0.5
+_, a1 = R.render(pr(), 1.0, 640, 360)
+a1 = a1.copy()
+R2 = Renderer()
+R2._covers = lambda *a_: False          # same picture without the skipping
+_, a2 = R2.render(pr(), 1.0, 640, 360)
+check((abs(a1.astype(int) - a2.astype(int)).max()) <= 1, "skipping hidden layers does not change the picture")
+
+# ---------------------------------------------------------------- light undo
+fresh()
+s.place_media(src, 0.0)
+s.structure()
+pump()
+w.render_program()
+c = next(c for c in pr().clips if c.kind == "video")
+readers = dict(w.renderer.readers)
+cv.set_zoom(123.0)
+pps = cv.pps
+c.scale = 0.7
+s.commit()
+c.scale = 0.9
+s.live()               # still pending in the history timer
+s.undo()
+pump(20)
+check(abs(pr().clip(c.id).scale - 0.7) < 1e-9, f"undo right after a change undoes only it ({pr().clip(c.id).scale})")
+check(readers and all(w.renderer.readers.get(k) is r_ for k, r_ in readers.items()), "decoders stay open")
+check(abs(cv.pps - pps) < 1e-9, "timeline zoom unchanged")
+s.redo()
+check(abs(pr().clip(c.id).scale - 0.9) < 1e-9, "redo")
+t0 = time.perf_counter()
+s.undo()
+pump(5)
+ms = (time.perf_counter() - t0) * 1000
+check(ms < 500, f"undo is quick ({ms:.0f} ms)")
+s.dirty = False
+fresh()
+check(not w.renderer.readers, "opening another project still closes the decoders")
+
+w.link_action.setChecked(True)
+s.set_linked_selection(True)
+s.dirty = False
+w.close()
+pump()
+print("FAILS:", len(fails))
+for f in fails:
+    print("  -", f)
+sys.exit(1 if fails else 0)

@@ -594,7 +594,8 @@ class EffectControls(QWidget):
         self.scroll.verticalScrollBar().valueChanged.connect(lambda _: self.lanes.update())
         v.addWidget(self.scroll, 1)
         session.selectionChanged.connect(self._on_selection)
-        session.projectReset.connect(self._on_selection)
+        # undo / redo send selectionChanged right after projectReset: rebuild once, then
+        session.projectReset.connect(lambda: None if session.restoring else self._on_selection())
         session.structureChanged.connect(self.rebuild)
         session.changed.connect(self.refresh)
         session.playheadChanged.connect(lambda _: self.refresh())
