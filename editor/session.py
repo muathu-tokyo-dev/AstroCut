@@ -372,12 +372,17 @@ class Session(QObject):
         return f"{base} {n:02d}"
 
     def new_sequence(self, name: str = "", width: int | None = None, height: int | None = None,
-                     fps: int | None = None) -> str:
-        """File > New > Sequence: an empty sequence (settings of the open one unless given), opened."""
+                     fps: int | None = None, settings: dict | None = None,
+                     tracks: tuple[int, int] | None = None) -> str:
+        """File > New > Sequence: an empty sequence (settings of the open one unless given), opened.
+        settings: the New Sequence dialog's choices (Project.settings); tracks: (video, audio) counts."""
         pr = self.project
+        tr_dicts = [asdict(t) for t in default_tracks(*(tracks or (2, 2)))]
         if pr.no_seq:       # no sequence shown: the hidden, empty open one becomes the new sequence
             pr.clear_active()
             pr.width, pr.height, pr.fps = width or pr.width, height or pr.height, fps or pr.fps
+            pr.tracks = default_tracks(*(tracks or (2, 2)))
+            pr.settings = dict(settings or {})
             pr.seq_meta(pr.seq_id)["name"] = name.strip() or self._unique_seq_name("Sequence")
             pr.no_seq = False
             self.commit()
@@ -385,7 +390,7 @@ class Session(QObject):
             self.sequencesChanged.emit()
             return pr.seq_id
         content = {"width": width or pr.width, "height": height or pr.height, "fps": fps or pr.fps,
-                   "tracks": [asdict(t) for t in default_tracks()], "clips": []}
+                   "tracks": tr_dicts, "clips": [], "settings": dict(settings or {})}
         sid = pr.add_sequence(name.strip() or self._unique_seq_name("Sequence"), content)
         self.switch_sequence(sid)
         self.commit()
@@ -406,31 +411,55 @@ class Session(QObject):
         if m is None or m.kind != "video" or m.width <= 0:
             return None
         path = m.path  # canonical
-        sid = self.new_sequence(self._media_seq_name(path), m.width, m.height, max(1, round(m.fps or 30)))
+        sid = self.new_sequence(self._media_seq_name(path), m.width, m.height, max(1, round(m.fps or 30)),
+                                settings={"rate": round(float(m.fps or 30), 3)})
         self.place_media(path, 0.0, None)
         self.structure()
         return sid
 
-    def conform_to_media(self, path: str) -> bool:
-        """The first clip dropped into an untouched sequence (no clips, default name) sets its frame size,
-        frame rate and name (like Premiere creating the sequence from the clip)."""
+    def clip_mismatch(self, path: str) -> MediaInfo | None:
+        """The video file whose frame size / rate differs from the open, still empty sequence (None if it
+        matches, is no video, or the sequence has clips already)."""
+        pr = self.project
+        if pr.clips:
+            return None
+        try:
+            m = self.ensure_media(path)
+        except Exception:
+            return None
+        if m is None or m.kind != "video" or m.width <= 0:
+            return None
+        same = (m.width, m.height) == (pr.width, pr.height) and abs((m.fps or 30) - pr.rate) < 0.01
+        return None if same else m
+
+    def conform_to_media(self, path: str, ask=None) -> bool:
+        """The first clip put into an empty sequence. An untouched sequence (default name) takes the clip's
+        name. When the clip's frame size / rate differ: ask(MediaInfo) -> True changes the sequence to match
+        (Clip Mismatch Warning); without `ask` only an untouched sequence is changed."""
         pr = self.project
         meta = pr.seq_meta(pr.seq_id)
+        made = pr.no_seq
         if pr.no_seq:       # media dropped into the empty Timeline: it makes the sequence (named after it)
             meta["name"] = "Sequence 01"
             pr.no_seq = False
             self.sequencesChanged.emit()
-        if pr.clips or meta is None or not re.fullmatch(r"Sequence \d+", meta["name"]):
+        if pr.clips or meta is None:
             return False
+        untouched = bool(re.fullmatch(r"Sequence \d+", meta["name"]))
         try:
             m = self.ensure_media(path)
         except Exception:
             return False
         if m is None or m.kind != "video" or m.width <= 0:
             return False
-        path = m.path
-        return self.sequence_settings(pr.seq_id, self._media_seq_name(path), m.width, m.height,
-                                      max(1, round(m.fps or 30)))
+        name = self._media_seq_name(m.path) if untouched else None
+        if self.clip_mismatch(m.path) is None:
+            return bool(name) and self.sequence_settings(pr.seq_id, name)
+        change = untouched if (ask is None or made) else bool(ask(m))
+        if not change:
+            return bool(name) and self.sequence_settings(pr.seq_id, name)
+        return self.sequence_settings(pr.seq_id, name, m.width, m.height, max(1, round(m.fps or 30)),
+                                      settings={**pr.settings, "rate": round(float(m.fps or 30), 3)})
 
     def rename_sequence(self, sid: str, name: str) -> bool:
         m = self.project.seq_meta(sid)
@@ -442,20 +471,25 @@ class Session(QObject):
         return True
 
     def sequence_settings(self, sid: str, name: str | None = None, width: int | None = None,
-                          height: int | None = None, fps: int | None = None) -> bool:
-        """Sequence > Sequence Settings: rename / resize / change the timebase of a sequence (one undo step)."""
+                          height: int | None = None, fps: int | None = None, settings: dict | None = None) -> bool:
+        """Sequence > Sequence Settings: rename / resize / change the timebase of a sequence (one undo step).
+        settings: the dialog's other choices (Project.settings), replacing the old ones when given."""
         pr = self.project
         m = pr.seq_meta(sid)
         d = pr.seq_data(sid)
         if m is None or d is None:
             return False
         new = {"width": int(width or d["width"]), "height": int(height or d["height"]), "fps": int(fps or d["fps"])}
+        if settings is not None:
+            new["settings"] = dict(settings)
         name = (name or "").strip() or m["name"]
-        if name == m["name"] and all(d.get(k) == v for k, v in new.items()):
+        if name == m["name"] and all(d.get(k, {} if k == "settings" else None) == v for k, v in new.items()):
             return False
         m["name"] = name
         if sid == pr.seq_id:
             pr.width, pr.height, pr.fps = new["width"], new["height"], new["fps"]
+            if settings is not None:
+                pr.settings = dict(settings)
         else:   # a new dict, so render caches keyed on the stored dict see the change
             pr.packed[sid] = {**d, **new}
         self.commit()

@@ -2558,7 +2558,8 @@ class TimelineCanvas(QWidget):
         made_ids = []
         for path, a, b, part in items:
             if conform and not path.startswith(("seq:", "syn:")):
-                self.s.conform_to_media(path)   # first clip into an untouched sequence sets its format
+                # first clip into an empty sequence: Clip Mismatch Warning / an untouched one takes its format
+                self.s.conform_to_media(path, ask=getattr(win, "ask_clip_mismatch", None))
             conform = False
             if new_kind is not None:
                 tr = self.s.add_track(new_kind)

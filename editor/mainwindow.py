@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import threading
 import wave
 
@@ -1009,28 +1010,63 @@ class MainWindow(QMainWindow):
     def project_settings(self):
         self.sequence_settings(self.s.project.seq_id)
 
+    def _run_dialog(self, dlg) -> bool:
+        """exec() a dialog; tests set `_seq_dialog_hook(dlg)` to fill and accept / reject it instead."""
+        hook = getattr(self, "_seq_dialog_hook", None)
+        if hook is not None:
+            hook(dlg)
+            return dlg.result() == QDialog.DialogCode.Accepted
+        return bool(dlg.exec())
+
     def new_sequence_dialog(self):
-        """New Item > Sequence…: name, frame size and rate (the open sequence's settings as a start)."""
-        from .panels.seq_settings import SequenceSettingsDialog
+        """File > New > Sequence…: the New Sequence dialog (Sequence Presets / Settings / Tracks), starting
+        from the open sequence's settings."""
+        from .panels.new_sequence import NewSequenceDialog
         pr = self.s.project
-        dlg = SequenceSettingsDialog(self, self.s._unique_seq_name("Sequence"), pr.width, pr.height, pr.fps)
-        dlg.setWindowTitle("New Sequence")
-        if dlg.exec():
-            name, w, h, fps = dlg.values()
-            return self.s.new_sequence(name, w, h, fps)
+        dlg = NewSequenceDialog(self, self.s._unique_seq_name("Sequence"), pr.width, pr.height, pr.rate,
+                                dict(pr.settings))
+        if self._run_dialog(dlg):
+            v = dlg.values()
+            return self.s.new_sequence(v["name"], v["width"], v["height"], v["fps"], v["settings"], v["tracks"])
         return None
 
     def sequence_settings(self, sid: str | None = None):
-        from .panels.seq_settings import SequenceSettingsDialog
+        """Sequence > Sequence Settings…: the Settings tab of the New Sequence dialog for one sequence."""
+        from .panels.new_sequence import NewSequenceDialog
         pr = self.s.project
         sid = sid or pr.seq_id
         m, d = pr.seq_meta(sid), pr.seq_data(sid)
         if m is None or d is None:
             return
-        dlg = SequenceSettingsDialog(self, m["name"], d["width"], d["height"], d["fps"])
-        if dlg.exec():
-            name, w, h, fps = dlg.values()
-            self.s.sequence_settings(sid, name, w, h, fps)
+        st = dict(d.get("settings") or {})
+        r = st.get("rate")
+        rate = float(r) if r and abs(float(r) - d["fps"]) < 1 else float(d["fps"])
+        dlg = NewSequenceDialog(self, m["name"], d["width"], d["height"], rate, st, settings_only=True)
+        if self._run_dialog(dlg):
+            v = dlg.values()
+            self.s.sequence_settings(sid, v["name"], v["width"], v["height"], v["fps"], v["settings"])
+
+    def ask_clip_mismatch(self, m) -> bool:
+        """Clip Mismatch Warning: the first clip in an empty sequence has another frame size / rate.
+        True = change the sequence to match. "Always ask" off remembers the answer (setting clip_mismatch).
+        Tests: `_mismatch_hook(media) -> bool`; with no screen (offscreen) only an untouched sequence changes."""
+        from .panels.new_sequence import ClipMismatchDialog, rate_text
+        hook = getattr(self, "_mismatch_hook", None)
+        if hook is not None:
+            return bool(hook(m))
+        saved = str(self.settings.value("clip_mismatch", "ask"))
+        if saved in ("change", "keep"):
+            return saved == "change"
+        pr = self.s.project
+        if QApplication.platformName() == "offscreen":
+            return bool(re.fullmatch(r"Sequence \d+", pr.seq_name))
+        dlg = ClipMismatchDialog(self, f"{m.width} x {m.height}, {rate_text(m.fps)} fps",
+                                 f"{pr.width} x {pr.height}, {rate_text(pr.rate)} fps")
+        dlg.exec()
+        change = bool(dlg.change)
+        if dlg.change is not None and not dlg.always.isChecked():
+            self.settings.setValue("clip_mismatch", "change" if change else "keep")
+        return change
 
     def closeEvent(self, e):
         self.voice.stop()
@@ -1072,7 +1108,7 @@ class MainWindow(QMainWindow):
     def insert_paths(self, paths, mode):
         first = next((p for p in paths if not p.startswith(("seq:", "sub:", "syn:"))), None)
         if first is not None:
-            self.s.conform_to_media(first)
+            self.s.conform_to_media(first, ask=self.ask_clip_mismatch)
         was_empty = not self.s.project.clips
         t = self.s.playhead
         ids = []

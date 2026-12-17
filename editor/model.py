@@ -697,15 +697,12 @@ class Clip:
             any(k.startswith(("curve_", "wheel_")) for k in self.lumetri)
 
 
-def default_tracks() -> list[Track]:
+def default_tracks(video: int = 2, audio: int = 2) -> list[Track]:
     """A new sequence: V1, V2 and A1, A2 (more tracks appear when a clip is dragged past the last one;
-    the Captions track is added with the first caption)."""
-    return [
-        Track("video", "V2"),
-        Track("video", "V1"),
-        Track("audio", "A1"),
-        Track("audio", "A2"),
-    ]
+    the Captions track is added with the first caption). New Sequence > Tracks may ask for other counts."""
+    video, audio = max(1, int(video)), max(1, int(audio))
+    return [Track("video", f"V{i}") for i in range(video, 0, -1)] + \
+        [Track("audio", f"A{i}") for i in range(1, audio + 1)]
 
 
 MIX_MIN_DB, MIX_MAX_DB = -60.0, 15.0
@@ -752,6 +749,10 @@ class Project:
     master_volume: float = 0.0
     # volume keyframes on the Mix row: [[t (sequence time), dB], ...], linear in dB, added to master_volume
     mix_keys: list = field(default_factory=list)
+    # New Sequence / Sequence Settings choices of the open sequence (panels/new_sequence.py): exact "rate" (29.97…;
+    # the timeline works in whole frames of `fps`), editing mode, pixel aspect, fields, color space, sample
+    # rate, preview format, render switches. {} = defaults
+    settings: dict = field(default_factory=dict)
     # Clip > Make Subclip: {"id", "name", "path", "in", "out", "bin"} (a range of a media file)
     subclips: list = field(default_factory=list)
     # Project panel Freeform View: item key (media path or "sub:<id>") -> [x, y]
@@ -794,6 +795,7 @@ class Project:
         self.in_point = self.out_point = -1.0
         self.patch_video = self.patch_audio = ""
         self.master_volume = 0.0
+        self.settings = {}
 
     def _pack_active(self) -> dict:
         return {"width": self.width, "height": self.height, "fps": self.fps,
@@ -801,7 +803,7 @@ class Project:
                 "markers": _plain(self.markers), "in_point": self.in_point, "out_point": self.out_point,
                 "patch_video": self.patch_video, "patch_audio": self.patch_audio,
                 "transcript": _plain(self.transcript), "master_volume": self.master_volume,
-                "mix_keys": _plain(self.mix_keys)}
+                "mix_keys": _plain(self.mix_keys), "settings": _plain(self.settings)}
 
     def _unpack(self, d: dict, own: bool = False) -> None:
         """Make `d` (a sequence's content) the live fields. own=True: `d` is a private copy nobody else
@@ -827,6 +829,13 @@ class Project:
         self.transcript = cp(d.get("transcript", []))
         self.master_volume = float(d.get("master_volume", 0.0))
         self.mix_keys = [[float(k[0]), float(k[1])] for k in d.get("mix_keys", [])]
+        self.settings = cp(d.get("settings", {}))
+
+    @property
+    def rate(self) -> float:
+        """The open sequence's exact frame rate (29.97 for a 29.97 timebase; `fps` is the whole-frame grid)."""
+        r = self.settings.get("rate")
+        return float(r) if r and abs(float(r) - self.fps) < 1 else float(self.fps)
 
     def seq_data(self, sid: str) -> dict | None:
         """A sequence's content (SEQ_FIELDS). The open one is packed fresh; others are the stored dicts."""

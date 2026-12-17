@@ -18,7 +18,7 @@ from editor.theme import apply_theme
 apply_theme(app)
 from editor.mainwindow import MainWindow
 from editor.model import Clip, Project
-from editor.panels.seq_settings import SequenceSettingsDialog
+from editor.panels.new_sequence import NewSequenceDialog
 
 fails = []
 def check(c, m):
@@ -39,16 +39,15 @@ tabs = w.timeline_panel.seq_tabs
 A = pr().seq_id
 
 # ---------------- dialog
-dlg = SequenceSettingsDialog(w, "Seq", 1920, 1080, 30)
+dlg = NewSequenceDialog(w, "Seq", 1920, 1080, 30)
 dlg.show()
 pump()
-check(dlg.preset.currentText().startswith("1080p") and dlg.aspect.text() == "16:9", "dialog: preset + aspect")
-dlg.w.setValue(1081)
-check(dlg.preset.currentText() == "Custom", "a custom size selects Custom")
-dlg.preset.setCurrentIndex(3)
-check((dlg.w.value(), dlg.h.value()) == (1080, 1920) and dlg.aspect.text() == "9:16", "a preset sets the size")
+check(dlg.aspect.text().startswith("16:9"), "dialog: aspect")
+dlg.w.setValue(1080)
+dlg.h.setValue(1920)
+check(dlg.aspect.text().startswith("9:16"), "a vertical size shows 9:16")
 dlg.w.setValue(1001)
-check(dlg.values()[1] == 1000, "sizes are rounded to even numbers")
+check(dlg.values()["width"] == 1000, "sizes are rounded to even numbers")
 dlg.close()
 
 # ---------------- settings of the open sequence
@@ -127,7 +126,7 @@ check(tabs.count() == 1 and pr().seq_id == A, "close button works")
 # menu wiring
 acts = {a.text(): a for m in w.menuBar().findChildren(type(w.menuBar().actions()[0].menu())) for a in m.actions()}
 check("Sequence Settings…" in acts and "Close Sequence Tab" in acts, "Sequence menu entries")
-QTimer.singleShot(200, lambda: [x.reject() for x in app.topLevelWidgets() if isinstance(x, SequenceSettingsDialog)])
+QTimer.singleShot(200, lambda: [x.reject() for x in app.topLevelWidgets() if isinstance(x, NewSequenceDialog)])
 acts["Sequence Settings…"].trigger()
 pump()
 check(pr().width == 1920, "dialog cancel changes nothing")
