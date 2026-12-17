@@ -46,6 +46,8 @@ METER_RATE = 50   # mức âm mỗi giây
 
 VFX_KINDS = ("video", "image", "text", "shape", "color", "adjust", "nest")   # clip kinds that take video effects
 
+PANEL_MIN_H = 72   # min content height of every non-monitor panel
+
 class MainWindow(QMainWindow):
     mixReady = pyqtSignal(str, int, object)
     stabilized = pyqtSignal(str, str, object)      # clip id, effect id, analysis (None = failed)
@@ -109,6 +111,10 @@ class MainWindow(QMainWindow):
         d = QDockWidget(title, self)
         d.setObjectName(key)
         d.setWidget(widget)
+        if key not in ("source", "program"):
+            # Panels may be squeezed (content clips, like Premiere) instead of their layouts' minimum
+            # height stopping the splitter — so the monitors can be dragged far down.
+            widget.setMinimumHeight(PANEL_MIN_H)
         d.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable |
                       QDockWidget.DockWidgetFeature.DockWidgetFloatable |
                       QDockWidget.DockWidgetFeature.DockWidgetClosable)

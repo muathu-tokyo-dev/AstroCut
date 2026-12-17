@@ -15,7 +15,7 @@ if [ ! -f "$SCR/sample.mp4" ]; then
     || { echo "cannot make sample.mp4"; exit 2; }
 fi
 ALL="e2e interact home_test h1_test h2_test h3_test h4_test m1_test m2_test m3_test m4_test m5_test m6_test
-     l1_test l2_test l3_test l4_test l5_test p2_test p3_test p4_test ui2_test ui3_test ui4_test s1_test s2_test k1_test k2_test k3_test k4_test k5_test k6_test k7_test k8_test"
+     l1_test l2_test l3_test l4_test l5_test p2_test p3_test p4_test ui2_test ui3_test ui4_test s1_test s2_test k1_test k2_test k3_test k4_test k5_test k6_test k7_test k8_test u1_test"
 LIST="${*:-$ALL}"
 reg query 'HKCU\Software\AstroCut' /s > "$SCR/reg_before.txt" 2>&1
 bad=0

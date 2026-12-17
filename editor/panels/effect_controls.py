@@ -565,7 +565,11 @@ class EffectControls(QWidget):
         self.head.setContentsMargins(10, 4, 10, 4)
         self.lanes = KeyLanes(self)
         self.ruler = EcRuler(self.lanes)
-        top.addWidget(self.head, 0)
+        # không dùng setFixedWidth: bề rộng cố định khoá min-width của dock → mỗi lần đổi
+        # workspace cửa sổ bị đẩy rộng thêm (che mép phải). Max-width + stretch lớn = căn thẳng ruler.
+        self.head.setMinimumWidth(0)
+        self.head.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        top.addWidget(self.head, 1000)
         top.addWidget(self.ruler, 1)
         v.addLayout(top)
         self.scroll = QScrollArea()
@@ -605,7 +609,7 @@ class EffectControls(QWidget):
         self.rebuild()
 
     def _sync(self):
-        self.head.setFixedWidth(self.left.width())
+        self.head.setMaximumWidth(max(1, self.left.width()))
         self.lanes.update()
         self.ruler.update()
 

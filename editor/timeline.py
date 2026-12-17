@@ -16,7 +16,7 @@ from .session import Session
 
 HEADER_W = 244
 RULER_H = 28
-TRACK_H = {"video": 54, "audio": 50, "caption": 30}
+TRACK_H = {"video": 40, "audio": 38, "caption": 30}
 EDGE_PX = 7
 SNAP_PX = 10
 MEDIA_MIME = "application/x-astrocut-media"
@@ -603,10 +603,20 @@ class TimelineCanvas(QWidget):
             left_keys = ("patch", "target", "sync", "lock")
             right = min((b[1].left() for b in btns if b[0] not in left_keys), default=HEADER_W - 8) - 6
             nx = 114
-            if h >= 30 and right - nx > 20:
+            if right - nx > 2:
+                # Clip to the header cell instead of hiding the name: a short track cuts the text
+                # off gradually, a narrow one elides it ("Vid…"), with no sudden disappearance.
+                cell = QRectF(nx, ty + 1, right - nx, h - 2)
+                fm = p.fontMetrics()
+                p.save()
+                p.setClipRect(cell)
                 p.setPen(QColor(150, 150, 150))
-                txt = p.fontMetrics().elidedText(long_name, Qt.TextElideMode.ElideRight, int(right - nx))
-                p.drawText(QRectF(nx, ty, right - nx, h), Qt.AlignmentFlag.AlignVCenter, txt)
+                txt = long_name
+                if fm.horizontalAdvance(txt) > cell.width() and cell.width() >= fm.horizontalAdvance("V…"):
+                    txt = fm.elidedText(txt, Qt.TextElideMode.ElideRight, int(cell.width()))
+                p.drawText(QRectF(nx, ty, max(cell.width(), fm.horizontalAdvance(txt)), h),
+                           Qt.AlignmentFlag.AlignVCenter, txt)
+                p.restore()
             for key, rect, on in btns:
                 if key == "patch":
                     # Source indicator: lit only on the track the Source monitor is patched to
@@ -1809,6 +1819,7 @@ class TimelinePanel(QWidget):
         sa.setWidgetResizable(True)
         sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         sa.setWidget(self.canvas)
+        sa.setMinimumHeight(0)
         sa.verticalScrollBar().valueChanged.connect(lambda _: self.canvas.update())   # sticky ruler
         mv.addWidget(sa, 1)
         self.hbar = ZoomScrollBar()
