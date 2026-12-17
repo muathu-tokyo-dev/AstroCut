@@ -52,6 +52,7 @@ pump()
 s = w.s
 tl = w.timeline
 s.place_media(src, 0.0, None, 0.0, 8.0)
+s.commit()                  # callers commit after place_media (it does not)
 pump()
 tl.zoom_fit()
 pump()

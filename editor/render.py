@@ -17,7 +17,7 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter, QPolygonF, QTransform
 
 from . import ffmpeg_utils as fu
-from . import graphics, synthetic
+from . import graphics, playback, synthetic
 from .color import apply_lumetri, is_identity
 from .model import Clip, Project, media_missing
 
@@ -52,7 +52,7 @@ class CvReader:
     """Đọc ngẫu nhiên (tua nhanh) cho xem trước."""
 
     def __init__(self, path: str, fps: float, max_w: int | None):
-        self.cap = cv2.VideoCapture(cv_path(path))
+        self.cap, self.hw = playback.hw_capture(cv_path(path))
         if not self.cap.isOpened():
             raise IOError("OpenCV could not open")
         f = self.cap.get(cv2.CAP_PROP_FPS)
@@ -133,6 +133,16 @@ class PipeReader:
             except Exception:
                 pass
             self.proc = None
+
+
+class _Fixed:
+    """A frame already picked for this render (from a playback stream)."""
+
+    def __init__(self, frame):
+        self.frame = frame
+
+    def frame_at(self, t):
+        return self.frame
 
 
 _mask_cache: "OrderedDict[tuple, np.ndarray]" = OrderedDict()
@@ -376,8 +386,16 @@ class Renderer:
         self._frame_readers: dict = {}   # clip id -> decoder for the frame being rendered
         self._pool = None                # decodes the video layers of a frame in parallel
         self.stats = {"layers": 0, "decoded": 0}     # last frame: layers drawn, videos decoded
+        # playback (MainWindow sets these while playing forward): one GPU decode-ahead stream per clip
+        self.streaming = False
+        self.stream_w = PREVIEW_DECODE_W
+        self.stream_wait = 0.04          # s to wait for a stream's frame before showing its previous one
+        self.streams: dict = {}          # clip id -> playback.StreamReader
+        self.stream_hits = 0             # frames served by streams / by the seeking readers (playback)
+        self.stream_misses = 0
 
     def clear(self):
+        self.stop_streams()
         for r in self.readers.values():
             r.close()
         self.readers.clear()
@@ -416,6 +434,76 @@ class Renderer:
             self._used.pop(k_old, None)
             old.close()
         return r
+
+    # ------------------------------------------------ playback streams (playback.py)
+    def _stream_path(self, project: Project, clip: Clip) -> str:
+        m = project.media.get(clip.path)
+        if self.use_proxy and m and m.proxy and os.path.exists(m.proxy):
+            return m.proxy
+        return clip.path
+
+    def _stream(self, project: Project, clip: Clip):
+        path = self._stream_path(project, clip)
+        m = project.media.get(clip.path)
+        w, h = (m.width, m.height) if m else (1280, 720)
+        size = playback.out_size(w, h, self.stream_w)
+        s = self.streams.get(clip.id)
+        if s is not None and (s.path != path or (s.w, s.h) != size):
+            s.close()
+            s = None
+        if s is None:
+            s = playback.StreamReader(path, m.fps if m else 30.0, w, h, self.stream_w)
+            self.streams[clip.id] = s
+        return s
+
+    def preroll(self, project: Project, t: float, horizon: float = 1.5):
+        """While playing: start the streams of clips beginning within `horizon` seconds, so a cut does not
+        wait for a decoder to start; close streams not used for a while."""
+        if not self.streaming or self.export:
+            return
+        for c in project.clips:
+            if (c.kind == "video" and c.enabled and c.id not in self.streams and t < c.start <= t + horizon
+                    and playback.streamable(c) and not media_missing(c.path)):
+                tr = project.track(c.track_id)
+                if tr is not None and getattr(tr, "hidden", False):
+                    continue
+                self._stream(project, c).start(self.source_time(project, c, c.start))
+        now = time.monotonic()
+        for cid in [k for k, s in self.streams.items() if now - s.used > 3.0 and
+                    not (project.clip(k) and t < project.clip(k).start <= t + horizon)]:
+            self.streams.pop(cid).close()
+
+    def warm(self, project: Project, t: float, timeout: float = 0.0, big_timeout: float = 1.0) -> int:
+        """Play pressed: start the streams of the clips shown at t. Files larger than 1440p are waited for (up
+        to `big_timeout`: their decoder needs ~0.9 s to start and the seeking reader is too slow to bridge
+        that); smaller ones start playing at once, bridged by the seeking reader for the ~0.4 s FFmpeg
+        needs. Returns how many streams are ready."""
+        if not self.streaming or self.export:
+            return 0
+        todo = []
+        for c in project.clips:
+            if (c.kind == "video" and c.enabled and c.start <= t < c.end and playback.streamable(c)
+                    and not media_missing(c.path)):
+                tr = project.track(c.track_id)
+                if tr is not None and getattr(tr, "hidden", False):
+                    continue
+                s = self._stream(project, c)
+                st = self.source_time(project, c, t)
+                if s.proc is None or abs(st - (s.t0 + max(0, s.last_idx) / s.fps)) > 0.5:
+                    s.start(st)
+                m = project.media.get(c.path)
+                big = bool(m and m.width * m.height > 2560 * 1440)
+                todo.append((s, big_timeout if big else timeout))
+        end = time.monotonic() + max((tm for _, tm in todo), default=0)
+        ready = 0
+        for s, tm in todo:
+            ready += s.wait_ready(max(0.0, min(tm, end - time.monotonic())))
+        return ready
+
+    def stop_streams(self):
+        for s in self.streams.values():
+            s.close()
+        self.streams.clear()
 
     def close_idle(self, age: float = 10.0) -> int:
         """Close the decoders not used for `age` seconds: an open decoder locks its file on Windows, so the
@@ -570,18 +658,41 @@ class Renderer:
                 continue
             slot = slots.get(c.path, 0)
             slots[c.path] = slot + 1
+            st = self.source_time(project, c, t)
+            if self.streaming and not self.export and playback.streamable(c):
+                jobs.append((self._stream_job, (project, c, slot, st, out)))
+                continue
             r = self._reader(project, c, 0 if self.export else slot)
             out[c.id] = r
-            jobs.append((r, self.source_time(project, c, t)))
+            jobs.append((r.frame_at, (st,)))
         if len(jobs) > 1:
             if self._pool is None:
                 self._pool = ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2))
-            for f in [self._pool.submit(r.frame_at, st) for r, st in jobs]:
+            for f in [self._pool.submit(fn, *args) for fn, args in jobs]:
                 try:
                     f.result()
                 except Exception:
                     pass
+        elif jobs:
+            fn, args = jobs[0]
+            try:
+                fn(*args)
+            except Exception:
+                pass
         return out
+
+    def _stream_job(self, project, c, slot, st, out):
+        """A playing clip's frame from its decode-ahead stream; while the stream is still starting, from the
+        seeking reader (so playback starts at once)."""
+        s = self._stream(project, c)
+        frame = s.frame_at(st, self.stream_wait)
+        if frame is None:
+            self.stream_misses += 1
+            r = self._reader(project, c, slot)
+            frame = r.frame_at(st)
+        else:
+            self.stream_hits += 1
+        out[c.id] = _Fixed(frame)
 
     def _draw_clip(self, p: QPainter, project: Project, c: Clip, t: float, tk: float, W: int, H: int,
                    opacity: float, mods: Mods):

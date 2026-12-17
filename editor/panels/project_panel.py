@@ -1136,13 +1136,19 @@ class ProjectPanel(QWidget):
                     view.item(i).setIcon(ic)
         it = self.tree.invisibleRootItem()
         stack = [it]
-        while stack:
-            node = stack.pop()
-            for k in range(node.childCount()):
-                ch = node.child(k)
-                if ch.data(0, ROLE_PATH) in keys:
-                    ch.setIcon(0, ic)
-                stack.append(ch)
+        # setIcon fires itemChanged: without the guard a thumbnail arriving looked like a rename (an empty
+        # History step, the project marked edited, and playback stopped)
+        was, self._building = self._building, True
+        try:
+            while stack:
+                node = stack.pop()
+                for k in range(node.childCount()):
+                    ch = node.child(k)
+                    if ch.data(0, ROLE_PATH) in keys:
+                        ch.setIcon(0, ic)
+                    stack.append(ch)
+        finally:
+            self._building = was
 
     def _dbl_tree(self, it, col):
         p = it.data(0, ROLE_PATH)

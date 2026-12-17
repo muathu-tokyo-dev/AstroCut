@@ -808,8 +808,8 @@ class MainWindow(QMainWindow):
                 self._live_checked = self.s.audio_version
                 if not self.live.valid(self.s.project):
                     self.stop()
-        elif self.playing and self.mixed_version != self.s.audio_version:
-            self.stop()
+        elif self.playing and self._use_audio and self.mixed_version != self.s.audio_version:
+            self.stop()             # the pre-mixed preview audio is out of date (silent playback goes on)
         self._update_title()
         self.request_render()
 
@@ -1738,6 +1738,11 @@ class MainWindow(QMainWindow):
         self.s.structure()
 
     # ================================================================ xem / phát
+    def _render_size(self, playing: bool) -> tuple[int, int]:
+        pr = self.s.project
+        sc = min(1.0, (960 if playing else 1280) / max(pr.width, pr.height)) * self.program.scale()
+        return max(2, int(pr.width * sc) // 2 * 2), max(2, int(pr.height * sc) // 2 * 2)
+
     def render_program(self):
         pr = self.s.project
         sc = min(1.0, 960 / max(pr.width, pr.height)) * self.program.scale() if self.playing else \
@@ -1751,6 +1756,10 @@ class MainWindow(QMainWindow):
         W = max(2, int(pr.width * sc) // 2 * 2)
         H = max(2, int(pr.height * sc) // 2 * 2)
         t = self.s.playhead
+        # playing forward: GPU decode-ahead streams (playback.py); paused / scrubbing / J-K-L back: seeking readers
+        self.renderer.streaming = self.playing and self.shuttle > 0
+        if self.renderer.streaming:
+            self.renderer.stream_w = max(320, min(960, W))
         try:
             img, arr = self.renderer.render(pr, t, W, H)
         except Exception as ex:
@@ -1967,6 +1976,12 @@ class MainWindow(QMainWindow):
             self.player.pause()
 
     def _begin(self, with_audio, pending=False):
+        if self.shuttle > 0:
+            # GPU decode-ahead streams: start them now and let the clock start when their first frames are in
+            pr = self.s.project
+            self.renderer.streaming = True
+            self.renderer.stream_w = max(320, min(960, self._render_size(True)[0]))
+            self.renderer.warm(pr, self.s.playhead)
         self.playing = True
         self.play_t0 = self.s.playhead
         self.clock.start()
@@ -1984,6 +1999,8 @@ class MainWindow(QMainWindow):
         t = self._now()
         pr = self.s.project
         dur = pr.duration()
+        if self.renderer.streaming:
+            self.renderer.preroll(pr, t)
         if t >= dur or (self.shuttle < 0 and t <= 0):
             self.stop()
             self.s.set_playhead(min(max(t, 0.0), dur))
@@ -2023,6 +2040,8 @@ class MainWindow(QMainWindow):
         self._audio_pending = False
         self.play_timer.stop()
         self.player.pause()
+        self.renderer.streaming = False
+        self.renderer.stop_streams()
         self.program.set_playing(False)
         self.meter.reset()
         self.mixer.master.reset()

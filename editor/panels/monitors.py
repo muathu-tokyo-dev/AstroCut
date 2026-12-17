@@ -1282,6 +1282,13 @@ class ProgramMonitor(QWidget):
 
     compareChanged = pyqtSignal()
 
+    def _toggle_hw(self):
+        from .. import playback
+        playback.set_hw_enabled(not playback.hw_enabled())
+        self.ctl.stop()
+        self.ctl.renderer.clear()          # reopen the decoders the new way
+        self.ctl.request_render()
+
     def _fill_settings(self):
         """The wrench menu: playback resolution and the monitor's view options."""
         m = self.settings_menu
@@ -1298,6 +1305,11 @@ class ProgramMonitor(QWidget):
             a = m.addAction(text, fn)
             a.setCheckable(True)
             a.setChecked(btn.isChecked())
+        from .. import playback
+        a = m.addAction("Hardware Decoding (GPU)", self._toggle_hw)
+        a.setCheckable(True)
+        a.setChecked(playback.hw_enabled())
+        a.setToolTip("Decode video on the graphics card (smoother 4K / HEVC playback, faster seeking)")
         m.addSeparator()
         m.addAction("Export Frame…", lambda: self.ctl.export_frame())
         m.addAction("Full Screen", lambda: self.ctl.toggle_fullscreen())

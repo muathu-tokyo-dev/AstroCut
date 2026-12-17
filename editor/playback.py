@@ -1,0 +1,240 @@
+"""Playback decoding: hardware (GPU) decoding and decode-ahead for smooth playback.
+
+* ``StreamReader``: while the sequence plays, each video clip gets an FFmpeg process that decodes on the GPU
+  (D3D11VA on Windows; FFmpeg falls back to the CPU by itself when the GPU cannot decode the file), scales to
+  the preview size inside FFmpeg and runs in its own thread a few frames ahead of the playhead. The UI thread
+  only picks finished frames, so decoding and drawing overlap instead of adding up.
+* ``hw_capture``: an OpenCV capture with hardware decoding for scrubbing / paused frames (seeking a long-GOP
+  file on the GPU is 3–6× faster), falling back to software decoding.
+
+Measured on an Intel Iris Xe laptop (i7-1165G7), preview size 960 px:
+  1080p H.264 12.2 → 4.1 ms/frame, 1080p HEVC 10.3 → 4.3, 4K H.264 43.7 → 15.1; seeks 286 → 114 ms (1080p),
+  1286 → 377 ms (4K).
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import threading
+import time
+from collections import deque
+
+import cv2
+import numpy as np
+
+from . import ffmpeg_utils as fu
+
+AHEAD = 6                   # frames decoded ahead of the playhead
+RESTART_AHEAD_S = 1.5       # a request further ahead than this restarts the decoder at that time
+MAX_RATE = 4.0              # faster clips (source seconds per second) use the seeking reader instead
+
+_hw_ok: dict[str, bool] = {}            # path -> False once GPU decoding failed for it (use software)
+
+
+def hw_enabled() -> bool:
+    """Hardware decoding on (default) — settings key "hw_decode", or env ASTROCUT_HW_DECODE=0 to switch off."""
+    env = os.environ.get("ASTROCUT_HW_DECODE")
+    if env is not None:
+        return env not in ("0", "false", "off")
+    try:
+        from .recent import settings
+        return str(settings().value("hw_decode", "true")).lower() not in ("false", "0")
+    except Exception:
+        return True
+
+
+def set_hw_enabled(on: bool):
+    from .recent import settings
+    settings().setValue("hw_decode", bool(on))
+
+
+def hw_args() -> list[str]:
+    """FFmpeg input options for GPU decoding on this platform ([] = software)."""
+    if not hw_enabled():
+        return []
+    if os.name == "nt":
+        return ["-hwaccel", "d3d11va"]
+    if os.uname().sysname == "Darwin":
+        return ["-hwaccel", "videotoolbox"]
+    return ["-hwaccel", "auto"]
+
+
+def hw_capture(path: str):
+    """cv2.VideoCapture with hardware decoding when it works for this file, else software. Returns
+    (capture, used_hw)."""
+    if hw_enabled() and _hw_ok.get(path, True):
+        accel = cv2.VIDEO_ACCELERATION_D3D11 if os.name == "nt" else cv2.VIDEO_ACCELERATION_ANY
+        try:
+            cap = cv2.VideoCapture(path, cv2.CAP_FFMPEG, [cv2.CAP_PROP_HW_ACCELERATION, accel])
+            if cap.isOpened() and cap.get(cv2.CAP_PROP_HW_ACCELERATION) > 0:
+                ok, _ = cap.read()
+                if ok:
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    return cap, True
+            cap.release()
+        except Exception:
+            pass
+        _hw_ok[path] = False
+    cap = cv2.VideoCapture(path)
+    return cap, False
+
+
+def out_size(w: int, h: int, max_w: int) -> tuple[int, int]:
+    """The preview frame size for a w×h file (same as CvReader's resize: width capped at max_w)."""
+    if w <= 0 or h <= 0:
+        return max_w, max_w * 9 // 16
+    if w <= max_w:
+        return w, h
+    return max_w, max(2, int(h * max_w / w))
+
+
+class StreamReader:
+    """Sequential decoder for playback (see the module doc). ``frame_at(t, wait)`` returns the frame at
+    source time t, or None while the decoder is still starting (the caller shows another reader's frame)."""
+
+    def __init__(self, path: str, fps: float, w: int, h: int, max_w: int):
+        self.path = path
+        self.fps = fps if fps and fps > 1 else 30.0
+        self.w, self.h = out_size(w, h, max_w)
+        self.size = self.w * self.h * 3
+        self.cond = threading.Condition()
+        self.frames: deque = deque()            # (index, frame) decoded and not yet shown
+        self.t0 = 0.0                           # source time of frame index 0 of the running decoder
+        self.gen = 0                            # bumped at every (re)start: old threads stop
+        self.proc = None
+        self.eof = False
+        self.delivered = False                  # the running decoder has produced a frame
+        self.last = None
+        self.last_idx = -1
+        self.used = time.monotonic()
+        self.restarts = 0
+        self.hw = False
+        self.started_at = 0.0
+        self.first_latency = None               # s from (re)start to the first frame, last time
+
+    # ------------------------------------------------------------------ decoder
+    def start(self, t: float):
+        """(Re)start decoding at source time t (also called ahead of time, before the clip is reached)."""
+        self._kill()
+        with self.cond:
+            self.gen += 1
+            gen = self.gen
+            self.frames.clear()
+            self.t0 = max(0.0, t)
+            self.eof = False
+            self.delivered = False
+            self.last_idx = -1
+        self.restarts += 1
+        self.started_at = time.monotonic()
+        hw = hw_args()
+        self.hw = bool(hw)
+        cmd = [fu.FFMPEG, "-v", "error", "-nostdin", *hw, "-ss", f"{self.t0:.4f}", "-i", self.path,
+               "-an", "-sn", "-dn", "-vf", f"scale={self.w}:{self.h}:flags=bilinear", "-pix_fmt", "bgr24",
+               "-f", "rawvideo", "-"]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                    creationflags=fu.NO_WINDOW, bufsize=self.size * 2)
+        except OSError:
+            with self.cond:
+                self.eof = True
+                self.cond.notify_all()
+            return
+        self.proc = proc
+        threading.Thread(target=self._run, args=(proc, gen), daemon=True).start()
+
+    def _run(self, proc, gen):
+        k = 0
+        out = proc.stdout
+        while True:
+            buf = out.read(self.size)
+            if len(buf) < self.size:
+                break
+            frame = np.frombuffer(buf, np.uint8).reshape(self.h, self.w, 3)
+            with self.cond:
+                while len(self.frames) >= AHEAD and self.gen == gen:
+                    self.cond.wait(0.2)
+                if self.gen != gen:
+                    return
+                self.frames.append((k, frame))
+                if not self.delivered:
+                    self.first_latency = time.monotonic() - self.started_at
+                self.delivered = True
+                self.cond.notify_all()
+            k += 1
+        with self.cond:
+            if self.gen == gen:
+                # (no frame at all is not a GPU failure: FFmpeg falls back to the CPU by itself; a start
+                # at the very end of a file simply has no frame left)
+                self.eof = True
+                self.cond.notify_all()
+
+    def _kill(self):
+        p, self.proc = self.proc, None
+        if p is not None:
+            try:
+                p.kill()
+                p.stdout.close()
+            except Exception:
+                pass
+            # reap it in the background: wait() can take a moment and the UI thread must not block
+            threading.Thread(target=lambda: p.wait(timeout=5), daemon=True).start()
+
+    # ------------------------------------------------------------------ frames
+    def frame_at(self, t: float, wait: float = 0.05):
+        self.used = time.monotonic()
+        with self.cond:
+            started = self.proc is not None or self.eof
+            k = int(round((t - self.t0) * self.fps))
+            head = self.frames[-1][0] if self.frames else self.last_idx
+            delivered = self.delivered
+        # restart: not running, the playhead went back, or it is far ahead of a decoder that is already
+        # running (a decoder still starting is never restarted for being behind: that loop never caught up
+        # with 4K files, whose decoder needs ~0.9 s to start)
+        if not started or k < self.last_idx or k < -1 or (delivered and k > head + RESTART_AHEAD_S * self.fps):
+            self.start(t)
+            k = 0
+        deadline = time.monotonic() + max(0.0, wait)
+        with self.cond:
+            while True:
+                while self.frames and self.frames[0][0] <= k:
+                    self.last_idx, self.last = self.frames.popleft()
+                    self.cond.notify_all()
+                if self.last_idx >= k or self.eof:
+                    break
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                self.cond.wait(left)
+            if not self.delivered and self.last_idx < 0:
+                return None                         # still starting: the caller shows another reader's frame
+            return self.last
+
+    def wait_ready(self, timeout: float) -> bool:
+        """Block until the first frame is decoded (or EOF / timeout)."""
+        end = time.monotonic() + timeout
+        with self.cond:
+            while not self.delivered and not self.eof:
+                left = end - time.monotonic()
+                if left <= 0:
+                    return False
+                self.cond.wait(left)
+            return self.delivered
+
+    def ahead(self) -> int:
+        with self.cond:
+            return len(self.frames)
+
+    def close(self):
+        with self.cond:
+            self.gen += 1
+            self.frames.clear()
+            self.cond.notify_all()
+        self._kill()
+
+
+def streamable(clip) -> bool:
+    """Clips the stream reader can play: video at a constant forward speed up to MAX_RATE."""
+    if clip.kind != "video" or (clip.keyframes or {}).get("remap"):
+        return False
+    rate = clip.speed * max(0.0, clip.remap)
+    return 0 < rate <= MAX_RATE
