@@ -303,6 +303,18 @@ class Mods:
         self.wipe = None   # (from, to) theo tỉ lệ chiều ngang
 
 
+def visible_span(project: Project, c: Clip, nb=None) -> tuple[float, float]:
+    """When a clip is on screen: a transition centred on a cut shows it half the transition earlier
+    (or later) than its edit point."""
+    prev, nxt = nb if nb is not None else project.neighbors(c)
+    vs, ve = c.start, c.end
+    if c.kind != "audio" and c.trans_in and prev is not None:
+        vs = c.start - c.trans_in["dur"] / 2
+    if nxt is not None and nxt.trans_in:
+        ve = c.end + nxt.trans_in["dur"] / 2
+    return vs, ve
+
+
 def transition_mods(project: Project, c: Clip, t: float, nb=None):
     """Trả về (có hiển thị không, Mods) cho clip tại thời điểm t, tính cả vùng chuyển cảnh.
     nb: (prev, next) already found (Project.neighbor_finder), else looked up."""
@@ -462,16 +474,20 @@ class Renderer:
         wait for a decoder to start; close streams not used for a while."""
         if not self.streaming or self.export:
             return
+        soon = set()
         for c in project.clips:
-            if (c.kind == "video" and c.enabled and c.id not in self.streams and t < c.start <= t + horizon
-                    and playback.streamable(c) and not media_missing(c.path)):
-                tr = project.track(c.track_id)
-                if tr is not None and getattr(tr, "hidden", False):
-                    continue
-                self._stream(project, c).start(self.source_time(project, c, c.start))
+            if c.kind != "video" or not c.enabled:
+                continue
+            vs = visible_span(project, c)[0]       # a transition shows the clip before its cut
+            if t < vs <= t + horizon:
+                soon.add(c.id)
+                if c.id not in self.streams and playback.streamable(c) and not media_missing(c.path):
+                    tr = project.track(c.track_id)
+                    if tr is not None and getattr(tr, "hidden", False):
+                        continue
+                    self._stream(project, c).start(self.source_time(project, c, vs))
         now = time.monotonic()
-        for cid in [k for k, s in self.streams.items() if now - s.used > 3.0 and
-                    not (project.clip(k) and t < project.clip(k).start <= t + horizon)]:
+        for cid in [k for k, s in self.streams.items() if now - s.used > 3.0 and k not in soon]:
             self.streams.pop(cid).close()
 
     def warm(self, project: Project, t: float, timeout: float = 0.0, big_timeout: float = 1.0) -> int:
@@ -483,8 +499,10 @@ class Renderer:
             return 0
         todo = []
         for c in project.clips:
-            if (c.kind == "video" and c.enabled and c.start <= t < c.end and playback.streamable(c)
-                    and not media_missing(c.path)):
+            if c.kind != "video" or not c.enabled:
+                continue
+            vs, ve = visible_span(project, c)
+            if vs <= t < ve and playback.streamable(c) and not media_missing(c.path):
                 tr = project.track(c.track_id)
                 if tr is not None and getattr(tr, "hidden", False):
                     continue

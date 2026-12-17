@@ -179,8 +179,8 @@ for target in (v, aud, v):
 pages = [ec.left_layout.itemAt(i).widget() for i in range(ec.left_layout.count())]
 check(len(pages) == 1 and pages[0] is not None, f"Effect Controls: one page widget ({len(pages)})")
 titles = {sec.key for sec in pages[0].findChildren(Section)}
-check(any("Motion" in t for t in titles) and not any(t.endswith(".Volume") for t in titles),
-      f"video clip: video sections ({sorted(titles)[:6]})")
+check(any("Motion" in t for t in titles) and any(t.endswith(".Volume") for t in titles),
+      f"video clip: video sections + its linked sound under Audio ({sorted(titles)[:6]})")
 s.select([aud.id], linked=False)
 pump(5)
 page = ec.left_layout.itemAt(0).widget()

@@ -91,7 +91,10 @@ def mask_local(m: dict, u: float, v: float, aspect: float) -> tuple[float, float
     dx, dy = (u - m["x"]) * aspect, v - m["y"]
     return (dx * math.cos(a) + dy * math.sin(a)) / aspect, -dx * math.sin(a) + dy * math.cos(a)
 # keyframe interpolation (stored as an optional 3rd item of a key; missing = "bezier", the old behaviour)
-INTERPOLATIONS = {"linear": "Linear", "bezier": "Bezier", "hold": "Hold", "ease_in": "Ease In", "ease_out": "Ease Out"}
+# (Premiere's temporal interpolation; new keys are Linear, like Premiere)
+INTERPOLATIONS = {"linear": "Linear", "bezier": "Bezier", "auto_bezier": "Auto Bezier",
+                  "continuous": "Continuous Bezier", "hold": "Hold", "ease_in": "Ease In", "ease_out": "Ease Out"}
+CURVE_MODES = ("bezier", "auto_bezier", "continuous", "ease_in", "ease_out")     # keys with graph handles
 # blend modes -> label (QPainter composition modes are picked in render.py)
 BLEND_MODES = {"normal": "Normal", "darken": "Darken", "multiply": "Multiply", "color_burn": "Color Burn",
                "lighten": "Lighten", "screen": "Screen", "color_dodge": "Color Dodge", "add": "Linear Dodge (Add)",
@@ -107,8 +110,87 @@ def key_interp(k) -> str:
 
 
 def key_infl(k) -> dict:
-    """Custom curve of a key (4th item): {"o": out influence, "i": in influence}, each 0..1 of the segment."""
+    """Custom curve of a key (4th item): {"o": out influence, "i": in influence} (each 0..1 of the segment) and,
+    once a handle was dragged up / down in the value graph, {"so": out speed, "si": in speed} (value / second)."""
     return k[3] if len(k) > 3 and isinstance(k[3], dict) else {}
+
+
+def key_tangent(keys: list, j: int, side: str) -> tuple[float, float]:
+    """(influence 0..1, speed in value / second) of key j leaving it (side "o") or arriving at it ("i"),
+    like Premiere's keyframe handles: Linear points at the next / previous key, Bezier and Ease are flat
+    until a handle is dragged, Auto Bezier follows its neighbours, Continuous keeps one speed both sides."""
+    k = keys[j]
+    m, inf = key_interp(k), key_infl(k)
+    n = keys[j + 1] if side == "o" else keys[j - 1]
+    slope = (n[1] - k[1]) / (n[0] - k[0]) if abs(n[0] - k[0]) > 1e-9 else 0.0
+    if side == "i":
+        slope = (k[1] - n[1]) / (k[0] - n[0]) if abs(n[0] - k[0]) > 1e-9 else 0.0
+    infl = float(inf.get(side, 1 / 3))
+    if "s" + side in inf:
+        return infl, float(inf["s" + side])
+    if m == "continuous" and "s" in inf:
+        return infl, float(inf["s"])
+    if m == "linear" or (m == "ease_in" and side == "o") or (m == "ease_out" and side == "i"):
+        return 1 / 3, slope
+    if m in ("auto_bezier", "continuous"):
+        if 0 < j < len(keys) - 1:
+            p, q = keys[j - 1], keys[j + 1]
+            return infl, (q[1] - p[1]) / (q[0] - p[0]) if abs(q[0] - p[0]) > 1e-9 else 0.0
+        return infl, 0.0
+    return infl, 0.0
+
+
+def seg_curved(k0, k1) -> bool:
+    """Does the segment need the full value curve (handles with a speed, Auto / Continuous Bezier)?
+    Other segments keep the classic ease() shapes (same numbers as before)."""
+    return ("so" in key_infl(k0) or "si" in key_infl(k1) or key_interp(k0) in ("auto_bezier", "continuous")
+            or key_interp(k1) in ("auto_bezier", "continuous"))
+
+
+def curve_value(keys: list, j: int, t: float) -> float:
+    """Value at time t between keys j and j + 1 on the cubic curve their handles make (time and value)."""
+    k0, k1 = keys[j], keys[j + 1]
+    t0, v0, t1, v1 = k0[0], k0[1], k1[0], k1[1]
+    dt = t1 - t0
+    o, so = key_tangent(keys, j, "o")
+    i, si = key_tangent(keys, j + 1, "i")
+    x1, x2 = t0 + o * dt, t1 - i * dt
+    y1, y2 = v0 + so * o * dt, v1 - si * i * dt
+    lo, hi = 0.0, 1.0
+    for _ in range(40):
+        s = (lo + hi) / 2
+        x = (1 - s) ** 3 * t0 + 3 * (1 - s) ** 2 * s * x1 + 3 * (1 - s) * s * s * x2 + s ** 3 * t1
+        if x < t:
+            lo = s
+        else:
+            hi = s
+    s = (lo + hi) / 2
+    return (1 - s) ** 3 * v0 + 3 * (1 - s) ** 2 * s * y1 + 3 * (1 - s) * s * s * y2 + s ** 3 * v1
+
+
+def keys_value(keys: list, t: float):
+    """Value of a keyframed property at clip time t."""
+    if t <= keys[0][0]:
+        return keys[0][1]
+    if t >= keys[-1][0]:
+        return keys[-1][1]
+    for j in range(len(keys) - 1):
+        k0, k1 = keys[j], keys[j + 1]
+        t0, v0, t1, v1 = k0[0], k0[1], k1[0], k1[1]
+        if t0 <= t <= t1:
+            if t1 - t0 < 1e-9:
+                return v1
+            if key_interp(k0) == "hold":
+                return v1 if t >= t1 else v0
+            if not isinstance(v0, list) and seg_curved(k0, k1):
+                return curve_value(keys, j, t)
+            u = seg_ease((t - t0) / (t1 - t0), k0, k1)
+            if isinstance(v0, list):     # a mask path: point by point (same point count), else hold
+                if len(v0) != len(v1):
+                    return v0
+                return lerp_path(v0, v1, u)
+            return v0 + (v1 - v0) * u
+    return keys[-1][1]
 
 
 def _bezier_y(u: float, x1: float, y1: float, x2: float, y2: float) -> float:
@@ -472,26 +554,7 @@ class Clip:
         keys = self.keyframes.get(attr)
         if not keys:
             return self.base_value(attr)
-        t = t_abs - self.start
-        if t <= keys[0][0]:
-            return keys[0][1]
-        if t >= keys[-1][0]:
-            return keys[-1][1]
-        for k0, k1 in zip(keys, keys[1:]):
-            t0, v0, t1, v1 = k0[0], k0[1], k1[0], k1[1]
-            if t0 <= t <= t1:
-                if t1 - t0 < 1e-9:
-                    return v1
-                m0 = key_interp(k0)
-                if m0 == "hold":
-                    return v1 if t >= t1 else v0
-                u = seg_ease((t - t0) / (t1 - t0), k0, k1)
-                if isinstance(v0, list):     # a mask path: point by point (same point count), else hold
-                    if len(v0) != len(v1):
-                        return v0
-                    return lerp_path(v0, v1, u)
-                return v0 + (v1 - v0) * u
-        return keys[-1][1]
+        return keys_value(keys, t_abs - self.start)
 
     def fx_mask_at(self, e: dict, t_abs: float) -> dict | None:
         """An effect's own mask (limits where the effect shows) with keyframes evaluated, or None."""
@@ -546,13 +609,50 @@ class Clip:
         k = self.key_at(attr, t_rel)
         if k is None or mode not in INTERPOLATIONS:
             return False
-        infl = key_infl(k)
+        infl = dict(key_infl(k))
+        # handle speeds that the new mode does not keep (Linear / Hold / Auto: computed; Ease: flat on its side)
+        drop = {"linear": ("so", "si", "s"), "hold": ("so", "si", "s"), "auto_bezier": ("so", "si", "s"),
+                "ease_in": ("si", "s"), "ease_out": ("so", "s"), "bezier": ("s",), "continuous": ()}[mode]
+        if mode == "continuous" and "s" not in infl and ("so" in infl or "si" in infl):
+            infl["s"] = infl.get("so", infl.get("si"))
+        if mode == "bezier" and "s" in infl:
+            infl.setdefault("so", infl["s"])
+            infl.setdefault("si", infl["s"])
+        if mode == "continuous":
+            drop = ("so", "si")
+        for x in drop:
+            infl.pop(x, None)
         del k[2:]
         if mode != "bezier" or infl:
             k.append(mode)
         if infl:
             k.append(infl)
         return True
+
+    @staticmethod
+    def set_handle(keys: list, j: int, side: str, influence: float, speed: float) -> None:
+        """A graph handle of key j dragged: its influence (0.02..1 of the segment) and speed (value / second).
+        Auto Bezier becomes Continuous (both sides keep one speed), Linear / Ease become Bezier (Premiere)."""
+        k = keys[j]
+        m = key_interp(k)
+        if m == "auto_bezier":
+            m = "continuous"
+        elif m not in ("bezier", "continuous"):
+            m = "bezier"
+        infl = dict(key_infl(k))
+        infl[side] = round(max(0.02, min(1.0, influence)), 4)
+        if m == "continuous":
+            infl["s"] = float(speed)
+            infl.pop("so", None)
+            infl.pop("si", None)
+        else:
+            infl["s" + side] = float(speed)
+            other = "i" if side == "o" else "o"
+            if "s" + other not in infl and ((side == "o" and j > 0) or (side == "i" and j < len(keys) - 1)):
+                infl["s" + other] = key_tangent(keys, j, other)[1]   # the other handle stays where it was
+        del k[2:]
+        k.append(m)
+        k.append(infl)
 
     @staticmethod
     def set_influence(k, side: str, value: float) -> None:
@@ -575,7 +675,7 @@ class Clip:
                 k[1] = v
                 break
         else:
-            keys.append([t, v])
+            keys.append([t, v, "linear"])        # a new keyframe is Linear (Premiere's default)
             keys.sort(key=lambda k: k[0])
 
     def toggle_animation(self, attr: str, t_abs: float) -> None:
@@ -584,7 +684,7 @@ class Clip:
             self.keyframes.pop(attr, None)
         else:
             t = round(max(0.0, min(self.duration, t_abs - self.start)), 4)
-            self.keyframes[attr] = [[t, self.base_value(attr)]]
+            self.keyframes[attr] = [[t, self.base_value(attr), "linear"]]
 
     def has_lumetri(self) -> bool:
         return any(abs(v) > 1e-6 for k, v in self.lumetri.items() if isinstance(v, (int, float))
@@ -898,6 +998,21 @@ class Project:
             return best
 
         return lambda clip: (pick(ends, clip.start, "end", clip), pick(starts, clip.end, "start", clip))
+
+    def transition_short(self, c: Clip) -> bool:
+        """A transition centred on a cut uses media past both clips' edit points. Without it the frames at
+        the end of the file are repeated during the transition (Premiere: "Insufficient media")."""
+        if c.kind == "audio" or not c.trans_in:
+            return False
+        prev, _ = self.neighbors(c)
+        if prev is None:
+            return False
+        half = float(c.trans_in["dur"]) / 2
+        if c.kind == "video" and c.in_point < half * c.speed - 1e-3:
+            return True
+        m = self.media.get(prev.path) if prev.kind == "video" else None
+        return bool(m is not None and m.duration > 0
+                    and prev.in_point + (prev.duration + half) * prev.speed > m.duration + 1e-3)
 
     def neighbors(self, clip: Clip):
         """(clip liền trước, clip liền sau) cùng track, chạm sát nhau."""

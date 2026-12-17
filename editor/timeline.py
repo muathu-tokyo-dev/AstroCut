@@ -1381,6 +1381,15 @@ class TimelineCanvas(QWidget):
                 x = r.right() - wpx
             tr_rect = QRectF(x, r.y() + name_h, wpx, r.height() - name_h)
             p.fillRect(tr_rect, QColor(60, 60, 60, 230))
+            if at_start and self.pr.transition_short(c):     # repeated frames: red stripes, like Premiere
+                p.save()
+                p.setClipRect(tr_rect)
+                p.setPen(QPen(QColor(220, 70, 60, 200), 2))
+                xx = tr_rect.left() - tr_rect.height()
+                while xx < tr_rect.right():
+                    p.drawLine(QPointF(xx, tr_rect.bottom()), QPointF(xx + tr_rect.height(), tr_rect.top()))
+                    xx += 7
+                p.restore()
             p.setPen(QColor(140, 140, 140))
             p.drawRect(tr_rect)
             p.setRenderHint(QPainter.RenderHint.Antialiasing, True)

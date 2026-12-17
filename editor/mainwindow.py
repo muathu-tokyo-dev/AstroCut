@@ -1498,6 +1498,7 @@ class MainWindow(QMainWindow):
 
     def apply_effect_to(self, c: Clip, key: str, at_start: bool = True):
         targets_audio = [x for x in self.s.project.linked(c) if x.kind == "audio"]
+        tgt = c
         if key.startswith("trans:"):
             k = key.split(":", 1)[1]
             if c.kind == "audio":
@@ -1539,9 +1540,16 @@ class MainWindow(QMainWindow):
                     a.role, a.denoise = "dialogue", max(a.denoise, 0.5)
                 elif k == "music_duck":
                     a.role, a.duck = "music", True
+        # the clip that got the effect is selected, so Effect Controls shows the effect to adjust it
+        if tgt.id not in self.s.selected:
+            self.s.select([tgt.id])
         self.s.commit()
         self.effect_controls.rebuild()
-        self.statusBar().showMessage("Effect applied", 2000)
+        if key.startswith("trans:") and self.s.project.transition_short(c):
+            self.statusBar().showMessage("Insufficient media: the file ends before the transition does, so its "
+                                         "last / first frames repeat (red stripes). Trim the clips to leave room.", 8000)
+        else:
+            self.statusBar().showMessage("Effect applied", 2000)
 
     def apply_effect(self, key):
         clips = self.s.selected_clips()

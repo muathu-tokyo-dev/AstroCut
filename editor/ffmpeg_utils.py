@@ -246,7 +246,7 @@ SMALL_FRAMES = "asetnsamples=n=480:p=0"     # 10 ms frames before per-frame volu
 def _dense_keys(keys: list, step: float = 0.05, per_seg: int = 24) -> list:
     """Eased segments (Bezier / Ease In / Ease Out / graph handles) as short linear pieces that follow the
     real curve, so the export sounds like the preview. Linear and Hold segments stay as they are."""
-    from .model import key_infl, key_interp, seg_ease
+    from .model import key_infl, key_interp, keys_value, seg_curved
     keys = sorted(keys, key=lambda k: k[0])
     out = []
     for k0, k1 in zip(keys, keys[1:]):
@@ -255,11 +255,11 @@ def _dense_keys(keys: list, step: float = 0.05, per_seg: int = 24) -> list:
         m0, m1 = key_interp(k0), key_interp(k1)
         # a segment is a straight line only when neither end eases (out of k0, into k1) and no handles
         straight = (m0 not in ("bezier", "ease_out") and m1 not in ("bezier", "ease_in")
-                    and not key_infl(k0) and not key_infl(k1))
+                    and not key_infl(k0) and not key_infl(k1) and not seg_curved(k0, k1))
         if t1 - t0 < 1e-6 or m0 == "hold" or straight or abs(v1 - v0) < 1e-9:
             continue
         n = max(2, min(per_seg, int((t1 - t0) / step)))
-        out += [[t0 + (t1 - t0) * i / n, v0 + (v1 - v0) * seg_ease(i / n, k0, k1), "linear"] for i in range(1, n)]
+        out += [[t0 + (t1 - t0) * i / n, keys_value(keys, t0 + (t1 - t0) * i / n), "linear"] for i in range(1, n)]
     if keys:
         out.append(keys[-1])
     # the original keys themselves: linear from here on (their ease is now in the pieces)
