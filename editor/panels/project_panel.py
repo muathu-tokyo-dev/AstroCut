@@ -8,13 +8,13 @@ from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 
 from PyQt6.QtCore import QMimeData, QObject, QPoint, QSize, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListView, QListWidget,
-                             QListWidgetItem, QMenu, QMessageBox, QStackedWidget, QStyledItemDelegate, QToolButton,
+                             QListWidgetItem, QMenu, QMessageBox, QSlider, QStackedWidget, QStyledItemDelegate, QToolButton,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import ffmpeg_utils as fu
-from .. import theme
+from .. import recent, theme
 from ..model import MediaInfo, media_kind_from_ext
 from ..session import Session
 from ..timeline import MEDIA_MIME, WAVE_RATE, fmt_tc, wave_key
@@ -27,6 +27,7 @@ ROLE_TIP = Qt.ItemDataRole.UserRole + 2
 COLUMNS = ["Name", "Type", "Duration", "Frame Size", "FPS", "Scene", "Shot", "Description", "Log Note"]
 META_COLS = {0: "label", 5: "scene", 6: "shot", 7: "description", 8: "log_note"}
 SCRUB_FRAMES = 20
+THUMB_MIN, THUMB_MAX = 80, 300      # Icon View thumbnail width range (slider)
 VIEW_ICON, VIEW_LIST, VIEW_FREE = 0, 1, 2
 
 
@@ -92,13 +93,23 @@ class Assets(QObject):
                 self.thumbs[m.path] = pm.scaledToHeight(108, Qt.TransformationMode.SmoothTransformation)
                 self.updated.emit(m.path)
         elif m.kind == "video":
-            self.pool.submit(self._thumb_job, m.path, min(1.0, m.duration / 3))
+            self.pool.submit(self._thumb_job, m.path, self.poster_time(m))
         for k in range(m.n_audio):
             self.pool.submit(self._wave_job, m.path, k)
 
+    @staticmethod
+    def poster_time(m: MediaInfo) -> float:
+        return m.poster if m.poster >= 0 else min(1.0, m.duration / 3)
+
+    def refresh_poster(self, m: MediaInfo):
+        """Make the thumbnail again from the media's (new) poster frame."""
+        if m.kind == "video":
+            self._started.add(m.path)
+            self.pool.submit(self._thumb_job, m.path, self.poster_time(m))
+
     def _thumb_job(self, path, at):
-        out = os.path.join(self.tmp, f"{abs(hash(path))}.jpg")
-        if fu.thumbnail(path, out, at):
+        out = os.path.join(self.tmp, f"{abs(hash(path))}_{int(at * 1000)}.jpg")
+        if fu.thumbnail(path, out, at, width=320):
             self._thumb.emit(path, out)
 
     def _wave_job(self, path, stream=0):
@@ -374,6 +385,18 @@ class ProjectPanel(QWidget):
         tb("list", "List View", lambda: self.stack.setCurrentIndex(1))
         tb("grid", "Icon View (hover over a clip to scrub it)", lambda: self.stack.setCurrentIndex(VIEW_ICON))
         tb("freeform", "Freeform View (arrange clips anywhere)", lambda: self.stack.setCurrentIndex(VIEW_FREE))
+        self.thumb_size = QSlider(Qt.Orientation.Horizontal)
+        self.thumb_size.setRange(THUMB_MIN, THUMB_MAX)
+        self.thumb_size.setFixedWidth(90)
+        self.thumb_size.setToolTip("Thumbnail size (Icon and Freeform View)")
+        try:
+            w0 = int(recent.settings().value("project_thumb", 150))
+        except (TypeError, ValueError):
+            w0 = 150
+        self.thumb_size.setValue(max(THUMB_MIN, min(THUMB_MAX, w0)))
+        self.thumb_size.valueChanged.connect(self.set_thumb_size)
+        bl.addSpacing(6)
+        bl.addWidget(self.thumb_size)
         bl.addStretch(1)
         tb("export", "Import Media (Ctrl+I)", self.importRequested.emit)
         tb("folder", "New Bin", self.new_bin)
@@ -387,11 +410,57 @@ class ProjectPanel(QWidget):
         tb("trash", "Clear selected unused media", self.remove_selected)
         v.addWidget(bottom)
 
+        sc = QShortcut(QKeySequence("Shift+P"), self)
+        sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        sc.activated.connect(lambda: self.set_poster_frame())
+        self.set_thumb_size(self.thumb_size.value(), save=False)
         session.mediaAdded.connect(lambda m: (self.assets.request(m), self.rebuild()))
         session.projectReset.connect(self._on_reset)
         session.sequencesChanged.connect(self.rebuild)
         assets.updated.connect(self._refresh_icon)
         assets.scrubReady.connect(self._on_scrub_ready)
+
+    def set_thumb_size(self, w: int, save: bool = True):
+        w = max(THUMB_MIN, min(THUMB_MAX, int(w)))
+        h = w * 9 // 16
+        self.grid.setIconSize(QSize(w, h))
+        self.grid.setGridSize(QSize(w + 16, h + 40))
+        self.free.setIconSize(QSize(w + 26, (w + 26) * 9 // 16))
+        if save:
+            st = recent.settings()
+            st.setValue("project_thumb", w)
+
+    def set_poster_frame(self, key: str | None = None, t: float | None = None) -> bool:
+        """Shift+P / context menu: the frame being hover-scrubbed (or `t`) becomes the item's thumbnail."""
+        if key is None:
+            if self._scrubbing is not None:
+                key = self._scrubbing[2]
+            else:
+                sel = self.selected_paths()
+                key = sel[0] if sel else None
+        if t is None:
+            t = self.scrub_time() if self._scrubbing is not None and self._scrubbing[2] == key else None
+        m, a, _ = self._real_media(key) if key else (None, 0.0, 0.0)
+        if m is None or m.kind != "video":
+            return False
+        if t is None:
+            src = getattr(self.window(), "source", None)
+            sm = getattr(src, "media", None)
+            t = src.t if sm is not None and sm.path == m.path else a
+        m.poster = round(max(0.0, min(m.duration, t)), 3)
+        self.s.commit()
+        self.assets.refresh_poster(m)
+        self.s.message.emit(f"Poster frame of {m.display}: {fmt_tc(m.poster, self.s.project.fps)}", 3000)
+        return True
+
+    def clear_poster_frame(self, key: str) -> bool:
+        m, _, _ = self._real_media(key)
+        if m is None or m.poster < 0:
+            return False
+        m.poster = -1.0
+        self.s.commit()
+        self.assets.refresh_poster(m)
+        return True
 
     def import_dropped(self, paths):
         n = self.s.import_files(paths)
@@ -493,7 +562,8 @@ class ProjectPanel(QWidget):
     def _layout_free(self, placed):
         """Saved Freeform positions; new items go in rows below everything placed so far."""
         pos = self.s.project.freeform
-        cell_w, cell_h, cols = 200, 150, 4
+        isz = self.free.iconSize()
+        cell_w, cell_h, cols = isz.width() + 24, isz.height() + 51, 4
         used = [pos[k] for _, k in placed if k in pos]
         y0 = (max(p[1] for p in used) + cell_h) if used else 8
         i = 0
@@ -687,6 +757,12 @@ class ProjectPanel(QWidget):
             for b in [""] + self.s.project.bins:
                 mv.addAction(b or "(Root)", lambda b=b: self._move_to_bin(paths, b))
             m.addAction("Create Proxies", lambda: self._proxy(paths))
+            pm_, _, _ = self._real_media(paths[0])
+            if pm_ is not None and pm_.kind == "video" and not paths[0].startswith("sub:"):
+                st = self.scrub_time() if self._scrubbing is not None and self._scrubbing[2] == paths[0] else None
+                m.addAction("Set Poster Frame (Shift+P)", lambda: self.set_poster_frame(paths[0], st))
+                if pm_.poster >= 0:
+                    m.addAction("Clear Poster Frame", lambda: self.clear_poster_frame(paths[0]))
             real = self._real(paths[0])
             m.addAction("Reveal in Explorer", lambda: QDesktopServices.openUrl(
                 QUrl.fromLocalFile(os.path.dirname(real))))

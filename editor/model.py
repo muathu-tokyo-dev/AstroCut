@@ -131,6 +131,7 @@ class MediaInfo:
     shot: str = ""
     description: str = ""
     log_note: str = ""
+    poster: float = -1.0   # Set Poster Frame: source time of the Project-panel thumbnail (-1 = automatic)
 
     @property
     def name(self) -> str:
