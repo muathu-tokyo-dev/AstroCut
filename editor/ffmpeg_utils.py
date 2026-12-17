@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from . import sound
-from .model import Clip, MediaInfo, Project, Track, media_kind_from_ext, media_missing
+from .model import Clip, MediaInfo, Project, Track, db_gain, media_kind_from_ext, media_missing
 
 APP_DIR = Path(__file__).resolve().parent.parent
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
@@ -332,8 +332,17 @@ def _mix(g: _Graph, labels: list[str], out: str):
                          f"normalize=0[{out}]")
 
 
+def monitor_gains(solo) -> tuple[float, float]:
+    """Audio meter S buttons (monitoring only): one channel soloed = only it is heard."""
+    l, r = (bool(solo[0]), bool(solo[1])) if solo else (False, False)
+    if l == r:
+        return 1.0, 1.0
+    return (1.0, 0.0) if l else (0.0, 1.0)
+
+
 def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start: float = 0.0,
-                            end: float | None = None, loudnorm: float | None = None) -> list[str]:
+                            end: float | None = None, loudnorm: float | None = None,
+                            monitor_solo=None) -> list[str]:
     total = max(project.duration(), 0.1)
     end = total if end is None else end
     g = _Graph()
@@ -450,6 +459,12 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
     # a silent bed sets the length: apad after amix can stall ffmpeg when one source feeds several
     # branches (split / delay), so the mix is never padded afterwards
     tail = f"atrim=start={_n(start)}:end={_n(end)},asetpts=PTS-STARTPTS"
+    mv = getattr(project, "master_volume", 0.0)
+    if abs(mv) > 1e-3:                       # the sequence's Mix track
+        tail += f",volume={_n(db_gain(mv))}"
+    gl, gr = monitor_gains(monitor_solo)     # preview only: the audio meter's S buttons
+    if (gl, gr) != (1.0, 1.0):
+        tail += f",pan=stereo|c0={_n(gl)}*c0|c1={_n(gr)}*c1"
     if loudnorm is not None:
         tail += f",loudnorm=I={_n(loudnorm)}:TP=-1.5:LRA=11,aresample=48000"
     idx = g.add("__silence", ["-f", "lavfi", "-t", _n(end), "-i", "anullsrc=r=48000:cl=stereo"])

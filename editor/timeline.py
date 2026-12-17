@@ -17,6 +17,7 @@ from .session import Session
 
 HEADER_W = 244
 RULER_H = 28
+MIX_H = 30          # the "Mix" (master) row under the audio tracks
 TRACK_H = {"video": 40, "audio": 38, "caption": 30}
 EDGE_PX = 7
 SNAP_PX = 10
@@ -275,6 +276,7 @@ class TimelineCanvas(QWidget):
         self._auto_sel = None      # (track id, {key indices}) of the selected automation points
         self._drop_hint = None
         self._hover_edge = None
+        self._mix_edit = None       # QLineEdit while the Mix value is typed in
         self.setMouseTracking(True)
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
@@ -292,7 +294,7 @@ class TimelineCanvas(QWidget):
 
     # ------------------------------------------------ hình học
     def update_height(self):
-        h = RULER_H + sum(track_h(t) for t in self.pr.tracks) + 30
+        h = RULER_H + sum(track_h(t) for t in self.pr.tracks) + MIX_H + 30
         self.setFixedHeight(h)
         self.update()
 
@@ -308,6 +310,75 @@ class TimelineCanvas(QWidget):
             h = track_h(tr)
             yield tr, y, h
             y += h
+
+    # ------------------------------------------------ the Mix row (sequence master volume, like Premiere)
+    def mix_y(self) -> float:
+        return RULER_H + sum(track_h(t) for t in self.pr.tracks)
+
+    def mix_value_rect(self) -> QRectF:
+        """The scrubbable "0.0" of the Mix row header."""
+        return QRectF(HEADER_W - 74, self.mix_y() + 6, 62, MIX_H - 12)
+
+    def in_mix_row(self, pos) -> bool:
+        y = self.mix_y()
+        return y <= pos.y() < y + MIX_H
+
+    def start_mix_edit(self):
+        """Type the Mix volume (dB) in place; Enter applies, Esc cancels."""
+        from .model import fmt_db
+        if self._mix_edit is not None:
+            return
+        ed = QLineEdit(self)
+        ed.setObjectName("MixEdit")
+        ed.setText(fmt_db(self.pr.master_volume).replace("+", ""))
+        ed.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        ed.setGeometry(self.mix_value_rect().toRect().adjusted(0, -2, 0, 2))
+        ed.selectAll()
+        self._mix_edit = ed
+
+        def done(apply=True):
+            if self._mix_edit is not ed:
+                return
+            self._mix_edit = None
+            if apply:
+                txt = ed.text().strip().replace("dB", "").replace(",", ".").strip()
+                try:
+                    v = -1000.0 if txt in ("-inf", "-\u221e", "-") else float(txt)
+                except ValueError:
+                    v = None
+                if v is not None:
+                    self.s.set_master_volume(v)
+            ed.hide()
+            ed.deleteLater()
+            self.update()
+        ed.editingFinished.connect(done)
+        esc = QShortcut(QKeySequence("Escape"), ed)
+        esc.setContext(Qt.ShortcutContext.WidgetShortcut)
+        esc.activated.connect(lambda: done(False))
+        ed.show()
+        ed.setFocus()
+
+    def _paint_mix_header(self, p: QPainter):
+        from .model import fmt_db
+        y = self.mix_y()
+        p.fillRect(QRectF(0, y, HEADER_W, MIX_H), QColor(theme.TRACK_HEAD))
+        p.fillRect(QRectF(0, y, HEADER_W, 1), QColor(18, 18, 18))
+        p.fillRect(QRectF(HEADER_W - 1, y, 1, MIX_H), QColor(18, 18, 18))
+        f = QFont(theme.UI_FONT)
+        f.setPixelSize(12)
+        p.setFont(f)
+        p.setPen(QColor(200, 200, 200))
+        p.drawText(QRectF(40, y, 80, MIX_H), Qt.AlignmentFlag.AlignVCenter, "Mix")
+        r = self.mix_value_rect()
+        if self._mix_edit is None:
+            p.setPen(QColor(theme.ACCENT_2))
+            p.drawText(r, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, fmt_db(self.pr.master_volume))
+            # dotted underline: a scrubbable value, like the Effect Controls numbers
+            p.setPen(QPen(QColor(theme.ACCENT_2), 1, Qt.PenStyle.DotLine))
+            fm = p.fontMetrics()
+            tw = fm.horizontalAdvance(fmt_db(self.pr.master_volume))
+            p.drawLine(QPointF(r.right() - tw, r.center().y() + 7), QPointF(r.right(), r.center().y() + 7))
+        p.setFont(self.font())
 
     # ------------------------------------------------ track automation on the timeline (Show Track Keyframes)
     AUTO_DB_TOP, AUTO_DB_BOT = 6.0, -48.0
@@ -601,6 +672,10 @@ class TimelineCanvas(QWidget):
             base = QColor(33, 33, 33) if tr.kind != "caption" else QColor(36, 31, 28)
             p.fillRect(QRectF(HEADER_W, ty, W - HEADER_W, h), base)
             p.fillRect(QRectF(HEADER_W, ty + h - 1, W - HEADER_W, 1), QColor(24, 24, 24))
+        my = self.mix_y()
+        p.fillRect(QRectF(HEADER_W, my, W - HEADER_W, MIX_H), QColor(27, 27, 27))
+        p.fillRect(QRectF(0, my, W, 1), QColor(18, 18, 18))
+        p.fillRect(QRectF(HEADER_W, my + MIX_H - 1, W - HEADER_W, 1), QColor(18, 18, 18))
         # đường phân cách video / audio
         for tr, ty, h in self.rows():
             if tr.kind == "audio":
@@ -641,6 +716,7 @@ class TimelineCanvas(QWidget):
                         p.drawText(tag, Qt.AlignmentFlag.AlignCenter, label)
         p.restore()
         self._paint_headers(p)
+        self._paint_mix_header(p)
         vy = self.ruler_y()
         p.save()
         p.translate(0, vy)          # the ruler stays at the top while the tracks scroll
@@ -1095,6 +1171,15 @@ class TimelineCanvas(QWidget):
             self.s.set_playhead(self._snap(self.t_of(pos.x())) if e.modifiers() & Qt.KeyboardModifier.ShiftModifier
                                 else self.t_of(pos.x()))
             return
+        if pos.x() < HEADER_W and self.in_mix_row(pos) and self._track_edge(pos) is None:
+            if self.mix_value_rect().adjusted(-6, -4, 6, 4).contains(pos):
+                if e.modifiers() & Qt.KeyboardModifier.AltModifier:
+                    self.s.set_master_volume(0.0)          # Alt+click: back to 0 dB
+                    return
+                self._drag = {"mode": "mix_vol", "x0": pos.x(), "y0": pos.y(), "v0": self.pr.master_volume,
+                              "moved": False}
+                self.setCursor(Qt.CursorShape.SizeHorCursor)
+            return
         if pos.x() < HEADER_W:
             edge_tr = self._track_edge(pos)
             if edge_tr is not None:
@@ -1199,6 +1284,11 @@ class TimelineCanvas(QWidget):
             return True
         if e.type() == QEvent.Type.ToolTip:
             pos = QPointF(e.pos())
+            if pos.x() < HEADER_W and self.in_mix_row(pos):
+                on = self.mix_value_rect().adjusted(-6, -4, 6, 4).contains(pos)
+                QToolTip.showText(e.globalPos(), "Mix volume (dB) — drag to change, click to type, Alt+click resets, "
+                                  "mouse wheel ±0.5 dB" if on else "Mix — the sequence's master track", self)
+                return True
             tr, ty, h = self.track_at(pos.y()) if pos.x() < HEADER_W else (None, 0, 0)
             if tr is not None:
                 for key, rect, on in self._header_buttons(tr, ty, h):
@@ -1258,6 +1348,16 @@ class TimelineCanvas(QWidget):
         d = self._drag
         if d is None:
             self._update_cursor(pos)
+            return
+        if d["mode"] == "mix_vol":
+            from .model import MIX_MIN_DB
+            delta = (pos.x() - d["x0"]) - (pos.y() - d["y0"])     # right / up = louder
+            if abs(delta) >= 2 or d["moved"]:
+                d["moved"] = True
+                step = 0.01 if e.modifiers() & Qt.KeyboardModifier.ControlModifier else 0.1
+                v0 = max(d["v0"], MIX_MIN_DB)
+                self.s.set_master_volume(v0 + delta * step, commit=False)
+                self.update()
             return
         if d["mode"] == "autopt":
             self._auto_move(d, pos, e.modifiers())
@@ -1498,6 +1598,12 @@ class TimelineCanvas(QWidget):
         self.setCursor(Qt.CursorShape.ArrowCursor)
         if not d or d["mode"] in ("pan", "playhead"):
             return
+        if d["mode"] == "mix_vol":
+            if d["moved"]:
+                self.s.set_master_volume(self.pr.master_volume, commit=True)
+            else:
+                self.start_mix_edit()                        # a click types the value
+            return
         if d["mode"] == "zoomrect":
             x1 = e.position().x()
             if abs(x1 - d["x0"]) < 5:
@@ -1552,6 +1658,8 @@ class TimelineCanvas(QWidget):
 
     def mouseDoubleClickEvent(self, e):
         pos = e.position()
+        if pos.x() < HEADER_W and self.in_mix_row(pos):
+            return
         if pos.x() < HEADER_W and pos.y() >= self.ruler_y() + RULER_H:
             tr, ty, h = self.track_at(pos.y())
             if tr is not None and not any(rect.contains(pos) for _, rect, _ in self._header_buttons(tr, ty, h)):
@@ -1583,6 +1691,10 @@ class TimelineCanvas(QWidget):
         if self._track_edge(pos) is not None:
             self.setCursor(Qt.CursorShape.SizeVerCursor)
             return
+        if pos.x() < HEADER_W and self.in_mix_row(pos):
+            on = self.mix_value_rect().adjusted(-6, -4, 6, 4).contains(pos)
+            self.setCursor(Qt.CursorShape.SizeHorCursor if on else Qt.CursorShape.ArrowCursor)
+            return
         tool = self.s.tool
         if tool == "hand":
             self.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -1607,6 +1719,13 @@ class TimelineCanvas(QWidget):
 
     def wheelEvent(self, e):
         dy = e.angleDelta().y()
+        if e.position().x() < HEADER_W and self.in_mix_row(e.position()):
+            from .model import MIX_MIN_DB
+            if dy:
+                self.s.set_master_volume(max(self.pr.master_volume, MIX_MIN_DB) + (0.5 if dy > 0 else -0.5))
+                self.update()
+            e.accept()
+            return
         if e.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier):
             self.set_zoom(self.pps * (1.2 if dy > 0 else 1 / 1.2), e.position().x())
         else:
@@ -1670,6 +1789,15 @@ class TimelineCanvas(QWidget):
             self.marker_menu(mk).exec(e.globalPos())
             return
         m = QMenu(self)
+        if pos.x() < HEADER_W and self.in_mix_row(pos):
+            m.addAction("Set Mix Volume…", self.start_mix_edit)
+            m.addAction("Reset Mix Volume (0.0 dB)", lambda: self.s.set_master_volume(0.0))
+            m.addSeparator()
+            m.addAction("Open Audio Track Mixer", lambda: self.window().show_panel("mixer")
+                        if hasattr(self.window(), "show_panel") else None)
+            self._last_menu = m
+            m.exec(e.globalPos())
+            return
         if pos.x() < HEADER_W:
             tr, _, _ = self.track_at(pos.y())
             if tr is None:

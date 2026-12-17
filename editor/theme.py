@@ -127,6 +127,8 @@ QToolBar {{ background: {GUTTER}; border: none; spacing: 0; }}
 #WsMenu::menu-indicator {{ image: none; width: 0; }}
 #HomeButton {{ background: transparent; border: none; border-radius: 4px; padding: 5px; }}
 #HomeButton:hover {{ background: #2e2e2e; }}
+#BrowseButton {{ background: transparent; border: none; border-radius: 4px; padding: 3px; margin-left: 4px; }}
+#BrowseButton:hover {{ background: #2e2e2e; }}
 #MonitorSettings {{ background: transparent; border: none; padding: 3px; }}
 #MonitorSettings::menu-indicator {{ image: none; width: 0; }}
 #MonitorSettings:hover {{ background: #2e2e2e; border-radius: 3px; }}

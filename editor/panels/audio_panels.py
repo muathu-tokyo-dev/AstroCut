@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 
-from PyQt6.QtCore import QRectF, Qt, QTimer
+from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QLinearGradient, QPainter
 from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDial, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
                              QMenu, QPushButton, QScrollArea, QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget)
@@ -18,14 +18,59 @@ def to_db(x: float) -> float:
 
 
 class AudioMeter(QWidget):
-    """Đồng hồ âm thanh stereo dọc (−60 … 0 dB), có giữ đỉnh."""
+    """Stereo audio meter (−60 … 0 dB) with peak hold. ``solo_buttons``: an S button under each channel, like
+    Premiere's audio meters — solo the left or right channel to hear only it (monitoring only: the export and
+    the meters are not changed)."""
 
-    def __init__(self, width=44):
+    soloChanged = pyqtSignal(bool, bool)     # left, right
+    SOLO_H = 16
+
+    def __init__(self, width=44, solo_buttons=False):
         super().__init__()
         self.setFixedWidth(width)
         self.setMinimumHeight(80)
         self.levels = [-90.0, -90.0]
         self.peaks = [-90.0, -90.0]
+        self.solo_buttons = solo_buttons
+        self.solo = [False, False]
+        if solo_buttons:
+            self.setMouseTracking(True)
+
+    def solo_rect(self, i: int) -> QRectF:
+        """The S button under channel i (0 left, 1 right)."""
+        return QRectF(2 + i * 17, self.height() - self.SOLO_H - 3, 15, self.SOLO_H)
+
+    def set_solo(self, left: bool, right: bool):
+        new = [bool(left), bool(right)]
+        if new != self.solo:
+            self.solo = new
+            self.update()
+            self.soloChanged.emit(*new)
+
+    def heard(self, i: int) -> bool:
+        """Is channel i heard with the current S buttons?"""
+        return self.solo[i] or not any(self.solo)
+
+    def mousePressEvent(self, e):
+        if self.solo_buttons and e.button() == Qt.MouseButton.LeftButton:
+            for i in range(2):
+                if self.solo_rect(i).contains(e.position()):
+                    s = list(self.solo)
+                    s[i] = not s[i]
+                    self.set_solo(*s)
+                    return
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self.solo_buttons:
+            for i, name in enumerate(("Left", "Right")):
+                if self.solo_rect(i).contains(e.position()):
+                    self.setToolTip(f"Solo {name} Channel — hear only the {name.lower()} channel "
+                                    "(preview only)")
+                    break
+            else:
+                self.setToolTip("")
+        super().mouseMoveEvent(e)
 
     def set_levels(self, l_db: float, r_db: float):
         for i, v in enumerate((l_db, r_db)):
@@ -41,7 +86,7 @@ class AudioMeter(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(theme.PANEL))
-        top, bottom = 8, self.height() - 8
+        top, bottom = 8, self.height() - 8 - (self.SOLO_H + 4 if self.solo_buttons else 0)
         h = bottom - top
 
         def y_of(db):
@@ -57,7 +102,9 @@ class AudioMeter(QWidget):
             x = x0 + i * (bw + 2)
             p.fillRect(QRectF(x, top, bw, h), QColor(14, 14, 14))
             y = y_of(self.levels[i])
+            p.setOpacity(1.0 if self.heard(i) else 0.3)        # a channel muted by the other's S is dimmed
             p.fillRect(QRectF(x, y, bw, bottom - y), grad)
+            p.setOpacity(1.0)
             yp = y_of(self.peaks[i])
             p.fillRect(QRectF(x, yp, bw, 2), QColor(240, 240, 240) if self.peaks[i] < -0.5 else QColor(255, 40, 40))
         p.setPen(QColor(128, 128, 128))
@@ -68,6 +115,19 @@ class AudioMeter(QWidget):
             y = y_of(db)
             p.drawText(QRectF(x0 + 2 * (bw + 2) + 1, y - 6, self.width() - x0 - 2 * (bw + 2) - 1, 12),
                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, str(db))
+        if self.solo_buttons:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            f.setPixelSize(10)
+            f.setBold(True)
+            p.setFont(f)
+            for i in range(2):
+                r = self.solo_rect(i)
+                on = self.solo[i]
+                p.setPen(QColor(78, 78, 78) if not on else Qt.PenStyle.NoPen)
+                p.setBrush(QColor(222, 186, 52) if on else QColor(38, 38, 38))
+                p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
+                p.setPen(QColor(20, 20, 20) if on else QColor(176, 176, 176))
+                p.drawText(r, Qt.AlignmentFlag.AlignCenter, "S")
         p.end()
 
 
@@ -410,12 +470,42 @@ class AudioMixer(QWidget):
         lab.setObjectName("SectionTitle")
         lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
         bl.addWidget(lab)
-        bl.addWidget(self.master, 1, Qt.AlignmentFlag.AlignHCenter)
+        # the sequence's Mix (master) volume, the same value as the Timeline's "Mix" row
+        from ..model import MIX_MAX_DB, MIX_MIN_DB
+        mrow = QHBoxLayout()
+        mrow.setSpacing(4)
+        mrow.addWidget(self.master, 1)
+        self.master_fader = QSlider(Qt.Orientation.Vertical)
+        self.master_fader.setRange(int(MIX_MIN_DB * 10), int(MIX_MAX_DB * 10))
+        self.master_fader.setToolTip("Master volume (dB) — the sequence's Mix track")
+        self.master_fader.valueChanged.connect(
+            lambda v: None if self._master_lock else
+            self.s.set_master_volume(v / 10, commit=not self.master_fader.isSliderDown()))
+        self.master_fader.sliderReleased.connect(
+            lambda: self.s.set_master_volume(self.master_fader.value() / 10, commit=True))
+        mrow.addWidget(self.master_fader)
+        bl.addLayout(mrow, 1)
+        self.master_db = QLabel("0.0 dB")
+        self.master_db.setObjectName("TimecodeSmall")
+        self.master_db.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        bl.addWidget(self.master_db)
+        self._master_lock = False
         self.lay.addWidget(box)
+        session.changed.connect(self._sync_master)
+        session.projectReset.connect(self._sync_master)
         session.projectReset.connect(self.build)
         session.structureChanged.connect(self.build)
         session.playheadChanged.connect(self._on_playhead)
         self.build()
+
+    def _sync_master(self):
+        from ..model import fmt_db
+        db = self.s.project.master_volume
+        self._master_lock = True
+        if not self.master_fader.isSliderDown():
+            self.master_fader.setValue(int(round(db * 10)))
+        self._master_lock = False
+        self.master_db.setText(f"{fmt_db(db)} dB")
 
     # ------------------------------------------------ strips
     def build(self):

@@ -457,13 +457,15 @@ class ProjectPanel(QWidget):
         # folder in File Explorer itself, to drag files in from there)
         self.browse = QToolButton()
         self.browse.setIcon(theme.icon("folder", 18, "#e0b050"))
-        self.browse.setToolTip("Import from a folder — opens at the folder you imported from last")
-        self.browse.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.browse.setObjectName("BrowseButton")
+        self.browse.setToolTip("Import from a folder — opens at the folder you imported from last\n"
+                               "Right-click: open that folder in File Explorer")
+        self.browse.setCursor(Qt.CursorShape.PointingHandCursor)
         self.browse.clicked.connect(self.importRequested.emit)
-        bm = QMenu(self.browse)
-        bm.addAction("Import Media… (Ctrl+I)", self.importRequested.emit)
-        bm.addAction("Open Last Folder in File Explorer", self.open_last_folder)
-        self.browse.setMenu(bm)
+        # one plain button (no menu arrow squeezed next to the icon); its other command is on right-click
+        self.browse.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.browse.customContextMenuRequested.connect(
+            lambda pos: self.browse_menu().exec(self.browse.mapToGlobal(pos)))
         tl.addWidget(self.browse)
         tl.addStretch(1)
         tl.addWidget(self.count)
@@ -602,6 +604,13 @@ class ProjectPanel(QWidget):
         session.itemsChanged.connect(self.rebuild)
         assets.updated.connect(self._refresh_icon)
         assets.scrubReady.connect(self._on_scrub_ready)
+
+    def browse_menu(self) -> QMenu:
+        m = QMenu(self)
+        m.addAction("Import Media… (Ctrl+I)", self.importRequested.emit)
+        m.addAction("Open Last Folder in File Explorer", self.open_last_folder)
+        self._browse_menu = m
+        return m
 
     def last_folder(self) -> str:
         """Folder media was last imported from (else the project's folder, else Videos)."""

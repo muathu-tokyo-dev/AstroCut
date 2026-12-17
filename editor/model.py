@@ -560,6 +560,21 @@ def default_tracks() -> list[Track]:
     ]
 
 
+MIX_MIN_DB, MIX_MAX_DB = -60.0, 15.0
+
+
+def db_gain(db: float) -> float:
+    """dB -> linear gain; MIX_MIN_DB and below = silent (-inf)."""
+    return 0.0 if db <= MIX_MIN_DB + 1e-9 else 10 ** (db / 20)
+
+
+def fmt_db(db: float) -> str:
+    """Mix volume as Premiere shows it: "0.0", "-6.0", "+3.5"… and "-∞" when silent."""
+    if db <= MIX_MIN_DB + 1e-9:
+        return "-\u221e"
+    return f"{db:+.1f}" if db > 0.04 else f"{db:.1f}".replace("-0.0", "0.0")
+
+
 @dataclass
 class Project:
     width: int = 1920
@@ -577,6 +592,8 @@ class Project:
     patch_audio: str = ""
     # Text-Based Editing transcript (see transcript.py): [{"s", "e", "words": [[s, e, w], ...]}, ...]
     transcript: list = field(default_factory=list)
+    # the sequence's Mix track (master) volume in dB, like Premiere's "Mix 0.0"; <= MIX_MIN_DB = silent
+    master_volume: float = 0.0
     # Clip > Make Subclip: {"id", "name", "path", "in", "out", "bin"} (a range of a media file)
     subclips: list = field(default_factory=list)
     # Project panel Freeform View: item key (media path or "sub:<id>") -> [x, y]
@@ -611,7 +628,7 @@ class Project:
                 "tracks": [asdict(t) for t in self.tracks], "clips": [asdict(c) for c in self.clips],
                 "markers": copy.deepcopy(self.markers), "in_point": self.in_point, "out_point": self.out_point,
                 "patch_video": self.patch_video, "patch_audio": self.patch_audio,
-                "transcript": copy.deepcopy(self.transcript)}
+                "transcript": copy.deepcopy(self.transcript), "master_volume": self.master_volume}
 
     def _unpack(self, d: dict) -> None:
         def build(klass, data):
@@ -631,6 +648,7 @@ class Project:
         self.patch_video = d.get("patch_video", "")
         self.patch_audio = d.get("patch_audio", "")
         self.transcript = copy.deepcopy(d.get("transcript", []))
+        self.master_volume = float(d.get("master_volume", 0.0))
 
     def seq_data(self, sid: str) -> dict | None:
         """A sequence's content (SEQ_FIELDS). The open one is packed fresh; others are the stored dicts."""

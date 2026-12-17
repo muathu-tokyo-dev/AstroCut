@@ -169,7 +169,8 @@ class MainWindow(QMainWindow):
         self.source = SourceMonitor(self.assets)
         self.source.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.program = ProgramMonitor(s, self)
-        self.meter = AudioMeter()
+        self.meter = AudioMeter(solo_buttons=True)
+        self.meter.soloChanged.connect(self._meter_solo)
         self.timeline_panel = TimelinePanel(s, self.assets, self.meter)
         self.timeline = self.timeline_panel.canvas
         self.effect_controls = EffectControls(s, self)
@@ -1852,7 +1853,8 @@ class MainWindow(QMainWindow):
         self._mix_cancelled = False
         ver = self.s.audio_version
         out = os.path.join(self.tmp, f"mix_{ver}.wav")
-        args = fu.build_audio_mix_command(self.s.project, out, self.tmp)
+        self._mix_solo = tuple(self.live.channel_solo)
+        args = fu.build_audio_mix_command(self.s.project, out, self.tmp, monitor_solo=self._mix_solo)
         self.statusBar().showMessage("Preparing preview audio…")
 
         def job():
@@ -1901,6 +1903,15 @@ class MainWindow(QMainWindow):
         if not cancelled:
             self._begin_live()
 
+    def _meter_solo(self, left: bool, right: bool):
+        """Audio meter S buttons: hear only the soloed channel (the live mix applies it at once; a pre-mixed
+        preview is mixed again)."""
+        self.live.channel_solo = (left, right)
+        self.mixed_version = -1
+        if self.playing and not self._live_on and self._use_audio:
+            self.stop()
+            self.play()
+
     def _begin_live(self):
         self._begin(False)
         self._live_on = True
@@ -1919,7 +1930,8 @@ class MainWindow(QMainWindow):
             return
         old = self.mix_file
         self.mix_file = path
-        self.mixed_version = ver
+        # the meter's S buttons changed while this was mixing: it is out of date already
+        self.mixed_version = ver if getattr(self, "_mix_solo", None) == tuple(self.live.channel_solo) else -1
         self.meter_levels = levels
         self.player.setSource(QUrl.fromLocalFile(path))
         if old and old != path:

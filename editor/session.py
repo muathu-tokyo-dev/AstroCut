@@ -83,6 +83,20 @@ class Session(QObject):
             self.audio_version += 1
         self.changed.emit()
 
+    def set_master_volume(self, db: float, commit: bool = True):
+        """The open sequence's Mix (master) volume in dB. While dragging (commit False) it is heard at once
+        in the live mix; the history step is written when the drag ends."""
+        from .model import MIX_MAX_DB, MIX_MIN_DB
+        db = round(max(MIX_MIN_DB, min(MIX_MAX_DB, float(db))), 2)
+        if abs(db - self.project.master_volume) < 1e-9 and not commit:
+            return
+        self.project.master_volume = db
+        if commit:
+            self.commit()
+        else:
+            self.dirty = True
+            self.changed.emit()
+
     def live(self, audio=False):
         """Thay đổi liên tục (đang kéo thanh trượt…): vẽ lại ngay, ghi lịch sử sau."""
         self.dirty = True

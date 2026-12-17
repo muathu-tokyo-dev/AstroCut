@@ -28,7 +28,7 @@ from PyQt6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 
 from . import ffmpeg_utils as fu
 from . import sound
-from .model import Project, media_missing
+from .model import Project, db_gain, media_missing
 
 SR = 48000
 REST = "__rest__"       # stem key of the audio inside nests
@@ -64,6 +64,7 @@ def stem_project(project: Project, tid: str | None, copy_: bool = True, all_trac
         p.tracks = [copy.copy(t) for t in project.tracks]
     else:
         p = Project.from_dict(project.to_dict())
+    p.master_volume = 0.0          # the Mix track is applied live, like the faders
     for t in p.tracks:
         if t.kind != "audio":
             continue
@@ -139,6 +140,7 @@ class LiveMix(QObject):
         self.project: Project | None = None
         self.running = False
         self.volume = 0.85
+        self.channel_solo = (False, False)                # audio meter S buttons (left, right)
         self._cursor = 0                                  # next sample to write
         self._sink = None
         self._dev = None
@@ -212,6 +214,9 @@ class LiveMix(QObject):
         if a is not None and s0 < len(a):
             seg = np.asarray(a[s0:s0 + n], np.float32)
             out[:len(seg)] += seg
+        mg = db_gain(getattr(project, "master_volume", 0.0))     # the sequence's Mix track
+        if abs(mg - 1) > 1e-6:
+            out *= mg
         return out
 
     def levels(self, project: Project, t: float, rate: int = 60) -> tuple[float, float]:
@@ -286,5 +291,9 @@ class LiveMix(QObject):
         if frames <= 0:
             return
         blk = self.mix(self.project, self._cursor, frames)
+        gl, gr = fu.monitor_gains(self.channel_solo)
+        if (gl, gr) != (1.0, 1.0):
+            blk[:, 0] *= gl
+            blk[:, 1] *= gr
         self._cursor += frames
         self._dev.write((np.clip(blk, -1, 1) * 32767).astype(np.int16).tobytes())
