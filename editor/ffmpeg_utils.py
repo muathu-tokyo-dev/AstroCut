@@ -167,6 +167,32 @@ def atempo_chain(speed: float) -> list[str]:
     return out
 
 
+SMALL_FRAMES = "asetnsamples=n=480:p=0"     # 10 ms frames before per-frame volume expressions
+
+
+def _dense_keys(keys: list, step: float = 0.05, per_seg: int = 24) -> list:
+    """Eased segments (Bezier / Ease In / Ease Out / graph handles) as short linear pieces that follow the
+    real curve, so the export sounds like the preview. Linear and Hold segments stay as they are."""
+    from .model import key_infl, key_interp, seg_ease
+    keys = sorted(keys, key=lambda k: k[0])
+    out = []
+    for k0, k1 in zip(keys, keys[1:]):
+        out.append(k0)
+        t0, v0, t1, v1 = k0[0], k0[1], k1[0], k1[1]
+        m0, m1 = key_interp(k0), key_interp(k1)
+        # a segment is a straight line only when neither end eases (out of k0, into k1) and no handles
+        straight = (m0 not in ("bezier", "ease_out") and m1 not in ("bezier", "ease_in")
+                    and not key_infl(k0) and not key_infl(k1))
+        if t1 - t0 < 1e-6 or m0 == "hold" or straight or abs(v1 - v0) < 1e-9:
+            continue
+        n = max(2, min(per_seg, int((t1 - t0) / step)))
+        out += [[t0 + (t1 - t0) * i / n, v0 + (v1 - v0) * seg_ease(i / n, k0, k1), "linear"] for i in range(1, n)]
+    if keys:
+        out.append(keys[-1])
+    # the original keys themselves: linear from here on (their ease is now in the pieces)
+    return [[k[0], k[1], "hold"] if len(k) > 2 and k[2] == "hold" else [k[0], k[1]] for k in out]
+
+
 def _keyframe_expr(keys: list, mul: float) -> str:
     """Biểu thức tuyến tính từng đoạn theo t (giây kể từ đầu clip)."""
     keys = sorted(keys, key=lambda k: k[0])
@@ -300,7 +326,9 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
         bus = bool(fx or auto_v or auto_p)  # track processing runs after the clip's own chain
         gain = 1.0 if bus else tr.volume
         if c.animated("volume"):
-            ch.append(f"volume='{_keyframe_expr(c.keyframes['volume'], gain)}':eval=frame")
+            # short frames: the expression is evaluated once per frame (default frames step audibly late)
+            ch.append(SMALL_FRAMES)
+            ch.append(f"volume='{_keyframe_expr(_dense_keys(c.keyframes['volume']), gain)}':eval=frame")
         elif abs(c.volume * gain - 1) > 1e-3:
             ch.append(f"volume={_n(c.volume * gain)}")
         pan = max(-1.0, min(1.0, c.pan + (0.0 if bus else tr.pan)))
@@ -318,7 +346,7 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
         if bus:     # from here on t is sequence time, which is what track automation is keyed to
             ch += fx
             if auto_v:
-                ch.append(f"volume='{_keyframe_expr(auto_v, 1.0)}':eval=frame")
+                ch += [SMALL_FRAMES, f"volume='{_keyframe_expr(auto_v, 1.0)}':eval=frame"]
             elif abs(tr.volume - 1) > 1e-3:
                 ch.append(f"volume={_n(tr.volume)}")
             if not auto_p and abs(tr.pan) > 1e-3:
@@ -326,7 +354,7 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
                 ch.append(f"pan=stereo|c0={_n(min(1, 1 - p_))}*c0|c1={_n(min(1, 1 + p_))}*c1")
         if auto_p:  # pan automation: one gain curve per channel
             P = _keyframe_expr(auto_p, 1.0)
-            g.filters.append(f"[{idx}:a:{int(c.stream)}]{_chain(g, ch, lab)},channelsplit=channel_layout=stereo"
+            g.filters.append(f"[{idx}:a:{int(c.stream)}]{_chain(g, ch, lab)},{SMALL_FRAMES},channelsplit=channel_layout=stereo"
                              f"[{lab}l][{lab}r]")
             g.filters.append(f"[{lab}l]volume='min(1,1-({P}))':eval=frame[{lab}l2]")
             g.filters.append(f"[{lab}r]volume='min(1,1+({P}))':eval=frame[{lab}r2]")

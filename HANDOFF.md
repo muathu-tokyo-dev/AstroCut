@@ -49,6 +49,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 | k13 | Freeform View: nhóm thẻ (khung + tiêu đề), kéo tiêu đề dời cả nhóm, Stack/Unstack, đổi tên, bỏ nhóm, undo, lưu/mở |
 | k14 | Voice-over nhiều take: thu đè lên clip voice-over cũ = xếp take (`Clip.takes`), bỏ phần đuôi take cũ, đổi take (`Session.set_take`, undo, không đè clip kế), lưu/mở |
 | k15 | Automation tham số hiệu ứng track (asendcmd theo thời gian sequence, đo High Cut quét bằng FFT, Off bỏ qua, khóa stem live mix, lane timeline thang log, Ctrl+click, xóa hiệu ứng thì xóa automation) |
+| n1 | Bản xuất theo đúng đường cong keyframe âm lượng (Bezier/Ease/Linear/Hold, sai số < 0,01) |
 | u1 | Đổi workspace không làm min-width cửa sổ tăng dần; monitor kéo xuống được ≥ 75% chiều cao; track mặc định gọn; tên track bị cắt dần thay vì biến mất |
 
 ## 3. Bản đồ code
@@ -72,7 +73,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
   - Reverb là convolution: `impulse(kind, amount)` tổng hợp IR (trực tiếp + phản xạ sớm + đuôi nhiễu tắt dần theo RT60, tối dần, trái/phải khác nhau; cache WAV int32 trong `%TEMP%/astrocut_ir`); `reverb_filter` trả marker `@afir=<file>`, `ffmpeg_utils._chain` biến marker thành input `-i` riêng cho mỗi lần dùng + `afir=irnorm=-1`.
   - Automation tham số hiệu ứng track: khóa `Track.automation["fx:<id>"]`; `track_filters(tr, tag)` đặt tên instance (`lowpass@tfx<tag>x<n>`) và chèn `asendcmd` (bậc 50 ms, `fx_command_times`); chỉ các loại trong `FX_COMMANDS` (Reverb không có). Lane timeline: `TimelineCanvas.fx_spec`/`_fx_unit` (tần số thang log). Trong live mix, automation hiệu ứng nằm trong stem (sửa = dựng lại stem đó).
 - **`livemix.py`**: trộn tiếng khi phát. Mỗi track audio = một stem pre-fader (FFmpeg, raw float32, `np.memmap`), tiếng trong nest = stem `__rest__`. `keys(project)` băm nội dung từng stem (không gồm fader/pan/automation/mute/solo) → chỉ dựng lại stem đổi. `LiveMix.mix` áp volume/pan/automation (`np.interp`)/mute/solo theo model hiện tại, phát qua `QAudioSink` (push, bộ đệm 0,12 s). `MainWindow.play` → `_start_stems`/`_begin_live`; `_on_changed` chỉ dừng khi stem đổi. Ducking nhạc theo thoại khác track → `supported` False → dùng đường cũ (WAV trộn sẵn `_start_mix`).
-- **`ffmpeg_utils.py`**: `build_audio_mix_command`, `audible_clips` (+ `_nest_audio`), `scrub_sprite`, `_keyframe_expr`.
+- **`ffmpeg_utils.py`** — keyframe âm lượng có ease được chia thành đoạn thẳng ngắn theo đúng `seg_ease` (`_dense_keys`; hình dạng một đoạn phụ thuộc kiểu ra của key đầu **và** kiểu vào của key sau); trước mỗi `volume` có biểu thức là `SMALL_FRAMES` (frame 10 ms, nếu không biểu thức chỉ tính mỗi frame dài và trễ ~60 ms): `build_audio_mix_command`, `audible_clips` (+ `_nest_audio`), `scrub_sprite`, `_keyframe_expr`.
 - **`voiceover.py`**: `MicRecorder`, `VoiceOver` (arming → đếm ngược trên Program Monitor `overlay_text` → pre-roll → ghi), `SettingsDialog`. Take mới thu đè lên clip voice-over cũ (cùng track, punch-in nằm trong clip; clip có `takes` hoặc file thuộc thư mục Voice-over) thay hẳn clip cũ, `takes` = các take cũ + take mới; menu clip > Takes, badge `[take n/m]`, `Session.set_take`.
 - **`timeline.py`**: `TOOLS` (nguồn duy nhất cho cột Tools và phím tắt), `TRACK_H` (video 40, audio 38), `TimelineCanvas` (`rows()`, `_paint_headers`, `_paint_auto`/`auto_hit`/`_auto_sel`), `ZoomScrollBar`, `TimelinePanel` (tab sequence).
 - **`mainwindow.py`**: `set_workspace` (gỡ và dựng lại dock rồi `resizeDocks`), `_dock` (panel trừ monitor có min-height `PANEL_MIN_H` = 72 để monitor kéo xuống được).
@@ -93,7 +94,7 @@ AstroCut là trình dựng video kiểu Premiere Pro (Python 3.14, PyQt6, OpenCV
 
 ## 4. Giới hạn còn lại (đã biết, chưa làm)
 
-- Time Remapping chỉ tác động lên hình. Ease keyframe âm lượng khi xuất xấp xỉ tuyến tính.
+- Time Remapping chỉ tác động lên hình (giống Premiere).
 - Nest: tiếng bên trong không có trên track audio / mixer / dạng sóng.
 - Hiệu ứng track chạy trên từng clip trong stem (chưa phải bus thật). Clip pan và track pan nhân nối tiếp ở live mix (bản xuất cộng hai giá trị khi track không có hiệu ứng/automation) nên khác nhẹ khi cả hai cùng khác 0. Reduce Reverb là expander. Chưa có send/submix.
 - Color Match chỉ khớp trung bình/tương phản. Transcript không tự cập nhật khi sửa timeline ngoài panel Text.
