@@ -257,6 +257,23 @@ class _Graph:
         return out
 
 
+def _chain(g: _Graph, ch: list[str], lab: str) -> str:
+    """Join a filter chain; a "@afir=<impulse>" step becomes an extra input (one per use: an input stream
+    can feed only one filter) and an ``afir`` convolution, splitting the chain with a label."""
+    out = ""
+    n = 0
+    for f in ch:
+        if f.startswith("@afir="):
+            path = f[6:]
+            idx = g.add(("ir", lab, n), ["-i", path])
+            tag = f"{lab}ir{n}"
+            out += f"[{tag}];[{tag}][{idx}:a]afir=irnorm=-1:irgain=1:dry=1:wet=1"
+            n += 1
+        else:
+            out += ("," if out else "") + f
+    return out
+
+
 def _mix(g: _Graph, labels: list[str], out: str):
     if len(labels) == 1:
         g.filters.append(f"{labels[0]}anull[{out}]")
@@ -309,13 +326,13 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
                 ch.append(f"pan=stereo|c0={_n(min(1, 1 - p_))}*c0|c1={_n(min(1, 1 + p_))}*c1")
         if auto_p:  # pan automation: one gain curve per channel
             P = _keyframe_expr(auto_p, 1.0)
-            g.filters.append(f"[{idx}:a:{int(c.stream)}]{','.join(ch)},channelsplit=channel_layout=stereo"
+            g.filters.append(f"[{idx}:a:{int(c.stream)}]{_chain(g, ch, lab)},channelsplit=channel_layout=stereo"
                              f"[{lab}l][{lab}r]")
             g.filters.append(f"[{lab}l]volume='min(1,1-({P}))':eval=frame[{lab}l2]")
             g.filters.append(f"[{lab}r]volume='min(1,1+({P}))':eval=frame[{lab}r2]")
             g.filters.append(f"[{lab}l2][{lab}r2]join=inputs=2:channel_layout=stereo[{lab}]")
         else:
-            g.filters.append(f"[{idx}:a:{int(c.stream)}]{','.join(ch)}[{lab}]")
+            g.filters.append(f"[{idx}:a:{int(c.stream)}]{_chain(g, ch, lab)}[{lab}]")
         if c.role == "dialogue":
             groups["dialogue"].append(f"[{lab}]")
         elif c.role == "music" and c.duck:

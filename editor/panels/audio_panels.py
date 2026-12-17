@@ -197,10 +197,19 @@ class EssentialSound(QScrollArea):
         self.reverb.valueChanged.connect(lambda x: self._set("reverb", x / 100))
         row.addWidget(self.reverb, 1)
         self.reverb_type = QComboBox()
-        for k, (n, _) in sound.REVERB_TYPES.items():
-            self.reverb_type.addItem(n, k)
+        for k, spec in sound.REVERB_TYPES.items():
+            self.reverb_type.addItem(spec[0], k)
         self.reverb_type.currentIndexChanged.connect(lambda i: self._set("reverb_type", self.reverb_type.itemData(i)))
         row.addWidget(self.reverb_type)
+        cl.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("EQ"))
+        self.eq = QComboBox()
+        for k, (n, _) in sound.EQ_PRESETS.items():
+            self.eq.addItem(n, k)
+        self.eq.setToolTip("Tone presets: Podcast Voice, Warm, Bright, Telephone, Radio, Reduce Boom")
+        self.eq.currentIndexChanged.connect(lambda i: self._set("eq", self.eq.itemData(i)))
+        row.addWidget(self.eq, 1)
         cl.addLayout(row)
         v.addWidget(self.cre_box)
 
@@ -289,6 +298,7 @@ class EssentialSound(QScrollArea):
             self.dyn_limit.setCurrentIndex(i)
             self.reverb.setValue(int(round(c.reverb * 100)))
             self.reverb_type.setCurrentIndex(max(0, self.reverb_type.findData(c.reverb_type)))
+            self.eq.setCurrentIndex(max(0, self.eq.findData(getattr(c, "eq", ""))))
             self.enhance.setChecked(c.enhance)
             self.duck.setChecked(c.duck)
             self.duck_amt.setValue(int(c.duck_amount * 100))

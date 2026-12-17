@@ -302,7 +302,8 @@ class Clip:
     dyn_limit: float = 0.0     # Dynamics > Limiter ceiling in dB (0 = off)
     deess: float = 0.0         # Repair > DeEss amount 0..1
     reverb: float = 0.0        # Creative > Reverb amount 0..1
-    reverb_type: str = "room"  # room | hall | outdoor (see sound.REVERB_TYPES)
+    reverb_type: str = "room"  # see sound.REVERB_TYPES (convolution impulse responses)
+    eq: str = ""               # EQ preset (sound.EQ_PRESETS), "" = none
     # chữ
     text: str = ""
     font_family: str = "Arial"
@@ -900,7 +901,7 @@ _FIELD_LABELS = (
     (("pos_x", "pos_y", "scale", "rotation", "anchor_x", "anchor_y"), "Motion"), (("opacity",), "Opacity"),
     (("volume", "pan", "muted", "audio_fade_in", "audio_fade_out"), "Audio"),
     (("role", "denoise", "enhance", "duck", "duck_amount", "dehum", "deess", "reverb",
-      "reverb_type", "rumble", "dereverb", "dyn_gate", "dyn_comp", "dyn_limit"), "Essential Sound"),
+      "reverb_type", "rumble", "dereverb", "dyn_gate", "dyn_comp", "dyn_limit", "eq"), "Essential Sound"),
     (("text", "font_family", "font_size", "bold", "italic", "color", "gradient", "color2", "outline_color",
       "outline_width", "bg_enabled", "bg_color", "bg_opacity", "shadows"), "Edit Text"),
     (("shape", "shape_w", "shape_h", "fill", "stroke_color", "stroke_width", "radius"), "Edit Shape"),

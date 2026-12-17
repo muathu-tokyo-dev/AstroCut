@@ -1,16 +1,34 @@
 """Essential Sound: per-clip repair / clarity / creative filters (FFmpeg) and the presets for each audio type."""
 from __future__ import annotations
 
+import os
+
 
 def _n(x: float) -> str:
     return f"{x:.4f}".rstrip("0").rstrip(".") or "0"
 
 
-# Creative > Reverb: echo taps (ms, base decay) that sound like each space
+# Convolution reverb: type -> (label, early reflections [(ms, gain)], RT60 s, pre-delay ms, damping 0..1).
+# The impulse response is synthesised once (``impulse``) and applied with FFmpeg ``afir``.
 REVERB_TYPES = {
-    "room": ("Room", [(23, 0.50), (37, 0.40), (53, 0.32), (71, 0.25), (97, 0.18)]),
-    "hall": ("Hall", [(60, 0.50), (97, 0.42), (140, 0.35), (190, 0.28), (260, 0.20), (340, 0.14)]),
-    "outdoor": ("Outdoor", [(120, 0.30), (250, 0.15)]),
+    "room": ("Room", [(23, 0.50), (37, 0.40), (53, 0.32), (71, 0.25), (97, 0.18)], 0.7, 4, 0.55),
+    "hall": ("Hall", [(60, 0.50), (97, 0.42), (140, 0.35), (190, 0.28), (260, 0.20), (340, 0.14)], 1.9, 18, 0.45),
+    "plate": ("Plate", [(9, 0.35), (17, 0.30), (29, 0.25)], 1.3, 2, 0.15),
+    "cathedral": ("Cathedral", [(90, 0.45), (150, 0.40), (230, 0.33), (320, 0.27), (450, 0.20)], 3.6, 35, 0.5),
+    "outdoor": ("Outdoor", [(120, 0.30), (250, 0.15), (410, 0.08)], 0.35, 0, 0.7),
+}
+# EQ presets (any audio type): key -> (label, FFmpeg filters)
+EQ_PRESETS = {
+    "": ("None", []),
+    "podcast": ("Podcast Voice", ["highpass=f=90", "equalizer=f=220:t=q:w=1.2:g=-2.5",
+                                  "equalizer=f=3200:t=q:w=1:g=3.5", "treble=g=2:f=9000"]),
+    "warm": ("Warm", ["bass=g=3.5:f=160", "treble=g=-2.5:f=7000"]),
+    "bright": ("Bright", ["treble=g=4.5:f=6000", "equalizer=f=250:t=q:w=1:g=-1.5"]),
+    "telephone": ("Telephone", ["highpass=f=300", "highpass=f=300", "lowpass=f=3400", "lowpass=f=3400",
+                                "equalizer=f=1200:t=q:w=1:g=4"]),
+    "radio": ("Radio", ["highpass=f=150", "lowpass=f=7000", "equalizer=f=2500:t=q:w=1:g=4",
+                        "acompressor=threshold=0.2:ratio=3:attack=5:release=120:makeup=1.5"]),
+    "reduce_boom": ("Reduce Boom", ["equalizer=f=180:t=q:w=1.4:g=-6"]),
 }
 
 DEHUM = {"": "Off", "50": "50 Hz", "60": "60 Hz"}
@@ -23,10 +41,10 @@ def _lin(db: float) -> float:
 # fields every preset of a type sets (so picking a preset fully replaces the previous one)
 _BASE = {
     "dialogue": {"denoise": 0.3, "enhance": False, "dehum": "", "deess": 0.0, "reverb": 0.0, "reverb_type": "room",
-                 "rumble": 0.0, "dereverb": 0.0, "dyn_gate": 0.0, "dyn_comp": 0.0, "dyn_limit": 0.0},
-    "music": {"duck": False, "duck_amount": 0.6, "reverb": 0.0, "reverb_type": "room"},
-    "sfx": {"reverb": 0.0, "reverb_type": "room"},
-    "ambience": {"reverb": 0.0, "reverb_type": "room"},
+                 "rumble": 0.0, "dereverb": 0.0, "dyn_gate": 0.0, "dyn_comp": 0.0, "dyn_limit": 0.0, "eq": ""},
+    "music": {"duck": False, "duck_amount": 0.6, "reverb": 0.0, "reverb_type": "room", "eq": ""},
+    "sfx": {"reverb": 0.0, "reverb_type": "room", "eq": ""},
+    "ambience": {"reverb": 0.0, "reverb_type": "room", "eq": ""},
 }
 PRESETS = {
     "dialogue": [
@@ -39,11 +57,16 @@ PRESETS = {
         ("Voice in a Large Room", {"reverb": 0.45, "reverb_type": "hall"}),
         ("Broadcast Voice", {"enhance": True, "rumble": 0.4, "deess": 0.3, "dyn_comp": 0.5, "dyn_limit": -1.0}),
         ("Reduce Room Echo", {"dereverb": 0.6, "denoise": 0.3}),
+        ("Telephone Call", {"eq": "telephone"}),
+        ("Radio Voice", {"eq": "radio", "deess": 0.3}),
+        ("Voice in a Cathedral", {"reverb": 0.5, "reverb_type": "cathedral"}),
     ],
     "music": [
         ("Default", {}),
         ("Ducked Background Music", {"duck": True, "duck_amount": 0.6}),
         ("Big Hall", {"reverb": 0.35, "reverb_type": "hall"}),
+        ("Warm Music", {"eq": "warm"}),
+        ("Old Radio", {"eq": "telephone"}),
     ],
     "sfx": [
         ("Default", {}),
@@ -83,13 +106,69 @@ def apply_preset(c, name: str) -> bool:
     return True
 
 
+IR_SR = 48000
+
+
+def impulse(kind: str, amount: float) -> str:
+    """Path of a stereo impulse response (WAV, cached) for reverb type ``kind`` mixed at ``amount`` (0..1):
+    the dry signal (delta at 0) plus early reflections and an exponentially decaying, darkening noise tail
+    (decorrelated left / right). Wet and dry are balanced so the loudness stays about the same."""
+    import tempfile
+    import wave
+    import numpy as np
+    kind = kind if kind in REVERB_TYPES else "room"
+    a = round(max(0.0, min(1.0, amount)), 2)
+    folder = os.path.join(tempfile.gettempdir(), "astrocut_ir")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f"ir_{kind}_{int(a * 100):03d}_v1.wav")
+    if os.path.exists(path):
+        return path
+    _, early, rt60, pre_ms, damp = REVERB_TYPES[kind]
+    n = int(IR_SR * min(5.0, rt60 * 1.3 + pre_ms / 1000 + 0.05))
+    t = np.arange(n) / IR_SR
+    rng = np.random.default_rng(1234 + sum(map(ord, kind)))
+    pre = int(pre_ms * IR_SR / 1000)
+    chans = []
+    for ch in range(2):
+        tail = rng.standard_normal(n) * np.exp(-6.91 * t / rt60)
+        tail[:pre] = 0.0
+        # darker as it decays: a one-pole low-pass whose cutoff falls with time (cheap blockwise version)
+        out = np.empty_like(tail)
+        y = 0.0
+        blk = 256
+        for i in range(0, n, blk):
+            k = 1.0 - damp * min(1.0, t[i] / max(0.05, rt60)) * 0.9
+            seg = tail[i:i + blk]
+            res = np.empty_like(seg)
+            for j, x in enumerate(seg):
+                y += k * (x - y)
+                res[j] = y
+            out[i:i + blk] = res
+        for ms, g in early:
+            idx = pre + int(ms * IR_SR / 1000 * (1.0 + 0.03 * ch))      # slightly different per side
+            if idx < n:
+                out[idx] += g * (1 if ch == 0 else 0.9) * 8 * np.sqrt(np.mean(out[pre:pre + IR_SR // 10] ** 2) + 1e-12)
+        out /= np.sqrt(np.sum(out ** 2)) + 1e-12          # unit energy
+        wet = 0.75 * a
+        ir = out * wet
+        ir[0] += np.sqrt(max(0.0, 1.0 - wet * wet))       # dry part: power of dry + wet ~ 1
+        chans.append(ir)
+    data = np.stack(chans, axis=1)
+    pcm = (np.clip(data, -1, 1) * 2147483647).astype("<i4")
+    tmp = path + f".{os.getpid()}.tmp"
+    with wave.open(tmp, "wb") as f:
+        f.setnchannels(2)
+        f.setsampwidth(4)
+        f.setframerate(IR_SR)
+        f.writeframes(pcm.tobytes())
+    os.replace(tmp, path)
+    return path
+
+
 def reverb_filter(amount: float, kind: str) -> str:
-    taps = REVERB_TYPES.get(kind, REVERB_TYPES["room"])[1]
-    a = max(0.0, min(1.0, amount))
-    decays = [max(0.001, min(1.0, d * a * 1.6)) for _, d in taps]
-    out = 1.0 / (1.0 + 0.6 * sum(decays))           # keep the level about the same
-    return (f"aecho=in_gain=1:out_gain={_n(out)}:delays={'|'.join(str(ms) for ms, _ in taps)}:"
-            f"decays={'|'.join(_n(d) for d in decays)}")
+    """A convolution reverb step for a filter chain. It is a marker ("@afir=<impulse path>") that
+    ``ffmpeg_utils.build_audio_mix_command`` turns into an extra input + ``afir``."""
+    return "@afir=" + impulse(kind, amount)
 
 
 def clip_filters(c) -> list[str]:
@@ -126,6 +205,9 @@ def clip_filters(c) -> list[str]:
         lim = getattr(c, "dyn_limit", 0.0)
         if lim < 0:
             ch.append(f"alimiter=limit={_n(_lin(lim))}:level=0:attack=2:release=50")
+    eq = getattr(c, "eq", "")
+    if c.role and eq in EQ_PRESETS:
+        ch += EQ_PRESETS[eq][1]
     if c.role and c.reverb > 0:
         ch.append(reverb_filter(c.reverb, c.reverb_type))
     return ch

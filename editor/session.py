@@ -762,7 +762,7 @@ class Session(QObject):
                "effects", "keyframes")
         aud = ("volume", "pan", "role", "denoise", "enhance", "duck", "duck_amount", "dehum", "deess", "reverb",
                "rumble", "dereverb", "dyn_gate", "dyn_comp", "dyn_limit",
-               "reverb_type")
+               "reverb_type", "eq")
         for c in self.selected_clips():
             for k in (aud if c.kind == "audio" else vis):
                 if k in src:
