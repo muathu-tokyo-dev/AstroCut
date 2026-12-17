@@ -933,7 +933,11 @@ class Session(QObject):
         left_dur = t - c.start
         right.start = t
         right.duration = c.end - t
-        if c.kind in TIMED_KINDS:
+        if c.kind in TIMED_KINDS and c.reverse:     # backwards: the left part shows the end of the span
+            cut = c.remap_offset(left_dur) * c.speed
+            right.in_point = c.in_point
+            c.in_point = c.in_point + max(0.0, c.source_duration - cut)
+        elif c.kind in TIMED_KINDS:
             right.in_point = c.in_point + c.remap_offset(left_dur) * c.speed
         c.duration = left_dur
         right.keyframes = {}
@@ -1268,6 +1272,226 @@ class Session(QObject):
         c.keyframes = {}
         self.structure()
         return True
+
+    # ------------------------------------------------ clip menu (Premiere's): attributes, label, frame hold…
+    REMOVABLE = {"motion": ("pos_x", "pos_y", "scale", "rotation", "anchor_x", "anchor_y"),
+                 "opacity": ("opacity", "blend", "mask"), "remap": ("remap",), "volume": ("volume",),
+                 "pan": ("pan",), "gain": ("gain",), "lumetri": ("lumetri",), "effects": ("effects",)}
+
+    def speed_duration(self, ids, speed: float, duration: float, ripple: bool = True, reverse: bool = False,
+                       keep_pitch: bool = True, interp: str = "sampling") -> int:
+        """Clip Speed / Duration (one undo step). Timed clips (video / audio / nest) keep their source span:
+        duration = span / speed; others take the duration. Ripple Edit moves the clips after them on their
+        track; without it a longer clip stops at the next one."""
+        pr = self.project
+        cs = self._clips_of(ids)
+        sel = {c.id for c in cs}
+        for c in cs:
+            old_end = c.end
+            if c.kind in TIMED_KINDS:
+                span = c.source_duration
+                c.speed = max(0.01, float(speed))
+                c.duration = max(MIN_CLIP, span / c.speed)
+                c.reverse, c.keep_pitch = bool(reverse), bool(keep_pitch)
+                if c.kind == "video":
+                    c.interp = interp
+            else:
+                c.duration = max(MIN_CLIP, float(duration))
+            delta = c.end - old_end
+            if ripple and abs(delta) > 1e-6:
+                for x in pr.clips:
+                    if x.id not in sel and x.track_id == c.track_id and x.start >= old_end - 1e-4:
+                        x.start += delta
+            else:
+                nxt = min((x.start for x in pr.clips_on(c.track_id) if x.id != c.id and x.start >= old_end - 1e-4),
+                          default=None)
+                if nxt is not None and c.end > nxt:
+                    c.duration = nxt - c.start
+        if cs:
+            self.audio_version += 1
+            self.structure()
+        return len(cs)
+
+    def cut_selection(self):
+        """Edit > Cut (Ctrl+X): copy the selected clips, then clear them."""
+        if self.selected_clips():
+            self.copy_selection()
+            self.delete()
+
+    def remove_attributes(self, what, ids=None) -> int:
+        """Remove Attributes: back to defaults (with their keyframes) for the groups in `what`
+        (REMOVABLE keys). Returns the number of clips changed."""
+        defaults = Clip("video", "", 0.0, 1.0)
+        n = 0
+        for c in self._clips_of(ids):
+            before = asdict(c)
+            for g in what:
+                for attr in self.REMOVABLE.get(g, ()):
+                    setattr(c, attr, copy.deepcopy(getattr(defaults, attr)))
+                    c.keyframes.pop(attr, None)
+            n += asdict(c) != before
+        if n:
+            self.structure()
+        return n
+
+    def _clips_of(self, ids=None) -> list[Clip]:
+        pr = self.project
+        ids = list(ids) if ids is not None else list(self.selected)
+        return [c for c in pr.clips if c.id in ids and not self.track_locked(c.track_id)]
+
+    def set_label(self, name: str, ids=None) -> int:
+        cs = self._clips_of(ids)
+        for c in cs:
+            c.color_label = name
+        if cs:
+            self.commit()
+        return len(cs)
+
+    def set_clip_flag(self, attr: str, value, ids=None, kinds=("video",)) -> int:
+        """Time Interpolation (interp), Scale to Frame Size (fit)… on the selected clips (one undo step)."""
+        cs = [c for c in self._clips_of(ids) if c.kind in kinds]
+        for c in cs:
+            setattr(c, attr, value)
+        if cs:
+            self.structure()
+        return len(cs)
+
+    def set_to_frame_size(self, ids=None) -> int:
+        """Set to Frame Size: Scale to Frame Size off, Scale set so the picture fits the frame."""
+        pr = self.project
+        cs = [c for c in self._clips_of(ids) if c.kind in ("video", "image") and pr.media.get(c.path)]
+        for c in cs:
+            m = pr.media[c.path]
+            c.fit = False
+            c.keyframes.pop("scale", None)
+            c.scale = round(min(pr.width / max(1, m.width), pr.height / max(1, m.height)), 4)
+        if cs:
+            self.structure()
+        return len(cs)
+
+    def frame_hold(self, c: Clip, at: float | None) -> bool:
+        """Frame Hold Options: the clip shows source time `at` all along (None = play normally)."""
+        if c.kind != "video":
+            return False
+        c.hold = -1.0 if at is None else max(0.0, float(at))
+        self.structure()
+        return True
+
+    def add_frame_hold(self, t: float | None = None, ids=None) -> list[Clip]:
+        """Add Frame Hold: the selected video clips are cut at the playhead; from there on they hold that
+        frame (to their end)."""
+        t = self.playhead if t is None else t
+        made = []
+        for c in [c for c in self._clips_of(ids) if c.kind == "video" and c.start <= t < c.end]:
+            src = c.src_time(t)
+            part = c if t - c.start < MIN_CLIP else self._split_clip(c, t, {})
+            part.hold = src
+            made.append(part)
+        if made:
+            self.structure()
+        return made
+
+    def insert_frame_hold(self, t: float | None = None, dur: float = 2.0, ids=None) -> list[Clip]:
+        """Insert Frame Hold Segment: the selected video clips are cut at the playhead and a `dur` long hold of
+        that frame is put in between; everything after moves later (ripple, sync-locked tracks too)."""
+        t = self.playhead if t is None else t
+        pr = self.project
+        cs = [c for c in self._clips_of(ids) if c.kind == "video" and c.start + MIN_CLIP <= t < c.end - MIN_CLIP]
+        if not cs:
+            return []
+        holds = [(c, c.src_time(t)) for c in cs]
+        self.ripple_insert_space(t, dur, list({c.track_id for c in cs}))
+        made = []
+        for c, src in holds:
+            h = copy.deepcopy(c)
+            h.id, h.link_id, h.group_id = new_id(), "", ""
+            h.start, h.duration, h.hold, h.keyframes = t, dur, src, {}
+            h.trans_in = h.trans_out = None
+            pr.clips.append(h)
+            made.append(h)
+        self.structure()
+        return made
+
+    def audio_gain(self, mode: str, db: float, ids=None, peaks: dict | None = None) -> int:
+        """Audio Gain: mode "set" (gain = db), "adjust" (gain += db), "max_peak" (the loudest selected clip's
+        peak goes to db, all clips get the same change), "all_peaks" (each clip's peak goes to db).
+        peaks: clip id -> peak dBFS at gain 0 (measured with ffmpeg_utils.peak_db when missing)."""
+        cs = [c for c in self._clips_of(ids) if c.kind in ("audio", "video")]
+        if not cs:
+            return 0
+        if mode in ("max_peak", "all_peaks"):
+            peaks = dict(peaks or {})
+            for c in cs:
+                if c.id not in peaks:
+                    peaks[c.id] = fu.peak_db(c.path, c.in_point, c.source_duration, c.stream)
+            known = {k: v for k, v in peaks.items() if v is not None}
+            if not known:
+                self.message.emit("Could not measure the audio peak.", 4000)
+                return 0
+            top = max(known[c.id] for c in cs if c.id in known)
+        for c in cs:
+            if mode == "set":
+                g = db
+            elif mode == "adjust":
+                g = c.gain + db
+            elif mode == "max_peak":
+                g = db - top
+            else:
+                p = peaks.get(c.id)
+                if p is None:
+                    continue
+                g = db - p
+            c.gain = round(max(-96.0, min(96.0, g)), 2)
+        self.audio_version += 1
+        self.structure()
+        return len(cs)
+
+    def scene_edit_detection(self, ids=None, cuts: bool = True, markers: bool = False,
+                             threshold: float = 0.3) -> int:
+        """Scene Edit Detection: find the picture changes in the selected video clips and add an edit
+        (and / or a sequence marker) at each. Returns how many were found."""
+        pr = self.project
+        found = []
+        for c in [c for c in self._clips_of(ids) if c.kind == "video" and c.hold < 0 and not c.reverse
+                  and not c.keyframes.get("remap")]:
+            for s in fu.scene_cuts(c.path, c.in_point, c.source_duration, threshold):
+                t = c.start + (s - c.in_point) / max(1e-6, c.speed * max(1e-6, c.remap))
+                if c.start + MIN_CLIP < t < c.end - MIN_CLIP:
+                    found.append((c, round(t, 4)))
+        for c, t in sorted(found, key=lambda x: -x[1]):
+            if cuts:
+                cur = next((x for x in pr.clips if x.track_id == c.track_id and x.start < t < x.end), None)
+                if cur is not None:
+                    self.razor(t, [cur] + [x for x in pr.clips if cur.link_id and x.link_id == cur.link_id
+                                           and x.id != cur.id])
+            if markers and not any(abs(m["t"] - t) < 1e-3 for m in pr.markers):
+                pr.markers.append({"t": t, "name": "Scene", "color": "#5ec75e", "dur": 0.0, "comment": ""})
+        pr.markers.sort(key=lambda m: m["t"])
+        if found:
+            self.structure()
+        return len(found)
+
+    def make_subsequence(self, name: str = "") -> str | None:
+        """Make Subsequence: a new sequence holding copies of the selected clips (the timeline is unchanged)."""
+        pr = self.project
+        clips = self.selected_clips()
+        if not clips:
+            return None
+        t0 = min(c.start for c in clips)
+        used = {c.track_id for c in clips}
+        inner = []
+        for c in clips:
+            d = asdict(c)
+            d["start"] = round(c.start - t0, 6)
+            d["group_id"] = ""
+            inner.append(d)
+        name = name.strip() or self._unique_seq_name(f"{pr.seq_name} Sub")
+        sid = pr.add_sequence(name, {"width": pr.width, "height": pr.height, "fps": pr.fps,
+                                     "tracks": [asdict(t) for t in pr.tracks if t.id in used], "clips": inner,
+                                     "settings": dict(pr.settings)})
+        self.commit()
+        self.sequencesChanged.emit()
+        return sid
 
     def paste_attributes(self):
         if not self.clipboard:

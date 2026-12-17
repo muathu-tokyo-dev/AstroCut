@@ -1240,6 +1240,8 @@ class TimelineCanvas(QWidget):
         if r.right() < HEADER_W or r.left() > self.width():
             return
         col = QColor(theme.CLIP_COLORS["caption" if tr.kind == "caption" else c.kind])
+        if c.color_label in theme.LABELS:
+            col = QColor(theme.LABELS[c.color_label]).darker(125)
         offline = c.kind in ("video", "audio", "image") and self.s.is_offline(c.path)
         if offline:
             col = QColor(theme.OFFLINE_RED)
@@ -1304,8 +1306,12 @@ class TimelineCanvas(QWidget):
         badges = []
         if len(c.takes) > 1 and c.path in c.takes:
             badges.append(f"take {c.takes.index(c.path) + 1}/{len(c.takes)}")
-        if abs(c.speed - 1) > 1e-3:
-            badges.append(f"{c.speed * 100:g}%")
+        if c.hold >= 0:
+            badges.append("Frame Hold")
+        elif abs(c.speed - 1) > 1e-3 or c.reverse:
+            badges.append(f"{'-' if c.reverse else ''}{c.speed * 100:g}%")
+        if abs(c.gain) > 1e-3:
+            badges.append(f"{c.gain:+g} dB")
         if c.muted:
             badges.append("muted")
         if not c.enabled:
@@ -2320,20 +2326,22 @@ class TimelineCanvas(QWidget):
             m.addAction("Link Media…", lambda: win.link_media([c.path]))
         if m.actions():
             m.addSeparator()
+        # Premiere's clip menu order: edit, enable / link / nest, label, speed, audio, video options, media, info
+        media = c.kind in ("video", "audio", "image") and c.path in self.pr.media
+        m.addAction("Cut (Ctrl+X)", self.s.cut_selection)
+        m.addAction("Copy (Ctrl+C)", self.s.copy_selection)
+        m.addAction("Paste Attributes (Ctrl+Alt+V)", self.s.paste_attributes)
+        m.addAction("Remove Attributes…", lambda: win.remove_attributes_dialog())
+        m.addAction("Clear (Delete)", lambda: self.s.delete())
+        m.addAction("Ripple Delete (Shift+Delete)", lambda: self.s.delete(ripple=True))
+        m.addSeparator()
+        if media and not self.s.is_offline(c.path):
+            m.addAction("Edit Original", lambda: win.edit_original(c.path))
+            m.addSeparator()
         en = m.addAction("Enable")
         en.setCheckable(True)
         en.setChecked(c.enabled)
         en.triggered.connect(lambda: self.s.toggle_enabled())
-        m.addAction("Add Edit (Ctrl+K)", lambda: self.s.razor(self.s.playhead))
-        if c.start < self.s.playhead < c.end:     # delete from the playhead to the clip's start / end
-            tm = m.addMenu("Trim to Playhead")
-            tm.addAction("Ripple Trim Previous Edit to Playhead (Q)", lambda: self.s.ripple_trim("prev"))
-            tm.addAction("Ripple Trim Next Edit to Playhead (W)", lambda: self.s.ripple_trim("next"))
-            tm.addSeparator()
-            tm.addAction("Trim Previous Edit to Playhead (Ctrl+Alt+Q)", lambda: self.s.ripple_trim("prev", ripple=False))
-            tm.addAction("Trim Next Edit to Playhead (Ctrl+Alt+W)", lambda: self.s.ripple_trim("next", ripple=False))
-        m.addAction("Speed / Duration… (Ctrl+R)", self.requestSpeedDialog.emit)
-        m.addSeparator()
         if c.link_id:
             m.addAction("Unlink", self.s.unlink_selected)
         elif len(self.s.selected) > 1:
@@ -2345,22 +2353,54 @@ class TimelineCanvas(QWidget):
         m.addAction("Nest…", lambda: win.nest())
         if c.kind == "nest":
             m.addAction("Un-nest", lambda: self.s.unnest(c))
+        m.addAction("Make Subsequence (Shift+U)", lambda: self.s.make_subsequence())
+        m.addSeparator()
+        lm = m.addMenu("Label")
+        for name, col in theme.LABELS.items():
+            a = lm.addAction(theme.swatch(col), name, lambda n=name: self.s.set_label(n))
+            a.setCheckable(True)
+            a.setChecked(c.color_label == name)
+        lm.addSeparator()
+        lm.addAction("None (color by kind)", lambda: self.s.set_label(""))
+        m.addSeparator()
+        m.addAction("Speed / Duration… (Ctrl+R)", self.requestSpeedDialog.emit)
+        if c.kind == "video":
+            m.addAction("Scene Edit Detection…", lambda: win.scene_detection_dialog())
+        m.addSeparator()
         if c.kind in ("video", "audio"):
-            m.addAction("Make Subclip… (Ctrl+U)", lambda: win.make_subclip())
-        if c.kind in ("video", "audio", "image") and c.path in self.pr.media:
-            m.addAction("Replace Footage… (Ctrl+H)", lambda: win.replace_footage(c.path))
-        m.addAction("Copy (Ctrl+C)", self.s.copy_selection)
-        m.addAction("Paste Attributes (Ctrl+Alt+V)", self.s.paste_attributes)
-        m.addAction("Rename…", lambda: self._rename_clip(c))
+            m.addAction("Audio Gain… (G)", lambda: win.audio_gain_dialog())
+            a = m.addAction("Mute / Unmute Clip")
+            a.triggered.connect(lambda: self._toggle_mute())
         if len(c.takes) > 1:
             tk = m.addMenu("Takes")
             for i, p in enumerate(c.takes):
                 a = tk.addAction(f"Take {i + 1} — {os.path.basename(p)}", lambda i=i, cid=c.id: self.s.set_take(cid, i))
                 a.setCheckable(True)
                 a.setChecked(p == c.path)
-        if c.kind in ("video", "audio"):
-            a = m.addAction("Mute / Unmute Clip")
-            a.triggered.connect(lambda: self._toggle_mute())
+        m.addSeparator()
+        if c.kind == "video":
+            m.addAction("Frame Hold Options…", lambda: win.frame_hold_dialog())
+            m.addAction("Add Frame Hold", lambda: self.s.add_frame_hold())
+            m.addAction("Insert Frame Hold Segment", lambda: self.s.insert_frame_hold())
+            ti = m.addMenu("Time Interpolation")
+            for k, name in (("sampling", "Frame Sampling"), ("blend", "Frame Blending"), ("flow", "Optical Flow")):
+                a = ti.addAction(name, lambda k=k: self.s.set_clip_flag("interp", k))
+                a.setCheckable(True)
+                a.setChecked(c.interp == k)
+        if c.kind in ("video", "image"):
+            a = m.addAction("Scale to Frame Size")
+            a.setCheckable(True)
+            a.setChecked(c.fit)
+            a.triggered.connect(lambda on: self.s.set_clip_flag("fit", bool(on), kinds=("video", "image")))
+            m.addAction("Set to Frame Size", lambda: self.s.set_to_frame_size())
+        m.addAction("Add Edit (Ctrl+K)", lambda: self.s.razor(self.s.playhead))
+        if c.start < self.s.playhead < c.end:     # delete from the playhead to the clip's start / end
+            tm = m.addMenu("Trim to Playhead")
+            tm.addAction("Ripple Trim Previous Edit to Playhead (Q)", lambda: self.s.ripple_trim("prev"))
+            tm.addAction("Ripple Trim Next Edit to Playhead (W)", lambda: self.s.ripple_trim("next"))
+            tm.addSeparator()
+            tm.addAction("Trim Previous Edit to Playhead (Ctrl+Alt+Q)", lambda: self.s.ripple_trim("prev", ripple=False))
+            tm.addAction("Trim Next Edit to Playhead (Ctrl+Alt+W)", lambda: self.s.ripple_trim("next", ripple=False))
         tm = m.addMenu("Transitions")
         for k, name in TRANSITIONS.items():
             tm.addAction(f"Clip start: {name}", lambda k=k: win.apply_transition(k, "in"))
@@ -2369,20 +2409,22 @@ class TimelineCanvas(QWidget):
             tm.addAction(f"Clip end: {name}", lambda k=k: win.apply_transition(k, "out"))
         tm.addSeparator()
         tm.addAction("Remove All Transitions", lambda: win.apply_transition(None, "both"))
+        m.addSeparator()
+        if media:
+            m.addAction("Replace Footage… (Ctrl+H)", lambda: win.replace_footage(c.path))
+        m.addAction("Rename…", lambda: self._rename_clip(c))
+        if c.kind in ("video", "audio"):
+            m.addAction("Make Subclip… (Ctrl+U)", lambda: win.make_subclip())
         if c.kind in ("video", "audio", "image"):
             m.addAction("Open in Source Monitor", lambda: self.clipDoubleClicked.emit(c.id))
         key = ("syn:" + c.syn_ref if it is not None else
-               c.path if c.kind in ("video", "audio", "image") and c.path in self.pr.media else
+               c.path if media else
                "seq:" + c.seq_ref if c.kind == "nest" and c.seq_ref else "")
         if key:
             m.addAction("Reveal in Project", lambda: win.reveal_in_project(key))
-        if c.kind in ("video", "audio", "image") and c.path in self.pr.media and not self.s.is_offline(c.path):
+        if media and not self.s.is_offline(c.path):
             m.addAction("Reveal in Explorer", lambda: QDesktopServices.openUrl(
                 QUrl.fromLocalFile(os.path.dirname(c.path))))
-        m.addSeparator()
-        m.addAction("Clear (Delete)", lambda: self.s.delete())
-        m.addAction("Ripple Delete (Shift+Delete)", lambda: self.s.delete(ripple=True))
-        m.addSeparator()
         m.addAction("Properties…", lambda: win.show_properties(clip_id=c.id))
         self._last_menu = m           # tests read the entries
         m.exec(e.globalPos())

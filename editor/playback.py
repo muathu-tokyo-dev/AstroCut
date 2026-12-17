@@ -236,5 +236,8 @@ def streamable(clip) -> bool:
     """Clips the stream reader can play: video at a constant forward speed up to MAX_RATE."""
     if clip.kind != "video" or (clip.keyframes or {}).get("remap"):
         return False
+    if getattr(clip, "reverse", False) or getattr(clip, "hold", -1.0) >= 0 or \
+            getattr(clip, "interp", "sampling") != "sampling":
+        return False        # backwards / one frame / blended frames: the renderer's readers
     rate = clip.speed * max(0.0, clip.remap)
     return 0 < rate <= MAX_RATE

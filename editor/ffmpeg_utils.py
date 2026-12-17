@@ -132,6 +132,30 @@ def probe(path: str) -> MediaInfo:
     return info
 
 
+def peak_db(path: str, ss: float = 0.0, dur: float | None = None, stream: int = 0) -> float | None:
+    """Peak level (dBFS) of an audio span (Audio Gain > Peak Amplitude); None if it cannot be read."""
+    args = [FFMPEG, "-v", "info", "-ss", _n(max(0.0, ss))] + (["-t", _n(dur)] if dur else []) + \
+        ["-i", path, "-map", f"0:a:{int(stream)}?", "-vn", "-af", "volumedetect", "-f", "null", "-"]
+    r = run(args)
+    m = re.search(rb"max_volume:\s*(-?[\d.]+|-inf) dB", r.stderr or b"")
+    if not m:
+        return None
+    v = m.group(1)
+    return -144.0 if v == b"-inf" else float(v)
+
+
+def scene_cuts(path: str, ss: float, dur: float, threshold: float = 0.3) -> list[float]:
+    """Scene Edit Detection: source times (s) where the picture changes (FFmpeg scene score > threshold)."""
+    r = run([FFMPEG, "-v", "info", "-ss", _n(max(0.0, ss)), "-t", _n(dur), "-i", path, "-an", "-sn",
+             "-vf", f"scale=320:-2,select='gt(scene,{threshold})',showinfo", "-f", "null", "-"])
+    out = []
+    for m in re.finditer(rb"pts_time:\s*([\d.]+)", r.stderr or b""):
+        t = ss + float(m.group(1))
+        if not out or t - out[-1] > 0.2:
+            out.append(round(t, 4))
+    return out
+
+
 def src_input(path: str, ss: float | None = None, t: float | None = None) -> list[str]:
     """FFmpeg input arguments for a media file, or for a generated sound ("syn:…", synthetic.py)."""
     if path.startswith("syn:"):
@@ -498,11 +522,15 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
             src = g.source((c.id, c.in_point, c.source_duration), c.path, c.in_point, c.source_duration,
                            int(c.stream))
             ch = []
-        ch += ["asetpts=PTS-STARTPTS", *atempo_chain(c.speed),
-              "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"]
+        ch += ["asetpts=PTS-STARTPTS"] + (["areverse"] if getattr(c, "reverse", False) else [])
+        if abs(c.speed - 1) < 1e-6 or getattr(c, "keep_pitch", True):
+            ch += [*atempo_chain(c.speed), "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"]
+        else:       # Maintain Audio Pitch off: played faster / slower like tape (pitch follows the speed)
+            ch += ["aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo",
+                   f"asetrate={_n(48000 * c.speed)}", "aresample=48000"]
         ch += sound.clip_filters(c)          # Essential Sound: repair, clarity, reverb
         bus = bool(sound.track_filters(tr) or sound.track_auto(tr, "volume") or sound.track_auto(tr, "pan"))
-        gain = 1.0 if bus else tr.volume
+        gain = (1.0 if bus else tr.volume) * 10 ** (getattr(c, "gain", 0.0) / 20)     # + Clip > Audio Gain
         if c.animated("volume"):
             # short frames: the expression is evaluated once per frame (default frames step audibly late)
             ch.append(SMALL_FRAMES)

@@ -429,6 +429,13 @@ class Clip:
     blend: str = "normal"
     mask: dict | None = None   # see MASK_DEFAULT
     remap: float = 1.0         # Time Remapping speed multiplier (keyframeable; video only)
+    reverse: bool = False      # Speed/Duration > Reverse Speed: the source span plays backwards
+    keep_pitch: bool = True    # Speed/Duration > Maintain Audio Pitch (off: faster = higher, like tape)
+    interp: str = "sampling"   # Time Interpolation: sampling | blend (Frame Blending) | flow (Optical Flow)
+    hold: float = -1.0         # Frame Hold: the source time shown for the whole clip (-1 = none)
+    gain: float = 0.0          # Audio Gain in dB (before the Volume effect)
+    color_label: str = ""      # Label (LABELS): the clip's color in the Timeline ("" = by kind)
+    fit: bool = True           # Scale to Frame Size: fitted into the frame; False = source pixels × scale
     keyframes: dict = field(default_factory=dict)   # attr -> [[t_tương_đối, giá_trị], ...]
     # chuyển cảnh
     trans_in: dict | None = None    # {"type": "cross", "dur": 1.0}
@@ -586,6 +593,16 @@ class Clip:
         self.mask = None
         for attr in [a for a in self.keyframes if a.startswith("mask:")]:
             del self.keyframes[attr]
+
+    def src_time(self, t: float) -> float:
+        """Sequence time -> source time: Time Remapping and speed, backwards for Reverse Speed, one frame
+        for a Frame Hold. (Not clamped to the file: Renderer.source_time does that.)"""
+        if self.hold >= 0:
+            return self.hold
+        off = self.remap_offset(t - self.start) * self.speed
+        if self.reverse:
+            return self.in_point + max(0.0, self.source_duration - off - 1e-3)
+        return self.in_point + off
 
     def remap_offset(self, dt: float) -> float:
         """Time Remapping: clip time -> source offset (integral of the remap speed, before clip.speed)."""

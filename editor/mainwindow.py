@@ -8,7 +8,7 @@ import wave
 
 import numpy as np
 from PyQt6.QtCore import QElapsedTimer, QPointF, QSettings, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QAction, QActionGroup, QKeySequence, QPixmap
+from PyQt6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence, QPixmap
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                              QDockWidget, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
@@ -570,7 +570,7 @@ class MainWindow(QMainWindow):
         act(m, "Redo", s.redo, ["Ctrl+Shift+Z", "Ctrl+Y"])
         m.addSeparator()
         act(m, "Copy", s.copy_selection, "Ctrl+C")
-        act(m, "Cut", lambda: (s.copy_selection(), s.delete()), "Ctrl+X")
+        act(m, "Cut", s.cut_selection, "Ctrl+X")
         act(m, "Paste", s.paste, "Ctrl+V")
         act(m, "Paste Attributes", s.paste_attributes, "Ctrl+Alt+V")
         act(m, "Clear", lambda: s.delete(), ["Delete", "Backspace"])
@@ -594,6 +594,18 @@ class MainWindow(QMainWindow):
         act(m, "Ungroup", s.ungroup_selected, "Ctrl+Shift+G")
         act(m, "Nest…", self.nest)
         act(m, "Un-nest", lambda: s.unnest())
+        act(m, "Make Subsequence", lambda: s.make_subsequence(), "Shift+U")
+        m.addSeparator()
+        act(m, "Remove Attributes…", self.remove_attributes_dialog)
+        act(m, "Audio Gain…", self.audio_gain_dialog, "G")
+        act(m, "Scene Edit Detection…", self.scene_detection_dialog)
+        vo = m.addMenu("Video Options")
+        act(vo, "Frame Hold Options…", self.frame_hold_dialog)
+        act(vo, "Add Frame Hold", lambda: s.add_frame_hold())
+        act(vo, "Insert Frame Hold Segment", lambda: s.insert_frame_hold())
+        act(vo, "Scale to Frame Size", lambda: s.set_clip_flag(
+            "fit", not all(c.fit for c in s.selected_clips()), kinds=("video", "image")))
+        act(vo, "Set to Frame Size", lambda: s.set_to_frame_size())
 
         m = mb.addMenu("&Sequence")
         act(m, "New Sequence", lambda: s.new_sequence(), "Ctrl+N")
@@ -1638,74 +1650,78 @@ class MainWindow(QMainWindow):
             self.s.link_selected()
 
     def speed_dialog(self):
+        """Clip > Speed / Duration… (Ctrl+R): speed, duration, Reverse Speed, Maintain Audio Pitch, Ripple Edit,
+        Time Interpolation for the selected clips."""
+        from .panels.clip_dialogs import SpeedDialog
         clips = [c for c in self.s.selected_clips() if c.kind in ("video", "audio", "image", "text", "shape",
                                                                    "color", "adjust")]
         if not clips:
             return
         c0 = clips[-1]
-        d = QDialog(self)
-        d.setWindowTitle("Clip Speed / Duration")
-        f = QFormLayout(d)
-        sp = QDoubleSpinBox()
-        sp.setRange(10, 1000)
-        sp.setSuffix(" %")
-        sp.setValue(c0.speed * 100)
-        du = QDoubleSpinBox()
-        du.setRange(MIN_CLIP, 36000)
-        du.setDecimals(2)
-        du.setSuffix(" s")
-        du.setValue(c0.duration)
-        timed = c0.kind in TIMED_KINDS
-        sp.setEnabled(timed)
-        src = c0.source_duration
+        dlg = SpeedDialog(self, c0.speed, c0.duration, c0.kind in TIMED_KINDS, c0.reverse, c0.keep_pitch, c0.interp)
+        if self._run_dialog(dlg):
+            self.s.speed_duration([c.id for c in clips], **dlg.values())
 
-        def sync_from_speed(v):
-            if timed:
-                du.blockSignals(True)
-                du.setValue(src / (v / 100))
-                du.blockSignals(False)
-
-        def sync_from_dur(v):
-            if timed:
-                sp.blockSignals(True)
-                sp.setValue(src / v * 100)
-                sp.blockSignals(False)
-        sp.valueChanged.connect(sync_from_speed)
-        du.valueChanged.connect(sync_from_dur)
-        ripple = QCheckBox("Ripple Edit, Shifting Trailing Clips")
-        ripple.setChecked(True)
-        f.addRow("Speed", sp)
-        f.addRow("Duration", du)
-        f.addRow("", ripple)
-        note = QLabel("Audio pitch is maintained when changing speed.")
-        note.setObjectName("Dim")
-        f.addRow(note)
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        bb.accepted.connect(d.accept)
-        bb.rejected.connect(d.reject)
-        f.addRow(bb)
-        if not d.exec():
+    def audio_gain_dialog(self):
+        """Clip > Audio Gain… (G): the four gain modes; Peak Amplitude of the selected clips."""
+        from .panels.clip_dialogs import AudioGainDialog
+        clips = [c for c in self.s.selected_clips() if c.kind in ("audio", "video")]
+        aud = [c for c in clips if c.kind == "audio"] or clips
+        if not aud:
             return
-        pr = self.s.project
-        for c in clips:
-            old_end = c.end
-            if c.kind in TIMED_KINDS:
-                span = c.source_duration
-                c.speed = sp.value() / 100
-                c.duration = span / c.speed
-            else:
-                c.duration = du.value()
-            delta = c.end - old_end
-            if ripple.isChecked() and abs(delta) > 1e-6:
-                for x in pr.clips:
-                    if x.id not in self.s.selected and x.track_id == c.track_id and x.start >= old_end - 1e-4:
-                        x.start += delta
-            else:
-                nxt = min((x.start for x in pr.clips_on(c.track_id) if x.id != c.id and x.start >= old_end - 1e-4),
-                          default=None)
-                if nxt is not None and c.end > nxt:
-                    c.duration = nxt - c.start
-        self.s.structure()
+        peaks = {c.id: fu.peak_db(c.path, c.in_point, c.source_duration, c.stream) for c in aud}
+        known = [v + c.gain for c in aud if (v := peaks[c.id]) is not None]
+        dlg = AudioGainDialog(self, aud[-1].gain, max(known) if known else None)
+        if self._run_dialog(dlg):
+            mode, db = dlg.values()
+            self.s.audio_gain(mode, db, [c.id for c in aud], peaks)
+
+    def remove_attributes_dialog(self):
+        from .panels.clip_dialogs import RemoveAttributesDialog
+        if not self.s.selected_clips():
+            return
+        dlg = RemoveAttributesDialog(self)
+        if self._run_dialog(dlg):
+            self.s.remove_attributes(dlg.values())
+
+    def frame_hold_dialog(self):
+        """Clip > Video Options > Frame Hold Options…"""
+        from .panels.clip_dialogs import FrameHoldDialog
+        c = next((c for c in reversed(self.s.selected_clips()) if c.kind == "video"), None)
+        if c is None:
+            return
+        t = min(max(self.s.playhead, c.start), c.end - 1e-3)
+        dlg = FrameHoldDialog(self, c.hold >= 0, c.hold if c.hold >= 0 else c.src_time(t), t - c.start)
+        if not self._run_dialog(dlg):
+            return
+        on, mode, v = dlg.values()
+        if not on:
+            self.s.frame_hold(c, None)
+            return
+        saved, c.hold = c.hold, -1.0
+        at = {"Source Timecode": v, "Sequence Timecode": c.src_time(c.start + v), "In Point": c.src_time(c.start),
+              "Out Point": c.src_time(c.end - 1e-3), "Playhead": c.src_time(t)}[mode]
+        c.hold = saved
+        self.s.frame_hold(c, at)
+
+    def scene_detection_dialog(self):
+        from .panels.clip_dialogs import SceneDetectDialog
+        if not any(c.kind == "video" for c in self.s.selected_clips()):
+            return
+        dlg = SceneDetectDialog(self)
+        if self._run_dialog(dlg):
+            cuts, markers, th = dlg.values()
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                n = self.s.scene_edit_detection(cuts=cuts, markers=markers, threshold=th)
+            finally:
+                QApplication.restoreOverrideCursor()
+            self.statusBar().showMessage(f"Scene Edit Detection: {n} cut point(s)", 4000)
+
+    def edit_original(self, path: str):
+        """Clip > Edit Original: the file in the program Windows opens it with."""
+        if path and os.path.exists(path):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     # ================================================================ In/Out, marker, điều hướng
     def _source_has_focus(self) -> bool:

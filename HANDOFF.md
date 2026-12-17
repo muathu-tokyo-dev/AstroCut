@@ -12,7 +12,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
-**Xong và có test:** bảng gap của đặc tả PDF "Giao diện Premiere Pro…" và mọi đợt góp ý trước 18/12 (Tools, Effects, phím tắt, markers, Media Offline, New Item, Linked Selection, hàng Mix, phát video bằng GPU `playback.py` — test `o5`, Replace Footage, keyframe Mix, bù trễ voice-over — `q1…q4`). Cả bộ 67 test đạt (commit chứa dòng này).
+**Xong và có test:** bảng gap của đặc tả PDF "Giao diện Premiere Pro…" và mọi đợt góp ý trước 18/12 (Tools, Effects, phím tắt, markers, Media Offline, New Item, Linked Selection, hàng Mix, phát video bằng GPU `playback.py` — test `o5`, Replace Footage, keyframe Mix, bù trễ voice-over — `q1…q4`). Cả bộ 68 test đạt (commit chứa dòng này).
 
 **Chưa thử với thiết bị thật:** bù trễ voice-over chỉ chạy với bộ ghi giả — lần đầu thu bằng micro thật (hỏi người dùng trước) cần kiểm tra take có khớp hình không.
 
@@ -23,7 +23,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 - ✅ Phần 2 — Effect Controls (test `t2`): zoom vùng keyframe; thả hiệu ứng chọn clip; menu chuột phải từng hiệu ứng (Clear, Reset, Copy/Paste…); nút reset từng thông số; mục Audio của clip liên kết; nội suy kiểu Premiere + đồ thị vận tốc; transition không còn giật lúc bắt đầu (stream khởi động sớm), sọc đỏ khi thiếu media (khung lặp lại).
 - ✅ Phần 3 — Project panel (test `t3`): cột Name, Frame Rate ("30 fps"), Media Start, Media End…; Icon view có biểu tượng loại ở góc thumbnail + tooltip nhiều dòng; Properties nền trắng chữ đen kiểu Premiere (Image Size, Source Audio Format, codec…); Delete/Shift+Delete trong Project panel (sequence luôn hỏi; xóa được sequence cuối → "(no sequences)", thả media vào Timeline / New Sequence tạo lại; Undo được trừ Shift+Delete). Project cũ chưa có Hz/kênh/codec (chỉ file nhập mới có).
 - ✅ Phần 4 — New Sequence (test `t4`): hộp lớn Sequence Presets / Settings / Tracks + Sequence Name; Sequence Settings = tab Settings; Clip Mismatch Warning khi clip đầu tiên khác kích thước/fps (Always ask tắt → nhớ lựa chọn). Thực sự dùng: tên, kích thước, timebase, số track; fps lẻ (29.97…) timeline làm tròn khung (30), tốc độ chính xác lưu ở `settings["rate"]` — phần 6 dùng cho xuất. Các lựa chọn khác (PAR, fields, color space, sample rate, preview…) chỉ được lưu và hiện lại.
-- ⏳ Phần 5 — Clip: menu chuột phải đầy đủ như ảnh; Speed/Duration thêm Reverse Speed, Maintain Audio Pitch, Ripple Edit, Time Interpolation (Frame Sampling / Frame Blending / Optical Flow); Audio Gain (4 lựa chọn + Peak Amplitude).
+- ✅ Phần 5 — Clip (test `t5`): menu chuột phải theo thứ tự Premiere (Cut, Remove Attributes, Edit Original, Make Subsequence, Label, Scene Edit Detection, Audio Gain, Frame Hold Options / Add / Insert Frame Hold Segment, Time Interpolation, Scale / Set to Frame Size…); Speed/Duration có Reverse Speed, Maintain Audio Pitch, Ripple Edit, Time Interpolation (Frame Blending, Optical Flow bằng OpenCV DIS); Audio Gain 4 chế độ + Peak Amplitude. Chưa làm (không có chức năng thật tương ứng): Synchronize, Merge Clips, Audio Channels, Field Options, Make Offline.
 - ⏳ Phần 6 — Export: fps đầu ra, Estimated File Size…; tối ưu render/xuất cho mượt.
 
 ## 4. Quyết định không được đảo ngược
@@ -43,7 +43,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 67 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 68 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

@@ -455,7 +455,7 @@ def warp_stabilize(a, clip, e: dict, tk: float):
         return a
     from .stabilize import frame_matrix
     p = resolved_params(clip, e, tk)
-    src_t = clip.in_point + clip.remap_offset(tk - clip.start) * clip.speed
+    src_t = clip.src_time(tk)
     h, w = a.shape[:2]
     m = frame_matrix(data, p["smoothness"], src_t, w, h, p["framing"] == "crop")
     return cv2.warpAffine(a, m, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)

@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (67 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (68 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -73,6 +73,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | t2 | Nội suy kiểu Premiere (Linear mặc định, Auto/Continuous/Bezier, tay cầm = ảnh hưởng + tốc độ, kéo tay cầm trong đồ thị, undo); đồ thị vận tốc; zoom vùng keyframe (thanh, Ctrl+lăn, -, mở clip khác = cả clip); nút reset từng thông số (cả khi có keyframe); menu chuột phải Motion / hiệu ứng (Clear, Copy/Paste); mục Audio của clip liên kết; thả hiệu ứng chọn clip; stream transition khởi động sớm (không giật); cảnh báo thiếu media |
 | | t3 | Project panel: thứ tự cột, "30 fps", Media End; badge loại + tooltip nhiều dòng ở Icon View; Properties nền trắng (Image Size, Source Audio Format, codec); Delete hỏi khi là sequence, xóa sequence cuối → "(no sequences)" (lưu/mở, undo/redo, New Sequence, thả media tạo lại), xóa media undo được, Shift+Delete không |
 | | t4 | Hộp New Sequence (tab, nhóm preset, danh sách Timebase, Editing Mode, mô tả preset, Custom khi sửa, codec theo định dạng preview), tạo sequence qua hộp (kích thước, fps 29.97 → `rate`, số track, settings lưu/mở, Cancel), Sequence Settings (chỉ tab Settings, undo), Clip Mismatch Warning (hỏi một lần, Change / Keep, clip khớp không hỏi, nhớ lựa chọn) |
+| | t5 | Menu clip (mục + thứ tự Premiere, Label), Speed/Duration (50 %, Reverse — hình đúng khung soi gương, tiếng areverse/asetrate, undo), Frame Blending / Optical Flow (`blend_frames`), Add Frame Hold / Insert Frame Hold Segment / Frame Hold Options, Scale / Set to Frame Size (điểm ảnh gốc), Remove Attributes, Audio Gain (4 chế độ, Peak Amplitude, nghe nhỏ đi -12 dB), Make Subsequence, Cut, Scene Edit Detection (cắt + marker) |
 | Voice-over | h4 / k6 / k14 | Voice-over (bộ ghi giả); đếm ngược, pre-roll, hủy; nhiều take (`Clip.takes`, `Session.set_take`) |
 | Text | m6 | Text-Based Editing |
 | Tổng hợp 17/12 | o3 | Color Matte theo Motion; kéo clip đè = ghi đè; Linked Selection; menu Project (View đầu, Properties cuối); tốc độ video chồng (song song, decoder mỗi clip chồng, bỏ layer bị che — ảnh giống hệt); undo nhẹ; UI kiểu Premiere (Home, ≡ workspace, tiêu đề panel, "1 of N items selected", cột Frame Rate/Media Start, menu cờ lê) |

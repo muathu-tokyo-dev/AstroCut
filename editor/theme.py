@@ -41,6 +41,20 @@ CLIP_COLORS = {
     "caption": QColor(214, 122, 52),  # orange
 }
 
+# Clip > Label colors (Premiere's names)
+LABELS = {"Violet": "#a48fe0", "Iris": "#6a86d6", "Caribbean": "#22b79c", "Lavender": "#d88ad8",
+          "Cerulean": "#2a9fd8", "Forest": "#5f9e3e", "Rose": "#e0708e", "Mango": "#e8a23c",
+          "Purple": "#8f57cf", "Blue": "#3c62cc", "Teal": "#35a5a5", "Magenta": "#cc4fa8",
+          "Tan": "#c3a27a", "Green": "#3a9e4a", "Brown": "#87634a", "Yellow": "#d8c83c"}
+
+
+def swatch(color: str, size: int = 12):
+    """A small square of a color, for menus (Label)."""
+    pm = QPixmap(size, size)
+    pm.fill(QColor(color))
+    return QIcon(pm)
+
+
 _ASSET_DIR = os.path.join(tempfile.gettempdir(), "astrocut_ui")
 
 

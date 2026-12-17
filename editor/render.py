@@ -135,6 +135,74 @@ class PipeReader:
             self.proc = None
 
 
+class ReverseReader:
+    """Reverse Speed: frames asked for going backwards. FFmpeg decodes one chunk (CHUNK s) before the
+    asked time forwards into memory; the following (earlier) frames come from it, the next chunk is decoded
+    when the time leaves it. Works for preview and export (any order of times, best backwards)."""
+    CHUNK = 1.0
+
+    def __init__(self, path: str, w: int, h: int, fps: float, max_w: int | None):
+        self.path = path
+        sc = min(1.0, (max_w or w) / max(1, w))
+        self.w = max(2, int(w * sc) // 2 * 2)
+        self.h = max(2, int(h * sc) // 2 * 2)
+        self.fps = fps or 30.0
+        self.t0 = self.t1 = -1.0
+        self.frames: list = []
+
+    def _decode(self, t: float):
+        t1 = t + 1.5 / self.fps
+        t0 = max(0.0, t1 - self.CHUNK)
+        r = subprocess.run(
+            [fu.FFMPEG, "-v", "error", "-ss", f"{t0:.4f}", "-i", self.path, "-t", f"{t1 - t0:.4f}", "-an", "-sn",
+             "-vf", f"fps={self.fps},scale={self.w}:{self.h}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+            capture_output=True, creationflags=fu.NO_WINDOW)
+        size = self.w * self.h * 3
+        data = r.stdout
+        self.frames = [np.frombuffer(data, np.uint8, size, k * size).reshape(self.h, self.w, 3)
+                       for k in range(len(data) // size)]
+        self.t0, self.t1 = t0, t0 + len(self.frames) / self.fps
+
+    def frame_at(self, t: float):
+        t = max(0.0, t)
+        if not self.frames or not (self.t0 - 1e-6 <= t < self.t1):
+            self._decode(t)
+        if not self.frames:
+            return None
+        k = int((t - self.t0) * self.fps + 1e-4)
+        return self.frames[max(0, min(k, len(self.frames) - 1))]
+
+    def close(self):
+        self.frames = []
+
+
+_dis = None
+
+
+def blend_frames(a, b, w: float, flow: bool):
+    """Time Interpolation between two source frames (w = 0..1 towards b): Frame Blending mixes them;
+    Optical Flow moves both along the motion (OpenCV DIS flow, measured at ≤ 480 px) and mixes them."""
+    if a is None or b is None or a.shape != b.shape:
+        return a if b is None else b if a is None else a
+    if not flow:
+        return cv2.addWeighted(a, 1.0 - w, b, w, 0.0)
+    global _dis
+    if _dis is None:
+        _dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
+    h, wd = a.shape[:2]
+    k = min(1.0, 480.0 / wd)
+    sw, sh = max(8, int(wd * k)), max(8, int(h * k))
+    ga = cv2.cvtColor(cv2.resize(a, (sw, sh), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    gb = cv2.cvtColor(cv2.resize(b, (sw, sh), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    f = _dis.calc(ga, gb, None)
+    f = cv2.resize(f, (wd, h), interpolation=cv2.INTER_LINEAR) / k
+    gx, gy = np.meshgrid(np.arange(wd, dtype=np.float32), np.arange(h, dtype=np.float32))
+    wa = cv2.remap(a, gx - w * f[..., 0], gy - w * f[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    wb = cv2.remap(b, gx + (1 - w) * f[..., 0], gy + (1 - w) * f[..., 1], cv2.INTER_LINEAR,
+                   borderMode=cv2.BORDER_REPLICATE)
+    return cv2.addWeighted(wa, 1.0 - w, wb, w, 0.0)
+
+
 class _Fixed:
     """A frame already picked for this render (from a playback stream)."""
 
@@ -433,6 +501,13 @@ class Renderer:
             return r
         fps = m.fps if m else 30.0
         w, h = (m.width, m.height) if m else (1280, 720)
+        if clip.reverse and clip.hold < 0:      # backwards: its own chunked reader (per clip)
+            key = f"rev:{clip.id}"
+            r = self.readers.get(key)
+            if r is None:
+                r = self.readers[key] = ReverseReader(path, w, h, fps, None if self.export else PREVIEW_DECODE_W)
+            self._used[key] = time.monotonic()
+            return r
         if self.export:
             r = PipeReader(path, w, h, project.fps * clip.speed, None)
         else:
@@ -565,8 +640,50 @@ class Renderer:
                 self.lumetri_images.popitem(last=False)
         return out
 
+    @staticmethod
+    def _fit(project: Project, c: Clip, img, W: int, H: int) -> float:
+        """Layer image px -> output px: fitted into the frame (Scale to Frame Size), or the source's own pixels
+        at the sequence's size (Scale to Frame Size off)."""
+        if c.fit:
+            return min(W / img.width(), H / img.height())
+        m = project.media.get(c.path)
+        src_w = m.width if m and m.width else img.width()
+        return (W / max(1, project.width)) * (src_w / img.width())
+
+    def _interpolated(self, project: Project, c: Clip, st: float, frame):
+        """Time Interpolation: between the source frames around `st` when it falls between two of them
+        (slow motion / odd speeds); two extra readers keep their times in order for export pipes."""
+        m = project.media.get(c.path)
+        fps = m.fps if m and m.fps else 30.0
+        pos = st * fps
+        k0 = math.floor(pos + 1e-6)
+        w = pos - k0
+        if w < 0.05 or w > 0.95:
+            return frame
+        out = []
+        for tag, k in (("a", k0), ("b", k0 + 1)):
+            key = f"{tag}:{c.id}"
+            r = self.readers.get(key)
+            if r is None:
+                path = self._stream_path(project, c) if not self.export else c.path
+                w0, h0 = (m.width, m.height) if m else (frame.shape[1], frame.shape[0])
+                mw = None if self.export else frame.shape[1]
+                r = self.readers[key] = (ReverseReader(path, w0, h0, fps, mw) if c.reverse else
+                                         PipeReader(path, w0, h0, fps, mw) if self.export else
+                                         CvReader(path, fps, mw))
+            self._used[key] = time.monotonic()
+            out.append(r.frame_at((k + 0.01) / fps))
+        a, b = out
+        if a is None or b is None:
+            return frame
+        if a.shape != frame.shape:
+            a = cv2.resize(a, (frame.shape[1], frame.shape[0]))
+        if b.shape != frame.shape:
+            b = cv2.resize(b, (frame.shape[1], frame.shape[0]))
+        return blend_frames(a, b, w, c.interp == "flow")
+
     def source_time(self, project: Project, clip: Clip, t: float) -> float:
-        src = clip.in_point + clip.remap_offset(t - clip.start) * clip.speed
+        src = clip.src_time(t)
         m = project.media.get(clip.path)
         hi = (m.duration - 1.0 / max(1.0, m.fps)) if m and m.duration > 0 else src
         return max(0.0, min(src, hi))
@@ -732,19 +849,22 @@ class Renderer:
             return
         if c.kind == "video":
             r = self._frame_readers.get(c.id) or self._reader(project, c)
-            frame = r.frame_at(self.source_time(project, c, t))
+            st = self.source_time(project, c, t)
+            frame = r.frame_at(st)
             if frame is None:
                 return
+            if c.interp != "sampling" and c.hold < 0:
+                frame = self._interpolated(project, c, st, frame)
             if not is_identity(c.lumetri):
                 frame = apply_lumetri(frame, c.lumetri)
             img = np_to_qimage(frame)
-            fit = min(W / img.width(), H / img.height())
+            fit = self._fit(project, c, img, W, H)
         elif c.kind == "image":
             frame = self._still_with_lumetri(c)
             if frame is None:
                 return
             img = np_to_qimage(frame)
-            fit = min(W / img.width(), H / img.height())
+            fit = self._fit(project, c, img, W, H)
         elif c.kind == "color":          # masked / with effects: a full-frame layer through the normal path
             img = QImage(W, H, QImage.Format.Format_ARGB32_Premultiplied)
             img.fill(QColor(c.fill))
@@ -760,7 +880,7 @@ class Renderer:
             sw = max(2, int(round(sub.width * k_fit)))
             sh = max(2, int(round(sub.height * k_fit)))
             try:
-                img, _ = self.render(sub, c.in_point + c.remap_offset(t - c.start) * c.speed, sw, sh,
+                img, _ = self.render(sub, c.src_time(t), sw, sh,
                                      transparent=True)
             finally:
                 self._depth -= 1
