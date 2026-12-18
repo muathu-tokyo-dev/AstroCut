@@ -114,7 +114,7 @@ def _build_style() -> str:
 QMainWindow {{ background: {GUTTER}; }}
 QWidget {{ background: {PANEL}; }}
 QMainWindow::separator {{ background: {GUTTER}; width: 5px; height: 5px; }}
-QMainWindow::separator:hover {{ background: #2a4a70; }}
+QMainWindow::separator:hover {{ background: #406584; }}
 QDockWidget {{ border: none; }}
 QDockWidget > QWidget {{ background: {PANEL}; border: none; }}
 QLabel {{ background: transparent; }}
@@ -123,7 +123,7 @@ QLabel {{ background: transparent; }}
 QTabBar {{ background: {PANEL}; qproperty-drawBase: 0; }}
 QMainWindow > QTabBar {{ qproperty-elideMode: ElideNone; qproperty-usesScrollButtons: true; }}
 QTabBar QToolButton {{ background: {PANEL}; border: none; padding: 0; }}
-QTabBar::tab {{ background: {PANEL}; color: {TEXT_DIM}; padding: 5px 9px 4px;
+QTabBar::tab {{ background: {PANEL}; color: {TEXT_DIM}; padding: 5px 8px 4px;
                border: none; border-bottom: 2px solid transparent; }}
 QTabBar::tab:selected {{ background: {PANEL}; color: {TEXT_BRIGHT}; border-bottom: 2px solid #d8d8d8; }}
 QTabBar::tab:hover:!selected {{ color: {TEXT_BRIGHT}; background: {HOVER}; }}
@@ -134,16 +134,18 @@ QTabWidget::pane {{ border: none; }}
 #PanelTitle {{ background: {PANEL}; border-bottom: 1px solid #1a1a1a; }}
 #PanelTitleLabel {{ color: {TEXT_BRIGHT}; padding: 5px 4px 4px 10px; border-bottom: 2px solid #d8d8d8; }}
 #PanelMenu {{ background: transparent; border: none; padding: 0 6px 0 2px; }}
-#PanelMenu::menu-indicator {{ image: none; width: 0; }}
+#PanelMenu::menu-indicator, #DockTabMenu::menu-indicator {{ image: none; width: 0; }}
+#DockTabMenu {{ background: transparent; border: none; padding: 0; }}
+#DockTabMenu:hover, #PanelMenu:hover {{ background: {HOVER}; }}
 
 /* ---------- top bars */
 QMenuBar {{ background: {GUTTER}; padding: 1px 4px; }}
-QMenuBar::item {{ padding: 4px 9px; background: transparent; color: #b8b8b8; border-radius: 3px; }}
+QMenuBar::item {{ padding: 3px 8px; background: transparent; color: #b8b8b8; border-radius: 3px; }}
 QMenuBar::item:selected {{ background: #2e2e2e; color: white; }}
 QToolBar {{ background: {GUTTER}; border: none; spacing: 0; }}
-#WorkspaceBar {{ background: {GUTTER}; }}
+#WorkspaceBar, #WorkspaceBar QLabel {{ background: {GUTTER}; }}
 #Logo {{ background: transparent; }}
-#WsButton {{ background: transparent; border: none; color: {TEXT_DIM}; padding: 6px 12px; font-size: 13px;
+#WsButton {{ background: transparent; border: none; color: {TEXT_DIM}; padding: 5px 13px; font-size: 13px;
             border-radius: 0; }}
 #WsButton:hover {{ color: #ffffff; background: transparent; }}
 #WsButton:checked {{ color: {ACCENT_2}; background: transparent; }}

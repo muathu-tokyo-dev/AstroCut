@@ -9,7 +9,7 @@ import wave
 
 import numpy as np
 from PyQt6.QtCore import QElapsedTimer, QEvent, QPointF, QSettings, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence, QPixmap
+from PyQt6.QtGui import QAction, QActionGroup, QCursor, QDesktopServices, QKeySequence, QPixmap
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                              QDockWidget, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, Q
 
 from . import ffmpeg_utils as fu
 from . import recent, shortcuts, tempfiles, theme
+from .panel_chrome import PanelChrome
 from .color import PRESETS
 from .effects import EFFECT_DEFS, new_effect
 from .model import (DEFAULT_STILL, MASK_DEFAULT, MIN_CLIP, TIMED_KINDS, TRANSITIONS, Clip, Project, Track, make_srt,
@@ -119,6 +120,13 @@ class MainWindow(QMainWindow):
         self._seek_timer.timeout.connect(self._request_seek_proxies)
 
         self._build_panels()
+        self.chrome = PanelChrome(self)
+        self._settle_layout = QTimer(self)
+        self._settle_layout.setSingleShot(True)
+        self._settle_layout.timeout.connect(self._finish_workspace)
+        self._titles_timer = QTimer(self)
+        self._titles_timer.setSingleShot(True)
+        self._titles_timer.timeout.connect(self._update_titles)
         self._build_workspace_bar()
         self._build_menus()
         self._connect()
@@ -155,12 +163,14 @@ class MainWindow(QMainWindow):
         title_w.setObjectName("PanelTitle")
         tl = QHBoxLayout(title_w)
         tl.setContentsMargins(0, 0, 0, 0)
+        tl.setSpacing(2)
         title_w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         lab = QLabel(title)
         lab.setObjectName("PanelTitleLabel")
         tl.addWidget(lab)
         menu_btn = QToolButton()
         menu_btn.setObjectName("PanelMenu")
+        menu_btn.setToolTip("Panel menu")
         menu_btn.setIcon(theme.icon("menu", 14, "#a8a8a8"))
         menu_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         pm = QMenu(menu_btn)
@@ -235,6 +245,8 @@ class MainWindow(QMainWindow):
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(6, 0, 10, 0)
         bl.setSpacing(0)
+        left = QHBoxLayout()
+        left.setSpacing(0)
         home = QToolButton()
         home.setObjectName("HomeButton")
         home.setIcon(theme.icon("home", 18, "#c8c8c8"))
@@ -243,24 +255,25 @@ class MainWindow(QMainWindow):
         home.clicked.connect(self.back_to_start)
         self.home_button = home
         bl.addWidget(home)
-        bl.addSpacing(8)
+        bl.addLayout(left, 1)
+        left.addSpacing(8)
         icon_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icon.png")
         if os.path.exists(icon_path):
             mark = QLabel()
             mark.setObjectName("Logo")
             mark.setPixmap(QPixmap(icon_path).scaled(22, 22, Qt.AspectRatioMode.KeepAspectRatio,
                                                      Qt.TransformationMode.SmoothTransformation))
-            bl.addWidget(mark)
-            bl.addSpacing(6)
+            left.addWidget(mark)
+            left.addSpacing(6)
         logo = QLabel("<span style='color:#e6e6e6; font-size:13px; font-weight:600'>Astro</span>"
                       "<span style='color:#9a9a9a; font-size:13px'>Cut</span>")
         logo.setObjectName("Logo")
-        bl.addWidget(logo)
-        bl.addSpacing(18)
+        left.addWidget(logo)
+        left.addSpacing(18)
         self.project_label = QLabel("")
         self.project_label.setObjectName("Dim")
-        bl.addWidget(self.project_label)
-        bl.addStretch(1)
+        self.project_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        left.addWidget(self.project_label, 1)
         self.ws_group = QButtonGroup(self)
         self.ws_buttons = {}
         for name in WORKSPACES:
@@ -281,15 +294,18 @@ class MainWindow(QMainWindow):
         self.ws_menu_button.setMenu(wsm)
         bl.addWidget(self.ws_menu_button)
         self._ws_layout = bl
-        bl.addStretch(1)
+        right = QHBoxLayout()
+        bl.addLayout(right, 1)
+        right.addStretch(1)
         exp = QPushButton(" Export")
         exp.setObjectName("Primary")
         exp.setIcon(theme.icon("export", 15, "#ffffff"))
         exp.setToolTip("Export Media (Ctrl+M)")
         exp.setCursor(Qt.CursorShape.PointingHandCursor)
         exp.clicked.connect(self.export_video)
-        bl.addWidget(exp)
-        bar.setFixedHeight(40)
+        right.addWidget(exp)
+        bl.addSpacing(home.sizeHint().width())
+        bar.setFixedHeight(36)
         bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._ws_bar = bar
 
@@ -327,8 +343,9 @@ class MainWindow(QMainWindow):
         if name not in WORKSPACES:
             name = "Editing"
         old = self.settings.value("workspace", "Editing")
+        if self._maximized_state is not None:
+            self.toggle_maximize()
         keep = None if reset else self._bottom_row()
-        self._maximized_state = None
         self.settings.setValue("workspace", name)
         if name in self.ws_buttons:
             self.ws_buttons[name].setChecked(True)
@@ -358,7 +375,7 @@ class MainWindow(QMainWindow):
             self.splitDockWidget(D[a], D[b], orient)
             D[b].show()
 
-        W, Hh = max(1200, self.width()), max(700, self.height())
+        W, Hh = max(1, self.width()), max(1, self.height())
         if name == "Assembly":
             put(L, "project")
             put(R, "source")
@@ -374,9 +391,9 @@ class MainWindow(QMainWindow):
             split("project", "timeline", H)
             tab("project", "effects", "markers", "history", "info", "queue")
             D["project"].raise_()
-            self.resizeDocks([D["source"], D["program"]], [int(W * 0.42), int(W * 0.58)], H)
-            self.resizeDocks([D["project"], D["timeline"]], [int(W * 0.3), int(W * 0.7)], H)
-            self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.52), int(Hh * 0.48)], V)
+            self.resizeDocks([D["source"], D["program"]], [int(W * 0.46), int(W * 0.54)], H)
+            self.resizeDocks([D["project"], D["timeline"]], [int(W * 0.31), int(W * 0.69)], H)
+            self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.56), int(Hh * 0.44)], V)
         elif name == "Color":
             put(L, "program")
             put(R, "lumetri")
@@ -427,12 +444,43 @@ class MainWindow(QMainWindow):
             put(B, "timeline")
             self.resizeDocks([D["captions"], D["program"]], [int(W * 0.4), int(W * 0.6)], H)
             self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.6), int(Hh * 0.4)], V)
-        if keep:
-            both = bool(self.BOTTOM_LEFT.get(name) and self.BOTTOM_LEFT.get(old))
+        saved = self.settings.value("layouts/" + name)
+        restored = bool(saved and self.restoreState(saved, 1))
+        both = bool(self.BOTTOM_LEFT.get(name) and self.BOTTOM_LEFT.get(old))
+        if keep and self.dockWidgetArea(D["timeline"]) == B and not D["timeline"].isFloating():
             self._keep_bottom(keep, both)
-        QTimer.singleShot(0, self._update_titles)
-        if keep:     # new panel titles change the docks' minimum widths: once more after them
-            QTimer.singleShot(0, lambda: self._keep_bottom(keep, both))
+        self._layout_request = (name, keep, both, restored)
+        self._settle_layout.start(0)
+
+    def _finish_workspace(self):
+        # Tab strips and toolbar heights are only available after Qt lays out the docks.
+        name, keep, both, restored = self._layout_request
+        self._update_titles()
+        tl = self.docks["timeline"]
+        if self._maximized_state is not None or tl.isHidden() or tl.isFloating():
+            return
+        if self.dockWidgetArea(tl) == Qt.DockWidgetArea.BottomDockWidgetArea:
+            if keep:
+                self._keep_bottom(keep, both)
+            elif name == "Editing" and not restored:
+                program = self.docks["program"]
+                available = max(2, self.height() - program.y() - 5)
+                bottom = int(available * 0.44)
+                self.resizeDocks([program, tl], [available - bottom, bottom], Qt.Orientation.Vertical)
+                self._keep_bottom((bottom, 0), False)
+        if not tl.visibleRegion().isEmpty():
+            self.focus_panel(tl)
+
+    def save_layout(self):
+        name = self.settings.value("workspace", "Editing")
+        state = self._maximized_state if self._maximized_state is not None else self.saveState(1)
+        self.settings.setValue("layouts/" + name, state)
+        self.settings.sync()
+
+    def factory_layout(self):
+        name = self.settings.value("workspace", "Editing")
+        self.settings.remove("layouts/" + name)
+        self.set_workspace(name, reset=True)
 
     def _fill_ws_menu(self, m: QMenu):
         """The ≡ next to the open workspace: switch, reset it, or open the Window menu's panels."""
@@ -444,6 +492,9 @@ class MainWindow(QMainWindow):
             a.setChecked(name == cur)
         m.addSeparator()
         m.addAction("Reset to Saved Layout", lambda: self.set_workspace(cur, reset=True))
+        m.addAction("Save Changes to this Workspace", self.save_layout)
+        if self.settings.contains("layouts/" + cur):
+            m.addAction("Restore Default Layout", self.factory_layout)
         pm = m.addMenu("Panels")
         for key, d in self.docks.items():
             pm.addAction(d._base_title, lambda k=key: self.show_panel(k))
@@ -470,26 +521,42 @@ class MainWindow(QMainWindow):
     def _update_titles(self):
         """Panel đang ghép tab: ẩn tiêu đề riêng (tab đã hiện tên) — giống Premiere."""
         for d in self.docks.values():
-            tabbed = bool(self.tabifiedDockWidgets(d))
-            d.setTitleBarWidget(d._empty_title if tabbed else d._title_widget)
+            tabbed = not d.isFloating() and any(not x.isHidden() for x in self.tabifiedDockWidgets(d))
+            title = d._empty_title if tabbed else d._title_widget
+            if d.titleBarWidget() is not title:
+                d.setTitleBarWidget(title)
+        self.chrome.refresh.start(0)
 
     def fill_panel_menu(self, pm: QMenu, d: QDockWidget):
         """The panel menu (≡ button and right-click): Maximize / Undock or Dock / Close."""
         pm.clear()
-        if self._maximized_state is None:
+        if d.isFloating():
+            pm.addAction("Restore Panel Size" if d.isMaximized() else "Maximize Panel",
+                         d.showNormal if d.isMaximized() else d.showMaximized)
+        elif self._maximized_state is None:
             pm.addAction("Maximize Panel", lambda: self._maximize_dock(d))
         else:
             pm.addAction("Restore Panel Size", self.toggle_maximize)
         if d.isFloating():
-            pm.addAction("Dock Panel", lambda: d.setFloating(False))
+            pm.addAction("Dock Panel", lambda: self.redock_panel(d))
         else:
             pm.addAction("Undock Panel", lambda: d.setFloating(True))
         pm.addSeparator()
-        pm.addAction("Close Panel", d.close)
+        pm.addAction("Close Panel", lambda: self.close_panel(d))
         others = [o for o in self.tabifiedDockWidgets(d) if o.isVisible()]
         if others:
             pm.addAction("Close Other Panels in Group", lambda: [o.close() for o in others])
         return pm
+
+    def redock_panel(self, dock):
+        dock.setFloating(False)
+        self.activateWindow()
+        self.show_panel(dock.objectName())
+
+    def close_panel(self, dock):
+        if self._maximized_state is not None:
+            self.toggle_maximize()
+        dock.close()
 
     def panel_menu(self, d: QDockWidget) -> QMenu:
         self._panel_menu = self.fill_panel_menu(QMenu(self), d)
@@ -550,27 +617,46 @@ class MainWindow(QMainWindow):
     def toggle_maximize(self, target=None):
         """Phím ` : phóng to panel đang làm việc / trả lại bố cục."""
         if self._maximized_state is not None:
-            self.restoreState(self._maximized_state)
+            previous = self._maximized_dock
+            self.restoreState(self._maximized_state, 1)
             self._maximized_state = None
+            previous.raise_()
+            self.focus_panel(previous)
             QTimer.singleShot(0, self._update_titles)
             return
+        if not target:
+            target = self.dock_at(QCursor.pos()) or self.chrome.active
+        if not target or not target.isVisible():
+            target = next((d for d in self.docks.values() if not d.visibleRegion().isEmpty()), None)
         if target is None:
-            fw = QApplication.focusWidget()
-            for d in self.docks.values():
-                if d.isVisible() and fw is not None and d.isAncestorOf(fw):
-                    target = d
-        target = target or self.docks["program"]
-        self._maximized_state = self.saveState()
+            return
+        if target.isFloating():
+            target.showNormal() if target.isMaximized() else target.showMaximized()
+            return
+        target.raise_()
+        self._maximized_dock = target
+        self._maximized_state = self.saveState(1)
         for d in self.docks.values():
             if d is not target:
                 d.hide()
+        self._update_titles()
+        self.focus_panel(target)
+
+    def focus_panel(self, dock):
+        self.chrome.activate(dock)
+        if not dock.isAncestorOf(QApplication.focusWidget()):
+            widget = self.timeline if dock is self.docks["timeline"] else dock.widget()
+            widget.setFocus(Qt.FocusReason.ShortcutFocusReason)
 
     def show_panel(self, key):
         d = self.docks[key]
-        if not d.isVisible():
+        if self._maximized_state is not None and d.isHidden():
+            self.toggle_maximize()
+        if self.dockWidgetArea(d) == Qt.DockWidgetArea.NoDockWidgetArea and not d.isFloating():
             self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, d)
-            d.show()
+        d.show()
         d.raise_()
+        self.focus_panel(d)
         QTimer.singleShot(0, self._update_titles)
 
     # ================================================================ menu
@@ -580,6 +666,7 @@ class MainWindow(QMainWindow):
         tb.setMovable(False)
         tb.setFloatable(False)
         tb.addWidget(self._ws_bar)
+        tb.setObjectName("WorkspaceTools")
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, tb)
 
         def act(menu, text, fn, sc=None, checkable=False, checked=False):
@@ -730,6 +817,7 @@ class MainWindow(QMainWindow):
         act(m, "Zoom Out", lambda: self.timeline.set_zoom(self.timeline.pps / 1.4), "-")
         act(m, "Zoom to Sequence", self.timeline.zoom_fit, "\\")
         act(m, "Maximize / Restore Panel", self.toggle_maximize, "`")
+        act(m, "Maximize / Restore Active Panel", lambda: self.toggle_maximize(self.chrome.active), "Shift+`")
         act(m, "Full Screen", self.toggle_fullscreen, "Ctrl+`")
         m.addSeparator()
         self.tool_actions = {}
@@ -748,9 +836,14 @@ class MainWindow(QMainWindow):
         wm.addSeparator()
         act(wm, "Reset Current Workspace",
             lambda: self.set_workspace(self.settings.value("workspace", "Editing"), reset=True))
+        act(wm, "Save Changes to this Workspace", self.save_layout)
+        act(wm, "Restore Default Layout", self.factory_layout)
         m.addSeparator()
+        panel_keys = {"project": "Shift+1", "source": "Shift+2", "timeline": "Shift+3",
+                      "program": "Shift+4", "effect_controls": "Shift+5", "mixer": "Shift+6",
+                      "effects": "Shift+7"}
         for key, d in self.docks.items():
-            act(m, d._base_title, lambda _, k=key: self.show_panel(k))
+            act(m, d._base_title, lambda _, k=key: self.show_panel(k), panel_keys.get(key))
 
         m = mb.addMenu("&Help")
         act(m, "Keyboard Shortcuts", self.show_shortcuts, "F1")
@@ -862,8 +955,8 @@ class MainWindow(QMainWindow):
         self.text_panel.transcribe.connect(lambda: self.transcribe("text"))
         self.queue.status.connect(lambda m: self.statusBar().showMessage(m, 8000))
         for d in self.docks.values():
-            d.dockLocationChanged.connect(lambda _: QTimer.singleShot(0, self._update_titles))
-            d.topLevelChanged.connect(lambda _: QTimer.singleShot(0, self._update_titles))
+            for signal in (d.visibilityChanged, d.dockLocationChanged, d.topLevelChanged):
+                signal.connect(lambda _: self._titles_timer.start(0))
 
     def _on_reset(self):
         self.stop()

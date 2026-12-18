@@ -35,7 +35,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 |---|---|---|
 | Toàn cục | interact / e2e / home_test | Hồi quy toàn UI; import → xem trước → xuất H.264 (đường dẫn tiếng Việt); màn hình Home, autosave |
 | | u1 | Đổi workspace không làm min-width cửa sổ tăng dần; monitor kéo xuống được ≥ 75% chiều cao; track mặc định gọn; tên track bị cắt dần |
-| | n5 | Menu panel (chuột phải tiêu đề/tab/vùng trống, nút ≡: Maximize/Restore, Undock/Dock, Close, Close Other); Full Screen Program (Ctrl+`, Esc, ← →); đường giữa Video/Audio nằm giữa vùng track khi mở project |
+| | n5 | Focus và viền xanh với Shift+1…7, menu tab, phóng to và thu nhỏ, mở lại panel đúng nhóm, lưu và khôi phục workspace. Menu panel (chuột phải tiêu đề/tab/vùng trống, nút ≡: Maximize/Restore, Undock/Dock, Close, Close Other); Full Screen Program (Ctrl+`, Esc, ← →); đường giữa Video/Audio nằm giữa vùng track khi mở project |
 | | n6 | Keyboard Shortcuts: mọi lệnh menu + công cụ, phím phụ, trùng phím bị từ chối, Clear/Undo/Reset, lưu, cửa sổ mới nạp lại |
 | UI cơ bản | ui2 / ui3 / ui4 | Thả file vào Project, chiều cao Timeline, zoom monitor, render bar; nhiều track âm thanh, chiều cao track, dạng sóng; Effect Controls (keyframe, đồ thị, scrub) |
 | Timeline & sửa | p2 | Patching, targeting, sync lock, Lift/Extract |

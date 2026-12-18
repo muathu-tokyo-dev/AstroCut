@@ -12,6 +12,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
+**Redesign UI giai đoạn 1–2** — Theme và tab (1629ab1), bố cục Editing, viền focus, menu tab, Shift+1…7, phóng to theo chuột, lưu/khôi phục bố cục từng workspace. Xem README và TECHNICAL_MAP. Đã chạy 70 script, FAILED SCRIPTS: 0, REG_SAME. Kiểm tra Qt offscreen ở 1366×768 và 1920×1080, chưa thử kéo panel trên nhiều màn hình thật.
+
 **Xong và có test:** bảng gap của đặc tả PDF "Giao diện Premiere Pro…" và mọi đợt góp ý trước 18/12 (Tools, Effects, phím tắt, markers, Media Offline, New Item, Linked Selection, hàng Mix, phát video bằng GPU `playback.py` — test `o5`, Replace Footage, keyframe Mix, bù trễ voice-over — `q1…q4`). Cả bộ 70 test đạt (commit chứa dòng này).
 
 **Chưa thử với thiết bị thật:** bù trễ voice-over chỉ chạy với bộ ghi giả — lần đầu thu bằng micro thật (hỏi người dùng trước) cần kiểm tra take có khớp hình không.
@@ -39,7 +41,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo (theo thứ tự)
 
-1. Làm tiếp các phần ⏳ của đợt góp ý 18/12 (mục 3), theo thứ tự.
+1. Theo kế hoạch redesign, phần tiếp theo là Timeline, Track Header, Toolbar, Clip và Playhead khi người dùng yêu cầu.
 2. Tối ưu tiếp (đo trước, A/B xen kẽ ≥ 4 vòng — số đo trên laptop dao động ±10 %): ghép layer trên GPU (OpenGL) nếu đo thấy cần.
 
 **Tùy chọn (chưa ai yêu cầu):** Offline File (New Item), Pixel Aspect Ratio khác vuông, hiệu ứng Timecode, dạng sóng thật cho Bars and Tone trong Project, tiếng nest lên track audio, send/submix, nhiều layer trong một graphic, tracking xoay/scale, hai hàng nút transport, Button Editor "+" trên monitor. Giới hạn đã biết: TECHNICAL_MAP §10.

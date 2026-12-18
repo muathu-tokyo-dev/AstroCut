@@ -12,6 +12,7 @@ sys.path.insert(0, app_dir)
 sys.stdout.reconfigure(encoding="utf-8")
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QContextMenuEvent, QKeyEvent
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMenu, QTabBar, QToolButton
 app = QApplication(sys.argv)
 from editor.theme import apply_theme
@@ -79,6 +80,47 @@ pm = w.panel_menu(w.docks["program"])
 check("Restore Panel Size" in texts(pm), "maximized: menu offers restore")
 w.toggle_maximize()
 pump()
+
+# ================= workspace navigation and layout
+w.factory_layout()
+pump()
+for number, key in enumerate(("project", "source", "timeline", "program", "effect_controls", "mixer", "effects"), 1):
+    QTest.keyClick(w, getattr(Qt.Key, "Key_" + str(number)), Qt.KeyboardModifier.ShiftModifier)
+    pump()
+    dock = w.docks[key]
+    check(w.chrome.active is dock and w.chrome.isVisible() and w.chrome.geometry().contains(dock.geometry())
+          and dock.isAncestorOf(app.focusWidget()), f"Shift+{number}: focus and outline on {key}")
+fx = w.docks["effects"]
+# processEvents alone leaves Qt's discarded dock strips alive after restoreState.
+# Flush deferred deletion as the normal event loop does before the next click.
+app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+pump()
+bar = next(b for b in w.findChildren(QTabBar) if b.isVisible() and b.tabText(b.currentIndex()) == "Effects"
+           and b.geometry().bottom() + 1 == fx.y())
+button = bar.tabButton(bar.currentIndex(), QTabBar.ButtonPosition.RightSide)
+button.menu().aboutToShow.emit()
+check(button.menu().property("panelKey") == "effects" and "Close Panel" in texts(button.menu()), "active tab menu targets Effects")
+QTest.mouseDClick(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(bar.currentIndex()).center())
+pump()
+check(w._maximized_state is not None and w.docks["timeline"].isHidden(), "double-click tab maximizes")
+w.toggle_maximize()
+pump()
+check(w.chrome.active is fx and w.docks["timeline"].isVisible(), "restore preserves focus")
+w.close_panel(fx)
+pump()
+w.show_panel("effects")
+pump()
+check(w.docks["project"] in w.tabifiedDockWidgets(fx), "reopen in previous group")
+w.close_panel(w.docks["program"])
+pump()
+w.save_layout()
+w.show_panel("program")
+w.set_workspace("Editing", reset=True)
+pump()
+check(w.docks["program"].isHidden(), "saved workspace remembers closed panels")
+w.factory_layout()
+pump()
+check(w.docks["program"].isVisible(), "default layout brings back Program")
 
 # ================= full screen
 pr = s.project

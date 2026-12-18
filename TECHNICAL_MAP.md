@@ -73,6 +73,7 @@
 ## 9. Bẫy đã gặp
 
 **Qt / PyQt**
+- Giao diện giai đoạn 2 dùng `panel_chrome.PanelChrome` để vẽ viền không nhận chuột và gắn menu cho tab đang mở. Qt giữ một số QTabBar cũ sau restoreState, nên kiểm tra vị trí thanh tab so với dock. `MainWindow._finish_workspace` đợi Qt bố trí xong trước khi chỉnh hàng dưới. `save_layout` lưu saveState phiên bản 1 trong QSettings layouts/<workspace>, độc lập với .hcproj. Phóng to tạm thời không ghi đè bố cục.
 - Theme (phase 1): keep PNG paths quoted in QSS url() because TEMP may contain # and braces. Otherwise Qt can skip all following rules (including Timecode, checked by o3). Only dock tabs use ElideNone with scroll buttons. Keep custom tab bars scoped separately.
 - Exception trong `paintEvent` làm abort cả tiến trình.
 - Rebuild panel: chuyển widget cũ vào `_trash` rồi `deleteLater()`; `setParent(None)` xóa ngay và sập nếu đang trong signal của chính nó. Menu mở từ nút sắp bị dựng lại: `QTimer.singleShot(0, …)`.

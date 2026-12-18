@@ -15,7 +15,11 @@ Viết bằng Python, dùng PyQt6 cho giao diện và FFmpeg để xử lý vide
 
 **Workspace** nằm ở thanh trên cùng. Bấm vào tên workspace (hoặc nhấn Alt+Shift+1…7) để bố trí lại các panel:
 Lắp ghép · Dựng phim · Màu sắc · Hiệu ứng · Âm thanh · Đồ họa · Phụ đề.
-Panel có thể kéo, ghép tab, tách ra cửa sổ riêng. Nhấn ` để phóng to panel đang làm việc.
+Kéo tiêu đề để ghép panel hoặc tách thành cửa sổ riêng. Viền xanh đánh dấu panel đang hoạt động trong cửa sổ chính. Dùng menu ≡ cạnh tên tab để phóng to, tách hoặc đóng panel. Mở lại panel từ **Window**.
+
+- Nhấn phím dấu huyền để phóng to panel dưới con trỏ. Giữ thêm Shift để phóng to panel đang hoạt động. Nhấn lần nữa để trở về bố cục cũ. Nhấp đúp tiêu đề hoặc tab panel cũng có tác dụng này. Nhấp đúp tên sequence vẫn dùng để đổi tên.
+- Shift+1 đến Shift+7 lần lượt mở Project, Source, Timeline, Program, Effect Controls, Audio Track Mixer và Effects.
+- Trong menu ≡ cạnh workspace, **Save Changes to this Workspace** lưu bố cục hiện tại trên máy. **Reset to Saved Layout** nạp lại bố cục đã lưu. **Restore Default Layout** xóa bố cục đã lưu của workspace đó và trở về mặc định. Khi chuyển workspace thông thường, hàng dưới giữ kích thước nếu bố cục cho phép.
 
 | Panel | Chức năng |
 |---|---|
