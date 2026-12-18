@@ -83,7 +83,7 @@ class Session(QObject):
         self.playheadChanged.emit(0.0)
         self.sequencesChanged.emit()
 
-    def commit(self, *, label: str = ""):
+    def commit(self, *, label: str = "", audio: bool = True):
         """Ghi lịch sử sau một thao tác hoàn chỉnh."""
         self._hist_timer.stop()
         if self.project.no_seq and self.project.clips:     # a clip landed in the hidden sequence: show it
@@ -93,7 +93,8 @@ class Session(QObject):
             if label:
                 self.history.labels[self.history.index] = label
             self.dirty = True
-            self.audio_version += 1
+            if audio:
+                self.audio_version += 1
         self.changed.emit()
 
     def set_master_volume(self, db: float, commit: bool = True):
@@ -508,6 +509,8 @@ class Session(QObject):
             name = self._unique_seq_name(meta["name"] + " Copy")
             new = pr.add_sequence(name, data)
             pr.seq_meta(new)["bin"] = meta.get("bin", "")
+            if meta.get("multicam"):
+                pr.seq_meta(new)["multicam"]=True
             self.closed_tabs.add(new)
             copies.append(new)
         if commit:
@@ -712,6 +715,8 @@ class Session(QObject):
             self.clear_range(tr.id, t, t + dur)
         c = Clip("nest", tr.id, t, dur, seq_ref=sid, label=pr.seq_meta(sid)["name"])
         pr.clips.append(c)
+        if pr.seq_meta(sid).get("multicam"):
+            c.camera = 1
         self._pair_nest(c)
         return c
 

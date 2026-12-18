@@ -578,6 +578,7 @@ class Clip:
     group_id: str = ""         # Clip > Group: grouped clips are selected and moved together
     # kind "nest" (Clip > Nest): the nested sequence {"tracks": [...], "clips": [...]}, times from 0
     nested: dict | None = None     # old projects only: moved into a real sequence when loaded
+    camera: int = 0
     split_audio: bool = False
     audio_before: float = .5
     audio_fx: list = field(default_factory=list)
@@ -1551,10 +1552,12 @@ class Project:
 
         p = cls()
         if d.get("sequences"):
-            meta_keys = ("id", "name", "bin")
+            meta_keys = ("id", "name", "bin", "multicam")
             for sq in d["sequences"]:
                 sid = sq.get("id") or new_id()
                 p.seqs.append({"id": sid, "name": sq.get("name", "Sequence"), "bin": sq.get("bin", "")})
+                if sq.get("multicam"):
+                    p.seqs[-1]["multicam"] = True
                 p.packed[sid] = {k: cp(v) for k, v in sq.items() if k not in meta_keys}
             active = d.get("active") if d.get("active") in p.packed else p.seqs[0]["id"]
             p.seq_id = active

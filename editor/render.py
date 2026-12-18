@@ -952,10 +952,13 @@ class Renderer:
     def _nest(self, project: Project, c: Clip) -> Project | None:
         src = project.nest_source(c)            # a closed sequence's stored dict: replaced whenever it changes
         hit = self._nests.get(c.id)
-        if hit is not None and hit[0] is src:
+        if hit is not None and hit[0] is src and hit[2] == c.camera:
             return hit[1]
         sub = project.nest_project(c)
-        self._nests[c.id] = (src, sub)          # keeping the dict alive makes the `is` test safe
+        if sub and c.camera:
+            for i,tr in enumerate(reversed(sub.tracks_of("video")),1):
+                tr.hidden = i != c.camera
+        self._nests[c.id] = (src, sub, c.camera)          # keeping the dict alive makes the `is` test safe
         return sub
 
     def render(self, project: Project, t: float, W: int, H: int,

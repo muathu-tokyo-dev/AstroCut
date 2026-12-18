@@ -1653,6 +1653,8 @@ class ProjectPanel(QWidget):
             tip = f"Sequence {meta['name']}" + (" (open)" if meta["id"] == pr.seq_id else "") + \
                 " — double-click to open, drag into the timeline to nest it"
             tip = self._tip(meta["name"], "Sequence", m, dur, audio=f"{fu.SR} Hz - Stereo") + "\n" + tip
+            if meta.get("multicam"):
+                tip = "Multi-Camera Source Sequence\n" + tip
             out.append((key, m, meta["name"], "Sequence", clock.show(dur, duration=True), tip, dict(blank), meta.get("bin", "")))
         for m in sorted(pr.media.values(), key=lambda m: m.display.lower()):
             dur = "" if m.kind == "image" else source_clock(m).show(m.duration, duration=True)
@@ -2311,6 +2313,7 @@ class ProjectPanel(QWidget):
             from .. import clip_tools
             m.addAction("Automate To Sequence…", self.automate)
             m.addAction("Merge Clips…", lambda: clip_tools.sync_dialog(self.controller(), self))
+            m.addAction("Create Multi-Camera Source Sequence…",lambda:clip_tools.sync_dialog(self.controller(),self,True))
             sub = m.addMenu("Modify")
             for option in ("Audio Channels", "Interpret Footage", "Field Options", "Make Offline"):
                 sub.addAction(option + "…", lambda checked=False, opt=option: clip_tools.modify(self.controller(), opt, self))

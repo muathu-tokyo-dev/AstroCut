@@ -48,6 +48,8 @@ Mốc: commit `641ce3e` (18/12/2026). Mỗi prompt độc lập, một việc, t
 
 **P-23A Trim Mode** đã xong (`p23a_test`). Hai hình, Ripple, Rolling, trim thường, Shift+T.
 
+**P-31 Multi-Camera** (`p31_test`). MC có góc độc lập theo đoạn và một nguồn audio master. Hình xem các góc thu nhỏ cập nhật bất đồng bộ. Chưa có audio follows video hay kiểm tra nhiều camera 4K thật.
+
 **P-30 Workspace và Graphics** (`p30_test`). Workspace đặt tên, phím theo focus, graphic nhiều lớp, nhóm, đoạn văn và Pen. Chưa kiểm tra nhiều màn hình thật. Nhóm phẳng, chưa có keyframe riêng từng lớp.
 
 **P-29 Program và Effects** (`p29_test`). Crop, Corner Pin, Levels RGB, tâm Zoom, Dip to Color, Clock và Radial Wipe, Pen mask, thư mục preset và làm mờ hiệu ứng. Tracking xoay và scale áp cho mask clip có đủ chi tiết, có thể trượt khi bị che.

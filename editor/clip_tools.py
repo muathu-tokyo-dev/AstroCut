@@ -74,8 +74,10 @@ def synchronize(s, clips, mode, ref, index=0):
     s.structure()
 
 
-def merge(s, clips, mode, ref, index, name, folder, discard=False, multicam=False):
+def merge(s, clips, mode, ref, index, name, folder, discard=False, multicam=False, master=None):
     pr = s.project
+    if multicam and sum(c.kind=="video" for c in clips)<2:
+        raise ValueError("Select at least two video sources.")
     delta = offsets(pr, clips, mode, ref, index)
     video, audio, items = [], [], []
     for c, d in zip(clips, delta):
@@ -85,7 +87,7 @@ def merge(s, clips, mode, ref, index, name, folder, discard=False, multicam=Fals
             if kind == "video" and m.kind != "video":
                 continue
             if kind == "audio" and (not m.has_audio or (discard and m.kind == "video")
-                                    or (multicam and c is not ref)):
+                                    or (multicam and c is not (master or ref))):
                 continue
             tr = Track(kind, kind[0].upper() + str(len(tracks)+1))
             tracks.append(tr)
@@ -98,6 +100,8 @@ def merge(s, clips, mode, ref, index, name, folder, discard=False, multicam=Fals
                           fps=pr.fps, tracks=list(map(asdict, video[::-1]+audio)),
                           clips=list(map(asdict, items))))
     pr.seq_meta(sid)["bin"] = folder
+    if multicam:
+        pr.seq_meta(sid)["multicam"] = True
     s.structure()
     s.sequencesChanged.emit()
     return sid
@@ -147,6 +151,9 @@ def sync_dialog(w, panel=None, multicam=False):
         name = QLineEdit(clips[0].name + (" - Multicam" if multicam else " - Merged"))
         dlg.form.addRow("Name", name)
     ref = dlg.combo("Reference", [f"{i+1}. {c.name}" for i,c in enumerate(clips)])
+    sources = [c for c in clips if pr.media[c.path].has_audio]
+    if multicam:
+        master = dlg.combo("Audio Master",[c.name for c in sources] or ["No audio"])
     mode = dlg.combo("Synchronize Point", ["In Points", "Out Points", "Timecode", "Clip Marker", "Audio"])
     count = min(sum(c.marker_time(m["t"]) is not None for m in pr.media[c.path].markers) for c in clips)
     marker = dlg.combo("Clip Marker", [str(i+1) for i in range(count)])
@@ -162,7 +169,10 @@ def sync_dialog(w, panel=None, multicam=False):
         args = (s, clips, mode.currentText(), clips[ref.currentIndex()], marker.currentIndex())
         try:
             if panel:
-                return merge(*args, name.text().strip() or "Merged", panel.cur_bin, discard.isChecked(), multicam)
+                sid = merge(*args, name.text().strip() or "Merged", panel.cur_bin, discard.isChecked(), multicam,
+                            sources[master.currentIndex()] if multicam and sources else None)
+                s.message.emit("Drag the new sequence from Project to the Timeline.",5000)
+                return sid
             synchronize(*args)
         except ValueError as ex:
             QMessageBox.warning(w, title, str(ex))

@@ -1325,6 +1325,8 @@ class TimelineCanvas(QWidget):
         p.setPen(text_col)
         label = c.name
         badges = []
+        if c.camera:
+            badges.append(f"MC {c.camera}")
         if len(c.takes) > 1 and c.path in c.takes:
             badges.append(f"take {c.takes.index(c.path) + 1}/{len(c.takes)}")
         if c.hold >= 0:
@@ -2494,6 +2496,13 @@ class TimelineCanvas(QWidget):
             m.addAction("Group (Ctrl+G)", self.s.group_selected)
         m.addAction("Nest…", lambda: win.nest())
         if c.kind == "nest":
+            if c.camera:
+                from .multicam import cameras,switch
+                angles = m.addMenu("Multi-Camera")
+                for i in range(1,len(cameras(self.pr,c))+1):
+                    a = angles.addAction(f"Camera {i}", lambda checked=False,n=i:switch(self.s,c,n))
+                    a.setCheckable(True)
+                    a.setChecked(i==c.camera)
             m.addAction("Un-nest", lambda: self.s.unnest(c))
         m.addAction("Make Subsequence (Shift+U)", lambda: self.s.make_subsequence())
         m.addSeparator()

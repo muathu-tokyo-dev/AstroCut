@@ -910,6 +910,7 @@ class MainWindow(QMainWindow):
         from . import clip_tools
         act(m, "Synchronize…", lambda: clip_tools.sync_dialog(self))
         act(m, "Merge Clips…", lambda: clip_tools.sync_dialog(self, self.active_project()))
+        act(m, "Create Multi-Camera Source Sequence…", lambda: clip_tools.sync_dialog(self,self.active_project(),True))
         for option in ("Audio Channels", "Interpret Footage", "Field Options", "Make Offline"):
             act(m, option + "…", lambda checked=False, opt=option: clip_tools.modify(self, opt))
         act(m, "Scene Edit Detection…", self.scene_detection_dialog)
@@ -1607,6 +1608,7 @@ class MainWindow(QMainWindow):
             self.live.release()
             self.source.player.setSource(QUrl())
             self.renderer.clear()
+            self.program.cameras.shutdown()
             self.assets.shutdown()
             self.previews.close()
             tempfiles.remove(self.tmp, wait=1.0, idle=QApplication.processEvents)   # the player lets go late

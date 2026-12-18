@@ -1450,8 +1450,19 @@ class ProgramMonitor(QWidget):
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
+        from ..multicam import CameraGrid
         self.view = ProgramView(self)
-        v.addWidget(self.view, 1)
+        row = QHBoxLayout()
+        self.cameras = CameraGrid(self)
+        row.addWidget(self.cameras,1)
+        row.addWidget(self.view,1)
+        v.addLayout(row,1)
+        self.mc = QToolButton()
+        self.mc.setText("MC")
+        self.mc.setObjectName("Toggle")
+        self.mc.setCheckable(True)
+        self.mc.setToolTip("Toggle Multi-Camera View · Click or press 1–9 to switch, play to cut")
+        self.mc.toggled.connect(self.cameras.toggle)
         self.scrub = Scrubber()
         self.tc = Timecode(self.scrub)
         self.quality = QComboBox()
@@ -1468,7 +1479,7 @@ class ProgramMonitor(QWidget):
         self.zoom = _zoom_combo(self.view)
         # Settings (wrench), like Premiere's monitor settings menu
         _settings(self)
-        v.addLayout(_info_row(self.tc, self.zoom, None, self.quality, self.wrench, self.proxy, self.dur))
+        v.addLayout(_info_row(self.tc, self.zoom, None, self.quality, self.wrench, self.mc, self.proxy, self.dur))
         # Comparison View bar (shown while comparing)
         self.ref_t = 0.0
         self.compare_bar = QWidget()
@@ -1581,6 +1592,9 @@ class ProgramMonitor(QWidget):
         m.addAction("Export Frame…", lambda: self.ctl.export_frame())
         m.addAction("Full Screen", lambda: self.ctl.toggle_fullscreen())
         m.addAction("Zoom to Fit", lambda: self.zoom.setCurrentIndex(0))
+        mc = m.addAction("Multi-Camera View", self.mc.toggle)
+        mc.setCheckable(True)
+        mc.setChecked(self.mc.isChecked())
         m.addAction("Button Editor…", self.transport.edit)
 
     def toggle_compare(self):
