@@ -111,6 +111,55 @@ EFFECT_DEFS = {
                    _num("distance", "Distance", 0, 4000, 10.0, 1, 1, " px"),
                    _num("softness", "Softness", 0, 500, 10.0, 1, 1, " px"),
                    {"key": "shadow_only", "label": "Shadow Only", "kind": "bool", "default": False}]},
+    "horizontal_flip": {"name": "Horizontal Flip", "cat": "Transform", "params": []},
+    "vertical_flip": {"name": "Vertical Flip", "cat": "Transform", "params": []},
+    "corner_pin": {
+        "name": "Corner Pin", "cat": "Distort",
+        "params": [_num("ul_x", "Upper Left X", -500, 600, 0.0, 0.5, 1, " %"),
+                   _num("ul_y", "Upper Left Y", -500, 600, 0.0, 0.5, 1, " %"),
+                   _num("ur_x", "Upper Right X", -500, 600, 100.0, 0.5, 1, " %"),
+                   _num("ur_y", "Upper Right Y", -500, 600, 0.0, 0.5, 1, " %"),
+                   _num("ll_x", "Lower Left X", -500, 600, 0.0, 0.5, 1, " %"),
+                   _num("ll_y", "Lower Left Y", -500, 600, 100.0, 0.5, 1, " %"),
+                   _num("lr_x", "Lower Right X", -500, 600, 100.0, 0.5, 1, " %"),
+                   _num("lr_y", "Lower Right Y", -500, 600, 100.0, 0.5, 1, " %")]},
+    "directional_blur": {
+        "name": "Directional Blur", "cat": "Blur & Sharpen",
+        "params": [_num("direction", "Direction", -3600, 3600, 0.0, 1, 1, " °"),
+                   _num("length", "Blur Length", 0, 1000, 10.0, 1, 1, " px")]},
+    "radial_blur": {
+        "name": "Radial Blur", "cat": "Blur & Sharpen",
+        "params": [_num("amount", "Amount", 0, 100, 10.0, 0.5, 1),
+                   _num("center_x", "Center X", -100, 200, 50.0, 0.5, 1, " %"),
+                   _num("center_y", "Center Y", -100, 200, 50.0, 0.5, 1, " %"),
+                   {"key": "method", "label": "Type", "kind": "choice", "default": "spin",
+                    "choices": [("spin", "Spin"), ("zoom", "Zoom")]},
+                   {"key": "quality", "label": "Antialiasing (Best Quality)", "kind": "choice", "default": "low",
+                    "choices": [("low", "Low"), ("high", "High")]}]},
+    "unsharp_mask": {
+        "name": "Unsharp Mask", "cat": "Blur & Sharpen",
+        "params": [_num("amount", "Amount", 0, 500, 50.0, 1, 0, " %"),
+                   _num("radius", "Radius", 0.1, 250, 1.0, 0.1, 1, " px"),
+                   _num("threshold", "Threshold", 0, 255, 0.0, 1, 0)]},
+    "levels": {
+        "name": "Levels", "cat": "Adjust",
+        "params": [_num("in_black", "Input Black Level", 0, 255, 0.0, 1, 0),
+                   _num("in_white", "Input White Level", 0, 255, 255.0, 1, 0),
+                   _num("gamma", "Gamma", 0.1, 10, 1.0, 0.01, 2),
+                   _num("out_black", "Output Black Level", 0, 255, 0.0, 1, 0),
+                   _num("out_white", "Output White Level", 0, 255, 255.0, 1, 0)]},
+    "color_key": {
+        "name": "Color Key", "cat": "Keying",
+        "params": [{"key": "key_color", "label": "Key Color", "kind": "color", "default": "#0000ff"},
+                   _num("tolerance", "Color Tolerance", 0, 255, 30.0, 1, 0),
+                   _num("edge_thin", "Edge Thin", -5, 5, 0.0, 1, 0),
+                   _num("edge_feather", "Edge Feather", 0, 10, 0.0, 0.1, 1)]},
+    "luma_key": {
+        "name": "Luma Key", "cat": "Keying",
+        "params": [_num("threshold", "Threshold", 0, 100, 25.0, 0.5, 1, " %"),
+                   _num("cutoff", "Cutoff", 0, 100, 0.0, 0.5, 1, " %"),
+                   {"key": "key_out", "label": "Key Out", "kind": "choice", "default": "dark",
+                    "choices": [("dark", "Darker Areas"), ("bright", "Brighter Areas")]}]},
 }
 # registry metadata (fx_registry / Effects panel): description, search keywords; "version" of the parameter set
 _INFO = {
@@ -134,6 +183,21 @@ _INFO = {
     "find_edges": ("Outlines the edges of the image like a drawing.", ("outline", "sketch", "lines")),
     "noise": ("Adds random grain that changes every frame.", ("grain", "film", "static")),
     "drop_shadow": ("Draws a soft shadow behind the layer's alpha.", ("shadow", "depth")),
+    "horizontal_flip": ("Flips the layer left to right.", ("mirror", "reverse", "flop")),
+    "vertical_flip": ("Flips the layer upside down.", ("mirror", "upside down")),
+    "corner_pin": ("Moves each of the four corners to distort the layer into any quadrilateral.",
+                   ("perspective", "screen replace", "four corner", "distort", "pin")),
+    "directional_blur": ("Blurs along one direction, like motion.", ("motion blur", "streak", "speed")),
+    "radial_blur": ("Blurs around a center point: Spin rotates, Zoom streaks outward.",
+                    ("spin", "zoom", "rotate", "circular", "motion")),
+    "unsharp_mask": ("Sharpens edges with a radius, and a threshold that leaves flat areas alone.",
+                     ("sharpen", "detail", "crisp")),
+    "levels": ("Remaps input black, white and gamma to the output range.",
+               ("contrast", "gamma", "black point", "white point", "histogram")),
+    "color_key": ("Makes every pixel close to the key color transparent.",
+                  ("chroma", "transparent", "keying", "green screen", "blue screen")),
+    "luma_key": ("Makes dark (or bright) areas transparent by brightness.",
+                 ("luminance", "brightness", "black", "white", "transparent", "keying")),
 }
 for _k, _d in EFFECT_DEFS.items():
     _d.setdefault("version", 1)
@@ -156,7 +220,7 @@ def migrate(effects_list: list) -> None:
             e["type"] = EFFECT_ALIASES[e["type"]]
 
 
-EFFECT_CATEGORIES = ("Blur & Sharpen", "Channel", "Color Correction", "Distort", "Image Control", "Keying",
+EFFECT_CATEGORIES = ("Adjust", "Blur & Sharpen", "Channel", "Color Correction", "Distort", "Image Control", "Keying",
                      "Noise & Grain", "Perspective", "Stylize", "Transform")
 
 
@@ -197,6 +261,8 @@ def blur_pad(clip, tk: float, k: float) -> int:
         elif e["type"] == "drop_shadow":
             p = resolved_params(clip, e, tk)
             pad += int(math.ceil((p["distance"] + 1.5 * p["softness"]) * k))
+        elif e["type"] == "directional_blur":
+            pad += int(math.ceil(resolved_params(clip, e, tk)["length"] * k / 2)) + 1
     return min(pad, 2000)
 
 
@@ -492,6 +558,175 @@ def drop_shadow(a, p, k):
     return np.clip(out + 0.5, 0, 255).astype(np.uint8)
 
 
+def _opaque(a) -> bool:
+    """Every pixel fully opaque (most video layers): premultiplied = straight, so 8-bit fast paths apply."""
+    return bool(a[..., 3].min() == 255)
+
+
+def _with_alpha(a, matte_u8):
+    """Opaque layer times an 8-bit matte, premultiplied."""
+    m = cv2.merge([matte_u8] * 4)
+    return cv2.multiply(a, m, scale=1 / 255.0)
+
+
+def horizontal_flip(a, p, k):
+    return a[:, ::-1]
+
+
+def vertical_flip(a, p, k):
+    return a[::-1]
+
+
+def corner_pin(a, p, k):
+    h, w = a.shape[:2]
+    src = np.float32([[0, 0], [w, 0], [0, h], [w, h]])
+    dst = np.float32([[p[c + "_x"] / 100 * w, p[c + "_y"] / 100 * h] for c in ("ul", "ur", "ll", "lr")])
+    if np.allclose(src, dst, atol=1e-3):
+        return a
+    if abs(cv2.contourArea(dst[[0, 1, 3, 2]])) < 1.0:          # corners collapsed: nothing to show
+        return np.zeros_like(a)
+    m = cv2.getPerspectiveTransform(src, dst)
+    return cv2.warpPerspective(a, m, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
+                               borderValue=0)
+
+
+def _line_kernel(length: float, ang: float) -> np.ndarray:
+    """Normalised line of `length` px at angle `ang` (radians, 0 = horizontal) for a motion blur."""
+    n = int(math.ceil(length)) | 1
+    ker = np.zeros((n, n), np.float32)
+    c = (n - 1) / 2
+    dx, dy = math.cos(ang) * (length - 1) / 2, math.sin(ang) * (length - 1) / 2
+    cv2.line(ker, (int(round(c * 16 - dx * 16)), int(round(c * 16 - dy * 16))),
+             (int(round(c * 16 + dx * 16)), int(round(c * 16 + dy * 16))), 1.0, 1, cv2.LINE_AA, shift=4)
+    s = ker.sum()
+    if s <= 0:
+        ker[int(c), int(c)] = 1.0
+        s = 1.0
+    return ker / s
+
+
+def directional_blur(a, p, k):
+    """Premiere's Direction: 0° = vertical streaks, 90° = horizontal."""
+    length = p["length"] * k
+    if length < 1.0:
+        return a
+    ang = math.radians(p["direction"] - 90)
+    h, w = a.shape[:2]
+    f = max(1.0, length / 24.0)                      # long blurs: work on a smaller copy
+    if f > 1.0:
+        sw, sh = max(1, int(round(w / f))), max(1, int(round(h / f)))
+        small = cv2.resize(a, (sw, sh), interpolation=cv2.INTER_AREA)
+        small = cv2.filter2D(small, -1, _line_kernel(length / f, ang), borderType=cv2.BORDER_CONSTANT)
+        return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
+    return cv2.filter2D(a, -1, _line_kernel(length, ang), borderType=cv2.BORDER_CONSTANT)
+
+
+def radial_blur(a, p, k):
+    """Average of copies rotated (Spin: up to ±Amount/2 degrees) or scaled about the center (Zoom: the
+    image streaks outward by up to Amount % of the distance to the center)."""
+    amt = p["amount"]
+    if amt < 0.05:
+        return a
+    full_h, full_w = a.shape[:2]
+    half = p["quality"] != "high" and amt >= 15 and min(full_w, full_h) >= 64
+    if half:                                       # Low quality, strong blur: work at half size
+        a = cv2.resize(a, (full_w // 2, full_h // 2), interpolation=cv2.INTER_AREA)
+    h, w = a.shape[:2]
+    cx, cy = p["center_x"] / 100 * w, p["center_y"] / 100 * h
+    n = int(min(48 if p["quality"] == "high" else 24, max(6, amt * (0.8 if p["quality"] == "high" else 0.4))))
+    acc = np.zeros(a.shape, np.float32)
+    for i in range(n):
+        f = i / (n - 1) - 0.5 if p["method"] == "spin" else i / (n - 1)
+        if p["method"] == "spin":
+            m = cv2.getRotationMatrix2D((cx, cy), f * amt, 1.0)
+        else:
+            m = cv2.getRotationMatrix2D((cx, cy), 0.0, 1.0 + f * amt / 100 * 0.5)
+        acc += cv2.warpAffine(a, m, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
+                              borderValue=0)
+    out = np.clip(acc / n + 0.5, 0, 255).astype(np.uint8)
+    if half:
+        out = cv2.resize(out, (full_w, full_h), interpolation=cv2.INTER_LINEAR)
+    return out
+
+
+def unsharp_mask(a, p, k):
+    amt = p["amount"] / 100
+    if amt <= 1e-4:
+        return a
+    if _opaque(a) and p["threshold"] <= 0:
+        bgr = a[..., :3].astype(np.float32)
+        soft = cv2.GaussianBlur(bgr, (0, 0), max(0.1, p["radius"] * k))
+        out = a.copy()
+        out[..., :3] = np.clip(cv2.addWeighted(bgr, 1 + amt, soft, -amt, 0.5), 0, 255).astype(np.uint8)
+        return out
+    rgb, al = _unpremul(a)
+    soft = cv2.GaussianBlur(rgb, (0, 0), max(0.1, p["radius"] * k))
+    diff = rgb - soft
+    if p["threshold"] > 0:                          # flat areas (small luma difference) stay as they are
+        dl = np.abs(0.0722 * diff[..., 0] + 0.7152 * diff[..., 1] + 0.2126 * diff[..., 2])
+        diff = diff * (dl >= p["threshold"])[..., None]
+    return _premul(rgb + amt * diff, al)
+
+
+def levels(a, p, k):
+    ib, iw, g, ob, ow = p["in_black"], p["in_white"], max(0.01, p["gamma"]), p["out_black"], p["out_white"]
+    if ib <= 0 and iw >= 255 and abs(g - 1) < 1e-4 and ob <= 0 and ow >= 255:
+        return a
+    x = np.arange(256, dtype=np.float32)
+    t = np.clip((x - ib) / max(1e-3, iw - ib), 0, 1) ** (1.0 / g)
+    lut = np.clip(ob + t * (ow - ob) + 0.5, 0, 255).astype(np.uint8)
+    if _opaque(a):
+        out = a.copy()
+        out[..., :3] = cv2.LUT(np.ascontiguousarray(a[..., :3]), lut)
+        return out
+    rgb, al = _unpremul(a)
+    out = cv2.LUT(np.clip(rgb + 0.5, 0, 255).astype(np.uint8), lut).astype(np.float32)
+    return _premul(out, al)
+
+
+def _matte_edges(matte: np.ndarray, thin: float, feather: float, k: float) -> np.ndarray:
+    n = int(round(thin * max(0.25, k)))
+    if n:
+        el = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * abs(n) + 1, 2 * abs(n) + 1))
+        matte = cv2.erode(matte, el) if n > 0 else cv2.dilate(matte, el)
+    if feather > 0:
+        matte = cv2.GaussianBlur(matte, (0, 0), max(0.3, feather * k))
+    return matte
+
+
+def color_key(a, p, k):
+    kc = _bgr(p["key_color"])
+    if _opaque(a) and p["edge_thin"] == 0 and p["edge_feather"] <= 0:
+        diff = cv2.absdiff(np.ascontiguousarray(a[..., :3]), np.uint8(np.clip(np.round(kc), 0, 255)).reshape(1, 1, 3)
+                           .repeat(a.shape[0], 0).repeat(a.shape[1], 1))
+        dist = np.maximum(np.maximum(diff[..., 0], diff[..., 1]), diff[..., 2])
+        keep = (dist > p["tolerance"])
+        return a * keep[..., None].astype(np.uint8)
+    rgb, al = _unpremul(a)
+    dist = np.abs(rgb - kc[None, None, :]).max(axis=-1)          # largest channel difference
+    matte = (dist > p["tolerance"]).astype(np.float32)
+    matte = _matte_edges(matte, p["edge_thin"], p["edge_feather"], k)
+    return _premul(rgb, al * matte[..., None])
+
+
+def luma_key(a, p, k):
+    th, soft = p["threshold"] / 100, p["cutoff"] / 100
+    if th <= 0 and soft <= 0:
+        return a
+    if _opaque(a):
+        y = cv2.transform(a[..., :3].astype(np.float32), np.float32([[0.0722, 0.7152, 0.2126]])) / 255.0
+        if p["key_out"] == "bright":
+            y = 1.0 - y
+        m = np.clip((y - th) / soft, 0, 1) if soft > 1e-4 else (y > th).astype(np.float32)
+        return _with_alpha(a, np.clip(m * 255 + 0.5, 0, 255).astype(np.uint8))
+    rgb, al = _unpremul(a)
+    y = (0.0722 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.2126 * rgb[..., 2]) / 255.0
+    if p["key_out"] == "bright":
+        y = 1.0 - y
+    matte = np.clip((y - th) / soft, 0, 1) if soft > 1e-4 else (y > th).astype(np.float32)
+    return _premul(rgb, al * matte[..., None])
+
+
 def warp_stabilize(a, clip, e: dict, tk: float):
     """Needs the analysis (e["analysis"], see stabilize.py); without it the layer is unchanged."""
     data = e.get("analysis")
@@ -509,7 +744,9 @@ PROCESS = {"gaussian_blur": gaussian_blur, "sharpen": sharpen, "crop": crop, "mi
            "lens_distortion": lens_distortion, "black_white": black_white, "tint": tint,
            "transform": transform, "ultra_key": ultra_key, "warp_stabilizer": lambda a, p, k: a, "brightness_contrast": brightness_contrast, "invert": invert,
            "mosaic": mosaic, "posterize": posterize, "find_edges": find_edges, "noise": noise,
-           "drop_shadow": drop_shadow}
+           "drop_shadow": drop_shadow, "horizontal_flip": horizontal_flip, "vertical_flip": vertical_flip,
+           "corner_pin": corner_pin, "directional_blur": directional_blur, "radial_blur": radial_blur,
+           "unsharp_mask": unsharp_mask, "levels": levels, "color_key": color_key, "luma_key": luma_key}
 TIME_AWARE = {"noise"}          # processors that also take the clip time (tk)
 
 

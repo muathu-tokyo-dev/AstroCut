@@ -114,7 +114,7 @@ while stack:
     if n.data(0, Qt.ItemDataRole.UserRole):
         hits.append(n.data(0, Qt.ItemDataRole.UserRole))
     stack += [n.child(i) for i in range(n.childCount())]
-check(hits == ["vfx:ultra_key"], "search by keyword 'chroma' finds Ultra Key only")
+check(sorted(hits) == ["vfx:color_key", "vfx:ultra_key"], "search by keyword 'chroma' finds the two keyers only")
 panel.search.setText("")
 pump()
 check(not panel.folder_item("Video Transitions").isExpanded() and panel.folder_item("Video Effects/Distort").isExpanded()

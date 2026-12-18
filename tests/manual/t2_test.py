@@ -31,6 +31,12 @@ def check(c, m):
 def pump(n=20):
     for _ in range(n):
         app.processEvents()
+def frame_copy(renderer, *args):
+    """render() returns (QImage, array viewing it): keep the image alive until the copy is made."""
+    img, arr = renderer.render(*args)
+    out = arr.copy()
+    del img
+    return out
 NM = Qt.KeyboardModifier.NoModifier
 def mouse(widget, typ, x, y, mods=NM):
     btn = Qt.MouseButton.LeftButton
@@ -592,8 +598,8 @@ check(same, "saved and opened: the handles' speeds and influences are kept")
 R1, R2 = Renderer(), Renderer(export=True)
 diff = 0
 for t in (1.1, 2.3, 3.0):
-    a1 = R1.render(pr(), vid.start + t, 320, 180)[1].copy()     # the array views the QImage: keep a copy
-    a2 = R2.render(back, vid.start + t, 320, 180)[1].copy()
+    a1 = frame_copy(R1, pr(), vid.start + t, 320, 180)
+    a2 = frame_copy(R2, back, vid.start + t, 320, 180)
     diff = max(diff, float(abs(a1.astype(int) - a2.astype(int)).mean()))
 check(diff < 1.0, f"preview of the open project = export of the saved one ({diff:.3f})")
 
@@ -725,11 +731,11 @@ back = Project.load(path)
 check(back.clip(vid.id).spatial == pr().clip(vid.id).spatial, "saved and opened: the path handles are kept")
 R1, R2 = Renderer(), Renderer(export=True)
 tt = vid.start + 2.0
-a1 = R1.render(pr(), tt, 320, 180)[1].copy()
-a2 = R2.render(back, tt, 320, 180)[1].copy()
+a1 = frame_copy(R1, pr(), tt, 320, 180)
+a2 = frame_copy(R2, back, tt, 320, 180)
 flat = Project.load(path)
 flat.clip(vid.id).spatial = {}
-a3 = Renderer(export=True).render(flat, tt, 320, 180)[1].copy()
+a3 = frame_copy(Renderer(export=True), flat, tt, 320, 180)
 d12 = float(abs(a1.astype(int) - a2.astype(int)).mean())
 d13 = float(abs(a1.astype(int) - a3.astype(int)).mean())
 check(d12 < 1.5 and d13 > 4 * d12, f"preview = export on the curved path ({d12:.3f}); the straight path renders elsewhere ({d13:.2f})")
