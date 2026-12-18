@@ -1655,7 +1655,10 @@ class TimelineCanvas(QWidget):
                     remove.update(x.id for x in self.pr.clips if x.group_id == c.group_id)
             self.s.select([i for i in self.s.selected if i not in remove], linked=False, grouped=False)
             return
-        if c.id not in self.s.selected or shift or alt:
+        # Alt on a clip already selected keeps the selection, so Alt+drag duplicates all of it (Premiere);
+        # a plain Alt+click still ends up selecting that one side (handled on release)
+        keep = alt and not shift and c.id in self.s.selected
+        if (c.id not in self.s.selected or shift or alt) and not keep:
             self.s.select([c.id], add=shift, linked=self.s.linked_selection and not alt, grouped=not alt)
         snap_all = {x.id: clone(x) for x in self.pr.clips}
         group = [clip for clip in self.s.selected_clips() if not self.s.track_locked(clip.track_id)]
@@ -1683,6 +1686,7 @@ class TimelineCanvas(QWidget):
             else:
                 d["pair"] = (other.id, c.id) if edge == "l" else (c.id, other.id)
         d["was_selected"] = was_selected and not shift
+        d["alt_click"] = keep
         if d["mode"] in ("trim", "ripple", "rate"):
             # các clip liên kết có cùng cạnh sẽ cắt theo
             et = c.start if edge == "l" else c.end
@@ -1890,6 +1894,30 @@ class TimelineCanvas(QWidget):
         # A long drag is a single history entry on release, even after a pause.
         self.s.changed.emit()
 
+    def _duplicate_moved(self, d):
+        """Alt+drag (Premiere): the dragged clips become new copies at the drop place and the originals go
+        back where they were; links and groups among the copies are their own."""
+        from .model import new_id
+        pr = self.pr
+        remap, ids = {}, []
+        for i in d["ids"]:
+            c = pr.clip(i)
+            if c is None:
+                continue
+            dup = clone(c)
+            dup.id = new_id()
+            if dup.link_id:
+                dup.link_id = remap.setdefault("l" + dup.link_id, new_id())
+            if dup.group_id:
+                dup.group_id = remap.setdefault("g" + dup.group_id, new_id())
+            c.__dict__.update(clone(d["orig"][i]).__dict__)
+            pr.clips.append(dup)
+            ids.append(dup.id)
+        d["ids"] = ids
+        d["overwrite"] = any(not pr.is_free(c.track_id, c.start, c.duration, set(ids))
+                             for c in (pr.clip(i) for i in ids))
+        self.s.select(ids, linked=False, grouped=False)
+
     def _restore(self, d):
         """Khôi phục trạng thái gốc trước khi áp dụng độ lệch mới (tránh sai số cộng dồn)."""
         for c in self.pr.clips:
@@ -1945,25 +1973,25 @@ class TimelineCanvas(QWidget):
             new_start = self._snap(max(0.0, o.start + dt), ignore)
             delta = new_start - o.start
             if c.kind in TIMED_KINDS:
-                delta = max(delta, -o.in_point / o.speed)
+                delta = max(delta, -pr.edge_room(o, "l"))
             delta = min(delta, o.duration - MIN_CLIP)
             left = max((x.end for x in pr.clips_on(c.track_id) if x.id not in ignore and x.end <= o.start + 1e-4),
                        default=0.0)
             delta = max(delta, left - o.start)
             c.start = o.start + delta
             c.duration = o.duration - delta
-            if c.kind in TIMED_KINDS:
-                c.in_point = o.in_point + delta * o.speed
+            c.in_point = o.edge_in_point("l", delta)
             if c.keyframes:
                 self.s._shift_keys(c, -delta)
             return delta
         new_end = self._snap(o.end + dt, ignore)
         dur = max(MIN_CLIP, new_end - o.start)
-        dur = min(dur, pr.max_duration(o))
+        dur = min(dur, o.duration + pr.edge_room(o, "r"))
         right = min((x.start for x in pr.clips_on(c.track_id) if x.id not in ignore and x.start >= o.end - 1e-4),
                     default=float("inf"))
         dur = min(dur, right - o.start)
         c.duration = max(MIN_CLIP, dur)
+        c.in_point = o.edge_in_point("r", c.duration - o.duration)
         return c.duration - o.duration
 
     def _do_trim(self, d, dt, pos):
@@ -1986,12 +2014,12 @@ class TimelineCanvas(QWidget):
         if edge == "l":
             c.start = o.start + delta
             c.duration = o.duration - delta
-            if c.kind in TIMED_KINDS:
-                c.in_point = o.in_point + delta * o.speed
+            c.in_point = o.edge_in_point("l", delta)
             if c.keyframes:
                 self.s._shift_keys(c, -delta)
         else:
             c.duration = max(MIN_CLIP, o.duration + delta)
+            c.in_point = o.edge_in_point("r", c.duration - o.duration)
 
     def _do_ripple(self, d, dt, pos):
         pr = self.pr
@@ -2001,20 +2029,20 @@ class TimelineCanvas(QWidget):
         o0 = d["orig"][c0.id]
         # ripple: cạnh phải đổi độ dài; cạnh trái giữ vị trí, đổi in_point
         if edge == "r":
-            new_dur = max(MIN_CLIP, min(o0.duration + dt, pr.max_duration(o0)))
+            new_dur = max(MIN_CLIP, min(o0.duration + dt, o0.duration + pr.edge_room(o0, "r")))
             delta = new_dur - o0.duration
             for i in ids:
                 c, o = pr.clip(i), d["orig"][i]
                 c.duration = max(MIN_CLIP, o.duration + delta)
+                c.in_point = o.edge_in_point("r", c.duration - o.duration)
             pivot = o0.end
         else:
-            delta_in = min(max(dt, -o0.in_point / o0.speed if o0.kind in TIMED_KINDS else -1e9),
+            delta_in = min(max(dt, -pr.edge_room(o0, "l") if o0.kind in TIMED_KINDS else -1e9),
                            o0.duration - MIN_CLIP)
             for i in ids:
                 c, o = pr.clip(i), d["orig"][i]
                 c.duration = o.duration - delta_in
-                if c.kind in TIMED_KINDS:
-                    c.in_point = o.in_point + delta_in * o.speed
+                c.in_point = o.edge_in_point("l", delta_in)
                 if c.keyframes:
                     self.s._shift_keys(c, -delta_in)
             delta = -delta_in
@@ -2175,6 +2203,9 @@ class TimelineCanvas(QWidget):
                 self.s.commit()
             return
         if not d["moved"]:
+            if d.get("alt_click"):
+                self.s.select([d["clip"]], linked=False, grouped=False)
+                return
             if d.get("was_selected"):
                 alt = bool(e.modifiers() & Qt.KeyboardModifier.AltModifier)
                 self.s.select([d["clip"]], linked=self.s.linked_selection and not alt, grouped=not alt)
@@ -2185,6 +2216,8 @@ class TimelineCanvas(QWidget):
             self.s.message.emit("Cannot move clips to locked or unavailable tracks.", 2500)
             self.s.changed.emit()
             return
+        if d["mode"] == "move" and e.modifiers() & Qt.KeyboardModifier.AltModifier:
+            self._duplicate_moved(d)            # Alt+drag: copies land there, the originals stay
         if d["mode"] == "move" and e.modifiers() & Qt.KeyboardModifier.ControlModifier:
             ids = set(d["ids"])
             clips = [c for c in self.pr.clips if c.id in ids]

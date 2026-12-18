@@ -917,6 +917,15 @@ class Clip:
                 hi = mid
         return self.start + lo
 
+    def edge_in_point(self, edge: str, delta: float) -> float:
+        """in_point after moving one edge by delta seconds (l: the start moves by delta; r: the duration grows
+        by delta). Reverse Speed shows the span backwards, so its In is set by the right edge."""
+        if self.kind not in TIMED_KINDS:
+            return self.in_point
+        if self.reverse:
+            return self.in_point - delta * self.speed if edge == "r" else self.in_point
+        return self.in_point + delta * self.speed if edge == "l" else self.in_point
+
     def src_time(self, t: float) -> float:
         """Sequence time -> source time: Time Remapping and speed, backwards for Reverse Speed, one frame
         for a Frame Hold. (Not clamped to the file: Renderer.source_time does that.)"""
@@ -1432,6 +1441,16 @@ class Project:
         ip = clip.in_point if in_point is None else in_point
         sp = clip.speed if speed is None else speed
         return max(0.0, (m.duration - ip) / sp)
+
+    def edge_room(self, clip: Clip, edge: str) -> float:
+        """Seconds the clip's edge can still extend over unused media (Reverse Speed swaps the two ends)."""
+        if clip.kind not in TIMED_KINDS:
+            return INF
+        head = clip.in_point / clip.speed if clip.speed > 0 else INF
+        tail = max(0.0, self.max_duration(clip) - clip.duration)
+        if clip.reverse:
+            head, tail = tail, head
+        return head if edge == "l" else tail
 
     def is_free(self, track_id: str, start: float, duration: float, ignore=()) -> bool:
         eps = 1e-4

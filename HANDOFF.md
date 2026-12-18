@@ -14,7 +14,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
-**P-37 Timeline từng frame** (`p37_test`). Paste xuống track target thấp nhất, không lên track khóa; Paste Insert (Ctrl+Shift+V) đẩy track target và track sync lock. Extract/Lift/Add Edit/Ripple Delete/Insert/Overwrite đã đúng sẵn, test khóa lại ở 29.97 DF và 25 fps.
+**P-37 Timeline từng frame** (`p37_test`). Paste xuống track target thấp nhất, không lên track khóa; Paste Insert (Ctrl+Shift+V) đẩy track target và track sync lock. Extract/Lift/Add Edit/Ripple Delete/Insert/Overwrite đã đúng sẵn, test khóa lại ở 29.97 DF và 25 fps. Bổ sung: Alt+kéo nhân bản, trim/Extract clip Reverse giữ đúng frame nguồn, key biên khi trim, Extract bỏ transition ở cạnh bị cắt. **Còn mở (P-38):** razor/trim làm đổi đường cong key bezier.
 
 **P-36 Monitor khi phát** (`p36_test`). Playback và Paused Resolution riêng, chỉ báo dropped frames, rulers và guides. Đo 60 s 1080p (offscreen, máy đang bận): rớt 2/1791 frame, seek p95 ≈ 323 ms; lệch A/V chưa đo được offscreen (cần máy thật có loa). Chưa có tiếng khi shuttle nhanh/ngược.
 

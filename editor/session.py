@@ -1287,27 +1287,47 @@ class Session(QObject):
                 self._trim_end(c, a)
             elif c.start < a:
                 self._trim_end(c, a)
+                c.trans_out = None          # its end is gone: so is the transition there (Premiere)
             else:
                 self._trim_start(c, b)
+                c.trans_in = None
 
     def _trim_end(self, c: Clip, new_end: float):
-        c.duration = max(MIN_CLIP, new_end - c.start)
+        new_dur = max(MIN_CLIP, new_end - c.start)
+        if c.kind in TIMED_KINDS and c.reverse:
+            # backwards: the clip's tail shows the start of its source span
+            if new_dur <= c.duration:
+                cut = c.remap_offset(c.duration) - c.remap_offset(new_dur)
+            else:
+                cut = -(new_dur - c.duration) * max(0.0, c.remap)
+            c.in_point = max(0.0, c.in_point + cut * c.speed)
+        c.duration = new_dur
 
     def _trim_start(self, c: Clip, new_start: float):
         d = new_start - c.start
         src = c.remap_offset(d)
         c.start = new_start
         c.duration = max(MIN_CLIP, c.duration - d)
-        if c.kind in TIMED_KINDS:
+        if c.kind in TIMED_KINDS and not c.reverse:      # backwards: the head is the end of the span
             c.in_point += src * c.speed
         self._shift_keys(c, -d)
 
     @staticmethod
     def _shift_keys(c: Clip, dt: float):
-        for attr, keys in list(c.keyframes.items()):
-            keys = [[round(k[0] + dt, 4)] + list(k[1:]) for k in keys]
-            keys = [k for k in keys if -1e-6 <= k[0] <= c.duration + 1e-6] or [[0.0, keys[0][1]]]
-            c.keyframes[attr] = keys
+        """Move the keys by dt (clip time) after a trim. Keys that leave the clip go, and a key at the new
+        edge keeps the value the animation had there, so what stays plays as before."""
+        from .model import keys_value
+        dur = c.duration
+        for attr, old in list(c.keyframes.items()):
+            moved = [[round(k[0] + dt, 4)] + list(k[1:]) for k in old]
+            keys = [k for k in moved if -1e-6 <= k[0] <= dur + 1e-6]
+            before = [k for k in moved if k[0] < -1e-6]
+            after = [k for k in moved if k[0] > dur + 1e-6]
+            if before and not (keys and abs(keys[0][0]) < 1e-4):
+                keys.insert(0, [0.0, keys_value(old, -dt)] + list(before[-1][2:3]))
+            if after and not (keys and abs(keys[-1][0] - dur) < 1e-4):
+                keys.append([round(dur, 4), keys_value(old, dur - dt)] + list(after[0][2:3]))
+            c.keyframes[attr] = keys or [[0.0, moved[0][1]]]
 
     def ripple_tracks(self, edited=None) -> set[str]:
         """Tracks that move in a ripple edit: the edited ones plus every sync-locked track (never locked ones)."""

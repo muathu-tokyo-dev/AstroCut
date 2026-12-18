@@ -289,6 +289,177 @@ pump()
 L = layout(25, T)
 check(L["V2"] == [("C", 60, 120), ("B", 120, 210)], f"the menu action does Paste Insert on the timeline ({L['V2']})")
 
+# ------------------------------------------------ mouse on the timeline: Alt+drag duplicates, Alt+click, snapping
+from PyQt6.QtCore import QEvent, QPointF, Qt
+from PyQt6.QtGui import QMouseEvent
+from PyQt6.QtWidgets import QApplication
+from editor.timeline import HEADER_W
+NM, ALT = Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.AltModifier
+
+
+def mouse(widget, typ, x, y, mods=NM):
+    btn = Qt.MouseButton.LeftButton
+    held = Qt.MouseButton.NoButton if typ == QEvent.Type.MouseButtonRelease else btn
+    QApplication.sendEvent(widget, QMouseEvent(typ, QPointF(x, y), QPointF(x, y), btn, held, mods))
+
+
+def drag(x0, y0, x1, y1, mods=NM):
+    mouse(tl, QEvent.Type.MouseButtonPress, x0, y0, mods)
+    for i in range(1, 7):
+        mouse(tl, QEvent.Type.MouseMove, x0 + (x1 - x0) * i / 6, y0 + (y1 - y0) * i / 6, mods)
+    mouse(tl, QEvent.Type.MouseButtonRelease, x1, y1, mods)
+    pump()
+
+
+R = 25.0
+p, T = fixture(R)
+s.reset(p, None)
+pump(100)
+s.set_tool("select")
+tl = w.timeline
+tl.pps, tl.offset = 100.0, 0.0                 # 4 px a frame
+tl.update()
+pump()
+rowy = {tr.id: ty + h / 2 for tr, ty, h in tl.rows()}
+X = lambda f: HEADER_W + f / R * tl.pps
+by = lambda tag: [c for c in s.project.clips if c.label == tag]
+
+s.select([])
+n0, before = s.history.index, state()
+idC = by("C")[0].id
+drag(X(60), rowy[T["V3"]], X(150), rowy[T["V3"]], ALT)
+L = layout(R, T)
+copies = [c for c in by("C") if c.id != idC]
+check(L["V3"] == [("C", 30, 90), ("C", 120, 180)] and s.project.clip(idC) is not None,
+      f"Alt+drag duplicates: the original stays, the copy lands at the drop place ({L['V3']})")
+check(len(copies) == 1 and s.selected == [copies[0].id] and s.history.index - n0 == 1,
+      f"…the copy alone is selected, 1 undo step ({len(s.selected)} selected, {s.history.index - n0} steps)")
+undo_back(before, "Alt+drag duplicate")
+
+s.select([])
+mouse(tl, QEvent.Type.MouseButtonPress, X(20), rowy[T["V1"]])
+mouse(tl, QEvent.Type.MouseButtonRelease, X(20), rowy[T["V1"]])
+pump()
+A0, a0 = by("A")[0], by("a")[0]
+check(sorted(s.selected) == sorted([A0.id, a0.id]), "a click on a linked clip selects video and audio")
+drag(X(20), rowy[T["V1"]], X(170), rowy[T["V1"]], ALT)
+L = layout(R, T)
+newA = [c for c in by("A") if c.id != A0.id]
+newa = [c for c in by("a") if c.id != a0.id]
+check(L["V1"] == [("A", 0, 120), ("A", 150, 270)] and L["A1"] == [("a", 0, 120), ("a", 150, 270)],
+      f"Alt+drag of a selected linked clip duplicates video and audio ({L['V1']} / {L['A1']})")
+check(newA and newa and newA[0].link_id and newA[0].link_id == newa[0].link_id != A0.link_id
+      and A0.link_id == a0.link_id, "…the copies are linked to each other, the originals keep their link")
+undo_back(before, "Alt+drag linked duplicate")
+
+s.select([])
+mouse(tl, QEvent.Type.MouseButtonPress, X(20), rowy[T["V1"]], ALT)
+mouse(tl, QEvent.Type.MouseButtonRelease, X(20), rowy[T["V1"]], ALT)
+pump()
+check(s.selected == [by("A")[0].id], "Alt+click selects one side of a linked clip")
+s.select([by("A")[0].id], linked=True)
+mouse(tl, QEvent.Type.MouseButtonPress, X(20), rowy[T["V1"]], ALT)
+mouse(tl, QEvent.Type.MouseButtonRelease, X(20), rowy[T["V1"]], ALT)
+pump()
+check(s.selected == [by("A")[0].id], "…also when both sides were selected")
+
+s.snapping = True
+drag(X(100), rowy[T["V2"]], X(161), rowy[T["V2"]])
+check(layout(R, T)["V2"] == [("B", 120, 210)], f"Snapping on: the clip start snaps to the edit at frame 120 ({layout(R, T)['V2']})")
+undo_back(before, "Snapped move")
+s.snapping = False
+drag(X(100), rowy[T["V2"]], X(161), rowy[T["V2"]])
+check(layout(R, T)["V2"] == [("B", 121, 211)], f"Snapping off: the clip lands where it was dropped ({layout(R, T)['V2']})")
+undo_back(before, "Unsnapped move")
+s.snapping = True
+
+# ------------------------------------------------ frame accuracy with Reverse, Frame Hold and Time Remapping
+for nominal, label in ((29.97, "29.97 DF"), (25.0, "25 fps")):
+    rate = exact_rate(nominal)
+    F = 1 / rate
+    p, T = fixture(nominal)
+    cl = {c.label: c for c in p.clips}
+    cl["A"].reverse = True
+    cl["A"].trans_in = {"type": "cross", "dur": 10 * F}
+    cl["A"].trans_out = {"type": "cross", "dur": 10 * F}
+    for tag, kw in (("B", {"hold": 1.0}), ("C", {"keyframes": {"remap": [[0.0, 1.0, "linear"], [40 * F, 0.5, "linear"]]}})):
+        old = cl[tag]
+        new = Clip("video", old.track_id, old.start, old.duration, path=src, **kw)
+        new.label = tag
+        p.clips[p.clips.index(old)] = new
+    s.reset(p, None)
+    pump(100)
+    vt = [T["V1"], T["V2"], T["V3"]]
+
+    def srcmap():
+        out = {}
+        for tid in vt:
+            for c in s.project.clips_on(tid):
+                f0, f1 = round(c.start * rate), round(c.end * rate)
+                for f in range(f0, f1):
+                    out[(tid, f)] = c.src_time((f + 0.5) * F)
+        return out
+
+    m0 = srcmap()
+    names = {v: k for k, v in T.items()}
+
+    def same(a, b):
+        # the same source frame: Time Remapping integrates numerically (well under a quarter frame)
+        return a is not None and abs(a - b) < 0.25 / 30
+    target(T, "V1", "V2", "V3")
+    before = state()
+    for fr in (45, 75):
+        s.set_playhead(fr * F)
+        s.razor(s.playhead)
+    pump()
+    m1 = srcmap()
+    bad = [(names[k[0]], k[1], m0[k], m1.get(k)) for k in m0 if not same(m1.get(k), m0[k])]
+    check(not bad, f"[{label}] Add Edit on reversed / held / remapped clips: every frame shows the same source {bad[:4]}")
+    A = sorted((c for c in s.project.clips if c.track_id == T["V1"]), key=lambda c: c.start)
+    check(A[0].trans_in and not A[0].trans_out and A[-1].trans_out and not A[-1].trans_in
+          and all(not (c.trans_in or c.trans_out) for c in A[1:-1]),
+          f"[{label}] Add Edit: the transitions stay at the clip's outer edges")
+    undo_back(before, f"[{label}] Add Edit (reverse/hold/remap)")
+
+    s.project.in_point, s.project.out_point = 30 * F, 60 * F
+    s.commit()
+    before = state()
+    s.extract()
+    pump()
+    m1 = srcmap()
+    bad = [(names[tid], f, v, m1.get((tid, f if f < 30 else f - 30))) for (tid, f), v in m0.items()
+           if not 30 <= f < 60 and not same(m1.get((tid, f if f < 30 else f - 30)), v)]
+    check(not bad, f"{bad[:4]} " + f"[{label}] Extract on reversed / held / remapped clips: the frames after the gap move up unchanged")
+    undo_back(before, f"[{label}] Extract (reverse/hold/remap)")
+
+    s.project.in_point, s.project.out_point = 100 * F, 130 * F
+    s.commit()
+    before = state()
+    s.extract()
+    pump()
+    A = [c for c in s.project.clips if c.track_id == T["V1"]]
+    check(len(A) == 1 and A[0].trans_in and not A[0].trans_out,
+          f"[{label}] Extract over a clip end removes its transition there (Premiere), the other edge keeps its own")
+    undo_back(before, f"[{label}] Extract over a transition")
+    s.project.in_point = s.project.out_point = -1.0
+    s.commit()
+
+    # trimming a reversed clip with the mouse keeps the frames that stay
+    tl.pps, tl.offset = 100.0, 0.0
+    tl.update()
+    pump()
+    rowy = {tr.id: ty + h / 2 for tr, ty, h in tl.rows()}
+    X = lambda f: HEADER_W + f * F * tl.pps
+    s.select([])
+    for edge, x0, x1, keep in (("Out", X(120) - 2, X(100), range(0, 100)), ("In", X(0) + 2, X(20), range(20, 120))):
+        before = state()
+        drag(x0, rowy[T["V1"]], x1, rowy[T["V1"]], ALT)        # Alt: the video alone
+        m1 = srcmap()
+        bad = [f for f in keep if not same(m1.get((T["V1"], f)), m0[(T["V1"], f)])]
+        A = [c for c in s.project.clips if c.track_id == T["V1"]]
+        check(len(A) == 1 and not bad, f"[{label}] Trim {edge} of a reversed clip: the frames that stay show the same source ({bad[:3]})")
+        undo_back(before, f"[{label}] Trim {edge} (reverse)")
+
 s.dirty = False
 w.close()
 pump()
