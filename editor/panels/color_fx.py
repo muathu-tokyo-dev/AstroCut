@@ -13,25 +13,10 @@ from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QGridLay
 
 from .. import theme
 from ..color import LUMETRI_DEFAULTS, PRESETS, apply_lumetri, lumetri_params, match_curves
-from ..effects import EFFECT_CATEGORIES, EFFECT_DEFS
-from ..model import TRANSITIONS
 from ..session import Session
 from ..timeline import EFFECT_MIME
 from ..widgets import Section, gradient_slider_style, sub_label, value_label
 from .color_widgets import CHANNEL_COLORS, ColorWheel, CurveEditor
-
-# a folder is (name, [children]); a leaf is (key, name)
-EFFECT_TREE = [
-    ("Color Presets", [(f"lumetri:{n}", n) for n in PRESETS if n != "Original"]),
-    ("Audio Effects", [("audio:dialogue", "Dialogue – denoise & clarity"),
-                           ("audio:denoise", "DeNoise"),
-                           ("audio:music_duck", "Music – Auto Ducking")]),
-    ("Audio Transitions", [("afade", "Constant Power")]),
-    ("Video Effects", [(cat, [(f"vfx:{k}", d["name"]) for k, d in EFFECT_DEFS.items() if d["cat"] == cat])
-                       for cat in EFFECT_CATEGORIES]),
-    ("Video Transitions", [(f"trans:{k}", v) for k, v in TRANSITIONS.items()]),
-]
-
 
 class _EffectTree(QTreeWidget):
     def mimeData(self, items):
@@ -44,15 +29,30 @@ class _EffectTree(QTreeWidget):
         return [EFFECT_MIME]
 
 
+PATH_ROLE = Qt.ItemDataRole.UserRole + 1        # folder: its path ("Video Effects/Distort"); leaf: its folder's
+KIND_COLORS = {"video_effect": "#9ab", "audio_effect": "#7c9", "video_transition": "#c9b0e0",
+               "audio_transition": "#7cb8a0", "color_preset": "#e08a6a", "preset": "#e0b050"}
+FAV_COLOR = "#f2c94c"
+
+
 class EffectsPanel(QWidget):
+    """Effects panel: Favorites, Recently Used, Presets, then the built-in folders of fx_registry. Search
+    matches names, keywords, folders and types; the tooltip gives the type and a description."""
     applyRequested = pyqtSignal(str)
+    message = pyqtSignal(str, int)
 
     def __init__(self):
         super().__init__()
+        self._expanded = None           # folder path -> open, kept across rebuilds (None: defaults)
+        self._last_q = ""
+        self._text_hook = None          # tests: callable(title, label, text) -> str | None
+        self._file_hook = None          # tests: callable("open" | "save", title) -> path | None
+        self._confirm_hook = None       # tests: callable(title, text) -> bool
         v = QVBoxLayout(self)
         v.setContentsMargins(4, 4, 4, 4)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search effects…")
+        self.search.setPlaceholderText("Search effects, presets and transitions…")
+        self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.build)
         v.addWidget(self.search)
         self.tree = _EffectTree()
@@ -64,57 +64,222 @@ class EffectsPanel(QWidget):
         self.tree.customContextMenuRequested.connect(self._menu)
         v.addWidget(self.tree, 1)
         hint = QLabel("Drag an effect onto a clip in the timeline (drop near a clip edge for transitions), "
-                      "or select a clip and double-click the effect.")
+                      "or select clips and double-click the effect. Right-click: Favorites, presets.")
         hint.setWordWrap(True)
         hint.setObjectName("Dim")
         v.addWidget(hint)
         self.build()
 
+    # ------------------------------------------------------------------ tree
+    def _save_view(self):
+        if self._last_q or self.tree.topLevelItemCount() == 0:
+            return                      # a search opens everything: keep the state from before it
+        state = {}
+        stack = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+        while stack:
+            n = stack.pop()
+            if n.childCount():
+                state[n.data(0, PATH_ROLE)] = n.isExpanded()
+                stack += [n.child(i) for i in range(n.childCount())]
+        self._expanded = state
+
+    def folder_item(self, path: str):
+        """The tree item of folder `path` ("Video Effects/Distort"), or None."""
+        stack = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+        while stack:
+            n = stack.pop()
+            if n.childCount():
+                if n.data(0, PATH_ROLE) == path:
+                    return n
+                stack += [n.child(i) for i in range(n.childCount())]
+        return None
+
     def build(self):
-        from .. import fx_presets
-        q = self.search.text().strip().lower()
+        from .. import fx_registry as reg
+        q = self.search.text().strip()
+        self._save_view()
+        sb = self.tree.verticalScrollBar().value()
+        cur = self.tree.currentItem()
+        cur_key = (cur.data(0, Qt.ItemDataRole.UserRole), cur.data(0, PATH_ROLE)) if cur is not None else None
         self.tree.clear()
-        presets = [(f"preset:{p['name']}", p["name"]) for p in fx_presets.load()]
-        def folder(name, items):
+        favs = set(reg.favorites())
+        restore = None
+
+        def folder(name, items, parent_path):
+            nonlocal restore
+            path = f"{parent_path}/{name}" if parent_path else name
             node = QTreeWidgetItem([name])
             node.setIcon(0, theme.icon("folder", 16, "#e0b050"))
             node.setFlags(node.flags() & ~Qt.ItemFlag.ItemIsDragEnabled)
-            for a, b in items:
-                if isinstance(b, list):          # sub-folder
-                    sub = folder(a, b)
+            node.setData(0, PATH_ROLE, path)
+            for x in items:
+                if isinstance(x, tuple):                 # sub-folder
+                    sub = folder(x[0], x[1], path)
                     if sub is not None:
                         node.addChild(sub)
                     continue
-                if q and q not in b.lower():
+                if not x.matches(q):
                     continue
-                it = QTreeWidgetItem([b])
-                it.setData(0, Qt.ItemDataRole.UserRole, a)
-                it.setIcon(0, theme.icon("new", 14, "#9ab"))
+                it = QTreeWidgetItem([x.name])
+                it.setData(0, Qt.ItemDataRole.UserRole, x.id)
+                it.setData(0, PATH_ROLE, path)
+                it.setToolTip(0, x.tooltip() + ("\n★ Favorite" if x.id in favs else ""))
+                it.setIcon(0, theme.icon("preset" if x.kind in ("preset", "color_preset") else "fx", 14,
+                                         FAV_COLOR if x.id in favs else KIND_COLORS.get(x.kind, "#9ab")))
                 node.addChild(it)
+                if cur_key == (x.id, path):
+                    restore = it
             return node if node.childCount() else None
 
-        for cat, items in ([("Presets", presets)] if presets else []) + EFFECT_TREE:
-            top = folder(cat, items)
-            if top is not None:
-                self.tree.addTopLevelItem(top)
-                top.setExpanded(bool(q) or cat == "Video Transitions")
-                if q:                            # searching: open every sub-folder with a match
-                    stack = [top]
-                    while stack:
-                        n = stack.pop()
-                        n.setExpanded(True)
-                        stack += [n.child(i) for i in range(n.childCount()) if n.child(i).childCount()]
+        def entries(ids):
+            return [e for e in (reg.get(k) for k in ids) if e is not None]
+
+        sections = [("Favorites", entries(reg.favorites())), ("Recently Used", entries(reg.recently_used())),
+                    ("Presets", reg.preset_entries())] + reg.tree()
+        for name, items in sections:
+            top = folder(name, items, "")
+            if top is None:
+                continue
+            self.tree.addTopLevelItem(top)
+            stack = [top]
+            while stack:
+                n = stack.pop()
+                p = n.data(0, PATH_ROLE)
+                if q:
+                    n.setExpanded(True)                  # searching: open every folder with a match
+                elif self._expanded is not None and p in self._expanded:
+                    n.setExpanded(self._expanded[p])
+                else:
+                    n.setExpanded(p in ("Favorites", "Recently Used", "Presets", "Video Transitions"))
+                stack += [n.child(i) for i in range(n.childCount()) if n.child(i).childCount()]
+        self._last_q = q
+        if restore is not None:
+            self.tree.setCurrentItem(restore)
+        if not q:
+            self.tree.verticalScrollBar().setValue(sb)
+
+    # ------------------------------------------------------------------ actions
+    def _ask_text(self, title, label, text):
+        if self._text_hook is not None:
+            return self._text_hook(title, label, text)
+        from PyQt6.QtWidgets import QInputDialog
+        val, ok = QInputDialog.getText(self, title, label, text=text)
+        return val if ok else None
+
+    def _ask_file(self, mode, title, name=""):
+        if self._file_hook is not None:
+            return self._file_hook(mode, title)
+        from .. import fx_presets
+        if mode == "save":
+            path, _ = QFileDialog.getSaveFileName(self, title, name + ".acpreset", fx_presets.FILE_FILTER)
+        else:
+            path, _ = QFileDialog.getOpenFileName(self, title, "", fx_presets.FILE_FILTER)
+        return path or None
+
+    def _confirm(self, title, text):
+        if self._confirm_hook is not None:
+            return bool(self._confirm_hook(title, text))
+        from PyQt6.QtWidgets import QMessageBox
+        box = QMessageBox(QMessageBox.Icon.Question, title, text, parent=self)
+        ok = box.addButton("Delete", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        return box.clickedButton() is ok
+
+    def toggle_favorite(self, key):
+        from .. import fx_registry as reg
+        on = not reg.is_favorite(key)
+        reg.set_favorite(key, on)
+        e = reg.get(key)
+        self.message.emit(f"{e.name if e else key} {'added to' if on else 'removed from'} Favorites.", 3000)
+        self.build()
+
+    def clear_recent(self):
+        from .. import fx_registry as reg
+        reg.clear_recent()
+        self.build()
+
+    def rename_preset(self, name, new=None):
+        from .. import fx_presets
+        if new is None:
+            new = self._ask_text("Rename Preset", "Preset name:", name)
+            if new is None:
+                return False
+        if not fx_presets.rename(name, new):
+            self.message.emit(f"Can't rename the preset: \"{new.strip()}\" is empty or already used.", 5000)
+            return False
+        self.build()
+        return True
+
+    def delete_preset(self, name):
+        from .. import fx_presets
+        if not self._confirm("Delete Preset", f"Delete the effect preset \"{name}\"?\nClips that use it keep "
+                                              "their effects."):
+            return False
+        ok = fx_presets.remove(name)
+        self.build()
+        return ok
+
+    def export_presets(self, names, path=None):
+        from .. import fx_presets
+        if path is None:
+            path = self._ask_file("save", "Export Presets", names[0] if len(names) == 1 else "Effect Presets")
+            if not path:
+                return 0
+        try:
+            n = fx_presets.export_file(names, path)
+        except OSError as ex:
+            self.message.emit(f"Export failed: {ex}", 6000)
+            return 0
+        self.message.emit(f"Exported {n} preset{'s' if n != 1 else ''} to {os.path.basename(path)}.", 4000)
+        return n
+
+    def import_presets(self, path=None):
+        from .. import fx_presets
+        if path is None:
+            path = self._ask_file("open", "Import Presets")
+            if not path:
+                return []
+        try:
+            added = fx_presets.import_file(path)
+        except ValueError as ex:
+            self.message.emit(f"Import failed: {ex}", 6000)
+            return []
+        missing = sorted({t for n in added for t in fx_presets.missing_types(n)})
+        msg = f"Imported {len(added)} preset{'s' if len(added) != 1 else ''}"
+        if missing:
+            msg += f" (effects this version doesn't have are skipped when applied: {', '.join(missing)})"
+        self.message.emit(msg + ".", 6000)
+        self.build()
+        return added
 
     def _menu(self, pos):
+        from PyQt6.QtWidgets import QMenu
+        from .. import fx_presets, fx_registry as reg
         it = self.tree.itemAt(pos)
         key = it.data(0, Qt.ItemDataRole.UserRole) if it is not None else None
-        if not key or not key.startswith("preset:"):
-            return
-        from PyQt6.QtWidgets import QMenu
-        from .. import fx_presets
+        path = it.data(0, PATH_ROLE) if it is not None else None
         m = QMenu(self)
-        m.addAction("Apply to Selected Clip", lambda: self.applyRequested.emit(key))
-        m.addAction("Delete Preset", lambda: (fx_presets.remove(key[7:]), self.build()))
+        if key:
+            m.addAction("Apply to Selected Clips", lambda: self.applyRequested.emit(key))
+            m.addSeparator()
+            m.addAction("Remove from Favorites" if reg.is_favorite(key) else "Add to Favorites",
+                        lambda: self.toggle_favorite(key))
+            if key.startswith("preset:"):
+                name = key[7:]
+                m.addSeparator()
+                m.addAction("Rename Preset…", lambda: self.rename_preset(name))
+                m.addAction("Export Preset…", lambda: self.export_presets([name]))
+                m.addAction("Delete Preset", lambda: self.delete_preset(name))
+        elif path == "Recently Used":
+            m.addAction("Clear Recently Used", self.clear_recent)
+        m.addSeparator()
+        m.addAction("Import Presets…", self.import_presets)
+        names = [p["name"] for p in fx_presets.load()]
+        if names:
+            m.addAction("Export All Presets…", lambda: self.export_presets(names))
         m.exec(self.tree.viewport().mapToGlobal(pos))
 
     def _dbl(self, it, col):

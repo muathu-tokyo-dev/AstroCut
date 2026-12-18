@@ -1652,6 +1652,8 @@ class EffectControls(QWidget):
             name, ok = QInputDialog.getText(self, "Save Preset", "Preset name:", text=default)
             if not ok:
                 return None
+            if fx_presets.get(name.strip()) is not None and not self.confirm_replace_preset(name.strip()):
+                return None
         p = fx_presets.save(name, c, fids)
         if p is not None:
             fx = getattr(self.ctl, "effects", None)
@@ -1866,6 +1868,20 @@ class EffectControls(QWidget):
         if key.startswith("@a:"):
             name = f"Audio › {name}"
         return name
+
+    def confirm_replace_preset(self, name):
+        """Save Preset with the name of an existing preset updates it: ask first (Cancel is the default)."""
+        title = "Replace Preset"
+        text = f"A preset named \"{name}\" already exists.\nReplace it with the selected effects?"
+        if self._confirm_hook is not None:
+            return bool(self._confirm_hook(title, text))
+        box = QMessageBox(QMessageBox.Icon.Question, title, text, parent=self)
+        ok = box.addButton("Replace", QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        return box.clickedButton() is ok
 
     def confirm_clear_keys(self, name, n):
         """Turning the stopwatch off deletes the keyframes: ask first (Cancel is the default and Esc)."""

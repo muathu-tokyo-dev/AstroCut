@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (71 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (72 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -52,6 +52,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | Media & items | o1 | Media Offline: item/clip đỏ, khung đỏ, tiếng câm, không thả/đặt/mở được; Link Media (Locate, tự nối cùng thư mục, Search Folder, Remove Missing + undo/redo), lưu/mở, cảnh báo Export, file trở lại |
 | | o2 | New Item synthetic (hộp thoại → Project panel); render bars/matte/black/transparent/leader; tone 1 kHz −20 dBFS, 2-pop đúng 9 s; sửa item → mọi clip theo; trim clip hẹp, menu clip, Properties |
 | Hiệu ứng & hình | p3 / p4 | Ô số kéo, Anchor, Blend, nội suy; Curves, Wheels |
+| | c1 | Registry hiệu ứng (đủ mục, id duy nhất, loại/mô tả/version, `accepts`), alias type khi mở dự án/preset cũ, type lạ giữ qua lưu/mở; Effects panel: Favorites, Recently Used (10, xóa), tìm theo từ khóa, tooltip, giữ thư mục mở/đóng qua rebuild + tìm; áp nhiều clip = 1 undo + báo bỏ qua; preset: cập nhật tại chỗ, hỏi khi trùng tên, đổi tên (theo Favorites), xóa (Cancel), export/import `.acpreset` (trùng tên, file sai), effect lạ bị bỏ qua + báo, key cắt theo clip ngắn; settings lưu qua panel mới |
 | | h1 / h2 / h3 | Tay xoay, Comparison View; HSL Secondary, Color Match; Mask, Time Remapping |
 | | m4 / m5 | Hiệu ứng video; Graphics Layers |
 | | k1 / k2 / k7 | Keyframe mask + tay nắm; Ultra Key + 8 hiệu ứng, preset, eyedropper, kéo thứ tự; Pen Bezier |

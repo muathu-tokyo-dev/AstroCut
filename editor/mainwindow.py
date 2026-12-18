@@ -52,7 +52,7 @@ WORKSPACES = ["Assembly", "Editing", "Color", "Effects", "Audio", "Graphics", "C
 METER_RATE = 50   # mức âm mỗi giây
 
 
-VFX_KINDS = ("video", "image", "text", "shape", "color", "adjust", "nest", "bars", "leader")   # clip kinds that take video effects
+from .fx_registry import VFX_KINDS   # clip kinds that take video effects
 
 
 class MainWindow(QMainWindow):
@@ -952,6 +952,7 @@ class MainWindow(QMainWindow):
         self.program.proxy.toggled.connect(self._toggle_proxy)
         self.source.loaded.connect(lambda _: self.update_panel_titles())
         self.effects.applyRequested.connect(self.apply_effect)
+        self.effects.message.connect(lambda m, ms: self.statusBar().showMessage(m, ms))
         self.graphics_panel.newGraphic.connect(self.new_item)
         self.captions.importSrt.connect(self.import_srt)
         self.captions.exportSrt.connect(self.export_srt)
@@ -1709,9 +1710,20 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Warp Stabilizer: analyzed {len(data['traj'])} frames.", 4000)
         self.effect_controls.rebuild()
 
-    def apply_effect_to(self, c: Clip, key: str, at_start: bool = True):
+    def apply_effect_to(self, c: Clip, key: str, at_start: bool = True, commit: bool = True) -> bool:
+        """Put the Effects panel item `key` (an fx_registry id) on clip c. commit=False: part of a batch
+        (apply_effect) that selects, commits and reports once. Returns whether anything was applied."""
+        from . import fx_registry
+        key = fx_registry.canonical_id(key)
         targets_audio = [x for x in self.s.project.linked(c) if x.kind == "audio"]
         tgt = c
+
+        note = ""
+
+        def refuse(msg):
+            if commit:
+                self.statusBar().showMessage(msg, 4000)
+            return False
         if key.startswith("trans:"):
             k = key.split(":", 1)[1]
             if c.kind == "audio":
@@ -1719,15 +1731,15 @@ class MainWindow(QMainWindow):
             else:
                 setattr(c, "trans_in" if at_start else "trans_out", {"type": k, "dur": 1.0})
         elif key == "afade":
+            if not (targets_audio if c.kind != "audio" else [c]):
+                return refuse("Audio transitions go on audio clips (or video clips with linked audio).")
             for a in (targets_audio if c.kind != "audio" else [c]):
                 setattr(a, "audio_fade_in" if at_start else "audio_fade_out", 1.0)
         elif key.startswith("vfx:"):
             k = key.split(":", 1)[1]
             tgt = c if c.kind != "audio" else next((x for x in self.s.project.linked(c) if x.kind != "audio"), None)
             if k not in EFFECT_DEFS or tgt is None or tgt.kind not in VFX_KINDS:
-                self.statusBar().showMessage("Video effects go on video, image, text, shape or adjustment layers.",
-                                             4000)
-                return
+                return refuse("Video effects go on video, image, text, shape or adjustment layers.")
             tgt.effects.append(new_effect(k, new_id()))
             if k == "warp_stabilizer":
                 if tgt.kind == "video":
@@ -1737,15 +1749,24 @@ class MainWindow(QMainWindow):
         elif key.startswith("preset:"):
             from . import fx_presets
             tgt = c if c.kind != "audio" else next((x for x in self.s.project.linked(c) if x.kind != "audio"), None)
-            if tgt is None or tgt.kind not in VFX_KINDS or not fx_presets.apply(tgt, key[7:]):
-                self.statusBar().showMessage("Effect presets go on video, image, text, shape or adjustment layers.",
-                                             4000)
-                return
+            if fx_presets.get(key[7:]) is None:
+                return refuse(f"The preset \"{key[7:]}\" no longer exists.")
+            if tgt is None or tgt.kind not in VFX_KINDS:
+                return refuse("Effect presets go on video, image, text, shape or adjustment layers.")
+            if not fx_presets.apply(tgt, key[7:]):
+                return refuse(f"The preset \"{key[7:]}\" has no effect this version can apply.")
+            lost = fx_presets.missing_types(key[7:])
+            if lost:
+                note = (f"Preset applied without {len(lost)} effect{'s' if len(lost) != 1 else ''} this version "
+                        f"doesn't have: {', '.join(lost)}.")
         elif key.startswith("lumetri:"):
-            if c.kind in ("video", "image", "adjust"):
-                c.lumetri = dict(PRESETS[key.split(":", 1)[1]])
+            if c.kind not in fx_registry.COLOR_KINDS or key[8:] not in PRESETS:
+                return refuse("Color presets go on video, image or adjustment layers.")
+            c.lumetri = dict(PRESETS[key.split(":", 1)[1]])
         elif key.startswith("audio:"):
             k = key.split(":", 1)[1]
+            if not (targets_audio if c.kind != "audio" else [c]):
+                return refuse("Audio effects go on audio clips (or video clips with linked audio).")
             for a in (targets_audio if c.kind != "audio" else [c]):
                 if k == "dialogue":
                     a.role, a.denoise, a.enhance = "dialogue", max(a.denoise, 0.3), True
@@ -1753,32 +1774,73 @@ class MainWindow(QMainWindow):
                     a.role, a.denoise = "dialogue", max(a.denoise, 0.5)
                 elif k == "music_duck":
                     a.role, a.duck = "music", True
+        else:
+            return refuse("Unknown effect.")
+        self._effect_used(key)
+        if not commit:
+            return True
         # the clip that got the effect is selected, so Effect Controls shows the effect to adjust it
         if tgt.id not in self.s.selected:
             self.s.select([tgt.id])
         self.s.commit()
         self.effect_controls.rebuild()
-        if key.startswith("trans:") and self.s.project.transition_short(c):
+        if note:
+            self.statusBar().showMessage(note, 8000)
+        elif key.startswith("trans:") and self.s.project.transition_short(c):
             self.statusBar().showMessage("Insufficient media: the file ends before the transition does, so its "
                                          "last / first frames repeat (red stripes). Trim the clips to leave room.", 8000)
         else:
             self.statusBar().showMessage("Effect applied", 2000)
+        return True
+
+    def _effect_used(self, key):
+        """Recently Used in the Effects panel (rebuilt when the panel is next idle, not per clip)."""
+        from . import fx_registry
+        fx_registry.note_used(key)
+        if not getattr(self, "_fx_recent_pending", False):
+            self._fx_recent_pending = True
+
+            def done():
+                self._fx_recent_pending = False
+                self.effects.build()
+            QTimer.singleShot(0, done)
 
     def apply_effect(self, key):
+        """Apply an Effects panel item to every selected clip it fits: one undo step for all of them."""
+        from . import fx_registry
         clips = self.s.selected_clips()
         if not clips:
             self.statusBar().showMessage("Select a clip in the timeline first, or drag the effect onto a clip.", 4000)
             return
-        seen = set()
+        entry = fx_registry.get(key)
+        name = entry.name if entry is not None else key
+        seen, done, skipped = set(), 0, 0
         for c in clips:
-            if key.startswith("vfx:") and c.kind == "audio" and any(x.kind != "audio" for x in clips):
-                continue                       # the linked video clip gets it
+            partners = {x.id for x in self.s.project.linked(c) if x.kind != "audio"}
+            if key.startswith(("vfx:", "preset:")) and c.kind == "audio" and any(x.id in partners for x in clips):
+                continue                       # the linked video clip (also selected) gets it
             if key.startswith(("audio:", "afade")) and c.link_id:
                 if c.link_id in seen:
                     continue
                 seen.add(c.link_id)
             near_start = abs(self.s.playhead - c.start) <= abs(self.s.playhead - c.end)
-            self.apply_effect_to(c, key, near_start)
+            if len(clips) == 1:
+                self.apply_effect_to(c, key, near_start)
+                return
+            if self.apply_effect_to(c, key, near_start, commit=False):
+                done += 1
+            else:
+                skipped += 1
+        if not done:
+            kind = entry.kind_label.lower() + "s" if entry is not None else "effects"
+            self.statusBar().showMessage(f"{name}: none of the selected clips takes {kind}.", 5000)
+            return
+        self.s.commit()
+        self.effect_controls.rebuild()
+        msg = f"Applied {name} to {done} clip{'s' if done != 1 else ''}"
+        if skipped:
+            msg += f"; skipped {skipped} that can't take it"
+        self.statusBar().showMessage(msg + ".", 5000)
 
     def apply_transition(self, kind, where):
         for c in self.s.selected_clips():

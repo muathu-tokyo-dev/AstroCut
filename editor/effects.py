@@ -112,6 +112,50 @@ EFFECT_DEFS = {
                    _num("softness", "Softness", 0, 500, 10.0, 1, 1, " px"),
                    {"key": "shadow_only", "label": "Shadow Only", "kind": "bool", "default": False}]},
 }
+# registry metadata (fx_registry / Effects panel): description, search keywords; "version" of the parameter set
+_INFO = {
+    "gaussian_blur": ("Blurs the image evenly; can blur only horizontally or vertically.", ("soft", "defocus", "blur")),
+    "sharpen": ("Increases contrast at edges to make the image look crisper.", ("detail", "crisp", "unsharp")),
+    "crop": ("Trims the edges of the layer, with an optional feathered edge.", ("trim", "edge", "letterbox")),
+    "mirror": ("Reflects the image across a line through a center point.", ("reflect", "flip", "symmetry")),
+    "lens_distortion": ("Bends the image like a wide-angle or fisheye lens.", ("fisheye", "barrel", "warp")),
+    "black_white": ("Turns the image into grayscale.", ("grayscale", "monochrome", "desaturate", "bw")),
+    "tint": ("Maps dark and light tones to two colors.", ("duotone", "colorize", "monochrome")),
+    "transform": ("Moves, scales, skews and rotates the layer inside the effect stack, with its own opacity.",
+                  ("position", "scale", "skew", "rotate", "move")),
+    "warp_stabilizer": ("Analyzes the clip and smooths camera shake.", ("shake", "stabilize", "steady", "jitter")),
+    "ultra_key": ("Removes a key color (green / blue screen) with matte and spill controls.",
+                  ("chroma", "green screen", "blue screen", "keying", "matte", "transparent")),
+    "brightness_contrast": ("Adjusts the brightness and contrast of the whole image.",
+                            ("exposure", "light", "levels")),
+    "invert": ("Inverts the colors of the image.", ("negative", "reverse")),
+    "mosaic": ("Fills the image with solid-color blocks.", ("pixelate", "censor", "blocks", "blur face")),
+    "posterize": ("Reduces the number of tone levels in each channel.", ("levels", "cartoon", "banding")),
+    "find_edges": ("Outlines the edges of the image like a drawing.", ("outline", "sketch", "lines")),
+    "noise": ("Adds random grain that changes every frame.", ("grain", "film", "static")),
+    "drop_shadow": ("Draws a soft shadow behind the layer's alpha.", ("shadow", "depth")),
+}
+for _k, _d in EFFECT_DEFS.items():
+    _d.setdefault("version", 1)
+    _d["desc"], _d["keywords"] = _INFO.get(_k, ("", ()))
+
+# effect types renamed in a later version: old type -> current type (projects and presets keep the old one
+# until they are saved; every lookup goes through canonical_type)
+EFFECT_ALIASES: dict[str, str] = {}
+
+
+def canonical_type(kind: str) -> str:
+    return EFFECT_ALIASES.get(kind, kind)
+
+
+def migrate(effects_list: list) -> None:
+    """Rename aliased effect types in place (a project or preset from an older version). Types this version
+    does not know stay as they are: they are kept and saved, but not drawn."""
+    for e in effects_list:
+        if isinstance(e, dict) and e.get("type") in EFFECT_ALIASES:
+            e["type"] = EFFECT_ALIASES[e["type"]]
+
+
 EFFECT_CATEGORIES = ("Blur & Sharpen", "Channel", "Color Correction", "Distort", "Image Control", "Keying",
                      "Noise & Grain", "Perspective", "Stylize", "Transform")
 

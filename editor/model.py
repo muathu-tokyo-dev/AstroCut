@@ -1133,6 +1133,10 @@ class Project:
             tracks.append(build(Track, t))
         self.tracks = tracks or default_tracks()
         self.clips = [build(Clip, c) for c in d.get("clips", [])]
+        from .effects import EFFECT_ALIASES, migrate
+        if EFFECT_ALIASES:                  # effect types renamed since the project was saved
+            for c in self.clips:
+                migrate(c.effects)
         self.markers = cp(d.get("markers", []))
         self.in_point = d.get("in_point", -1.0)
         self.out_point = d.get("out_point", -1.0)

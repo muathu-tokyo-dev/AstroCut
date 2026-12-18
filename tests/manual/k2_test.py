@@ -182,8 +182,8 @@ check(p is not None and [e["type"] for e in p["effects"]] == ["ultra_key", "drop
       "preset keeps stack order")
 check(fx_presets.get("Green + Shadow") is not None, "preset stored in the (test) settings")
 cats = [w.effects.tree.topLevelItem(i).text(0) for i in range(w.effects.tree.topLevelItemCount())]
-check(cats and cats[0] == "Presets", "Effects panel shows a Presets folder")
-item = w.effects.tree.topLevelItem(0).child(0)
+check(cats[:2] == ["Recently Used", "Presets"], "Effects panel shows a Presets folder (after Recently Used)")
+item = w.effects.folder_item("Presets").child(0)
 check(item.data(0, Qt.ItemDataRole.UserRole) == "preset:Green + Shadow", "preset item key")
 other = Clip("color", v1.id, 4.0, 3.0, fill="#808080")
 pr().clips.append(other)
