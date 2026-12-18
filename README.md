@@ -29,6 +29,7 @@ Kéo tiêu đề để ghép panel hoặc tách thành cửa sổ riêng. Viền
 | Program và Effects | Chọn Edit on Program trong Crop hoặc Corner Pin để kéo tay nắm. Chọn Free Draw Bezier để vẽ mask hiệu ứng và Enter để đóng. Dùng dấu / khi đặt tên preset để tạo thư mục. |
 | Workspace và Graphics | Window > Workspace > Save as New Workspace lưu bố cục, tab và cửa sổ. Trong Graphics, dùng dấu + ở Graphic Layers để thêm chữ, hình hoặc Pen Path. Enter đóng đường. Chọn nhiều lớp rồi Group để di chuyển và ẩn chung. Edit chỉnh lớp con. Paragraph Width 0 dùng chữ điểm. |
 | Multi-Camera | Chọn từ hai video trong Project, Create Multi-Camera Source Sequence, chọn Synchronize Point và Audio Master. Kéo sequence vào Timeline, bật MC trên Program. Bấm ô hoặc phím 1–9 để đổi góc khi dừng và cắt khi phát. Menu Multi-Camera trên clip đổi góc sau dựng. |
+| Bàn giao dự án | File > Media Cache and Proxies quản lý preview và proxy. File > Batch Export xuất nhiều sequence. Preflight trong Export Settings quét vùng xuất. Project Manager thêm Consolidate and Transcode. |
 | Project | Kho media kiểu Premiere Pro 2021: Bin lồng nhau (tạo Ctrl+/, đổi tên tại chỗ F2/Enter, nhấp đúp mở tab bin, giữ Ctrl mở ngay trong panel, giữ Alt mở cửa sổ nổi, đường dẫn bin + nút Navigate Up), kéo nhiều mục vào/ra bin (List, Icon, Freeform, thả lên nút New Bin), nhập file vào bin đang mở hoặc bin dưới chuột; List/Icon/Freeform (Ctrl+Page Up/Down, Shift+\\), thẻ Icon có thời lượng và badge loại, rê chuột để tua (Shift+H bật/tắt), cỡ thumbnail Shift+[ / ]; tìm kiếm + lọc theo loại (kính lúp), Sort Icons; kéo item sang Source Monitor; tạo proxy, tạo mục mới (nền màu, lớp điều chỉnh, chữ, hình khối). Clear Bin không bao giờ xóa file trên đĩa |
 | Source | Xem file gốc. Đặt điểm vào/ra (I/O), rồi chèn (,), ghi đè (.) hoặc kéo xuống timeline |
 | Program | Kết quả dựng. Kéo hình để di chuyển, kéo góc để đổi cỡ, vùng an toàn, xuất khung hình, chọn chất lượng xem trước, bật proxy |
@@ -73,7 +74,7 @@ Kéo tiêu đề để ghép panel hoặc tách thành cửa sổ riêng. Viền
 4. Bấm **OK**. AstroCut sao chép trạng thái hiện tại, gồm cả chỉnh sửa chưa lưu. **Cancel** dừng sao chép và dọn dữ liệu tạm. Khi xong, chọn **Open Folder**.
 5. Chuyển nguyên thư mục **Copied_…** gồm file `.hcproj` và thư mục **Media**. Mở file trong gói để dựng tiếp. Bản gốc vẫn mở trên máy cũ. Nếu thêm file ngoài gói, hãy đóng gói lại trước lần chuyển tiếp theo.
 
-File trùng tên được thêm số để giữ đủ nội dung. Không cắt ngắn hoặc chuyển mã nguồn. Dung lượng ước tính chỉ tính file media.
+File trùng tên được thêm số để giữ đủ nội dung. **Consolidate and Transcode** tạo bản QuickTime ProRes 422 với âm thanh PCM và relink trong bản sao. **Handles** thêm số khung hình ở mỗi đầu khoảng sử dụng của từng file. Nếu dùng nhiều đoạn rời nhau, gói giữ cả khoảng ở giữa. Các nguồn có hiệu ứng, transition, subclip, đảo chiều, remap hoặc take giữ đủ thời lượng. File không phù hợp như ảnh, audio rời, ProRes, video đổi FPS và một số định dạng có alpha được sao chép nguyên file. Chế độ này bỏ qua proxy. Calculate hiển thị dung lượng nguồn, ProRes có thể lớn hơn nhiều.
 
 ## Duplicate Sequence
 
@@ -163,6 +164,10 @@ Tham khảo [Trim Mode của Adobe](https://helpx.adobe.com/premiere/desktop/edi
 - Bấm hoặc kéo trên sơ đồ A/B để xem trước. Transition ở một đầu clip và fade âm thanh bám vào mép clip. Chỉnh Fade In và Fade Out độc lập. Muốn trim clip ngay bên dưới transition, hãy kéo mép ở hàng tên clip.
 
 ## Xuất
+
+- **File > Batch Export** chọn các sequence, định dạng và thư mục. Mỗi mục dùng kích thước và tốc độ khung hình của sequence, xuất toàn bộ thời lượng. Các tên trùng được đánh số. **Retry** trong Export Queue thử lại bản chụp lúc xếp hàng. Nếu sửa dự án, hãy xếp hàng lại từ bản mới.
+- **Export Settings > Preflight** báo font, LUT hoặc nguồn thiếu. **Scan Video and Audio** kiểm từng khung ở cạnh dài tối đa 320 px, khoảng trống, chồng clip cùng track, clip hình tắt, khung đen, khoảng lặng từ 1 giây, loudness và true peak trước mã hóa. Đây là cảnh báo để xem lại. QC sau xuất kiểm tra file thực tế.
+- **File > Media Cache and Proxies** hiển thị dung lượng preview của sequence và proxy dự án. Chọn video để tạo, gắn hoặc ngắt proxy. Detach giữ file trên đĩa. Delete Render Files chỉ dọn preview của sequence hiện tại.
 
 Các định dạng hỗ trợ: MP4 H.264, MP4 H.265/HEVC, MOV ProRes 422 HQ, GIF, MP3, WAV.
 

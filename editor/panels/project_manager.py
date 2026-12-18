@@ -5,7 +5,7 @@ import shutil
 from PyQt6.QtCore import Qt, QThread, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QGridLayout, QGroupBox,
-                             QHBoxLayout, QLabel, QLineEdit, QProgressBar, QPushButton, QRadioButton,
+                             QHBoxLayout, QLabel, QLineEdit, QProgressBar, QPushButton, QRadioButton, QSpinBox,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
 from ..packaging import collect, plan
@@ -21,8 +21,9 @@ def amount(size):
 class Collector(QThread):
     progress = pyqtSignal(int, str)
 
-    def __init__(self, snapshot, selected, exclude, proxies, folder, title, calculate):
+    def __init__(self, snapshot, selected, exclude, proxies, folder, title, calculate, handles=None):
         super().__init__()
+        self.handles=handles
         self.args = snapshot, selected, exclude, proxies
         self.folder, self.title, self.calculate = folder, title, calculate
         self.output = self.error = None
@@ -42,12 +43,14 @@ class Collector(QThread):
             sequences = len(data["sequences"])
             self.summary = (f"{sequences} sequence{'s' if sequences != 1 else ''}   •   "
                             f"{len(files)} file{'s' if len(files) != 1 else ''}   •   "
-                            f"{amount(size)} of media")
+                            f"{amount(size)} of source media")
+            if self.handles is not None:
+                self.summary += "   •   ProRes output size may be larger"
             if self.folder and Path(self.folder).is_dir():
                 self.summary += f"   •   {amount(shutil.disk_usage(self.folder).free)} available"
             if not self.calculate:
                 self.output = collect(data, files, self.folder, self.title,
-                                      self.isInterruptionRequested, self.update_progress)
+                                      self.isInterruptionRequested, self.update_progress, handles=self.handles)
         except InterruptedError:
             self.error = "Collection cancelled."
         except Exception as exc:
@@ -96,6 +99,11 @@ class ProjectManager(QDialog):
         mode.setChecked(True)
         result.addWidget(mode)
         result.addWidget(QLabel("Copy full source files and relink the new project."))
+        self.transcode=QRadioButton("Consolidate and Transcode")
+        result.addWidget(self.transcode)
+        note=QLabel("QuickTime · ProRes 422. One used span per source. Complex edits retain full duration. Ineligible formats are copied.")
+        note.setWordWrap(True)
+        result.addWidget(note)
         options = group("Options", columns, 0, 1)
         self.exclude = QCheckBox("Exclude Unused Clips")
         self.exclude.setChecked(not project.no_seq and any(s.get("clips") for s in self.snapshot["sequences"]))
@@ -104,6 +112,18 @@ class ProjectManager(QDialog):
         self.proxies.setEnabled(any(m.proxy for m in project.media.values()))
         options.addWidget(self.exclude)
         options.addWidget(self.proxies)
+        self.handles=QSpinBox()
+        self.handles.setPrefix("Handles  ")
+        self.handles.setSuffix(" frames")
+        self.handles.setRange(0,9999)
+        self.handles.setValue(24)
+        self.handles.setEnabled(False)
+        options.addWidget(self.handles)
+        def mode_changed(on):
+            self.handles.setEnabled(on)
+            self.proxies.setEnabled(not on and any(m.proxy for m in project.media.values()))
+            self.reset_summary()
+        self.transcode.toggled.connect(mode_changed)
         destination = group("Destination Path", layout)
         row = QHBoxLayout()
         destination.addLayout(row)
@@ -187,7 +207,9 @@ class ProjectManager(QDialog):
         if self.worker:
             return
         self.worker = Collector(self.snapshot, self.selected(), self.exclude.isChecked(),
-                                self.proxies.isChecked(), self.folder.text().strip(), self.title, calculate)
+                                self.proxies.isChecked() and not self.transcode.isChecked(),
+                                self.folder.text().strip(), self.title, calculate,
+                                self.handles.value() if self.transcode.isChecked() else None)
         for group in self.groups:
             group.setDisabled(True)
         self.ok.setEnabled(False)

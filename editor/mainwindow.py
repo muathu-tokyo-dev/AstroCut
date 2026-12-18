@@ -858,6 +858,9 @@ class MainWindow(QMainWindow):
         act(m, "Link Media…", self._link_media_menu)
         m.addSeparator()
         act(m, "Export Media…", self.export_video, "Ctrl+M")
+        from .panels.delivery import Batch, MediaCache
+        act(m,"Batch Export…",lambda: self.delivery_dialog(Batch))
+        act(m,"Media Cache and Proxies…",lambda: self.delivery_dialog(MediaCache))
         act(m, "Export Frame…", self.export_frame, "Ctrl+Shift+E")
         act(m, "Export Captions (.srt)…", self.export_srt)
         act(m, "Copy YouTube Chapters (from Markers)", self.youtube_chapters)
@@ -1271,6 +1274,11 @@ class MainWindow(QMainWindow):
             self.s.dirty = True
             self._update_title()
             self.statusBar().showMessage("Recovered from autosave — save to keep these changes.", 8000)
+        if not load_from:
+            from .panels.delivery import preflight
+            fonts=[msg for msg in preflight(pr) if msg.startswith("Missing font")]
+            if fonts:
+                self.statusBar().showMessage("   •   ".join(fonts),12000)
         if self.s.offline:      # Media Offline: list what is missing and how to fix it
             QTimer.singleShot(0, lambda: self.link_media(None, on_open=True))
         return True
@@ -1789,7 +1797,8 @@ class MainWindow(QMainWindow):
         m = self.s.project.media.get(path)
         if ok and m:
             m.proxy = out
-            self.s.dirty = True
+            self.program.cameras.invalidate()
+            self.s.structure()
             self.project_panel.rebuild()
             self.statusBar().showMessage(f"Proxy created for {m.name}. Turn on “Proxy” in the Program monitor to use it.", 6000)
         elif not ok:
@@ -3015,6 +3024,12 @@ class MainWindow(QMainWindow):
         self.set_workspace("Captions")
 
     # ================================================================ xuất
+    def delivery_dialog(self, dialog):
+        self.stop()
+        d=dialog(self)
+        d.exec()
+        d.deleteLater()
+
     def export_video(self):
         if not fu.ffmpeg_ok():
             self._warn_ffmpeg()

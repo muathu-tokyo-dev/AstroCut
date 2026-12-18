@@ -349,7 +349,8 @@ class Assets(QObject):
 
     def make_proxy(self, m: MediaInfo, folder: str):
         os.makedirs(folder, exist_ok=True)
-        out = os.path.join(folder, os.path.splitext(m.name)[0] + "_proxy.mp4")
+        from uuid import uuid4
+        out = os.path.join(folder, os.path.splitext(m.name)[0] + "_"+uuid4().hex[:10]+"_proxy.mp4")
 
         def job():
             r = fu.run(fu.proxy_command(m.path, out))

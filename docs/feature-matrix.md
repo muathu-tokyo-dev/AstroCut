@@ -32,7 +32,7 @@ Cập nhật sau kiểm kê: P-01 (B1) ✅ — hover sạch, xác nhận stopwat
 | E | Duplicate Sequence | ✅ | P2 | — | P-17 |
 | N | Export audio-only / video-only, hủy job có test | ✅ | P1 | — | P-18 (G) |
 | N | QC sau export (thời lượng, stream, loudness) | ✅ | P3 | P-18 | P-19 |
-| A | Project packaging (Collect Files) | ✅ | P3 | — | P-20 |
+| A | Project packaging (Collect Files, Consolidate and Transcode) | ✅ | P3 | — | P-20, P-32 |
 | M | SRT round-trip test | ❓ | P2 | — | P-21 (G) |
 | G | Hiệu năng EC rebuild / History với dự án lớn | ❓ | P2 | — | P-22 (G) |
 
@@ -45,3 +45,5 @@ Cập nhật sau kiểm kê: P-01 (B1) ✅ — hover sạch, xác nhận stopwat
 **P-30 Workspace và Graphics** (p30_test). Workspace đặt tên, phím theo focus, graphic nhiều lớp, nhóm, đoạn văn và Pen. Chưa kiểm tra nhiều màn hình thật. Nhóm phẳng, chưa có keyframe riêng từng lớp.
 
 **P-31 Multi-Camera** (p31_test). MC có góc độc lập theo đoạn và một nguồn audio master. Hình xem các góc thu nhỏ cập nhật bất đồng bộ. Chưa có audio follows video hay kiểm tra nhiều camera 4K thật.
+
+**P-32 Bàn giao dự án** (p32_test). Batch, Retry, proxy, preview, cảnh báo font, QC, Project Manager. Scan tối đa 320 px, âm thanh đo trước mã hóa. ProRes 422 giữ một khoảng liên tục mỗi video phù hợp. Chưa có quản lý màu hay trộn đa kênh.

@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (95 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (96 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -70,6 +70,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | keynav | Mũi tên trước/sau theo từng thuộc tính, vị trí playhead, FX, audio, rebuild và undo |
 | | graph | Đổi chiều cao từng graph, Esc, chỉnh giá trị và tốc độ không đổi thời gian, số đọc, retime, tay nắm dốc, tốc độ âm, Hold và panel hẹp |
 | | p23a | Trim Mode, hai frame nguồn, Shift+T, Ripple/Rolling, Ctrl, kéo, Esc, linked A/V, Sync Lock, undo/redo, lưu mở |
+| | p32 | Preflight, missing fonts, proxy detach, batch and retry, ProRes handles and relink |
 | | p31 | Multi-camera source, live cut, switch, continuous master, undo and export |
 | | p30 | Custom workspaces, detached dock recovery, graphics layers, group, paragraph, Pen |
 | | p29 | Program handles, mask, tracking, Levels, wipe and preview/export parity |

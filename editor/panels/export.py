@@ -283,6 +283,12 @@ class ExportDialog(QDialog):
         cancel = QPushButton("Cancel")
         cancel.setMinimumWidth(90)
         cancel.clicked.connect(self.reject)
+        from .delivery import preflight
+        self.warnings = preflight(project)
+        check = QPushButton(f"Preflight  ·  {len(self.warnings)} warning(s)" if self.warnings else "Preflight  ·  Ready")
+        check.setToolTip("\n".join(self.warnings))
+        check.clicked.connect(self.report)
+        btns.addWidget(check)
         go = QPushButton("Export")
         go.setObjectName("Primary")
         go.setMinimumWidth(110)
@@ -364,7 +370,17 @@ class ExportDialog(QDialog):
                 p += ext
             self.path.setText(p)
 
+    def report(self):
+        from .delivery import PreflightDialog
+        report=PreflightDialog(self)
+        report.exec()
+        report.deleteLater()
+
     def _go(self):
+        from PyQt6.QtWidgets import QMessageBox
+        issues=[x for x in self.warnings if not x.startswith("Media Offline")]
+        if issues and QMessageBox.question(self,"Preflight","\n".join(issues[:10])+"\n\nExport anyway?") != QMessageBox.StandardButton.Yes:
+            return
         out = self.path.text().strip()
         if not out:
             return
@@ -537,6 +553,16 @@ class ExportQueue(QScrollArea):
         self.pending = []
         self.active = None
 
+    def reserved(self):
+        return {os.path.abspath(j.st["out"]).casefold() for j in self.jobs if hasattr(j,"st")}
+
+    def retry(self, job):
+        from .delivery import unique_output
+        settings=dict(job.st)
+        used = {os.path.abspath(j.st["out"]).casefold() for j in self.jobs if j is not job}
+        settings["out"]=unique_output(settings["out"],used)
+        self.add(Project.from_dict(job.pd),settings)
+
     def add(self, project: Project, settings: dict):
         self.empty.hide()
         row = QWidget()
@@ -551,6 +577,9 @@ class ExportQueue(QScrollArea):
         cancel = QToolButton()
         cancel.setText("✕")
         cancel.setToolTip("Cancel")
+        retry = QPushButton("Retry")
+        retry.hide()
+        top.addWidget(retry)
         top.addWidget(cancel)
         rl.addLayout(top)
         bar = QProgressBar()
@@ -577,6 +606,7 @@ class ExportQueue(QScrollArea):
                     qc.start(automatic=True)
                 self.status.emit(f"Export complete: {os.path.basename(msg)}")
             else:
+                retry.show()
                 info.setText("✖ " + msg)
                 self.status.emit("Export cancelled" if job.cancelled else
                                  "Export failed: " + msg.splitlines()[0] if msg else "")
@@ -586,8 +616,13 @@ class ExportQueue(QScrollArea):
             if job in self.pending:
                 self.pending.remove(job)
                 info.setText("Cancelled")
+                retry.show()
                 cancel.setEnabled(False)
 
+        def restart():
+            retry.setEnabled(False)
+            self.retry(job)
+        retry.clicked.connect(restart)
         job.done.connect(finished)
         cancel.clicked.connect(stop)
         self.jobs.append(job)
