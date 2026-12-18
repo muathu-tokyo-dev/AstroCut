@@ -73,6 +73,7 @@
 ## 9. Bẫy đã gặp
 
 **Qt / PyQt**
+- Theme (phase 1): keep PNG paths quoted in QSS url() because TEMP may contain # and braces. Otherwise Qt can skip all following rules (including Timecode, checked by o3). Only dock tabs use ElideNone with scroll buttons. Keep custom tab bars scoped separately.
 - Exception trong `paintEvent` làm abort cả tiến trình.
 - Rebuild panel: chuyển widget cũ vào `_trash` rồi `deleteLater()`; `setParent(None)` xóa ngay và sập nếu đang trong signal của chính nó. Menu mở từ nút sắp bị dựng lại: `QTimer.singleShot(0, …)`.
 - `QTreeWidget.itemChanged` bắn cả khi `setIcon`: bọc bằng cờ `_building` (thiếu nó ở `_refresh_icon` từng tạo bước History rỗng và dừng phát). Đổi tên sequence trong `itemChanged` rồi dựng lại cây → segfault: `_on_sequences` hoãn khi `_in_item_change`.

@@ -17,6 +17,7 @@ from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMenu, QTabBar
 app = QApplication(sys.argv)
+from editor import theme
 from editor.theme import apply_theme
 apply_theme(app)
 from editor import recent
@@ -39,6 +40,10 @@ w = MainWindow()
 w.resize(1600, 900)
 w.show()
 pump()
+for clock in (w.source.tc, w.program.tc, w.timeline_panel.tc):
+    check(clock.font().pixelSize() == 18 and clock.palette().windowText().color().name() == theme.ACCENT_2,
+          "timecode style applied after QSS asset URLs")
+check('url("' in app.styleSheet(), "quoted icon paths for special characters in TEMP")
 s = w.s
 pr = lambda: s.project
 cv = w.timeline

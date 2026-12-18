@@ -8,18 +8,23 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF
 
 # ------------------------------------------------------------------ palette
-GUTTER = "#121212"       # space between panels
-BG = "#232323"           # panel body
+GUTTER = "#161616"       # space between panels
 PANEL = "#232323"
+BG = PANEL
 PANEL_HEAD = "#282828"   # section headers
 FIELD = "#1b1b1b"        # input fields
 BORDER = "#121212"
 LINE = "#343434"         # subtle separators inside panels
-TEXT = "#c4c4c4"
-TEXT_DIM = "#8b8b8b"
+TEXT = "#cecece"
+TEXT_DIM = "#a5a5a5"
 TEXT_BRIGHT = "#ececec"
-ACCENT = "#2d8ceb"
-ACCENT_2 = "#4da1ff"
+ACCENT = "#1473e6"
+ACCENT_2 = "#52a9ff"
+HOVER = "#383838"
+PRESSED = "#454545"
+DISABLED = "#737373"
+SELECTION = "#375876"
+UI_SIZE = 12
 PLAYHEAD = "#3f97f6"
 TIMELINE_BG = "#1d1d1d"
 TRACK_HEAD = "#262626"
@@ -70,7 +75,9 @@ def _asset(name: str, w: int, h: int, draw) -> str:
     draw(p)
     p.end()
     pm.save(path, "PNG")
-    return path.replace("\\", "/")
+    # Quote the URL argument. A temp directory containing # or braces can
+    # otherwise cause Qt to discard every style following the first icon.
+    return '"' + path.replace("\\", "/") + '"'
 
 
 def _check(p: QPainter):
@@ -103,7 +110,7 @@ def _build_style() -> str:
                                               p.drawPolyline(QPolygonF([QPointF(3, 7), QPointF(6, 4),
                                                                         QPointF(9, 7)]))))
     return f"""
-* {{ font-family: '{UI_FONT}'; font-size: 12px; color: {TEXT}; }}
+* {{ font-family: '{UI_FONT}'; font-size: {UI_SIZE}px; color: {TEXT}; }}
 QMainWindow {{ background: {GUTTER}; }}
 QWidget {{ background: {PANEL}; }}
 QMainWindow::separator {{ background: {GUTTER}; width: 5px; height: 5px; }}
@@ -113,19 +120,19 @@ QDockWidget > QWidget {{ background: {PANEL}; border: none; }}
 QLabel {{ background: transparent; }}
 
 /* ---------- panel tabs */
-QTabBar {{ background: {GUTTER}; qproperty-drawBase: 0; }}
-QTabBar::tab {{ background: #1c1c1c; color: {TEXT_DIM}; padding: 6px 14px 5px 14px; margin-right: 1px;
-               border: none; border-bottom: 2px solid transparent; border-top-left-radius: 4px;
-               border-top-right-radius: 4px; }}
+QTabBar {{ background: {PANEL}; qproperty-drawBase: 0; }}
+QMainWindow > QTabBar {{ qproperty-elideMode: ElideNone; qproperty-usesScrollButtons: true; }}
+QTabBar QToolButton {{ background: {PANEL}; border: none; padding: 0; }}
+QTabBar::tab {{ background: {PANEL}; color: {TEXT_DIM}; padding: 5px 9px 4px;
+               border: none; border-bottom: 2px solid transparent; }}
 QTabBar::tab:selected {{ background: {PANEL}; color: {TEXT_BRIGHT}; border-bottom: 2px solid #d8d8d8; }}
-QTabBar::tab:hover:!selected {{ color: #e0e0e0; background: #202020; }}
+QTabBar::tab:hover:!selected {{ color: {TEXT_BRIGHT}; background: {HOVER}; }}
 QTabBar#SequenceTabs {{ background: transparent; }}
-QTabBar#SequenceTabs::tab {{ padding: 6px 12px 4px 12px; background: transparent; }}
+QTabBar#SequenceTabs::tab {{ padding: 5px 10px 4px; background: transparent; }}
 QTabBar#SequenceTabs::tab:selected {{ color: {TEXT_BRIGHT}; border-bottom: 2px solid #d8d8d8; }}
 QTabWidget::pane {{ border: none; }}
-#PanelTitle {{ background: {PANEL}; border-bottom: 1px solid #1a1a1a; border-top-left-radius: 4px;
-              border-top-right-radius: 4px; }}
-#PanelTitleLabel {{ color: {TEXT_BRIGHT}; padding: 6px 4px 4px 12px; border-bottom: 2px solid #d8d8d8; }}
+#PanelTitle {{ background: {PANEL}; border-bottom: 1px solid #1a1a1a; }}
+#PanelTitleLabel {{ color: {TEXT_BRIGHT}; padding: 5px 4px 4px 10px; border-bottom: 2px solid #d8d8d8; }}
 #PanelMenu {{ background: transparent; border: none; padding: 0 6px 0 2px; }}
 #PanelMenu::menu-indicator {{ image: none; width: 0; }}
 
@@ -168,12 +175,17 @@ QPushButton:pressed {{ background: #3a3a3a; }}
 QPushButton:checked {{ background: {ACCENT}; border-color: {ACCENT}; color: white; }}
 QPushButton:disabled {{ color: #5a5a5a; border-color: #3a3a3a; }}
 QPushButton:default, QPushButton#Primary {{ background: {ACCENT}; border-color: {ACCENT}; color: white; }}
-QPushButton#Primary:hover {{ background: #4198f0; border-color: #4198f0; }}
+QPushButton#Primary:hover, QPushButton:default:hover {{ background: #2680eb; border-color: #2680eb; }}
+QPushButton#Primary:pressed, QPushButton:default:pressed {{ background: #0d5fbd; border-color: #0d5fbd; }}
+QPushButton#Primary:disabled, QPushButton:default:disabled, QPushButton:checked:disabled {{
+    background: {HOVER}; border-color: {HOVER}; color: {TEXT_DIM}; }}
 QToolButton {{ background: transparent; border: 1px solid transparent; border-radius: 3px; padding: 2px; }}
-QToolButton:hover {{ background: #333333; }}
-QToolButton:pressed {{ background: #3b3b3b; }}
-QToolButton:checked {{ background: transparent; }}
-QToolButton:checked:hover {{ background: #333333; }}
+QToolButton:hover:enabled {{ background: {HOVER}; color: white; }}
+QToolButton:checked:enabled {{ background: #303943; color: {ACCENT_2}; }}
+QToolButton:checked:hover:enabled {{ background: {SELECTION}; }}
+QToolButton:pressed:enabled, QToolButton:checked:pressed:enabled {{ background: {PRESSED}; }}
+QToolButton:focus, QPushButton:focus {{ border-color: {ACCENT_2}; }}
+QToolButton:disabled, QLabel:disabled, QCheckBox:disabled, QRadioButton:disabled {{ color: {DISABLED}; }}
 QToolButton#LookThumb {{ border: 1px solid #333333; border-radius: 4px; color: {TEXT_DIM}; padding-top: 4px; }}
 QToolButton#LookThumb:hover {{ border-color: #7a7a7a; color: {TEXT_BRIGHT}; background: #2a2a2a; }}
 QToolButton#Toggle {{ border: 1px solid #4a4a4a; padding: 2px 8px; color: {TEXT_DIM}; }}
@@ -181,12 +193,13 @@ QToolButton#Toggle:checked {{ color: {ACCENT_2}; border-color: {ACCENT}; }}
 
 /* ---------- fields */
 QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
-    background: {FIELD}; border: 1px solid #3c3c3c; border-radius: 3px; padding: 3px 6px;
+    background: {FIELD}; border: 1px solid #3c3c3c; border-radius: 2px; padding: 2px 5px;
     selection-background-color: {ACCENT}; }}
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus,
 QComboBox:focus {{ border-color: {ACCENT}; }}
-QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {{ border-color: #555555; }}
-QLineEdit#Search {{ border-radius: 12px; padding-left: 10px; }}
+QLineEdit:hover:!focus, QComboBox:hover:!focus, QSpinBox:hover:!focus, QDoubleSpinBox:hover:!focus {{
+    border-color: {DISABLED}; }}
+QLineEdit#Search {{ border-radius: 2px; padding-left: 6px; }}
 QComboBox {{ padding-right: 22px; }}
 QComboBox::drop-down {{ border: none; width: 20px; }}
 QComboBox::down-arrow {{ image: url({down}); width: 12px; height: 12px; }}
@@ -241,14 +254,14 @@ QTreeWidget, QTreeView, QListWidget, QListView, QTableWidget {{ background: {PAN
     alternate-background-color: #272727; outline: 0; }}
 QTreeView::item, QListView::item {{ padding: 3px 2px; }}
 QTreeView::item:hover, QListView::item:hover, QTableWidget::item:hover {{ background: #2c2c2c; }}
-QTreeView::item:selected, QListView::item:selected, QTableWidget::item:selected {{ background: #34506f;
+QTreeView::item:selected, QListView::item:selected, QTableWidget::item:selected {{ background: {SELECTION};
     color: white; }}
 QTreeView::branch {{ background: transparent; }}
 QTreeView::branch:has-children:closed {{ image: url({closed}); }}
 QTreeView::branch:has-children:open {{ image: url({opened}); }}
 QHeaderView {{ background: {PANEL}; }}
 QHeaderView::section {{ background: {PANEL}; color: {TEXT_DIM}; border: none; border-right: 1px solid #1a1a1a;
-    border-bottom: 1px solid #1a1a1a; padding: 4px 8px; }}
+    border-bottom: 1px solid #1a1a1a; padding: 3px 4px; }}
 
 QGroupBox {{ border: none; border-top: 1px solid {LINE}; margin-top: 16px; padding-top: 6px; font-weight: 600; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 0; padding: 0 6px 0 0; color: {TEXT_BRIGHT}; }}
@@ -261,13 +274,13 @@ QSplitter::handle {{ background: {GUTTER}; }}
 QDialog {{ background: {PANEL}; }}
 
 /* ---------- sections & labels */
-#SectionHeader {{ background: transparent; border-top: 1px solid #1a1a1a; }}
-#SectionHeader:hover {{ background: #282828; }}
+#SectionHeader {{ background: {PANEL_HEAD}; border-top: 1px solid #1a1a1a; }}
+#SectionHeader:hover {{ background: {HOVER}; }}
 #SectionTitle {{ color: {TEXT_BRIGHT}; font-weight: 600; background: transparent; }}
 #SubHeader {{ background: #2b2b2b; color: {TEXT_BRIGHT}; padding: 4px 8px; font-weight: 600; }}
-#Timecode {{ color: {ACCENT_2}; font-size: 18px; font-weight: 700; background: transparent; }}
+#Timecode {{ color: {ACCENT_2}; font-family: 'Consolas'; font-size: 18px; font-weight: 700; background: transparent; }}
 #TimecodeSmall {{ color: {ACCENT_2}; font-size: 12px; font-weight: 700; background: transparent; }}
-#Duration {{ color: #e4e4e4; font-size: 14px; font-weight: 700; background: transparent; }}
+#Duration {{ color: #e4e4e4; font-family: 'Consolas'; font-size: 14px; font-weight: 400; background: transparent; }}
 #Value {{ color: {ACCENT_2}; background: transparent; }}
 #Dim {{ color: {TEXT_DIM}; background: transparent; }}
 
@@ -297,24 +310,29 @@ def apply_theme(app):
         (QPalette.ColorRole.Text, TEXT), (QPalette.ColorRole.Button, "#2e2e2e"),
         (QPalette.ColorRole.ButtonText, TEXT), (QPalette.ColorRole.Highlight, ACCENT),
         (QPalette.ColorRole.HighlightedText, "#fff"), (QPalette.ColorRole.ToolTipBase, "#2a2a2a"),
-        (QPalette.ColorRole.ToolTipText, "#eee"), (QPalette.ColorRole.PlaceholderText, "#6f6f6f"),
+        (QPalette.ColorRole.ToolTipText, "#eee"), (QPalette.ColorRole.PlaceholderText, TEXT_DIM),
         (QPalette.ColorRole.Link, ACCENT_2), (QPalette.ColorRole.Mid, "#3a3a3a"),
         (QPalette.ColorRole.Dark, GUTTER), (QPalette.ColorRole.Light, "#3a3a3a"),
     ]:
         pal.setColor(role, QColor(col))
     app.setPalette(pal)
     app.setStyleSheet(_build_style())
-    f = QFont(UI_FONT, 9)
+    f = QFont(UI_FONT)
+    f.setPixelSize(UI_SIZE)
     f.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     app.setFont(f)
 
 
 # ------------------------------------------------------------------ icons
-def icon(name: str, size: int = 20, color: str = "#c8c8c8", on_color: str | None = None) -> QIcon:
+def icon(name: str, size: int = 20, color: str = TEXT, on_color: str | None = None) -> QIcon:
     """Line icon drawn with QPainter. on_color: colour used when a checkable button is checked."""
     ic = QIcon()
     ic.addPixmap(_icon_pixmap(name, size, color), QIcon.Mode.Normal, QIcon.State.Off)
-    ic.addPixmap(_icon_pixmap(name, size, "#5a5a5a"), QIcon.Mode.Disabled, QIcon.State.Off)
+    for state in (QIcon.State.Off, QIcon.State.On):
+        ic.addPixmap(_icon_pixmap(name, size, DISABLED), QIcon.Mode.Disabled, state)
+    if color == TEXT:
+        ic.addPixmap(_icon_pixmap(name, size, TEXT_BRIGHT), QIcon.Mode.Active, QIcon.State.Off)
+        ic.addPixmap(_icon_pixmap(name, size, on_color or ACCENT_2), QIcon.Mode.Active, QIcon.State.On)
     ic.addPixmap(_icon_pixmap(name, size, on_color or color), QIcon.Mode.Normal, QIcon.State.On)
     return ic
 
@@ -338,7 +356,7 @@ def _draw_icon(name: str, size: int, color: str) -> QPixmap:
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     p.scale(size * 2 / 20, size * 2 / 20)
     col = QColor(color)
-    pen = QPen(col, 1.4)
+    pen = QPen(col, 1.5)
     pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
     p.setPen(pen)

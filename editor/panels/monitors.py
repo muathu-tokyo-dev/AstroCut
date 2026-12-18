@@ -264,7 +264,7 @@ class SourceView(FrameView):
                 p.setPen(QPen(QColor(theme.ACCENT), 1.5))
                 p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
         if m is None:
-            p.setPen(QColor(110, 110, 110))
+            p.setPen(QColor(theme.TEXT_DIM))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
                        "Double-click a clip in the Project panel to view it here\nMark In (I) / Out (O), then drag it to the timeline")
         p.end()
