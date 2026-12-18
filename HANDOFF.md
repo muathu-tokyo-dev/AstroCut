@@ -26,6 +26,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 - ✅ Phần 5 — Clip (test `t5`): menu chuột phải theo thứ tự Premiere (Cut, Remove Attributes, Edit Original, Make Subsequence, Label, Scene Edit Detection, Audio Gain, Frame Hold Options / Add / Insert Frame Hold Segment, Time Interpolation, Scale / Set to Frame Size…); Speed/Duration có Reverse Speed, Maintain Audio Pitch, Ripple Edit, Time Interpolation (Frame Blending, Optical Flow bằng OpenCV DIS); Audio Gain 4 chế độ + Peak Amplitude. Chưa làm (không có chức năng thật tương ứng): Synchronize, Merge Clips, Audio Channels, Field Options, Make Offline.
 - ✅ Phần 6 — Export (test `t6`): Frame Rate đầu ra, Audio Bitrate, Sample Rate, Summary đủ dòng + Estimated File Size (ước lượng theo bpp); chỉ liệt kê encoder phần cứng chạy được thật (máy này: QSV), mặc định dùng nó, chế độ chất lượng (QSV `global_quality` = CRF+1 ≈ cỡ/SSIM của x264 medium). Tốc độ xuất 10 s 1080p (đo `bench_full`): một clip 47→119 fps (QSV) / 66 (x264), PIP 47→94 / 57; dựng khung 85→228 fps. x264 giờ là giới hạn (CPU 8 nhân bão hòa).
 - ✅ Góp ý thêm (test `t1`): Project/Timeline giữ nguyên vị trí và kích thước khi đổi workspace (Reset Workspace trả về mặc định); đầu panel Timeline gọn hơn ~40 px (tab sequence + Zoom chung hàng timecode).
+- ✅ Xuất: nguồn HEVC/AV1/VP9 giải mã bằng GPU (`export_hw`, test `t6`): 4K HEVC +11 % (QSV) / +9 % (x264); H.264 giữ CPU.
 - ✅ Tối ưu tua/khung dừng (test `o5`): `hw_capture` chỉ dùng GPU cho HEVC/AV1/VP9 (H.264: khung dừng 11.0→6.4 ms, mở file ~105→7 ms, tua xa tệ nhất 253→167 ms); `CvReader` cache + lùi từng khung (45–60 ms → ~0 ms, cứ 12 khung giải mã một lần).
 
 ## 4. Quyết định không được đảo ngược
@@ -38,7 +39,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 ## 5. Việc tiếp theo (theo thứ tự)
 
 1. Làm tiếp các phần ⏳ của đợt góp ý 18/12 (mục 3), theo thứ tự.
-2. Tối ưu tiếp (đo trước): xuất video giải mã bằng GPU (`PipeReader` + `playback.hw_args()`) — lưu ý cv2 D3D11 chậm hơn CPU với H.264 trên máy này, phải đo; tua xa trong file GOP dài (~95 ms, chỉ proxy giải quyết); ghép layer trên GPU (OpenGL) nếu đo thấy cần.
+2. Tối ưu tiếp (đo trước, A/B xen kẽ ≥ 4 vòng — số đo trên laptop dao động ±10 %): tua xa trong file GOP dài (~95 ms, chỉ proxy giải quyết); ghép layer trên GPU (OpenGL) nếu đo thấy cần.
 
 **Tùy chọn (chưa ai yêu cầu):** Offline File (New Item), Pixel Aspect Ratio khác vuông, hiệu ứng Timecode, dạng sóng thật cho Bars and Tone trong Project, tiếng nest lên track audio, send/submix, nhiều layer trong một graphic, tracking xoay/scale, hai hàng nút transport, Button Editor "+" trên monitor. Giới hạn đã biết: TECHNICAL_MAP §10.
 

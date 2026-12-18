@@ -114,12 +114,20 @@ class CvReader:
         self.cap.release()
 
 
+def export_hw(m) -> list[str]:
+    """GPU decoding for an export decoder: only HEVC / AV1 / VP9 gain (4K HEVC export +15–20 %); H.264 decodes
+    faster on the CPU (QSV export 111 → 98 fps with the GPU decoding too, measured Dec 2026)."""
+    codec = (getattr(m, "vcodec", "") or "").lower()
+    return playback.hw_args() if codec in ("hevc", "av1", "vp9") else []
+
+
 class PipeReader:
     """Đọc tuần tự qua FFmpeg (dùng khi xuất, hoặc khi OpenCV không mở được file). The pipe holds a few frames
     (ffmpeg_utils.popen_out): FFmpeg decodes the next ones while the caller draws."""
 
-    def __init__(self, path: str, w: int, h: int, rate: float, max_w: int | None):
+    def __init__(self, path: str, w: int, h: int, rate: float, max_w: int | None, hw: list[str] | None = None):
         self.path = path
+        self.hw = list(hw or [])        # FFmpeg -hwaccel options (FFmpeg falls back to the CPU by itself)
         sc = min(1.0, (max_w or w) / max(1, w))
         self.w = max(2, int(w * sc) // 2 * 2)
         self.h = max(2, int(h * sc) // 2 * 2)
@@ -134,8 +142,11 @@ class PipeReader:
         self.t0 = max(0.0, t)
         size = self.w * self.h * 3
         self.proc = fu.popen_out(
-            [fu.FFMPEG, "-v", "error", "-ss", f"{self.t0:.4f}", "-i", self.path, "-an", "-sn",
-             "-vf", f"fps={self.rate},scale={self.w}:{self.h}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+            [fu.FFMPEG, "-v", "error", *self.hw, "-ss", f"{self.t0:.4f}", "-i", self.path, "-an", "-sn",
+             # GPU frames arrive as NV12: repack to yuv420p first (lossless) so the colour conversion and the
+             # picture are the same as the CPU decoder's
+             "-vf", ("format=yuv420p," if self.hw else "") + f"fps={self.rate},scale={self.w}:{self.h}",
+             "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
             max(8 << 20, 3 * size), stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
         self.cur = -1
 
@@ -546,7 +557,8 @@ class Renderer:
             self._used[key] = time.monotonic()
             return r
         if self.export:      # decoded at the size it is shown at (a picture-in-picture needs far fewer pixels)
-            r = PipeReader(path, w, h, project.fps * clip.speed, self._shown_width(project, clip, w, h))
+            r = PipeReader(path, w, h, project.fps * clip.speed, self._shown_width(project, clip, w, h),
+                           export_hw(m))
         else:
             try:
                 r = CvReader(path, fps, PREVIEW_DECODE_W)
@@ -706,7 +718,7 @@ class Renderer:
                 w0, h0 = (m.width, m.height) if m else (frame.shape[1], frame.shape[0])
                 mw = None if self.export else frame.shape[1]
                 r = self.readers[key] = (ReverseReader(path, w0, h0, fps, mw) if c.reverse else
-                                         PipeReader(path, w0, h0, fps, mw) if self.export else
+                                         PipeReader(path, w0, h0, fps, mw, export_hw(m)) if self.export else
                                          CvReader(path, fps, mw))
             self._used[key] = time.monotonic()
             out.append(r.frame_at((k + 0.01) / fps))

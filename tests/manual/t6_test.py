@@ -93,6 +93,25 @@ ffy = np.frombuffer(r.stdout, np.uint8)
 check(len(ffy) == yuv.size and float(np.abs(ffy.astype(np.int16) - yuv.reshape(-1).astype(np.int16)).mean()) < 1.0,
       "OpenCV's YUV = FFmpeg's")
 
+# --- GPU decoding when exporting: only for HEVC / AV1 / VP9 sources (H.264 is faster on the CPU)
+from editor import playback
+os.environ.pop("ASTROCUT_HW_DECODE", None)
+m264 = fu.probe(src)
+check(R.export_hw(m264) == [] and m264.vcodec == "h264", f"an H.264 source decodes on the CPU ({m264.vcodec})")
+hevc = os.path.join(out, "t6_hevc.mp4")
+fu.run([fu.FFMPEG, "-v", "error", "-y", "-i", src, "-t", "2", "-an", "-c:v", "libx265", "-preset", "ultrafast",
+        "-x265-params", "log-level=error", hevc])
+mh = fu.probe(hevc)
+check(mh.vcodec == "hevc" and R.export_hw(mh) == playback.hw_args() != [],
+      f"an HEVC source decodes on the GPU ({mh.vcodec}, {R.export_hw(mh)})")
+pg = R.PipeReader(hevc, mh.width, mh.height, 30, None, R.export_hw(mh))
+pc = R.PipeReader(hevc, mh.width, mh.height, 30, None)
+fg, fc = pg.frame_at(1.0), pc.frame_at(1.0)
+dg = float(np.abs(fg.astype(np.int16) - fc.astype(np.int16)).mean()) if fg is not None and fc is not None else 99
+check(dg < 1.0, f"GPU-decoded export frame = CPU-decoded one (mean diff {dg:.2f})")
+pg.close()
+pc.close()
+
 # --- render speed (loose: this only catches a big slowdown)
 pr = project()
 rd = R.Renderer(export=True)
