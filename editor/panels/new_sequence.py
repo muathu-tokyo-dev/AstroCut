@@ -4,14 +4,14 @@ Tabs: Sequence Presets (groups of presets on the left, the chosen preset's descr
 Settings (Editing Mode, Timebase, Video, Color, Audio, Video Previews, render switches) and Tracks (how many
 video / audio tracks). The Sequence Name sits under the tabs. Also the Clip Mismatch Warning.
 
-What the app uses: name, frame size, timebase (the timeline works in whole frames of the rounded rate; the
-exact rate, 29.97 etc., is kept in Project.settings["rate"]), track counts. The other choices are kept with the
+Active settings include name, size, rate, time display, start frame and tracks. Other choices stay with the
 sequence (Project.settings) and shown again in Sequence Settings."""
 from __future__ import annotations
 
+from ..timecode import FrameClock, formats, DF, NDF
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QGroupBox,
-                             QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QSplitter, QTabWidget,
+                             QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QSplitter, QTabWidget, QScrollArea,
                              QTextBrowser, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 TIMEBASES = (10.0, 12.0, 12.5, 15.0, 23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0)
@@ -22,8 +22,7 @@ PIXEL_ASPECTS = ("Square Pixels (1.0)", "D1/DV NTSC (0.9091)", "D1/DV NTSC Wides
                  "D1/DV PAL (1.0940)", "D1/DV PAL Widescreen 16:9 (1.4587)", "Anamorphic 2:1 (2.0)",
                  "HD Anamorphic 1080 (1.333)", "DVCPRO HD (1.5)")
 FIELDS = ("No Fields (Progressive Scan)", "Upper Field First", "Lower Field First")
-DISPLAY_FORMATS = ("Drop-Frame Timecode", "Non Drop-Frame Timecode", "Frames", "Feet + Frames 16mm",
-                   "Feet + Frames 35mm")
+DISPLAY_FORMATS = tuple(formats(29.97))
 COLOR_SPACES = ("Rec. 709", "Rec. 2100 HLG", "Rec. 2100 PQ", "Rec. 601 NTSC", "Rec. 601 PAL")
 SAMPLE_RATES = (32000, 44100, 48000, 88200, 96000)
 AUDIO_DISPLAY = ("Audio Samples", "Milliseconds")
@@ -92,6 +91,42 @@ def aspect_text(w: int, h: int) -> str:
     return f"{w // a}:{h // a}" if a and w // a < 100 else f"{w / max(1, h):.3f}:1"
 
 
+class StartTimeDialog(QDialog):
+    def __init__(self, clock, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Start Time")
+        self.clock = clock
+        self.frame = clock.start
+        form = QFormLayout(self)
+        self.entry = QLineEdit(clock.label(clock.start))
+        self.entry.setObjectName("Timecode")
+        self.entry.selectAll()
+        self.entry.setMaxLength(11)
+        form.addRow("Start Time:", self.entry)
+        self.error = QLabel()
+        self.error.setStyleSheet("color: #ffae70")
+        self.error.hide()
+        form.addRow(self.error)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def accept(self):
+        try:
+            self.frame = self.clock.parse_label(self.entry.text())
+            if self.frame >= self.clock.parse_label("24:00:00:00"):
+                raise ValueError
+        except ValueError:
+            self.error.setText("Enter a valid timecode below 24 hours." +
+                               (" Avoid skipped frame numbers." if self.clock.drop else ""))
+            self.error.show()
+            self.entry.setFocus()
+            self.entry.selectAll()
+            return
+        super().accept()
+
+
 class NewSequenceDialog(QDialog):
     """settings_only: Sequence Settings of an existing sequence (no Presets / Tracks tabs)."""
 
@@ -101,13 +136,20 @@ class NewSequenceDialog(QDialog):
         self.setWindowTitle("Sequence Settings" if settings_only else "New Sequence")
         self.settings_only = settings_only
         st = {**DEFAULTS, **(settings or {})}
+        self.extra = dict(settings or {})
+        self.start_frame = int(st.get("start_frame", 0))
         self._sync = False
         lay = QVBoxLayout(self)
         self.tabs = QTabWidget()
         lay.addWidget(self.tabs)
         if not settings_only:
             self.tabs.addTab(self._presets_tab(), "Sequence Presets")
-        self.tabs.addTab(self._settings_tab(st, width, height, rate), "Settings")
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setWidget(self._settings_tab(st, width, height, rate))
+        self.tabs.addTab(scroll, "Settings")
+        self.tabs.tabBar().setVisible(not settings_only)
         if not settings_only:
             self.tabs.addTab(self._tracks_tab(tracks), "Tracks")
         nl = QHBoxLayout()
@@ -119,7 +161,7 @@ class NewSequenceDialog(QDialog):
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
-        self.resize(860, 600)
+        self.resize(640 if settings_only else 860, min(620 if settings_only else 710, self.screen().availableGeometry().height() - 65))
         self._size_changed()
         if not settings_only:
             self.select_preset(next((p["name"] for _, ps in PRESETS for p in ps if p["width"] == width and
@@ -242,9 +284,16 @@ class NewSequenceDialog(QDialog):
         self.fields.setCurrentText(st["fields"])
         vf.addRow("Fields:", self.fields)
         self.display = QComboBox()
-        self.display.addItems(DISPLAY_FORMATS)
-        self.display.setCurrentText(st["display_format"])
+        self.start_btn = QPushButton()
+        self.start_btn.setFixedWidth(135)
+        self.start_btn.setToolTip("Set sequence start time without moving clips")
+        self.start_btn.setStyleSheet("color: #55afff; font: 14px Consolas;")
+        self.start_btn.clicked.connect(self._start_time)
+        self.display.currentIndexChanged.connect(self._update_start)
+        self._formats(st["display_format"] if self.settings_only else None)
+        self.rate.currentIndexChanged.connect(lambda: self._formats())
         vf.addRow("Display Format:", self.display)
+        vf.addRow("Start Time:", self.start_btn)
         g.addWidget(video)
 
         mid = QHBoxLayout()
@@ -300,8 +349,13 @@ class NewSequenceDialog(QDialog):
         self.max_depth.setChecked(bool(st["max_bit_depth"]))
         self.max_quality.setChecked(bool(st["max_render_quality"]))
         self.linear.setChecked(bool(st["linear_color"]))
-        for cb in (self.max_depth, self.max_quality, self.linear):
-            g.addWidget(cb)
+        checks = QHBoxLayout()
+        checks.addWidget(self.max_depth)
+        checks.addWidget(self.max_quality)
+        g.addLayout(checks)
+        g.addWidget(self.linear)
+        for layout in (top, vf, cf, af, pf, g):
+            layout.setSpacing(4)
         g.addStretch(1)
 
         self.pformat.currentTextChanged.connect(lambda _t: self._fill_codecs(None))
@@ -316,6 +370,35 @@ class NewSequenceDialog(QDialog):
         self.pcodec.addItems(PREVIEW_FORMATS.get(self.pformat.currentText(), ("MPEG I-Frame",)))
         if current:
             self.pcodec.setCurrentText(current)
+
+    def _formats(self, selected=None):
+        rate = self.rate.currentData()
+        modes = formats(rate)
+        previous = self.display.currentData()
+        mode = selected or (previous if previous not in (None, DF, NDF) else modes[0])
+        self.display.blockSignals(True)
+        self.display.clear()
+        for key in modes:
+            title = key
+            if key in (DF, NDF):
+                title = f"{rate:g} " + (key if DF in modes else "fps Timecode")
+            self.display.addItem(title, key)
+        self.display.setCurrentIndex(max(0, self.display.findData(mode)))
+        self.display.blockSignals(False)
+        if hasattr(self, "_last_clock"):
+            old = self._last_clock
+            self.start_frame = round(self.start_frame / old.fps * FrameClock(rate).fps)
+        self._update_start()
+
+    def _update_start(self):
+        self._last_clock = FrameClock(self.rate.currentData(), self.display.currentData(), self.start_frame)
+        self.start_btn.setText(self._last_clock.label(self.start_frame))
+
+    def _start_time(self):
+        dialog = StartTimeDialog(self._last_clock, self)
+        if dialog.exec():
+            self.start_frame = dialog.frame
+            self._update_start()
 
     def set_rate(self, r: float):
         i = next((k for k in range(self.rate.count()) if abs(self.rate.itemData(k) - r) < 0.01), -1)
@@ -365,8 +448,8 @@ class NewSequenceDialog(QDialog):
         """name, width, height (even: H.264 / yuv420p need them), fps (whole frames), rate (exact), settings,
         tracks (video, audio)."""
         rate = float(self.rate.currentData())
-        st = {"rate": rate, "editing_mode": self.mode.currentText(), "par": self.par.currentText(),
-              "fields": self.fields.currentText(), "display_format": self.display.currentText(),
+        st = {**self.extra, "start_frame": self.start_frame, "rate": rate, "editing_mode": self.mode.currentText(), "par": self.par.currentText(),
+              "fields": self.fields.currentText(), "display_format": self.display.currentData(),
               "color_space": self.color.currentText(), "sample_rate": int(self.sample.currentData()),
               "audio_display": self.adisplay.currentText(), "preview_format": self.pformat.currentText(),
               "preview_codec": self.pcodec.currentText(), "preview_w": self.pw.value(), "preview_h": self.ph.value(),

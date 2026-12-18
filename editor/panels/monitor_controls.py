@@ -9,18 +9,22 @@ from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QLabel, QLineEdit, QList
 from .. import theme
 from ..recent import settings
 from ..timeline import ZoomScrollBar
+from ..timecode import FrameClock, formats
 
 
 class Timecode(QLabel):
+    formatChanged = pyqtSignal(str)
+
     def __init__(self, ruler):
         super().__init__("00:00:00:00")
         self.ruler = ruler
+        self.clock = FrameClock(30)
         self.setObjectName("Timecode")
         self.setCursor(Qt.CursorShape.SizeHorCursor)
-        self.setToolTip("Click to enter timecode (HH:MM:SS:FF or 0120), +/- frames, or drag to scrub")
+        self.setToolTip("Click to enter timecode (HH:MM:SS:FF or 0120), +/- frames, drag to scrub • Ctrl-click to cycle formats • Right-click to choose")
         self.origin = None
         self.field = QLineEdit(self)
-        self.field.setMaxLength(12)
+        self.field.setMaxLength(15)
         self.field.hide()
         self.field.setStyleSheet("font: 15px Consolas; padding: 0; border: 1px solid #52a9ff;")
         self.field.installEventFilter(self)
@@ -40,27 +44,37 @@ class Timecode(QLabel):
 
     def apply(self):
         text = self.field.text().strip()
-        fps = self.ruler.fps
-        if text.startswith(("+", "-")) and text[1:].isdecimal():
-            t = self.ruler.value + int(text) / fps
-        else:
-            parts = text.split(":")
-            if len(parts) == 1 and len(text) <= 8:
-                text = text.zfill(8)
-                parts = [text[i:i+2] for i in range(0, 8, 2)]
-            if len(parts) > 4 or not all(s.isdecimal() and len(s) <= 2 for s in parts):
-                self.field.selectAll()
-                return
-            h, m, s, f = [0] * (4 - len(parts)) + list(map(int, parts))
-            t = h * 3600 + m * 60 + s + f / round(fps)
+        try:
+            t = self.clock.seek(text, self.ruler.value)
+        except ValueError:
+            self.field.selectAll()
+            return
         self.field.hide()
         self.ruler.parentWidget().setFocus()
         self.ruler.seek.emit(min(self.ruler.duration, max(0., t)))
 
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
+            if e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                modes = formats(self.clock.rate)
+                i = modes.index(self.clock.mode) if self.clock.mode in modes else -1
+                self.formatChanged.emit(modes[(i + 1) % len(modes)])
+                return
             self.origin = e.globalPosition().x(), self.ruler.value
             self.dragged = False
+
+    def contextMenuEvent(self, e):
+        menu = QMenu(self)
+        for mode in formats(self.clock.rate):
+            a = menu.addAction(mode)
+            a.setCheckable(True)
+            a.setChecked(mode == self.clock.mode)
+            a.triggered.connect(lambda _, m=mode: self.formatChanged.emit(m))
+        menu.exec(e.globalPos())
+
+    def display(self, clock, t):
+        self.clock = clock
+        self.setText(clock.show(t))
 
     def mouseMoveEvent(self, e):
         if self.origin:

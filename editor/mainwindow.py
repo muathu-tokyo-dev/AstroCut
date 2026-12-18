@@ -203,7 +203,9 @@ class MainWindow(QMainWindow):
         self.program = ProgramMonitor(s, self)
         self.meter = AudioMeter(solo_buttons=True)
         self.meter.soloChanged.connect(self._meter_solo)
-        self.timeline_panel = TimelinePanel(s, self.assets, self.meter)
+        self.timeline_panel = TimelinePanel(s, self.assets, self.meter, self.program.scrub)
+        self.timeline_panel.tc.formatChanged.connect(self._time_format)
+        self.program.tc.formatChanged.connect(self._time_format)
         self.timeline = self.timeline_panel.canvas
         self.effect_controls = EffectControls(s, self)
         self.effects = EffectsPanel()
@@ -534,6 +536,9 @@ class MainWindow(QMainWindow):
     def fill_panel_menu(self, pm: QMenu, d: QDockWidget):
         """The panel menu (≡ button and right-click): Maximize / Undock or Dock / Close."""
         pm.clear()
+        if d is self.docks.get("timeline"):
+            pm.addAction("Start Time…", self.timeline_panel.start_time)
+            pm.addSeparator()
         if d.isFloating():
             pm.addAction("Restore Panel Size" if d.isMaximized() else "Maximize Panel",
                          d.showNormal if d.isMaximized() else d.showMaximized)
@@ -975,7 +980,23 @@ class MainWindow(QMainWindow):
             for signal in (d.visibilityChanged, d.dockLocationChanged, d.topLevelChanged):
                 signal.connect(lambda _: self._titles_timer.start(0))
 
+    def _time_format(self, mode):
+        pr = self.s.project
+        if mode != pr.clock.mode:
+            pr.settings["display_format"] = mode
+            self.s.commit(label="Change Display Format")
+            self.s.sequencesChanged.emit()
+
+    def _sync_timecode(self):
+        pr, t = self.s.project, self.s.playhead
+        clock, duration = pr.clock, pr.duration()
+        self.program.tc.display(clock, t)
+        self.timeline_panel.tc.display(clock, t)
+        self.program.dur.setText(clock.show(range_duration(duration, pr.in_point, pr.out_point), duration=True))
+        self.program.scrub.set_state(duration, t, pr.in_point, pr.out_point, pr.markers, clock.fps)
+
     def _on_reset(self):
+        self._sync_timecode()
         self.stop()
         pr = self.s.project
         self.program.view.aspect = pr.width / pr.height
@@ -992,6 +1013,7 @@ class MainWindow(QMainWindow):
         self.request_render()
 
     def _on_changed(self):
+        self._sync_timecode()
         if self.playing and self._live_on:
             # fader / pan / automation / mute / solo are heard at once; only a changed stem stops playback
             if self._live_checked != self.s.audio_version:
@@ -1004,6 +1026,7 @@ class MainWindow(QMainWindow):
         self.request_render()
 
     def _on_playhead(self, t):
+        self._sync_timecode()
         if not self.playing:
             self.timeline.ensure_visible(t)
         self.request_render()
@@ -1672,10 +1695,12 @@ class MainWindow(QMainWindow):
             m, d = pr.seq_meta(key[4:]), pr.seq_data(key[4:]) or {}
             if m is None:
                 return "", []
+            clock = pr.seq_clock(key[4:])
             return m["name"], [("Name", m["name"]), ("Type", "Sequence"),
                                ("Frame Size", f"{d.get('width')} × {d.get('height')}"),
-                               ("Timebase", f"{d.get('fps')} frames/second"),
-                               ("Duration", fmt_tc(pr.seq_duration(key[4:]), pr.fps)),
+                               ("Timebase", f"{clock.rate:g} frames/second"),
+                               ("Start Time", clock.label(clock.start)),
+                               ("Duration", clock.show(pr.seq_duration(key[4:]), duration=True)),
                                ("Clips", str(len(d.get("clips", []))))]
         sc = pr.subclip(key) if key.startswith("sub:") else None
         m = pr.media.get(sc["path"] if sc else key)
@@ -2275,10 +2300,7 @@ class MainWindow(QMainWindow):
         self.last_frame = arr.copy()
         if self.docks["scopes"].isVisible():
             self.scopes.set_frame(self.last_frame)
-        self.program.tc.setText(fmt_tc(t, pr.fps))
-        duration = pr.duration()
-        self.program.dur.setText(fmt_tc(range_duration(duration, pr.in_point, pr.out_point), pr.fps))
-        self.program.scrub.set_state(duration, t, pr.in_point, pr.out_point, pr.markers, pr.fps)
+        self._sync_timecode()
 
     def seek(self, t):
         if self.playing:
@@ -2292,7 +2314,7 @@ class MainWindow(QMainWindow):
                 self.stop()
             self.trim.nudge(frames)
             return
-        self.seek(self.s.playhead + frames / self.s.project.fps)
+        self.seek(self.s.playhead + frames / self.s.project.clock.fps)
 
     def _has_audio(self) -> bool:
         return bool(fu.audible_clips(self.s.project))
@@ -2739,7 +2761,7 @@ class MainWindow(QMainWindow):
     def export_frame(self):
         pr = self.s.project
         base = os.path.splitext(self.s.path)[0] if self.s.path else os.path.expanduser("~/khunghinh")
-        p, _ = QFileDialog.getSaveFileName(self, "Export Frame", f"{base}_{fmt_tc(self.s.playhead, pr.fps).replace(':', '-')}.png",
+        p, _ = QFileDialog.getSaveFileName(self, "Export Frame", f"{base}_{pr.clock.show(self.s.playhead).replace(':', '-')}.png",
                                            "PNG (*.png);;JPEG (*.jpg)")
         if not p:
             return

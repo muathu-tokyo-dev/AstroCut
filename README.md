@@ -103,6 +103,14 @@ Tham khảo [Adjust effect speed](https://helpx.adobe.com/premiere/desktop/add-v
 
 Khi dán sang clip khác, hiệu ứng phải có sẵn và khớp loại cùng thứ tự trong số các hiệu ứng cùng loại. Thuộc tính thiếu hoặc track khóa được bỏ qua và báo ở thanh trạng thái. Key vượt điểm Out được giữ nguyên. Bỏ chọn **Pin To Clip** trong menu chuột phải để xem và kéo chúng trở lại clip.
 
+## Sequence Settings và timecode
+
+- Mở **Sequence > Sequence Settings…** hoặc nhấp phải sequence ở Project. Chọn **Timebase** để đặt tốc độ khung hình. **Display Format** chỉ đổi cách đánh số. 29.97 và 59.94 hỗ trợ Drop-Frame và Non Drop-Frame. 23.976 dùng 24000/1001 khung mỗi giây.
+- Chọn **Timeline ≡ > Start Time…** hoặc bấm số xanh cạnh **Start Time** trong Settings. Ví dụ nhập `01000000` để bắt đầu ở giờ 1. Clip, marker và thời lượng giữ nguyên. Mỗi sequence lưu mốc riêng.
+- Ctrl+nhấp số xanh trên Timeline hoặc Program để chuyển định dạng cho cả hai. Nhấp phải để chọn trực tiếp, kể cả **Frames** và **Feet + Frames**. Source dùng mốc nhúng trong media khi nhập và có định dạng độc lập.
+- Ở 29.97 DF, sau `00:00:59;29` là `00:01:00;02`. Phút chia hết cho 10 vẫn bắt đầu ở `;00`. Nhập nhãn bị bỏ qua sẽ giữ ô nhập để sửa. Dùng `+1` để tiến đúng một hình.
+- Xuất H.264/HEVC MP4 hoặc ProRes MOV cùng tốc độ sequence sẽ ghi timecode đầu đoạn khi có mốc khác 0, xuất từ In khác 0 hoặc dùng DF. Khi đổi tốc độ xuất, AstroCut không gắn timecode của sequence.
+
 ## Source Monitor và Program Monitor
 
 - Chọn Source (Shift+2) hoặc Program (Shift+4). Space, J/K/L, ←/→, Shift+←/→, Home/End và Ctrl+Shift+X điều khiển clip nguồn khi Source đang có focus. Ở các panel dựng khác, các phím này điều khiển sequence.

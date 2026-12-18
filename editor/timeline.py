@@ -252,12 +252,9 @@ def tool_cursor(tool):
     return _CURSORS[tool]
 
 
-def fmt_tc(t: float, fps: int = 30) -> str:
-    t = max(0.0, t)
-    total = int(round(t * fps))
-    f = total % fps
-    s = total // fps
-    return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}:{f:02d}"
+def fmt_tc(t: float, fps: float = 30) -> str:
+    from .timecode import FrameClock
+    return FrameClock(fps).show(t)
 
 
 VISUAL_KINDS = ("video", "image", "color", "adjust", "text", "shape", "nest", "bars", "leader")
@@ -1059,9 +1056,9 @@ class TimelineCanvas(QWidget):
                 delta = edge - (old.end if d.get("edge") == "r" else old.start)
                 if d["mode"] == "slip":
                     delta = c.in_point - old.in_point
-                label = ("-" if delta < 0 else "+") + fmt_tc(abs(delta), pr.fps)
+                label = ("-" if delta < 0 else "+") + pr.clock.show(abs(delta), duration=True)
                 if d["mode"] != "move":
-                    label += "    Duration  " + fmt_tc(c.duration, pr.fps)
+                    label += "    Duration  " + pr.clock.show(c.duration, duration=True)
                 elif d.get("insert"):
                     label += "    Insert"
                 elif d.get("overwrite"):
@@ -1121,9 +1118,13 @@ class TimelineCanvas(QWidget):
         # render bar: green = light, yellow = effects, red = heavy (may lag)
         for a, b, level in render_segments(pr):
             p.fillRect(QRectF(self.x_of(a), RULER_H - 3, (b - a) * self.pps, 3), RENDER_COLORS[level])
-        step = next((s for s in (1 / pr.fps, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800)
+        clock = pr.clock
+        step = next((s for s in (1 / clock.fps, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800)
                      if s * self.pps >= 96), 3600)
-        minor = step / 5 if step >= 1 else step / 2
+        # Keep major ticks on frame boundaries even at NTSC rates.
+        frames = max(1, round(step * clock.base))
+        step = frames / clock.fps
+        minor = step / next(n for n in (5, 3, 2, 1) if frames % n == 0)
         t = math.floor(self.offset / minor) * minor
         end_t = self.t_of(W)
         f = QFont("Consolas")
@@ -1136,7 +1137,7 @@ class TimelineCanvas(QWidget):
             p.drawLine(QPointF(x, RULER_ROW - (10 if major else 5)), QPointF(x, RULER_ROW - 1))
             if major:
                 p.setPen(QColor(150, 150, 150))
-                p.drawText(QPointF(x + 6, 13), fmt_tc(t, pr.fps))
+                p.drawText(QPointF(x + 6, 13), clock.show(t))
             t += minor
         p.setFont(self.font())
         # marker
@@ -1459,7 +1460,7 @@ class TimelineCanvas(QWidget):
 
     def set_fade(self, c: Clip, side: str, v: float):
         v = max(0.0, min(v, c.duration * 0.5 if c.kind != "audio" else c.duration))
-        if v < 1.0 / max(1, self.pr.fps):
+        if v < 1.0 / self.pr.clock.fps:
             v = 0.0
         if c.kind == "audio":
             setattr(c, "audio_fade_in" if side == "in" else "audio_fade_out", round(v, 4))
@@ -1773,7 +1774,7 @@ class TimelineCanvas(QWidget):
                         return True
             mk = self.marker_at(pos)
             if mk is not None:
-                tip = f"<b>{mk.get('name', '')}</b> — {fmt_tc(mk['t'], self.pr.fps)}"
+                tip = f"<b>{mk.get('name', '')}</b> — {self.pr.clock.show(mk['t'])}"
                 if mk.get("comment"):
                     tip += "<br>" + mk["comment"].replace("\n", "<br>")
                 QToolTip.showText(e.globalPos(), tip + "<br><i>Double-click to edit • right-click for color</i>", self)
@@ -1901,7 +1902,7 @@ class TimelineCanvas(QWidget):
         self._restore(d)
         dt = (pos.x() - d["x0"]) / self.pps
         if d["mode"] in ("move", "trim", "rolling", "ripple", "slip", "slide"):
-            dt = round(dt * self.pr.fps) / self.pr.fps
+            dt = self.pr.clock.frame(dt) / self.pr.clock.fps
         if d["mode"] == "move":
             d["insert"] = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
         getattr(self, "_do_" + d["mode"])(d, dt, pos)
@@ -2380,7 +2381,7 @@ class TimelineCanvas(QWidget):
 
     def edit_marker(self, mk) -> bool:
         from .panels.info_panels import MarkerDialog
-        dlg = MarkerDialog(mk, self.pr.fps, self)
+        dlg = MarkerDialog(mk, self.pr.clock, self)
         hook = getattr(self, "_dialog_hook", None)     # tests fill the dialog instead of exec()
         if hook is not None:
             ok = bool(hook(dlg))
@@ -3005,7 +3006,7 @@ class TimelinePanel(QWidget):
                 b.set_current(key)
             b.setChecked(key in b.grp)
 
-    def __init__(self, session: Session, assets, meter: QWidget | None = None):
+    def __init__(self, session: Session, assets, meter: QWidget | None = None, ruler=None):
         super().__init__()
         self.s = session
         lay = QHBoxLayout(self)
@@ -3095,7 +3096,8 @@ class TimelinePanel(QWidget):
         bv.setSpacing(0)
         top = QHBoxLayout()
         top.setSpacing(2)
-        self.tc = QLabel(fmt_tc(0))
+        from .panels.monitor_controls import Timecode
+        self.tc = Timecode(ruler) if ruler is not None else QLabel(fmt_tc(0))
         self.tc.setObjectName("Timecode")
         self.tc.setFixedWidth(HEADER_W - 18)
         top.addWidget(self.tc)
@@ -3104,7 +3106,8 @@ class TimelinePanel(QWidget):
         bl = QHBoxLayout()
         bl.setSpacing(2)
         bv.addLayout(bl)
-        session.playheadChanged.connect(lambda t: self.tc.setText(fmt_tc(t, self.s.project.fps)))
+        if ruler is None:
+            session.playheadChanged.connect(lambda t: self.tc.setText(self.s.project.clock.show(t)))
 
         def tbtn(ic, tip, fn, checkable=False, checked=False):
             b = QToolButton()
@@ -3183,8 +3186,9 @@ class TimelinePanel(QWidget):
             i = tb.addTab(m["name"])
             tb.setTabData(i, m["id"])
             d = pr.seq_head(m["id"])
-            tb.setTabToolTip(i, f"{m['name']} — {fmt_tc(pr.seq_duration(m['id']), pr.fps)} · "
-                                f"{d.get('width')}×{d.get('height')} {d.get('fps')} fps")
+            clock = pr.seq_clock(m["id"])
+            tb.setTabToolTip(i, f"{m['name']} — {clock.show(pr.seq_duration(m['id']), duration=True)} · "
+                                f"{d.get('width')}×{d.get('height')} {clock.rate:g} fps")
         if tb.count() == 1:     # the only tab cannot be closed
             for side in (QTabBar.ButtonPosition.RightSide, QTabBar.ButtonPosition.LeftSide):
                 btn = tb.tabButton(0, side)
@@ -3237,12 +3241,25 @@ class TimelinePanel(QWidget):
             m.addAction("Duplicate Sequence", lambda: self.duplicateRequested.emit([sid]))
             m.addAction("Rename…", lambda: self.rename_sequence(sid))
             m.addAction("Sequence Settings…", lambda: self.window().sequence_settings(sid))
+            if sid == self.s.project.seq_id:
+                m.addAction("Start Time…", self.start_time)
             m.addAction("Close", lambda: self.s.close_tab(sid))
             m.addAction("Delete Sequence", lambda: self.s.delete_sequence(sid))
         m.exec(self.seq_tabs.mapToGlobal(pos))
 
+    def start_time(self):
+        from .panels.new_sequence import StartTimeDialog
+        pr = self.s.project
+        dialog = StartTimeDialog(pr.clock, self)
+        if dialog.exec() and dialog.frame != pr.clock.start:
+            pr.settings["start_frame"] = dialog.frame
+            self.s.commit(label="Set Start Time")
+            self.s.sequencesChanged.emit()
+
     def _settings_menu(self):
         m = QMenu(self)
+        m.addAction("Start Time…", self.start_time)
+        m.addSeparator()
         a = m.addAction("Show Video Thumbnails")
         a.setCheckable(True)
         a.setChecked(self.canvas.assets.show_thumbs)

@@ -61,8 +61,8 @@ Chi tiết hiệu ứng/transition/preset: [effects-system-audit.md](effects-sys
 | New Sequence + presets, Sequence Settings | ✅ | `new_sequence.py`; t4 | PAR, fields, color space, sample rate chỉ lưu, không tác dụng |
 | Rename / Delete / From Clip / Nest | ✅ | n4, t3, l2, s2 | — |
 | Duplicate Sequence | ✅ | Session.duplicate_sequences, p17_test | P1 |
-| Start timecode | ⬜ | — | P2 |
-| fps lẻ (29.97) | 🟡 | timeline làm tròn khung (30), `settings["rate"]` dùng khi xuất (t6) | Không drop-frame timecode |
+| Start timecode | ✅ | Start Time trong Timeline và Sequence Settings (p24) | Timecode nguồn đọc khi nhập |
+| fps lẻ | ✅ | `FrameClock` 23.976, 29.97/59.94 DF và NDF (p24) | Tag xuất MP4/MOV cùng tốc độ |
 | Sample rate / channel layout | 🟡 | mix cố định `fu.SR` stereo | — |
 
 ## E. Source Monitor

@@ -500,6 +500,7 @@ class MediaInfo:
     channels: int = 0
     vcodec: str = ""
     acodec: str = ""
+    timecode: str = ""
 
     @property
     def name(self) -> str:
@@ -1213,6 +1214,26 @@ class Project:
         """The open sequence's exact frame rate (29.97 for a 29.97 timebase; `fps` is the whole-frame grid)."""
         r = self.settings.get("rate")
         return float(r) if r and abs(float(r) - self.fps) < 1 else float(self.fps)
+
+    @property
+    def clock(self):
+        return self.seq_clock(self.seq_id)
+
+    def seq_clock(self, sid):
+        from .timecode import FrameClock, NDF, DF, formats
+        if sid == self.seq_id:
+            st, rate = self.settings, self.rate
+        else:
+            d = self.packed.get(sid) or {}
+            st = d.get("settings") or {}
+            fps = d.get("fps", self.fps)
+            rate = float(st.get("rate") or fps)
+            if abs(rate - fps) >= 1:
+                rate = fps
+        mode = st.get("display_format", NDF)
+        if mode == DF and DF not in formats(rate):
+            mode = NDF
+        return FrameClock(rate, mode, max(0, int(st.get("start_frame", 0))))
 
     def seq_data(self, sid: str) -> dict | None:
         """A sequence's content (SEQ_FIELDS). The open one is packed fresh; others are the stored dicts."""

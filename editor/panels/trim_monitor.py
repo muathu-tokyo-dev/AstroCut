@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (QApplication, QWidget, QHBoxLayout, QVBoxLayout, QL
 
 from ..model import MIN_CLIP, TIMED_KINDS, clone
 from ..render import Renderer
-from ..timeline import fmt_tc
+from ..timecode import source_clock
 
 NAMES = {"roll": "Rolling Edit", "out": "Ripple Out", "in": "Ripple In",
          "out_only": "Trim Out", "in_only": "Trim In"}
@@ -20,7 +20,7 @@ NAMES = {"roll": "Rolling Edit", "out": "Ripple Out", "in": "Ripple In",
 def edit_plan(session, left, right, mode, frames):
     """Compute a single frame delta for every affected edge and sync-locked tail."""
     pr = session.project
-    fps = pr.fps
+    fps = pr.clock.fps
     outgoing = mode in ("roll", "out", "out_only")
     incoming = mode in ("roll", "in", "in_only")
     gap = right.start - left.end
@@ -272,7 +272,7 @@ class TrimMonitor(QWidget):
     def advance(self):
         if not self.active or not self.motion.isActive():
             return
-        frames = self.origin + int(self.elapsed.elapsed() * self.rate * self.s.project.fps / 1000)
+        frames = self.origin + int(self.elapsed.elapsed() * self.rate * self.s.project.clock.fps / 1000)
         if frames != self.delta:
             self.preview(frames)
             if self.delta != frames:
@@ -448,7 +448,7 @@ class TrimMonitor(QWidget):
         for i, original in enumerate((self.left, self.right)):
             c = copy.copy(self.shown(original))
             c.trans_in = c.trans_out = None
-            t = c.start if i else max(c.start, c.end - 1 / pr.fps)
+            t = c.start if i else max(c.start, c.end - 1 / pr.clock.fps)
             single = copy.copy(pr)
             single.clips = [c]
             renderer = self.renderers[i]
@@ -456,8 +456,8 @@ class TrimMonitor(QWidget):
             img, _ = renderer.render(single, t, w, h)
             source = renderer.source_time(pr, c, t)
             media = pr.media.get(c.path)
-            fps = max(1, round(media.fps)) if media and media.fps else pr.fps
-            self.frames.append((img.copy(), fmt_tc(source, fps)))
+            clock = source_clock(media, pr.clock.mode) if media else pr.clock
+            self.frames.append((img.copy(), clock.show(source)))
         for label, count, delta in zip((self.outshift, self.inshift), self.counts, self.shifts()):
             label.setText(f"{count + delta:+d}")
         if not self.pending:
@@ -541,7 +541,7 @@ class TrimMonitor(QWidget):
                 else:
                     side = "out" if x < (a + b) / 2 else "in"
                 self.begin(x, side, bool(mods & Qt.KeyboardModifier.ControlModifier) or b - a > .1,
-                           self.timeline.pps / self.s.project.fps)
+                           self.timeline.pps / self.s.project.clock.fps)
                 return True
         self.leave()
         return False
@@ -597,14 +597,14 @@ class FourUp(QWidget):
         slip = d["mode"] == "slip"
         old = d["orig"][middle.id]
         delta = middle.in_point - old.in_point if slip else middle.start - old.start
-        self.caption = f"{d['mode'].title()}   {round(delta * pr.fps):+d} frames"
+        self.caption = f"{d['mode'].title()}   {round(delta * pr.clock.fps):+d} frames"
         scale = min(480, max(160, self.width() // 2)) / max(pr.width, pr.height)
         w, h = max(2, round(pr.width * scale)), max(2, round(pr.height * scale))
         for i, (clip, out, label) in enumerate(outer + inner if slip else inner + outer):
             if not clip:
                 self.images.pop(i, None)
                 continue
-            t = max(clip.start, clip.end - 1 / pr.fps) if out else clip.start
+            t = max(clip.start, clip.end - 1 / pr.clock.fps) if out else clip.start
             key = (clip.id, t - clip.start, clip.in_point, clip.duration)
             if i in self.images and key == self.images[i][0]:
                 continue
@@ -616,8 +616,8 @@ class FourUp(QWidget):
             single.clips = [c]
             img, _ = renderer.render(single, t, w, h)
             media = pr.media.get(c.path)
-            fps = max(1, round(media.fps)) if media and media.fps else pr.fps
-            tc = fmt_tc(renderer.source_time(pr, c, t), fps)
+            clock = source_clock(media, pr.clock.mode) if media else pr.clock
+            tc = clock.show(renderer.source_time(pr, c, t))
             self.images[i] = (key, img.copy(), label, tc)
         self.update()
 

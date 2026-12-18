@@ -255,12 +255,14 @@ def clip_rows(s, c, fmt_tc) -> list[tuple[str, str]]:
     it = pr.synthetic(c.syn_ref) if c.syn_ref else None
     kind = sy.type_name(it["type"]) if it else kinds.get(c.kind, c.kind)
     rows = [("Clip Name", c.name), ("Type", kind + ("" if c.enabled else " (disabled)")),
-            ("Track", tr.name if tr else "—"), ("Start", fmt_tc(c.start, fps)), ("End", fmt_tc(c.end, fps)),
-            ("Duration", f"{fmt_tc(c.duration, fps)}  ({c.duration:.3f} s)")]
+            ("Track", tr.name if tr else "—"), ("Start", pr.clock.show(c.start)), ("End", pr.clock.show(c.end)),
+            ("Duration", f"{pr.clock.show(c.duration, duration=True)}  ({c.duration:.3f} s)")]
     if abs(c.speed - 1) > 1e-6:
         rows.append(("Speed", f"{c.speed * 100:g} %"))
     if c.kind in ("video", "audio", "nest", "leader"):
-        rows.append(("Source In / Out", f"{fmt_tc(c.in_point, fps)} – {fmt_tc(c.in_point + c.source_duration, fps)}"))
+        from ..timecode import source_clock
+        src = source_clock(pr.media.get(c.path))
+        rows.append(("Source In / Out", f"{src.show(c.in_point)} – {src.show(c.in_point + c.source_duration)}"))
     if c.path and not c.path.startswith("syn:"):
         m = pr.media.get(c.path)
         rows.append(("File Path", c.path))

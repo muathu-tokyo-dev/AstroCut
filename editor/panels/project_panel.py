@@ -22,6 +22,7 @@ from .. import recent, seekproxy, tempfiles, theme
 from .. import synthetic as sy
 from ..model import MediaInfo, bin_join, bin_leaf, bin_parent, bin_within, media_kind_from_ext
 from ..session import Session
+from ..timecode import source_clock
 from ..timeline import MEDIA_MIME, WAVE_RATE, fmt_tc, wave_key
 
 ROLE_PATH = Qt.ItemDataRole.UserRole
@@ -1353,7 +1354,7 @@ class ProjectPanel(QWidget):
         m.poster = round(max(0.0, min(m.duration, t)), 3)
         self.s.commit()
         self.assets.refresh_poster(m)
-        self.s.message.emit(f"Poster frame of {m.display}: {fmt_tc(m.poster, self.s.project.fps)}", 3000)
+        self.s.message.emit(f"Poster frame of {m.display}: {source_clock(m).show(m.poster)}", 3000)
         return True
 
     def clear_poster_frame(self, key: str) -> bool:
@@ -1403,14 +1404,15 @@ class ProjectPanel(QWidget):
             d = pr.seq_head(meta["id"])
             key = "seq:" + meta["id"]
             dur = pr.seq_duration(meta["id"])
+            clock = pr.seq_clock(meta["id"])
             m = SimpleNamespace(kind="sequence", path=key, name=meta["name"], width=d.get("width", pr.width),
-                                height=d.get("height", pr.height), fps=float(d.get("fps", pr.fps)), duration=dur)
+                                height=d.get("height", pr.height), fps=clock.rate, clock=clock, duration=dur)
             tip = f"Sequence {meta['name']}" + (" (open)" if meta["id"] == pr.seq_id else "") + \
                 " — double-click to open, drag into the timeline to nest it"
             tip = self._tip(meta["name"], "Sequence", m, dur, audio=f"{fu.SR} Hz - Stereo") + "\n" + tip
-            out.append((key, m, meta["name"], "Sequence", fmt_tc(dur, pr.fps), tip, dict(blank), meta.get("bin", "")))
+            out.append((key, m, meta["name"], "Sequence", clock.show(dur, duration=True), tip, dict(blank), meta.get("bin", "")))
         for m in sorted(pr.media.values(), key=lambda m: m.display.lower()):
-            dur = "" if m.kind == "image" else fmt_tc(m.duration, pr.fps)
+            dur = "" if m.kind == "image" else source_clock(m).show(m.duration, duration=True)
             kind = {"video": "Video", "audio": "Audio", "image": "Image"}[m.kind] + (" (proxy)" if m.proxy else "")
             fields = {k: getattr(m, k) for k in ("scene", "shot", "description", "log_note")}
             tip = self._tip(m.display, {"video": "Movie", "audio": "Audio", "image": "Still Image"}[m.kind], m,
@@ -1443,7 +1445,8 @@ class ProjectPanel(QWidget):
         pr = self.s.project
         lines = [name, kind + (f", {m.width} x {m.height} (1.0)" if getattr(m, "width", 0) else "")]
         if m.kind != "image":
-            lines.append(fmt_tc(dur, pr.fps) + (f", {fps_text(m.fps)}" if m.kind != "audio" else ""))
+            clock = m.clock if m.kind == "sequence" else source_clock(m)
+            lines.append(clock.show(dur, duration=True) + (f", {fps_text(m.fps)}" if m.kind != "audio" else ""))
         if audio:
             lines.append(audio)
         return "\n".join(lines)
@@ -1587,9 +1590,10 @@ class ProjectPanel(QWidget):
             tree_bin_items[x] = it
         tiles = {}
         tile_keys = {r["key"] for r in tile_rows}
-        frame = 1.0 / max(1, pr.fps)
         for r in rows:
             key, m, name, kind, dur, tip, fields = (r[k] for k in ("key", "m", "name", "kind", "dur", "tip", "fields"))
+            clock = m.clock if m.kind == "sequence" else source_clock(m)
+            frame = 1 / clock.fps
             res = f"{m.width}×{m.height}" if m.width else ""
             fps = fps_text(m.fps) if m.kind in ("video", "sequence", "synthetic") else ""
             off = self.is_offline_key(key)
@@ -1598,13 +1602,13 @@ class ProjectPanel(QWidget):
                 tip = self.s.offline_text(m.path)
             if key.startswith("sub:"):
                 sc = pr.subclip(key)
-                mstart = fmt_tc(sc["in"], pr.fps) if sc else ""
-                mend = fmt_tc(max(sc["in"], sc["out"] - frame), pr.fps) if sc else ""
+                mstart = clock.show(sc["in"]) if sc else ""
+                mend = clock.show(max(sc["in"], sc["out"] - frame)) if sc else ""
             elif m.kind == "image":
                 mstart = mend = ""
             else:
-                mstart = fmt_tc(0, pr.fps)
-                mend = fmt_tc(max(0.0, m.duration - frame), pr.fps)
+                mstart = clock.show(0)
+                mend = clock.show(max(0.0, m.duration - frame))
             it = QTreeWidgetItem([name, kind, dur, res, fps, fields["scene"], fields["shot"],
                                   fields["description"], fields["log_note"], mstart, mend])
             it.setData(0, ROLE_PATH, key)
@@ -1918,7 +1922,7 @@ class ProjectPanel(QWidget):
             self.assets.request_scrub(m)
             return
         g.setIcon(QIcon(pm))
-        g.setToolTip(f"{fmt_tc(t, self.s.project.fps)} — {m.name}")
+        g.setToolTip(f"{source_clock(m).show(t)} — {m.name}")
 
     def scrub_time(self) -> float | None:
         """Source time under the mouse while scrubbing (None when not scrubbing)."""

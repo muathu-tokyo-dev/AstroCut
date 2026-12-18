@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QPlainTextE
 from .. import theme
 from ..model import MARKER_COLORS
 from ..session import Session
-from ..timeline import fmt_tc
+from ..timecode import FrameClock, source_clock, FRAMES
 
 
 class MarkerDialog(QDialog):
@@ -20,7 +20,8 @@ class MarkerDialog(QDialog):
     def __init__(self, marker: dict, fps: int, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Marker")
-        self.m, self.fps = marker, fps
+        self.m = marker
+        self.clock = fps if isinstance(fps, FrameClock) else FrameClock(fps)
         f = QFormLayout(self)
         self.name = QLineEdit(marker.get("name", ""))
         f.addRow("Name:", self.name)
@@ -31,8 +32,8 @@ class MarkerDialog(QDialog):
             if col.lower() == cur:
                 self.color.setCurrentIndex(self.color.count() - 1)
         f.addRow("Color:", self.color)
-        f.addRow("In:", QLabel(fmt_tc(marker["t"], fps)))
-        self.dur = QLineEdit(fmt_tc(marker.get("dur", 0.0), fps))
+        f.addRow("In:", QLabel(self.clock.show(marker["t"])))
+        self.dur = QLineEdit(self.clock.show(marker.get("dur", 0.0), duration=True))
         f.addRow("Duration:", self.dur)
         self.comment = QPlainTextEdit(marker.get("comment", ""))
         self.comment.setFixedHeight(70)
@@ -47,12 +48,24 @@ class MarkerDialog(QDialog):
         """Write the fields into the marker; True when something changed."""
         new = {"name": self.name.text().strip() or self.m.get("name", ""), "color": self.color.currentData(),
                "comment": self.comment.toPlainText()}
-        d = parse_tc(self.dur.text(), self.fps)
+        d = marker_time(self.dur.text(), self.clock, True)
         if d is not None:
             new["dur"] = round(max(0.0, d), 3)
         changed = any(self.m.get(k) != v for k, v in new.items())
         self.m.update(new)
         return changed
+
+
+def marker_time(text, clock, duration):
+    # Keep legacy decimal seconds entry for numeric marker fields.
+    if clock.mode != FRAMES and not any(ch in text for ch in ":;+"):
+        return parse_tc(text, clock.fps)
+    try:
+        if duration:
+            clock = FrameClock(clock.rate, clock.mode)
+        return max(0., clock.seek(text))
+    except ValueError:
+        return None
 
 
 def parse_tc(text: str, fps: int) -> float | None:
@@ -126,11 +139,11 @@ class MarkersPanel(QWidget):
 
     def reload(self, *_):
         ms = self.shown()
-        sig = (repr(ms), self.filter.currentIndex())
+        sig = (repr(ms), self.filter.currentIndex(), self.s.project.clock)
         if sig == self._sig:
             return
         self._sig = sig
-        fps = self.s.project.fps
+        clock = self.s.project.clock
         self._lock = True
         self.table.setRowCount(len(ms))
         for r, m in enumerate(ms):
@@ -139,8 +152,8 @@ class MarkersPanel(QWidget):
             sw.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
             sw.setToolTip("Right-click to change the color")
             self.table.setItem(r, 0, sw)
-            for c, val in ((1, m.get("name", "")), (2, fmt_tc(m["t"], fps)),
-                           (3, fmt_tc(m.get("dur", 0.0), fps)), (4, m.get("comment", ""))):
+            for c, val in ((1, m.get("name", "")), (2, clock.show(m["t"])),
+                           (3, clock.show(m.get("dur", 0.0), duration=True)), (4, m.get("comment", ""))):
                 it = QTableWidgetItem(val)
                 it.setData(Qt.ItemDataRole.UserRole, m["t"])
                 self.table.setItem(r, c, it)
@@ -170,14 +183,13 @@ class MarkersPanel(QWidget):
         m = self.marker_at_row(it.row())
         if m is None:
             return
-        fps = self.s.project.fps
         col = it.column()
         if col == 1:
             m["name"] = it.text().strip()
         elif col == 4:
             m["comment"] = it.text()
         elif col in (2, 3):
-            v = parse_tc(it.text(), fps)
+            v = marker_time(it.text(), self.s.project.clock, col == 3)
             if v is not None:
                 if col == 2 and not any(abs(x["t"] - v) < 1e-3 for x in self.s.project.markers if x is not m):
                     m["t"] = round(v, 3)
@@ -304,8 +316,7 @@ class InfoPanel(QWidget):
 
     def html(self) -> str:
         s, pr = self.s, self.s.project
-        fps = pr.fps
-        tc = lambda t: fmt_tc(t, fps)
+        tc = pr.clock.show
         dim = theme.TEXT_DIM
         rows = []
 
@@ -327,10 +338,11 @@ class InfoPanel(QWidget):
                 row("Track", _esc(tr.name))
             row("Start", tc(c.start))
             row("End", tc(c.end))
-            row("Duration", tc(c.duration))
+            row("Duration", tc(c.duration, duration=True))
             if c.kind in ("video", "audio"):
-                row("Source In", tc(c.in_point))
-                row("Source Out", tc(c.in_point + c.source_duration))
+                src = source_clock(pr.media.get(c.path))
+                row("Source In", src.show(c.in_point))
+                row("Source Out", src.show(c.in_point + c.source_duration))
                 if abs(c.speed - 1) > 1e-6:
                     row("Speed", f"{c.speed * 100:g} %")
             m = pr.media.get(c.path) if c.path else None
@@ -347,13 +359,13 @@ class InfoPanel(QWidget):
                 row("Selected", f"{len(s.selected)} clips")
         head("Sequence")
         row("Name", _esc(pr.seq_name))
-        row("Frame", f"{pr.width} × {pr.height}, {pr.fps} fps")
+        row("Frame", f"{pr.width} × {pr.height}, {pr.rate:g} fps")
         row("Playhead", tc(s.playhead))
-        row("Duration", tc(pr.duration()))
+        row("Duration", tc(pr.duration(), duration=True))
         if pr.in_point >= 0 or pr.out_point >= 0:
             a = max(0.0, pr.in_point)
             b = pr.out_point if pr.out_point >= 0 else pr.duration()
-            row("In / Out", f"{tc(a)} – {tc(b)} ({tc(max(0.0, b - a))})")
+            row("In / Out", f"{tc(a)} – {tc(b)} ({tc(max(0.0, b - a), duration=True)})")
         head("Under the playhead")
         t = s.playhead
         any_ = False

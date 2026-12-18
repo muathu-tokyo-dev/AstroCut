@@ -10,7 +10,7 @@ Luồng chính của người dùng (Premiere-style), từ đầu đến cuối:
 | 2 | B. Import / Media | Import file/thư mục, kéo thả, proxy, relink offline | ✅ | Metadata/label ✅; Replace Footage 🟢. |
 | 3 | C. Project Panel | Bin lồng nhau, List/Icon, sort/filter, rename, kéo vào bin | ✅ | Giai đoạn 5 (ui5). |
 | 4 | D. Source Monitor | Mở clip, In/Out, Insert/Overwrite, subclip | ✅ | Match Frame ✅ (F). |
-| 5 | E. Sequence | New/Nest/settings, nhiều sequence | ✅ | Duplicate Sequence ✅ (Ctrl+Shift+/). |
+| 5 | E. Sequence | New/Nest/settings, nhiều sequence | ✅ | Duplicate Sequence ✅ (Ctrl+Shift+/). Start Time, DF/NDF, Frames, Feet + Frames (p24). |
 | 6 | F. Timeline edit | Selection/Razor/Ripple/Rolling/Slip/Slide, snap, link, track target | 🟡 | Ripple/Rolling/Slip/Slide (g1), Replace Edit (p16), Trim Mode hai khung (p23a). Dynamic Trimming và Slip/Slide bốn hình (p23b). |
 | 7 | G. Program Monitor | Phát, J/K/L, In/Out sequence, safe margins, chỉnh Motion trên màn hình | ✅ | Đường đi Position ✅ (B3). |
 | 8 | H. Effect Controls | Motion/Opacity/Time Remap/Volume/effect, keyframe, đồ thị | ✅ | Stopwatch có xác nhận, chỉnh Value / Velocity, Spatial Position (t2, graph, keynav). |

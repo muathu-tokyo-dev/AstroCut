@@ -17,7 +17,7 @@ from .. import tempfiles, theme
 from ..export_qc import QualityCheck
 from ..model import Project, make_srt
 from ..render import Renderer
-from ..timeline import fmt_tc
+from ..timecode import exact_rate
 
 def _rate_text(r: float) -> str:
     return f"{r:.3f}".rstrip("0").rstrip(".") if abs(r - round(r)) > 1e-6 else f"{r:g}"
@@ -85,10 +85,13 @@ class ExportJob(QThread):
                 self.done.emit(True, out)
                 return
             W, H = st["size"]
-            fps = float(st.get("fps") or pr.rate)        # Frame Rate: the sequence's (exact) or another one
+            fps = exact_rate(float(st.get("fps") or pr.rate))        # Frame Rate: the sequence's (exact) or another one
             n = max(1, int(math.ceil((b - a) * fps - 1e-6)))
             cmd = fu.encode_command(fmt, W, H, fps, out, wav, crf=st["crf"], preset=st["preset"], hw=st["hw"] or "",
                                     abitrate=st.get("abitrate", 320), arate=st.get("arate", 48000))
+            if (fmt in ("mp4_h264", "mp4_hevc", "mov_prores") and fps == pr.clock.fps
+                    and (pr.clock.start or pr.clock.drop or a > 0)):
+                cmd[-1:-1] = ["-timecode", pr.clock.label(pr.clock.start + pr.clock.frame(a))]
             err_path = os.path.join(work, "encoder_log.txt")
             errf = open(err_path, "wb")     # a file, not a pipe: an encoder that prints a lot can never block
             pix = fu.input_pix_fmt(fmt)
@@ -342,7 +345,7 @@ class ExportDialog(QDialog):
         if not sound:
             audio = "none"
         lines.append(f"Audio: {audio}" + ("" if audio == "none" else f", {self.arate.currentData()} Hz, Stereo"))
-        lines.append(f"Source: {self.range.currentText()}, duration {fmt_tc(dur, self.pr.fps)}")
+        lines.append(f"Source: {self.range.currentText()}, start {self.pr.clock.show(a)}, duration {self.pr.clock.show(dur, duration=True)}")
         lines.append(f"Estimated File Size: {_size_text(size)}" + (" (depends on the picture)"
                                                                   if fmt in ("mp4_h264", "mp4_hevc", "gif") else ""))
         lines.append("You can keep editing while exporting.")

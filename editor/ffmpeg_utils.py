@@ -158,6 +158,9 @@ def probe(path: str) -> MediaInfo:
         info.channels = int(a.get("channels", 0) or 0)
         info.acodec = str(a.get("codec_name", "") or "")
     if v is not None:
+        info.timecode = next((str(value) for stream in (v, data.get("format", {}), *streams)
+                              for key, value in stream.get("tags", {}).items()
+                              if key.lower() == "timecode" and value), "")
         info.vcodec = str(v.get("codec_name", "") or "")
     if v is not None:
         info.width, info.height = int(v.get("width", 0)), int(v.get("height", 0))

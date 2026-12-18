@@ -18,7 +18,8 @@ from ..render import CvReader, PipeReader, np_to_qimage
 
 SCRUB_SETTLE_MS = 200       # Source monitor: no new frame asked for this long = scrubbing stopped (see seekproxy.py)
 SEEK_PROXY_DELAY_MS = 3000  # a clip open this long gets its seek proxy (not at once: making it locks the file)
-from ..timeline import MEDIA_MIME, WAVE_RATE, fmt_tc, peak_columns, wave_display
+from ..timecode import source_clock
+from ..timeline import MEDIA_MIME, WAVE_RATE, peak_columns, wave_display
 
 
 def _safe_margins(p, r):
@@ -377,6 +378,8 @@ class SourceMonitor(QWidget):
         _settings(self)
         v.addLayout(_info_row(self.tc, self.zoom, self.stream, None, self.drag_v, self.drag_a, None,
                               self.wrench, self.dur))
+        self.source_mode = None
+        self.tc.formatChanged.connect(self._source_format)
         self.scrub.seek.connect(self.cue)
         v.addWidget(self.scrub)
         v.addWidget(self.scrub.bar)
@@ -449,6 +452,7 @@ class SourceMonitor(QWidget):
         self.reader, self.scrub_reader, self.still = None, None, None
         self._settle.stop()
         self.media = m
+        self.source_mode = None
         self.in_pt, self.out_pt = in_pt, out_pt
         self.loaded.emit(m.name)
         self.view.native = (m.width, m.height) if m.width and m.height else None
@@ -514,6 +518,10 @@ class SourceMonitor(QWidget):
                     return None
         return self.scrub_reader
 
+    def _source_format(self, mode):
+        self.source_mode = mode
+        self._show()
+
     def _show(self):
         if self.reader is not None:
             # frames asked in quick succession while paused (dragging the playhead) = scrubbing: from the seek
@@ -531,9 +539,10 @@ class SourceMonitor(QWidget):
             f = r.frame_at(self.t)
             if f is not None:
                 self.view.image = np_to_qimage(f.copy())
-        fps = (self.media.fps if self.media else 0) or 30
-        self.tc.setText(fmt_tc(self.t, round(fps)))
-        self.dur.setText(fmt_tc(range_duration(self._dur(), self.in_pt, self.out_pt), round(fps)))
+        clock = source_clock(self.media, self.source_mode)
+        fps = clock.fps
+        self.tc.display(clock, self.t)
+        self.dur.setText(clock.show(range_duration(self._dur(), self.in_pt, self.out_pt), duration=True))
         self.scrub.set_state(self._dur(), self.t, self.in_pt, self.out_pt, fps=fps)
         self.view.update()
 
@@ -1530,7 +1539,7 @@ class ProgramMonitor(QWidget):
 
     def set_ref(self, t: float):
         self.ref_t = max(0.0, t)
-        self.ref_tc.setText(fmt_tc(self.ref_t, self.session.project.fps))
+        self.ref_tc.setText(self.session.project.clock.show(self.ref_t))
         self.compareChanged.emit()
 
     def _ref_step(self, direction, from_t=None):

@@ -136,7 +136,8 @@ class EcRuler(QWidget):
         p.setFont(f)
         p.setPen(QColor(235, 235, 235))
         p.drawText(QRectF(x0 + 4, 15, max(0.0, x1 - x0 - 8), 11), Qt.AlignmentFlag.AlignVCenter, c.name)
-        fps = self.lanes.s.project.fps
+        clock = self.lanes.s.project.clock
+        fps = clock.fps
         step = next((s for s in (1 / fps, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60) if s * L.pps() >= 70), 120)
         p.setPen(QColor(150, 150, 150))
         a, b = L.span()
@@ -146,7 +147,7 @@ class EcRuler(QWidget):
             x = L.x_of(t) + dx
             p.drawLine(QPointF(x, 10), QPointF(x, 15))
             sec = c.start + t
-            lab = f"{int(sec // 60):02d}:{int(sec % 60):02d}:{int(round((sec % 1) * fps)) % fps:02d}"
+            lab = clock.show(sec)
             p.drawText(QPointF(x + 2, 9), lab)
             t += step
             n += 1
@@ -305,7 +306,7 @@ class KeyLanes(QWidget):
 
     def set_view(self, a: float, b: float):
         dur = self.extent()
-        min_len = min(dur, 2.0 / max(1, self.s.project.fps))      # at most ~2 frames across
+        min_len = min(dur, 2.0 / self.s.project.clock.fps)      # at most ~2 frames across
         b = max(b, a + min_len)
         if b - a >= dur - 1e-6:
             self.view = None
