@@ -1061,7 +1061,7 @@ class ProgramView(FrameView):
             return out
         ts = c.pos_times()
         for j, t in enumerate(ts):
-            if c.spatial_mode(t) != "bezier":
+            if not c.contains_key_time(t) or c.spatial_mode(t) != "bezier":
                 continue
             px, py = c.position(t)
             kp = self._frame_pt(px, py, r)
@@ -1087,6 +1087,8 @@ class ProgramView(FrameView):
         p.setPen(QPen(QColor(30, 30, 30), 1))
         p.setBrush(QColor(255, 255, 255))
         for t in c.pos_times():
+            if not c.contains_key_time(t):
+                continue
             q = self._frame_pt(*c.position(t), r)
             p.drawEllipse(q, 3.5, 3.5)
         p.setBrush(QColor(theme.ACCENT_2))

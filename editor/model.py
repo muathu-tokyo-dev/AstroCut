@@ -863,12 +863,18 @@ class Clip:
             f = max(0.0, min(1.0, ((x - p0[0]) * cx + (y - p0[1]) * cy) / l2))
         return bezier_at_length(p0, c1, c2, p1, f)
 
+    def contains_key_time(self, t: float) -> bool:
+        return -1e-4 <= t <= self.duration + 1e-4
+
     def motion_path(self, n: int = 120) -> list:
         """[(clip time, x, y)] along the Position keys (for drawing the path in the Program Monitor)."""
         ts = self.pos_times()
         if len(ts) < 2:
             return []
-        return [(t, *self.position(t)) for t in (ts[0] + (ts[-1] - ts[0]) * i / n for i in range(n + 1))]
+        start, end = max(0., ts[0]), min(self.duration, ts[-1])
+        if end <= start:
+            return []
+        return [(t, *self.position(t)) for t in (start + (end - start) * i / n for i in range(n + 1))]
 
     def fx_mask_at(self, e: dict, t_abs: float) -> dict | None:
         """An effect's own mask (limits where the effect shows) with keyframes evaluated, or None."""

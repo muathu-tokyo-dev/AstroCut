@@ -97,14 +97,9 @@ def edit_plan(session, left, right, mode, frames):
         original = pr.clip(cid)
         c = clone(original)
         if edge == "l":
-            times = c.pos_times() if c.spatial else []
             session._trim_start(c, original.start + dt)
             if mode == "in":
                 c.start = original.start
-            if times:
-                c.move_spatial([(t, t - dt) for t in times])
-                keep = {f"{t:.4f}" for t in c.pos_times()}
-                c.spatial = {k: v for k, v in c.spatial.items() if k in keep}
         else:
             session._trim_end(c, original.end + dt)
         result[cid] = c

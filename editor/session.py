@@ -1314,20 +1314,13 @@ class Session(QObject):
 
     @staticmethod
     def _shift_keys(c: Clip, dt: float):
-        """Move the keys by dt (clip time) after a trim. Keys that leave the clip go, and a key at the new
-        edge keeps the value the animation had there, so what stays plays as before."""
-        from .model import keys_value
-        dur = c.duration
-        for attr, old in list(c.keyframes.items()):
-            moved = [[round(k[0] + dt, 4)] + list(k[1:]) for k in old]
-            keys = [k for k in moved if -1e-6 <= k[0] <= dur + 1e-6]
-            before = [k for k in moved if k[0] < -1e-6]
-            after = [k for k in moved if k[0] > dur + 1e-6]
-            if before and not (keys and abs(keys[0][0]) < 1e-4):
-                keys.insert(0, [0.0, keys_value(old, -dt)] + list(before[-1][2:3]))
-            if after and not (keys and abs(keys[-1][0] - dur) < 1e-4):
-                keys.append([round(dur, 4), keys_value(old, dur - dt)] + list(after[0][2:3]))
-            c.keyframes[attr] = keys or [[0.0, moved[0][1]]]
+        """Translate the original curve, including keys outside In/Out and their handles.
+        Synthesizing edge keys changes Bezier tangents and makes extending the trim lossy.
+        """
+        if c.spatial:
+            c.move_spatial([(t, t + dt) for t in c.pos_times()])
+        for attr, keys in c.keyframes.items():
+            c.keyframes[attr] = [[k[0] + dt, *k[1:]] for k in keys]
 
     def ripple_tracks(self, edited=None) -> set[str]:
         """Tracks that move in a ripple edit: the edited ones plus every sync-locked track (never locked ones)."""
@@ -1369,17 +1362,7 @@ class Session(QObject):
         elif c.kind in TIMED_KINDS:
             right.in_point = c.in_point + c.remap_offset(left_dur) * c.speed
         c.duration = left_dur
-        right.keyframes = {}
-        for attr, keys in c.keyframes.items():
-            # keys created at the cut inherit the interpolation of the segment being cut
-            before = [k for k in keys if k[0] <= left_dur + 1e-4]
-            after = [k for k in keys if k[0] >= left_dur - 1e-4]
-            k_in = list(before[-1][2:3]) if before else []
-            k_out = list(after[0][2:3]) if after else []
-            right.keyframes[attr] = [[0.0, c.value(attr, t)] + k_in] + [[round(k[0] - left_dur, 4)] + list(k[1:])
-                                                                        for k in keys if k[0] > left_dur + 1e-4]
-            c.keyframes[attr] = [k for k in keys if k[0] < left_dur - 1e-4] + \
-                [[round(left_dur, 4), c.value(attr, t)] + k_out]
+        self._shift_keys(right, -left_dur)
         c.trans_out = None
         c.audio_fade_out = 0.0
         right.trans_in = None

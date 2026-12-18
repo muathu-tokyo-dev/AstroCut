@@ -12,23 +12,21 @@ Codex và Claude Code dùng [RTK](.claude/skills/rtk/SKILL.md) xuyên suốt. Gi
 
 Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp mỗi phiên) — đọc ở đó, không chép lại đây. Quy trình phiên/compact/bàn giao: skill `/astrocut-workflow`. FFmpeg 9.1 (winget), `ffmpeg_utils._find` tự tìm.
 
-## 3. Trạng thái (18/12/2026)
+## 3. Trạng thái (19/12/2026)
 
-**P-37 Timeline từng frame** (`p37_test`). Paste xuống track target thấp nhất, không lên track khóa; Paste Insert (Ctrl+Shift+V) đẩy track target và track sync lock. Extract/Lift/Add Edit/Ripple Delete/Insert/Overwrite đã đúng sẵn, test khóa lại ở 29.97 DF và 25 fps. Bổ sung: Alt+kéo nhân bản, trim/Extract clip Reverse giữ đúng frame nguồn, key biên khi trim, Extract bỏ transition ở cạnh bị cắt. **Còn mở (P-38):** razor/trim làm đổi đường cong key bezier.
+**P-38 Effect Controls** (`p38_test`). Add Edit và trim giữ đường cong, kể cả key ngoài clip. Pin To Clip ẩn key ngoài In/Out khi chọn và điều hướng. Bỏ ghim cho xem key sau Out. Đã so pixel sau cắt và mở lại, kiểm tra panel 560/820/1150 px offscreen. Chưa đo trực tiếp trên Premiere 15.x.
 
-**P-36 Monitor khi phát** (`p36_test`). Playback và Paused Resolution riêng, chỉ báo dropped frames, rulers và guides. Đo 60 s 1080p (offscreen, máy đang bận): rớt 2/1791 frame, seek p95 ≈ 323 ms; lệch A/V chưa đo được offscreen (cần máy thật có loa). Chưa có tiếng khi shuttle nhanh/ngược.
+**P-37 Timeline** (`p37_test`). Paste theo track target, Paste Insert, Alt+kéo nhân bản, trim clip Reverse và xử lý transition khi Extract.
 
-**P-35 Phím theo panel** (`p35_test`). Copy/Paste theo focus, J/K/L kiểu Premiere (K giữ: bước frame / phát chậm, dừng khi mất focus), Reassign phím trùng. Chưa có bảng phím riêng từng panel trong Keyboard Shortcuts.
+**P-36** Playback/Paused Resolution và dropped frames. Đo offscreen 1080p 60 s khi máy bận rớt 2/1791 frame, seek p95 ≈ 323 ms. Chưa đo lệch A/V hoặc phát tiếng khi shuttle nhanh/ngược.
 
-**P-34 Bố cục Editing và nhiều màn hình** (`p34_test`). Nhóm tab chật có », tooltip, Reset to Saved Layout (Alt+Shift+0), mở lại giữ cửa sổ, nhóm và tỷ lệ (đến khi reset), panel nổi tự về màn hình còn lại. Đổi workspace trong phiên vẫn dựng từ layout đã lưu (giữ hàng dưới, t1); bố cục lúc thoát chỉ khôi phục khi mở app. Chưa thử màn hình thật khác DPI.
+**P-35** Phím theo focus, J/K/L và Reassign. Chưa có bảng phím riêng từng panel.
 
-**P-33 Export Settings kiểu Premiere 2021, xuất an toàn, phụ đề theo In/Out** (`p33_test`). Hộp thoại Source/Output, Source Scaling, crop, ruler, preset, bitrate CBR/VBR 1-2 pass, Effects (LUT, overlay, Limiter, Loudness), Captions sidecar/burn-in, Queue/Export. Ghi qua file tạm, hỏi khi trùng tên, không ghi đè media nguồn. Chưa có SDR Conform, Time Tuner, Publish.
+**P-34** Reset to Saved Layout (Alt+Shift+0), khôi phục layout khi mở app. Đổi workspace trong phiên vẫn dùng layout đã lưu (t1). Chưa thử màn hình khác DPI.
 
-**P-32 Bàn giao dự án** (`p32_test`). Chưa có quản lý màu hay trộn đa kênh.
+**P-33** Export Settings, xuất an toàn và caption theo In/Out. Chưa có SDR Conform, Time Tuner, Publish.
 
-**P-31 Multi-Camera** (`p31_test`). Chưa có audio follows video, chưa thử nhiều camera 4K thật.
-
-**P-30 Workspace và Graphics** (`p30_test`). Nhóm graphic phẳng, chưa có keyframe riêng từng lớp.
+**P-30–P-32** Project Manager, multicam và Graphics. Chưa có quản lý màu, trộn đa kênh, audio follows video hoặc keyframe riêng từng lớp. Nhóm graphic còn phẳng.
 
 **P-27–P-29:** tracking mask có thể trượt khi bị che; nest cũ dùng đường trộn cũ, chưa có nhiều bus/FX trên bus; Synchronize so waveform 180 s đầu trên UI thread; chưa thử footage interlaced thật.
 
@@ -45,7 +43,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-37. Tiếp theo theo roadmap P33–P52 (`C:\Users\imhyu\Documents\Codex\2026-12-18\c-d-n-c-code-base\outputs\AstroCut-Roadmap-P33-P52.md`): P-38 (theo roadmap). Ưu tiên thử dock nhiều màn hình, multicam và kiểm tra gói với footage thật. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
+Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-38. Tiếp theo theo roadmap P33–P52 (`C:\Users\imhyu\Documents\Codex\2026-12-18\c-d-n-c-code-base\outputs\AstroCut-Roadmap-P33-P52.md`): P-39 Synchronize chạy nền. Ưu tiên thử dock nhiều màn hình, multicam và kiểm tra gói với footage thật. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
 
 **Còn mở của đợt C:** schema tham số đầy đủ (nhóm, điều kiện hiển thị, control chuyên biệt EQ/curve/LUT).
 
@@ -54,7 +52,7 @@ Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã tri
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 100 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 102 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

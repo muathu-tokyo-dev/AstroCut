@@ -86,7 +86,8 @@ class _AttrKeys:
         self.lanes, self.attr = lanes, attr
         self.prev, self.nxt = prev, nxt
 
-    def sync_navigation(self, keys, t):
+    def sync_navigation(self, clip, keys, t):
+        keys = self.lanes.visible_keys(clip, keys or [])
         # Keys are sorted. Use the same tolerance as on_nav, including at a key.
         self.prev.setEnabled(bool(keys and keys[0][0] < t - 1e-3))
         self.nxt.setEnabled(bool(keys and keys[-1][0] > t + 1e-3))
@@ -148,7 +149,8 @@ class EcRuler(QWidget):
             p.drawLine(QPointF(x, 10), QPointF(x, 15))
             sec = c.start + t
             lab = clock.show(sec)
-            p.drawText(QPointF(x + 2, 9), lab)
+            if 0 <= x + 2 <= self.width() - p.fontMetrics().horizontalAdvance(lab):
+                p.drawText(QPointF(x + 2, 9), lab)
             t += step
             n += 1
         ph = self.lanes.s.playhead - c.start
@@ -204,9 +206,10 @@ class GraphScale(QWidget):
         c, a = self.ec.target(self.key)
         keys = c.keyframes.get(a, [])
         t = self.ec.s.playhead - c.start
+        lanes = self.ec.lanes
         hit = c.key_at(a, t)
-        if hit is None:
-            hit = next((k for k in keys if id(k) in self.ec.lanes.sel), None)
+        if hit is None or not lanes.key_visible(c, hit):
+            hit = next((k for k in lanes.visible_keys(c, keys) if id(k) in lanes.sel), None)
         return c, a, keys, t, hit
 
     def mouseDoubleClickEvent(self, event):
@@ -284,6 +287,11 @@ class KeyLanes(QWidget):
         self.setMinimumWidth(160)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # A layout pass may resize the splitter panes after the panel itself.
+        self.ec._sync()
 
     # ---- geometry
     def span(self) -> tuple[float, float]:
@@ -402,7 +410,14 @@ class KeyLanes(QWidget):
         keys = c.keyframes.get(attr, [])
         return [(keys[i], side, QPointF(self.x_of(t), self._gy(g, y, lo, hi)),
                  QPointF(self.x_of(keys[i][0]), self._gy(g, keys[i][1], lo, hi)))
-                for i, side, t, y in self._tangents(keys)]
+                for i, side, t, y in self._tangents(keys) if self.key_visible(c, keys[i])]
+
+    def key_visible(self, clip, key):
+        # The unpinned ruler extends past Out but still starts at local time zero.
+        return clip.contains_key_time(key[0]) or (not self.pinned and key[0] >= 0)
+
+    def visible_keys(self, clip, keys):
+        return [k for k in keys if self.key_visible(clip, k)]
 
     def key_points(self, c: Clip):
         """(attr, key, QPointF) for every keyframe glyph: in its lane and, if expanded, in its graph."""
@@ -413,7 +428,7 @@ class KeyLanes(QWidget):
             if g is not None:
                 vr, top = self.vel_rect(g), self._vel_scale(attr)
             for j, k in enumerate(keys):
-                if self.pinned and k[0] > c.duration + 1e-4:
+                if not self.key_visible(c, k):
                     continue
                 pts.append((attr, k, QPointF(self.x_of(k[0]), lane.center().y()), "lane"))
                 if g is not None:
@@ -427,7 +442,7 @@ class KeyLanes(QWidget):
         out = []
         for attr, _, _ in self.lanes():
             cc, a = self.ec.target(attr)
-            out += [(attr, k) for k in cc.keyframes.get(a, [])]
+            out += [(attr, k) for k in self.visible_keys(cc, cc.keyframes.get(a, []))]
         return out
 
     # ---- painting
@@ -520,6 +535,8 @@ class KeyLanes(QWidget):
         keys = cc.keyframes.get(a, [])
         out = []
         for i, side, t, _ in self._tangents(keys):
+            if not self.key_visible(cc, keys[i]):
+                continue
             y = self._vy(vr, Clip.key_speed(keys, i, side), top)
             out.append((keys[i], side, QPointF(self.x_of(t), y), QPointF(self.x_of(keys[i][0]), y)))
         return out
@@ -1058,7 +1075,7 @@ class KeyLanes(QWidget):
         rows = []
         for row, _, _ in self.lanes():
             clip, attr = self.ec.target(row)
-            keys = [k for k in clip.keyframes.get(attr, []) if id(k) in self.sel]
+            keys = [k for k in self.visible_keys(clip, clip.keyframes.get(attr, [])) if id(k) in self.sel]
             if not keys:
                 continue
             fx = None
@@ -1166,7 +1183,7 @@ class KeyLanes(QWidget):
         for attr, _, _ in self.lanes():
             cc, a = self.ec.target(attr)
             keys = cc.keyframes.get(a, [])
-            gone = [k for k in keys if id(k) in self.sel]
+            gone = [k for k in self.visible_keys(cc, keys) if id(k) in self.sel]
             if not gone:
                 continue
             if len(gone) == len(keys):       # all keys of the property: stop animating, keep the value here
@@ -2128,7 +2145,7 @@ class EffectControls(QWidget):
 
         def on_nav(direction):
             cc = self.target(key)[0]
-            keys = cc.keyframes.get(attr, [])
+            keys = self.lanes.visible_keys(cc, cc.keyframes.get(attr, []))
             t = self.s.playhead - cc.start
             if direction < 0:
                 cand = [k[0] for k in keys if k[0] < t - 1e-3]
@@ -2147,7 +2164,7 @@ class EffectControls(QWidget):
         nxt.clicked.connect(lambda: on_nav(1))
         g.addWidget(self._reset_button(key), r, 4, top)
         strip = _AttrKeys(self.lanes, key, prev, nxt)
-        strip.sync_navigation(c.keyframes.get(attr), self.s.playhead - c.start)
+        strip.sync_navigation(c, c.keyframes.get(attr), self.s.playhead - c.start)
         self.rows[key] = (sp, factor, strip, sw)
 
     def prop_name(self, key, label):
@@ -2255,7 +2272,7 @@ class EffectControls(QWidget):
                 sp.blockSignals(False)
             if strip is not None:
                 keys = cc.keyframes.get(a)
-                strip.sync_navigation(keys, self.s.playhead - cc.start)
+                strip.sync_navigation(cc, keys, self.s.playhead - cc.start)
                 if keys:
                     last = max(last, keys[-1][0])
                 if sw.isChecked() != bool(keys):

@@ -1396,6 +1396,8 @@ class TimelineCanvas(QWidget):
             yk = r.bottom() - 5
             for keys in c.keyframes.values():
                 for k in keys:
+                    if not c.contains_key_time(k[0]):
+                        continue
                     x = r.x() + k[0] * self.pps
                     p.drawPolygon(QPolygonF([QPointF(x, yk - 3.5), QPointF(x + 3.5, yk), QPointF(x, yk + 3.5),
                                              QPointF(x - 3.5, yk)]))
