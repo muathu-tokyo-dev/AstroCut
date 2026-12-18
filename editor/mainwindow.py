@@ -7,7 +7,7 @@ import threading
 import wave
 
 import numpy as np
-from PyQt6.QtCore import QElapsedTimer, QPointF, QSettings, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QElapsedTimer, QEvent, QPointF, QSettings, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence, QPixmap
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
@@ -273,9 +273,40 @@ class MainWindow(QMainWindow):
         self._ws_bar = bar
 
     # ================================================================ workspace
-    def set_workspace(self, name: str):
+    # the panel left of the Timeline in the bottom row (None = the Timeline spans the whole width)
+    BOTTOM_LEFT = {"Editing": "project", "Color": "scopes", "Effects": "project", "Audio": "project",
+                   "Graphics": "project"}
+
+    def _bottom_row(self):
+        """(timeline height, timeline width) as it is now, or None when the Timeline is not docked at the bottom."""
+        tl = self.docks.get("timeline") if hasattr(self, "docks") else None
+        if (tl is None or not tl.isVisible() or tl.isFloating()
+                or self.dockWidgetArea(tl) != Qt.DockWidgetArea.BottomDockWidgetArea or tl.height() < 2):
+            return None
+        return tl.height(), tl.width()
+
+    def _keep_bottom(self, keep, width: bool):
+        """Give the Timeline dock back its height (and width): settle the new layout first (else Qt scales the
+        sizes given), then correct what title bars / tab bars take, measured."""
+        tl = self.docks["timeline"]
+        th, tw = keep
+        want = [(th, Qt.Orientation.Vertical, tl.height)] + ([(tw, Qt.Orientation.Horizontal, tl.width)] if width else [])
+        for _ in range(3):
+            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+            self.layout().activate()
+            off = [(size, o, get) for size, o, get in want if abs(get() - size) > 1]
+            if not off:
+                break
+            for size, o, get in off:
+                self.resizeDocks([tl], [max(1, 2 * size - get()) if get() > 1 else size], o)
+
+    def set_workspace(self, name: str, reset: bool = False):
+        """Lay out the panels of a workspace. The bottom row (Project | Timeline) keeps the height and the
+        split it has now, so switching workspaces does not move it (like Premiere); `reset` = the preset sizes."""
         if name not in WORKSPACES:
             name = "Editing"
+        old = self.settings.value("workspace", "Editing")
+        keep = None if reset else self._bottom_row()
         self._maximized_state = None
         self.settings.setValue("workspace", name)
         if name in self.ws_buttons:
@@ -375,7 +406,12 @@ class MainWindow(QMainWindow):
             put(B, "timeline")
             self.resizeDocks([D["captions"], D["program"]], [int(W * 0.4), int(W * 0.6)], H)
             self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.6), int(Hh * 0.4)], V)
+        if keep:
+            both = bool(self.BOTTOM_LEFT.get(name) and self.BOTTOM_LEFT.get(old))
+            self._keep_bottom(keep, both)
         QTimer.singleShot(0, self._update_titles)
+        if keep:     # new panel titles change the docks' minimum widths: once more after them
+            QTimer.singleShot(0, lambda: self._keep_bottom(keep, both))
 
     def _fill_ws_menu(self, m: QMenu):
         """The ≡ next to the open workspace: switch, reset it, or open the Window menu's panels."""
@@ -386,7 +422,7 @@ class MainWindow(QMainWindow):
             a.setCheckable(True)
             a.setChecked(name == cur)
         m.addSeparator()
-        m.addAction("Reset to Saved Layout", lambda: self.set_workspace(cur))
+        m.addAction("Reset to Saved Layout", lambda: self.set_workspace(cur, reset=True))
         pm = m.addMenu("Panels")
         for key, d in self.docks.items():
             pm.addAction(d._base_title, lambda k=key: self.show_panel(k))
@@ -690,7 +726,7 @@ class MainWindow(QMainWindow):
             act(wm, name, lambda _, n=name: self.set_workspace(n), f"Alt+Shift+{i + 1}")
         wm.addSeparator()
         act(wm, "Reset Current Workspace",
-            lambda: self.set_workspace(self.settings.value("workspace", "Editing")))
+            lambda: self.set_workspace(self.settings.value("workspace", "Editing"), reset=True))
         m.addSeparator()
         for key, d in self.docks.items():
             act(m, d._base_title, lambda _, k=key: self.show_panel(k))

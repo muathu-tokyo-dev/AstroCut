@@ -272,6 +272,11 @@ y_snap = snap.mapTo(tp, snap.rect().center()).y()
 x_snap = snap.mapTo(tp, snap.rect().topLeft()).x()
 x_tc = tp.tc.mapTo(tp, tp.tc.rect().topLeft()).x()
 check(y_snap > y_tc + 10 and abs(x_snap - x_tc) < 30, f"tool buttons under the timecode (tc y {y_tc}, buttons y {y_snap})")
+y_tabs = tp.seq_tabs.mapTo(tp, tp.seq_tabs.rect().center()).y()
+check(abs(y_tabs - y_tc) <= 6 and tp.seq_tabs.height() >= tp.seq_tabs.sizeHint().height(),
+      f"sequence tabs share the timecode's row, not clipped (tabs y {y_tabs}, tc y {y_tc})")
+y_tracks = tp.track_sa.mapTo(tp, tp.track_sa.rect().topLeft()).y()
+check(y_tracks <= 60, f"the ruler starts right under the timecode / buttons ({y_tracks} px from the top)")
 
 # --- 9. the Video/Audio line keeps its place across workspaces
 bar.setValue(bar.maximum())
@@ -291,6 +296,32 @@ pump(40)
 tp.center_tracks()
 pump()
 
+# --- 9b. the bottom row (Project | Timeline) stays put when switching workspaces; Reset brings the preset back
+Dk = w.docks
+w.resizeDocks([Dk["program"], Dk["timeline"]], [w.height() - 330, 330], Qt.Orientation.Vertical)
+w.resizeDocks([Dk["project"], Dk["timeline"]], [w.width() - 900, 900], Qt.Orientation.Horizontal)
+pump(30)
+geo = lambda: (Dk["timeline"].geometry().getRect(), Dk["project"].geometry().getRect()[0::2])
+g0 = geo()
+moved = []
+for ws in ("Effects", "Audio", "Graphics", "Effects", "Editing"):
+    w.set_workspace(ws)
+    pump(30)
+    g = geo()
+    if any(abs(a - b) > 6 for r0, r1 in zip(g0, g) for a, b in zip(r0, r1)):     # a panel border at most
+        moved.append((ws, g))
+check(not moved, f"Project and Timeline keep their place across Editing / Effects / Audio / Graphics ({g0} → {moved})")
+w.set_workspace("Color")
+pump(30)
+th = Dk["timeline"].height()
+w.set_workspace("Editing")
+pump(30)
+check(abs(th - g0[0][3]) <= 3 and abs(Dk["timeline"].height() - g0[0][3]) <= 3,
+      f"…and through Color the Timeline keeps its height ({g0[0][3]} → {th})")
+w.set_workspace("Editing", reset=True)
+pump(30)
+check(abs(Dk["timeline"].height() - g0[0][3]) > 10, "Reset to Saved Layout brings the preset sizes back")
+
 # --- 10. panels squeeze to their title strip; Tools grip pushes the Project panel
 D = w.docks
 V, H = Qt.Orientation.Vertical, Qt.Orientation.Horizontal
@@ -300,7 +331,7 @@ check(D["program"].height() <= 40, f"monitors can be dragged all the way up ({D[
 w.resizeDocks([D["program"], D["timeline"]], [5000, 10], V)
 pump(30)
 check(D["timeline"].height() <= 40, f"timeline can be dragged all the way down ({D['timeline'].height()} px left)")
-w.set_workspace("Editing")
+w.set_workspace("Editing", reset=True)
 pump(40)
 tp.set_tools_width(tlm.TOOLS_W[0])
 pump()
