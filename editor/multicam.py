@@ -97,6 +97,27 @@ def current(session):
                  for c in p.clips_on(tr.id) if c.enabled and c.camera and c.start<=t<c.end), None)
 
 
+def paired_audio(project, c):
+    if not c or not c.seq_ref or not c.split_audio:
+        return None
+    candidates = [a for a in project.clips if a.kind == "audio" and a.seq_ref == c.seq_ref
+                  and a.start < c.end and a.end > c.start and a.speed == c.speed == 1
+                  and not a.reverse and not c.reverse
+                  and abs(a.start - a.in_point - (c.start - c.in_point)) < 1e-4]
+    if len(candidates) == 1:
+        return candidates[0]
+    return next((a for a in candidates if a.link_id and a.link_id == c.link_id), None)
+
+
+def follow_video(session, clip, enabled):
+    audio = paired_audio(session.project, clip)
+    if not audio or session.track_locked(audio.track_id):
+        return False
+    audio.follow_track = clip.track_id if enabled else ""
+    session.commit(label="Audio Follows Video")
+    return True
+
+
 def switch(s, c, angle, cut=False):
     if (not c or s.track_locked(c.track_id) or angle==angle_number(s.project, c)
             or not 1<=angle<=len(cameras(s.project,c))):
@@ -110,7 +131,9 @@ def switch(s, c, angle, cut=False):
     c.camera_id = cameras(s.project, c)[angle - 1]
     c.camera = angle
     s.select([c.id], linked=False, grouped=False)
-    s.commit(label="Cut to Camera" if cut else "Switch Camera", audio=False)
+    audio = paired_audio(s.project, c)
+    s.commit(label="Cut to Camera" if cut else "Switch Camera",
+             audio=bool(audio and audio.follow_track and not cut))
     if cut:
         s.structureChanged.emit()
     return True

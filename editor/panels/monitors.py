@@ -1649,8 +1649,14 @@ class ProgramMonitor(QWidget):
         mc = m.addAction("Multi-Camera View", self.mc.toggle)
         mc.setCheckable(True)
         mc.setChecked(self.mc.isChecked())
-        from ..multicam import current
+        from ..multicam import current, paired_audio, follow_video
         angle = current(self.session)
+        audio = paired_audio(self.session.project, angle)
+        follow = m.addAction("Audio Follows Video")
+        follow.setCheckable(True)
+        follow.setEnabled(bool(audio and not self.session.track_locked(audio.track_id)))
+        follow.setChecked(bool(audio and audio.follow_track))
+        follow.triggered.connect(lambda on: follow_video(self.session, angle, on))
         m.addAction("Edit Cameras…", self.cameras.edit_cameras).setEnabled(bool(angle and angle.seq_ref))
         m.addAction("Button Editor…", self.transport.edit)
 

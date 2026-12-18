@@ -470,6 +470,9 @@ class AudioMixer(QWidget):
         lab.setObjectName("SectionTitle")
         lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
         bl.addWidget(lab)
+        route = QPushButton("Routing…")
+        route.clicked.connect(self.routing)
+        bl.addWidget(route)
         # the sequence's Mix (master) volume, the same value as the Timeline's "Mix" row
         from ..model import MIX_MAX_DB, MIX_MIN_DB
         mrow = QHBoxLayout()
@@ -516,6 +519,12 @@ class AudioMixer(QWidget):
         self._w = {}
         for tr in self.s.project.tracks_of("audio"):
             self.strips.addWidget(self._strip(tr))
+
+    def routing(self):
+        from .routing_dialog import RoutingDialog
+        dialog = RoutingDialog(self.s, self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _track(self, tid):
         return self.s.project.track(tid)

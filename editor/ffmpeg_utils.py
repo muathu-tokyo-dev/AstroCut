@@ -633,10 +633,11 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
     resolved = []
     for c in clips:
         if c.kind == "audio" and c.seq_ref:
-            if c.seq_ref not in nested:
+            key = (c.seq_ref, c.id if c.follow_track else "")
+            if key not in nested:
                 sub = project.nest_project(c)
                 if sub is None or not audible_clips(sub):
-                    nested[c.seq_ref] = None
+                    nested[key] = None
                 else:
                     wav = os.path.join(work_dir, f"nested_{os.getpid()}_{next(_script_no)}.wav")
                     cmd = build_audio_mix_command(sub, wav, work_dir)
@@ -644,11 +645,11 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
                     result = run(cmd)
                     if result.returncode:
                         raise RuntimeError(result.stderr.decode("utf8", "replace")[-800:])
-                    nested[c.seq_ref] = wav
-            if not nested[c.seq_ref]:
+                    nested[key] = wav
+            if not nested[key]:
                 continue
             c = copy.copy(c)
-            c.path = nested[c.seq_ref]
+            c.path = nested[key]
         resolved.append(c)
     clips = resolved
     plan = audio_fade_plan(project, clips)
@@ -705,7 +706,7 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
         if c.audio_fx:
             ch.extend(sound.track_filters(Track("audio", "", effects=c.audio_fx)))
         ch += sound.clip_filters(c)          # Essential Sound: repair, clarity, reverb
-        bus = bool(tr.send_db > -96 or sound.track_filters(tr) or sound.track_auto(tr, "volume") or sound.track_auto(tr, "pan"))
+        bus = bool(tr.sends or tr.output_bus or tr.send_db > -96 or sound.track_filters(tr) or sound.track_auto(tr, "volume") or sound.track_auto(tr, "pan"))
         gain = (1.0 if bus else tr.volume) * 10 ** (getattr(c, "gain", 0.0) / 20)     # + Clip > Audio Gain
         if c.animated("volume"):
             # short frames: the expression is evaluated once per frame (default frames step audibly late)
@@ -748,6 +749,8 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
         for grp in by_group:
             by_group[grp] = _lanes(g, by_group[grp], f"b{bi}{grp[:2]}")
 
+    from . import routing
+    matrices = routing.returns(project.submixes, project.submix_db)
     # track buses: the rack, the fader (automation) and the panner run once on the sum of the track's clips
     # (per role group, so ducking still knows dialogue from music); t is sequence time here
     for bi, (tr, by_group) in enumerate(buses.values()):
@@ -756,6 +759,14 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
             blab = f"b{bi}{grp[:2]}"
             _mix(g, labs, blab + "in")
             ch = list(sound.track_filters(tr, blab))
+            pre, post = routing.routes(tr, matrices)
+            if pre.any():
+                rack = _chain(g, ch or ["anull"], blab)
+                g.filters.append(f"[{blab}in]{rack},asplit=2[{blab}pre][{blab}fader]")
+                g.filters.append(f"[{blab}pre]{routing.filter_for(pre)}[{blab}aux]")
+                groups[grp].append(f"[{blab}aux]")
+                ch = []
+            source = blab + ("fader" if pre.any() else "in")
             if auto_v:
                 ch += [SMALL_FRAMES, f"volume='{_keyframe_expr(auto_v, 1.0)}':eval=frame"]
             elif abs(tr.volume - 1) > 1e-3:
@@ -764,20 +775,15 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
                 ch.append(PAN(max(-1.0, min(1.0, tr.pan))))
             if auto_p:  # pan automation: one gain curve per channel
                 P = _keyframe_expr(auto_p, 1.0)
-                g.filters.append(f"[{blab}in]{_chain(g, ch + [SMALL_FRAMES], blab)},channelsplit=channel_layout=stereo"
+                g.filters.append(f"[{source}]{_chain(g, ch + [SMALL_FRAMES], blab)},channelsplit=channel_layout=stereo"
                                  f"[{blab}l][{blab}r]")
                 g.filters.append(f"[{blab}l]volume='min(1,1-({P}))':eval=frame[{blab}l2]")
                 g.filters.append(f"[{blab}r]volume='min(1,1+({P}))':eval=frame[{blab}r2]")
                 g.filters.append(f"[{blab}l2][{blab}r2]join=inputs=2:channel_layout=stereo[{blab}]")
             else:
-                g.filters.append(f"[{blab}in]{_chain(g, ch or ['anull'], blab)}[{blab}]")
-            if tr.send_db > -96 and project.submix_db > -96:
-                g.filters.append(f"[{blab}]asplit=2[{blab}dry][{blab}send]")
-                gain = 10**((tr.send_db + project.submix_db)/20)
-                g.filters.append(f"[{blab}send]volume={_n(gain)}[{blab}return]")
-                groups[grp].extend([f"[{blab}dry]", f"[{blab}return]"])
-            else:
-                groups[grp].append(f"[{blab}]")
+                g.filters.append(f"[{source}]{_chain(g, ch or ['anull'], blab)}[{blab}]")
+            g.filters.append(f"[{blab}]{routing.filter_for(post)}[{blab}out]")
+            groups[grp].append(f"[{blab}out]")
 
     finals = []
     if groups["duck"] and groups["dialogue"]:

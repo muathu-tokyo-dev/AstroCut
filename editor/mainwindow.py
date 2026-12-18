@@ -2978,6 +2978,9 @@ class MainWindow(QMainWindow):
         self.mixer.master.reset()
         self.mixer.playback_stopped()
         self.clip_mixer.playback_stopped()
+        if any(c.follow_track for c in self.s.project.clips):
+            # Audio-follow cuts keep the active mix running until stop.
+            self.mixed_version = -1
         self.request_render()
 
     # ================================================================ phụ đề

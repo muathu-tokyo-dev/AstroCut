@@ -39,6 +39,9 @@ def _clip_sig(c, project) -> dict:
     d = asdict(c)
     if c.seq_ref:
         d["_nested"] = project.packed
+        if c.follow_track:
+            d["_angles"] = [(a.camera, a.camera_id, a.start, a.duration, a.in_point)
+                            for a in project.followed_angles(c)]
         d["_sources"] = [(k, v.offline, v.channels_mode, v.fps, media_missing(k)) for k,v in project.media.items()]
     m = project.media.get(c.path)
     if m:
@@ -79,6 +82,8 @@ def stem_project(project: Project, tid: str | None, copy_: bool = True, all_trac
         if all_tracks or t.id == tid:
             t.muted = False
             t.send_db = -96.
+            t.sends = {}
+            t.output_bus = ""
             # effect automation stays (it is pre-fader, rendered into the stem); volume / pan go live
             fx_auto = {k: v for k, v in (t.automation or {}).items() if k.startswith("fx:")}
             t.volume, t.pan, t.automation = 1.0, 0.0, fx_auto
@@ -87,7 +92,8 @@ def stem_project(project: Project, tid: str | None, copy_: bool = True, all_trac
         else:
             t.muted = True
     if tid is not None and not all_tracks:
-        p.clips = [c for c in p.clips if c.kind != "nest"]
+        # Split multicam pictures are silent but determine the audio cuts for a following stem.
+        p.clips = [c for c in p.clips if c.kind != "nest" or (c.camera and c.split_audio)]
     return p
 
 
@@ -233,6 +239,8 @@ class LiveMix(QObject):
         out = np.zeros((n, 2), np.float32)
         if n <= 0 or s0 < 0:
             return out
+        from . import routing
+        matrices = routing.returns(project.submixes, project.submix_db)
         tracks = project.tracks_of("audio")
         solo = any(t.solo for t in tracks)
         t = None
@@ -246,13 +254,16 @@ class LiveMix(QObject):
                 t = (s0 + np.arange(m)) / SR
             kv = sound.track_auto(tr, "volume")
             g = np.interp(t, [k[0] for k in kv], [k[1] for k in kv]).astype(np.float32) if kv else tr.volume
-            if tr.send_db > -96 and project.submix_db > -96:
-                g = g * (1 + 10**((tr.send_db + project.submix_db)/20))
+            pre, post = routing.routes(tr, matrices)
             kp = sound.track_auto(tr, "pan")
             p = (np.interp(t, [k[0] for k in kp], [k[1] for k in kp]) if kp
                  else np.full(m, tr.pan)).clip(-1, 1).astype(np.float32)
-            out[:m, 0] += seg[:, 0] * g * np.minimum(1, 1 - p)
-            out[:m, 1] += seg[:, 1] * g * np.minimum(1, 1 + p)
+            if pre.any():
+                out[:m] += seg @ pre
+            left = seg[:, 0] * g * np.minimum(1, 1 - p)
+            right = seg[:, 1] * g * np.minimum(1, 1 + p)
+            out[:m, 0] += left * post[0, 0] + right * post[1, 0]
+            out[:m, 1] += left * post[0, 1] + right * post[1, 1]
         a = self.stems.get(REST)
         if a is not None and s0 < len(a):
             seg = np.asarray(a[s0:s0 + n], np.float32)

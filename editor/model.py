@@ -544,6 +544,8 @@ class Track:
     # Audio Track Mixer: effect rack [{"id", "type", "on", "v"}] (sound.TRACK_FX), automation
     # {"volume" | "pan": [[t, v], ...]} in sequence time, and the automation mode (sound.AUTO_MODES)
     send_db: float = -96.
+    sends: dict = field(default_factory=dict)
+    output_bus: str = ""
     effects: list = field(default_factory=list)
     automation: dict = field(default_factory=dict)
     auto_mode: str = "read"
@@ -580,6 +582,7 @@ class Clip:
     nested: dict | None = None     # old projects only: moved into a real sequence when loaded
     camera: int = 0
     camera_id: str = ''  # stable source video track, camera is the legacy track number
+    follow_track: str = ""  # audio nest follows angle edits on this video track
     split_audio: bool = False
     audio_before: float = .5
     audio_fx: list = field(default_factory=list)
@@ -1179,6 +1182,7 @@ class Project:
     transcript: list = field(default_factory=list)
     # the sequence's Mix track (master) volume in dB, like Premiere's "Mix 0.0"; <= MIX_MIN_DB = silent
     submix_db: float = 0.
+    submixes: dict = field(default_factory=dict)
     master_volume: float = 0.0
     # volume keyframes on the Mix row: [[t (sequence time), dB], ...], linear in dB, added to master_volume
     mix_keys: list = field(default_factory=list)
@@ -1229,6 +1233,7 @@ class Project:
         self.in_point = self.out_point = -1.0
         self.patch_video = self.patch_audio = ""
         self.submix_db = 0.
+        self.submixes = {}
         self.master_volume = 0.0
         self.settings = {}
 
@@ -1238,7 +1243,7 @@ class Project:
                 "markers": _plain(self.markers), "in_point": self.in_point, "out_point": self.out_point,
                 "patch_video": self.patch_video, "patch_audio": self.patch_audio,
                 "transcript": _plain(self.transcript), "master_volume": self.master_volume, "submix_db": self.submix_db,
-                "mix_keys": _plain(self.mix_keys), "settings": _plain(self.settings)}
+                "submixes": _plain(self.submixes), "mix_keys": _plain(self.mix_keys), "settings": _plain(self.settings)}
 
     def _unpack(self, d: dict, own: bool = False) -> None:
         """Make `d` (a sequence's content) the live fields. own=True: `d` is a private copy nobody else
@@ -1267,6 +1272,10 @@ class Project:
         self.patch_audio = d.get("patch_audio", "")
         self.transcript = cp(d.get("transcript", []))
         self.submix_db = float(d.get("submix_db", 0.))
+        self.submixes = cp(d.get("submixes", {}))
+        if self.submixes:
+            from .routing import returns
+            returns(self.submixes, self.submix_db)
         self.master_volume = float(d.get("master_volume", 0.0))
         self.mix_keys = [[float(k[0]), float(k[1])] for k in d.get("mix_keys", [])]
         self.settings = cp(d.get("settings", {}))
@@ -1394,6 +1403,15 @@ class Project:
             return self.seq_data(clip.seq_ref)
         return clip.nested
 
+    def followed_angles(self, audio):
+        """Camera cuts sharing this audio nest's source and timeline mapping."""
+        if not audio.follow_track:
+            return []
+        return [c for c in self.clips_on(audio.follow_track)
+                if c.camera and c.seq_ref == audio.seq_ref and c.enabled
+                and c.start < audio.end and c.end > audio.start
+                and abs(c.start - c.in_point - (audio.start - audio.in_point)) < 1e-4]
+
     def nest_project(self, clip: "Clip") -> "Project | None":
         """The sequence inside a nest clip, sharing this project's media and sequences."""
         d = self.nest_source(clip)
@@ -1404,6 +1422,23 @@ class Project:
         if clip.seq_ref:    # nests inside it resolve too (shared, read only)
             sub.seq_id = clip.seq_ref
             sub.seqs, sub.packed = self.seqs, self.packed
+        if clip.kind == "audio" and clip.follow_track:
+            # Build an audio-only child on the source clock. Missing angle audio is silence.
+            track = Track("audio", "Camera Audio")
+            ids = [tr.id for tr in reversed(sub.tracks_of("video"))]
+            pieces = []
+            for angle in self.followed_angles(clip):
+                tid = angle.camera_id or (ids[angle.camera-1] if angle.camera <= len(ids) else "")
+                for src in sub.clips_on(tid):
+                    media = self.media.get(src.path)
+                    if not (src.enabled and media and media.has_audio):
+                        continue
+                    lo = max(src.start, angle.in_point)
+                    hi = min(src.end, angle.in_point + angle.duration)
+                    if hi > lo:
+                        pieces.append(Clip("audio", track.id, lo, hi-lo, path=src.path,
+                                           in_point=src.in_point + lo-src.start, stream=src.stream))
+            sub.tracks, sub.clips = [track], pieces
         return sub
 
     def track(self, track_id: str) -> Track | None:

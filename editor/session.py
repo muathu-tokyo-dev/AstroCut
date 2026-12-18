@@ -497,6 +497,8 @@ class Session(QObject):
                     return []
                 clip["id"] = new_id()
                 clip["track_id"] = tracks[clip["track_id"]]
+                if clip.get("follow_track"):
+                    clip["follow_track"] = tracks.get(clip["follow_track"], "")
                 for field, mapping in (("group_id", groups), ("link_id", links)):
                     old = clip.get(field)
                     if old:
@@ -2060,7 +2062,7 @@ class Session(QObject):
         # preserve every child strip and route the mix to a clean parent track.
         rows = [row for row in tracks if row["kind"] == "audio"]
         if len(rows) == 1:
-            rows[0].update(volume=1., pan=0., effects=[], automation={}, send_db=-96.,
+            rows[0].update(volume=1., pan=0., effects=[], automation={}, send_db=-96., sends={}, output_bus="",
                            muted=False, solo=False)
         else:
             for row in rows:
@@ -2080,7 +2082,8 @@ class Session(QObject):
         tr = self._free_track("video", t0, t1 - t0, home)
         name = name.strip() or self._unique_seq_name("Nested Sequence")
         sid = pr.add_sequence(name, {"width": pr.width, "height": pr.height, "fps": pr.fps,
-                                     "tracks": tracks, "clips": inner})
+                                     "tracks": tracks, "clips": inner,
+                                     "submixes": copy.deepcopy(pr.submixes), "submix_db": pr.submix_db})
         nest = Clip("nest", tr.id, t0, t1 - t0, label=name, seq_ref=sid)
         pr.clips.append(nest)
         home_audio = next((c.track_id for c in clips if c.kind == "audio"), None)
