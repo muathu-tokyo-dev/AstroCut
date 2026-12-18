@@ -505,6 +505,9 @@ class Renderer:
     def __init__(self, export: bool = False):
         self.export = export
         self.use_proxy = False
+        # seek proxies (seekproxy.py): original path -> proxy, used by the preview while `scrubbing`
+        self.seek_proxies: dict[str, str] = {}
+        self.scrubbing = False
         self.readers: OrderedDict = OrderedDict()
         self._used: dict = {}           # reader key -> last use (time.monotonic)
         self.images: dict = {}
@@ -541,6 +544,10 @@ class Renderer:
         path = clip.path
         if not self.export and self.use_proxy and m and m.proxy and os.path.exists(m.proxy):
             path = m.proxy
+        elif not self.export and self.scrubbing and self.seek_proxies.get(clip.path):
+            sp = self.seek_proxies[clip.path]
+            if os.path.exists(sp):
+                path = sp
         key = clip.id if self.export else (path if not slot else f"{path}#{slot}")
         self._used[key] = time.monotonic()
         r = self.readers.get(key)

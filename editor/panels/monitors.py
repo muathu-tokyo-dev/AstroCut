@@ -1310,6 +1310,12 @@ class ProgramMonitor(QWidget):
         a.setCheckable(True)
         a.setChecked(playback.hw_enabled())
         a.setToolTip("Decode video on the graphics card (smoother 4K / HEVC playback, faster seeking)")
+        from .. import seekproxy
+        a = m.addAction("Scrub with Seek Proxies", lambda: seekproxy.set_enabled(not seekproxy.enabled()))
+        a.setCheckable(True)
+        a.setChecked(seekproxy.enabled())
+        a.setToolTip("Hard-to-seek videos (long GOP, 4K, HEVC) get a small copy in the background; dragging the "
+                     "playhead shows it, the frame you stop on comes from the original")
         m.addSeparator()
         m.addAction("Export Frame…", lambda: self.ctl.export_frame())
         m.addAction("Full Screen", lambda: self.ctl.toggle_fullscreen())

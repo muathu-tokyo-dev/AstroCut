@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QInputDialog, QLabe
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import ffmpeg_utils as fu
-from .. import recent, tempfiles, theme
+from .. import recent, seekproxy, tempfiles, theme
 from .. import synthetic as sy
 from ..model import MediaInfo, media_kind_from_ext
 from ..session import Session
@@ -98,6 +98,8 @@ class Assets(QObject):
     _sprite = pyqtSignal(str, str)
     scrubReady = pyqtSignal(str)
     proxyDone = pyqtSignal(str, str, bool)
+    seekProxyReady = pyqtSignal(str, str)
+    _seek_done = pyqtSignal(str, str)
 
     def __init__(self):
         super().__init__()
@@ -111,11 +113,37 @@ class Assets(QObject):
         self.scrub: dict[str, QPixmap] = {}       # path -> SCRUB_FRAMES frames side by side
         self._scrub_started: set[str] = set()
         self._sprite.connect(self._on_sprite)
+        # seek proxies of hard-to-seek videos (seekproxy.py): one at a time, low priority, own worker
+        self.seek_proxies: dict[str, str] = {}
+        self._seek_started: set[str] = set()
+        self.proxy_pool = ThreadPoolExecutor(max_workers=1)
+        self._seek_done.connect(self._on_seek_proxy)
+        self.proxy_pool.submit(seekproxy.prune)
 
     def shutdown(self):
         """Stop the background jobs and delete the thumbnails / waveform files (window closing)."""
         self.pool.shutdown(wait=False, cancel_futures=True)
+        self.proxy_pool.shutdown(wait=False, cancel_futures=True)
+        seekproxy.stop_all()
         tempfiles.remove(self.tmp)
+
+    def request_seek_proxy(self, m: MediaInfo):
+        """Make (or find) the seek proxy of a video whose far seeks are slow (long GOP, > 1080p, HEVC…)."""
+        if m.kind != "video" or m.path in self._seek_started or not seekproxy.enabled():
+            return
+        self._seek_started.add(m.path)
+
+        def job():
+            have = seekproxy.existing(m.path)
+            if have is None and seekproxy.needed(m):
+                have = seekproxy.make(m.path)
+            if have:
+                self._seek_done.emit(m.path, have)
+        self.proxy_pool.submit(job)
+
+    def _on_seek_proxy(self, path, out):
+        self.seek_proxies[path] = out
+        self.seekProxyReady.emit(path, out)
 
     def request_scrub(self, m: MediaInfo):
         if m.kind != "video" or m.path in self._scrub_started:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 import threading
+import time
 import wave
 
 import numpy as np
@@ -36,6 +37,9 @@ from .livemix import LiveMix
 from .render import Renderer
 from .session import Session
 from .timeline import TOOLS, TimelinePanel, fmt_tc
+
+SETTLE_MS = 200     # no new frame asked for this long = the scrubbing stopped: draw from the original
+SEEK_PROXY_DELAY_MS = 3000      # the timeline quiet this long: make seek proxies for its videos
 from .voiceover import VoiceOver
 
 MEDIA_FILTER = ("Media (*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.flv *.wmv *.mts *.ts *.3gp *.mxf "
@@ -63,6 +67,7 @@ class MainWindow(QMainWindow):
         self.s = Session()
         self.assets = Assets()
         self.renderer = Renderer()
+        self.renderer.seek_proxies = self.assets.seek_proxies     # the same dict: filled as proxies get made
         self.tmp = tempfiles.make()
         threading.Thread(target=tempfiles.sweep_once, daemon=True).start()   # folders left by a killed run
         self.last_frame = None
@@ -99,6 +104,19 @@ class MainWindow(QMainWindow):
         self._render_timer.setSingleShot(True)
         self._render_timer.setInterval(0)
         self._render_timer.timeout.connect(self.render_program)
+        # scrubbing (frames asked in quick succession while paused) draws from seek proxies; once it stops,
+        # the frame is drawn again from the original file
+        self._paused_at, self._paused_t = 0.0, -1.0
+        self._settle = QTimer(self)
+        self._settle.setSingleShot(True)
+        self._settle.setInterval(SETTLE_MS)
+        self._settle.timeout.connect(self.request_render)
+        # seek proxies for the videos on the timeline, once it has been quiet a moment (the job reads the file,
+        # which Windows then keeps from being moved / renamed: not right after an import or an edit)
+        self._seek_timer = QTimer(self)
+        self._seek_timer.setSingleShot(True)
+        self._seek_timer.setInterval(SEEK_PROXY_DELAY_MS)
+        self._seek_timer.timeout.connect(self._request_seek_proxies)
 
         self._build_panels()
         self._build_workspace_bar()
@@ -791,11 +809,20 @@ class MainWindow(QMainWindow):
         except Exception:
             return ""
 
+    def _request_seek_proxies(self):
+        pr = self.s.project
+        for c in pr.clips:
+            m = pr.media.get(c.path) if c.kind == "video" else None
+            if m is not None:
+                self.assets.request_seek_proxy(m)
+
     # ================================================================ tín hiệu
     def _connect(self):
         s = self.s
         s.changed.connect(self._on_changed)
         s.projectReset.connect(self._on_reset)
+        for sig in (s.changed, s.structureChanged, s.projectReset):
+            sig.connect(self._seek_timer.start)
         s.sequencesChanged.connect(self._update_title)
         s.playheadChanged.connect(self._on_playhead)
         s.selectionChanged.connect(self.request_render)
@@ -1880,6 +1907,13 @@ class MainWindow(QMainWindow):
         t = self.s.playhead
         # playing forward: GPU decode-ahead streams (playback.py); paused / scrubbing / J-K-L back: seeking readers
         self.renderer.streaming = self.playing and self.shuttle > 0
+        now = time.monotonic()
+        scrub = (not self.playing and now - self._paused_at < SETTLE_MS / 1000 + 0.05
+                 and abs(t - self._paused_t) * pr.fps > 1.5)
+        self._paused_at, self._paused_t = (now, t) if not self.playing else (0.0, -1.0)
+        self.renderer.scrubbing = scrub
+        if scrub:
+            self._settle.start()
         if self.renderer.streaming:
             self.renderer.stream_w = max(320, min(960, W))
         try:

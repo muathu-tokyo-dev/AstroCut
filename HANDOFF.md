@@ -12,7 +12,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
-**Xong và có test:** bảng gap của đặc tả PDF "Giao diện Premiere Pro…" và mọi đợt góp ý trước 18/12 (Tools, Effects, phím tắt, markers, Media Offline, New Item, Linked Selection, hàng Mix, phát video bằng GPU `playback.py` — test `o5`, Replace Footage, keyframe Mix, bù trễ voice-over — `q1…q4`). Cả bộ 69 test đạt (commit chứa dòng này).
+**Xong và có test:** bảng gap của đặc tả PDF "Giao diện Premiere Pro…" và mọi đợt góp ý trước 18/12 (Tools, Effects, phím tắt, markers, Media Offline, New Item, Linked Selection, hàng Mix, phát video bằng GPU `playback.py` — test `o5`, Replace Footage, keyframe Mix, bù trễ voice-over — `q1…q4`). Cả bộ 70 test đạt (commit chứa dòng này).
 
 **Chưa thử với thiết bị thật:** bù trễ voice-over chỉ chạy với bộ ghi giả — lần đầu thu bằng micro thật (hỏi người dùng trước) cần kiểm tra take có khớp hình không.
 
@@ -26,6 +26,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 - ✅ Phần 5 — Clip (test `t5`): menu chuột phải theo thứ tự Premiere (Cut, Remove Attributes, Edit Original, Make Subsequence, Label, Scene Edit Detection, Audio Gain, Frame Hold Options / Add / Insert Frame Hold Segment, Time Interpolation, Scale / Set to Frame Size…); Speed/Duration có Reverse Speed, Maintain Audio Pitch, Ripple Edit, Time Interpolation (Frame Blending, Optical Flow bằng OpenCV DIS); Audio Gain 4 chế độ + Peak Amplitude. Chưa làm (không có chức năng thật tương ứng): Synchronize, Merge Clips, Audio Channels, Field Options, Make Offline.
 - ✅ Phần 6 — Export (test `t6`): Frame Rate đầu ra, Audio Bitrate, Sample Rate, Summary đủ dòng + Estimated File Size (ước lượng theo bpp); chỉ liệt kê encoder phần cứng chạy được thật (máy này: QSV), mặc định dùng nó, chế độ chất lượng (QSV `global_quality` = CRF+1 ≈ cỡ/SSIM của x264 medium). Tốc độ xuất 10 s 1080p (đo `bench_full`): một clip 47→119 fps (QSV) / 66 (x264), PIP 47→94 / 57; dựng khung 85→228 fps. x264 giờ là giới hạn (CPU 8 nhân bão hòa).
 - ✅ Góp ý thêm (test `t1`): Project/Timeline giữ nguyên vị trí và kích thước khi đổi workspace (Reset Workspace trả về mặc định); đầu panel Timeline kiểu Premiere: tab sequence là tiêu đề panel, bỏ thanh Zoom, timecode + nút nằm ở đầu trái dải thước (track thêm ~68 px).
+- ✅ Proxy tua tự động (test `t7`, `seekproxy.py`): clip trên timeline (sau 3 s yên) có file GOP dài / > 1080p / HEVC được làm bản 960 px GOP 8 ở nền; kéo playhead dùng proxy (tua xa 110→10 ms, 4K HEVC 337→17 ms), dừng 200 ms vẽ lại từ gốc; tắt ở menu cờ lê Program.
 - ✅ Xuất: nguồn HEVC/AV1/VP9 giải mã bằng GPU (`export_hw`, test `t6`): 4K HEVC +11 % (QSV) / +9 % (x264); H.264 giữ CPU.
 - ✅ Tối ưu tua/khung dừng (test `o5`): `hw_capture` chỉ dùng GPU cho HEVC/AV1/VP9 (H.264: khung dừng 11.0→6.4 ms, mở file ~105→7 ms, tua xa tệ nhất 253→167 ms); `CvReader` cache + lùi từng khung (45–60 ms → ~0 ms, cứ 12 khung giải mã một lần).
 
@@ -39,14 +40,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 ## 5. Việc tiếp theo (theo thứ tự)
 
 1. Làm tiếp các phần ⏳ của đợt góp ý 18/12 (mục 3), theo thứ tự.
-2. Tối ưu tiếp (đo trước, A/B xen kẽ ≥ 4 vòng — số đo trên laptop dao động ±10 %): tua xa trong file GOP dài (~95 ms, chỉ proxy giải quyết); ghép layer trên GPU (OpenGL) nếu đo thấy cần.
+2. Tối ưu tiếp (đo trước, A/B xen kẽ ≥ 4 vòng — số đo trên laptop dao động ±10 %): Source monitor cũng dùng seek proxy khi tua; ghép layer trên GPU (OpenGL) nếu đo thấy cần.
 
 **Tùy chọn (chưa ai yêu cầu):** Offline File (New Item), Pixel Aspect Ratio khác vuông, hiệu ứng Timecode, dạng sóng thật cho Bars and Tone trong Project, tiếng nest lên track audio, send/submix, nhiều layer trong một graphic, tracking xoay/scale, hai hàng nút transport, Button Editor "+" trên monitor. Giới hạn đã biết: TECHNICAL_MAP §10.
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 69 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 70 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới
