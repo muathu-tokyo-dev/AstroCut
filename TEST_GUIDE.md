@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (85 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (86 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -69,6 +69,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p04 | Copy/Paste keyframe trong Effect Controls, linked audio, FX trùng loại, spatial, Pin To Clip, track khóa, undo/redo, focus Timeline |
 | | keynav | Mũi tên trước/sau theo từng thuộc tính, vị trí playhead, FX, audio, rebuild và undo |
 | | graph | Đổi chiều cao từng graph, Esc, chỉnh giá trị và tốc độ không đổi thời gian, số đọc, retime, tay nắm dốc, tốc độ âm, Hold và panel hẹp |
+| | p23a | Trim Mode, hai frame nguồn, Shift+T, Ripple/Rolling, Ctrl, kéo, Esc, linked A/V, Sync Lock, undo/redo, lưu mở |
 | | g2 | Xuất: MP4 có tiếng, MP4/ProRes chỉ hình (không có luồng audio, không mix, vẫn ghi .srt), GIF, MP3/WAV chỉ tiếng (ffprobe), hủy giữa chừng (Cancelled, không còn file dở, xuất lại được); hộp Export Audio trong dialog (tóm tắt, settings, tắt với WAV/MP3/GIF); dòng lệnh `encode_command` |
 | | f1 | Transition video: mọi loại A ở 0 % / B ở 100 %, loại cũ ở mặc định giữ hình cũ, Film Dissolve (tuyến tính, 25/50 %), Iris Round/Box (tâm, Reverse, viền), Band Wipe (ngang/dọc), Slide vs Push (4 hướng), Split (dọc/ngang), Edge Softness, Border, transition ở cuối clip, adapter params, lưu/mở, preview = export, so pixel matte theo dải, tốc độ 1080p; EC: menu loại + hàng tham số, 1 undo |
 | | e1 | Audio transition: Constant Power/Gain/Exponential đo bằng DC trong bản trộn thật (25/50/75 %), crossfade giữa điểm cắt (A²+B² = 1, A+B = 1, nghe được clip A sau điểm cắt), cửa sổ trượt khi thiếu media, fade cũ không kiểu giữ nguyên filter; adapter `transitions` (list/update/remove, video align); áp từ Effects panel/Default Audio Transition (hai clip, 1 undo); menu đường cong EC; stem live mix; lưu/mở. Mức đo chia cho mức khô (file mono ra stereo = −3 dB) |

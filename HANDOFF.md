@@ -14,7 +14,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
-**Effect Controls** (`keynav_test`, `graph_test`) mũi tên theo hướng, Value / Velocity có thang đo trái, kéo biên đổi chiều cao. Chỉ marker trong hàng trên đổi thời điểm. Bộ cuối 84/85, riêng r3 (asdict 1.5×) đạt khi chạy lại độc lập (2.7×). Cả hai REG_SAME.
+**P-23A Trim Mode** (`p23a_test`) chọn cut video bằng Shift+T hoặc nhấp đúp. Program hai hình, Ripple/Rolling, Ctrl trim thường, liên kết A/V, Sync Lock. Chưa hỗ trợ trim cạnh Reverse, Frame Hold, Time Remapping. Full 85/86, o5 tua lùi 28.4 ms/frame đạt 11.5 ms/frame khi chạy riêng. Cả hai REG_SAME.
 
 **Đợt C–F** (`61e1313`, `32a4c18`, `d732068`, `ecebac6`, `52e9d63`; test `c1`, `d1`, `d2`, `e1`, `f1`): `fx_registry.py`, Favorites/Recently Used, preset `.acpreset`; 9 hiệu ứng video + 6 hiệu ứng audio track; audio transition thật (Constant Power/Gain, Exponential; `audio_fade_plan`, adapter `transitions.py`); 6 transition video mới + tham số (`composite_offscreen`, 1080p ~0.2 s/khung trong vùng transition). Giới hạn: Corner Pin chưa có tay nắm trên Program; Levels chưa tách kênh; hiệu ứng audio mới chỉ cấp track; Noise Gate không automation (`agate` FFmpeg 9.1 bỏ qua lệnh); timeline vẫn vẽ fade audio trong clip, crossfade audio chỉ căn giữa; Zoom chưa có tâm; chưa có Basic Blur, Clock/Radial Wipe, Dip to Color.
 
@@ -33,7 +33,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Việc kế tiếp chờ người dùng chọn: các mục "còn mở" dưới đây hoặc yêu cầu mới. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
+Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đề xuất P-23B (loop quanh cut, J/K/L, Slip/Slide bốn hình). Chờ người dùng chọn hoặc xem các mục "còn mở" dưới đây hoặc yêu cầu mới. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
 
 **Còn mở của đợt C:** Preset audio; báo không tương thích bằng cách làm mờ mục trong panel (hiện báo ở thanh trạng thái); preset chưa có thư mục con; schema tham số đầy đủ (nhóm, điều kiện hiển thị, control chuyên biệt EQ/curve/LUT).
 
@@ -42,7 +42,7 @@ Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Việc k
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 85 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 86 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

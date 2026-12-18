@@ -129,6 +129,8 @@ class MainWindow(QMainWindow):
         self._titles_timer.setSingleShot(True)
         self._titles_timer.timeout.connect(self._update_titles)
         self._build_workspace_bar()
+        from .panels.trim_monitor import TrimMonitor
+        self.trim = TrimMonitor(self)
         self._build_menus()
         self._connect()
         self.resize(1600, 940)
@@ -766,6 +768,10 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         act(m, "Add Edit", lambda: s.razor(s.playhead), "Ctrl+K")
         act(m, "Add Edit to All Tracks", lambda: s.razor(s.playhead, all_tracks=True), "Ctrl+Shift+K")
+        trim = act(m, "Trim Mode", self.trim.toggle, "Shift+T")
+        trim.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.timeline_panel.addAction(trim)
+        self.program.addAction(trim)
         act(m, "Ripple Trim Previous Edit to Playhead", lambda: s.ripple_trim("prev"), "Q")
         act(m, "Ripple Trim Next Edit to Playhead", lambda: s.ripple_trim("next"), "W")
         act(m, "Trim Previous Edit to Playhead", lambda: s.ripple_trim("prev", ripple=False), "Ctrl+Alt+Q")
@@ -1362,6 +1368,7 @@ class MainWindow(QMainWindow):
         return change
 
     def closeEvent(self, e):
+        self.trim.leave()
         self.voice.stop()
         if self.queue.busy():
             r = QMessageBox.question(self, "AstroCut", "The export queue is busy. Cancel pending exports and quality checks and quit?")
@@ -1987,6 +1994,9 @@ class MainWindow(QMainWindow):
         self.s.commit()
 
     def default_transition(self, audio=False):
+        if self.trim.active and not audio:
+            self.trim.transition()
+            return
         pr = self.s.project
         clips = self.s.selected_clips()
         if not clips:
@@ -2302,6 +2312,7 @@ class MainWindow(QMainWindow):
         self._sync_audio_mode()
 
     def play(self):
+        self.trim.leave()
         self.source.stop()
         dur = self.s.project.duration()
         if dur <= 0:

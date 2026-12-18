@@ -111,6 +111,16 @@ Khi dán sang clip khác, hiệu ứng phải có sẵn và khớp loại cùng 
 - Trên hình, lăn chuột để đi từng khung (giữ Shift để đi 5). Ctrl+lăn thay đổi độ phóng đại quanh con trỏ. Kéo bằng nút giữa để di chuyển hình. Menu cờ lê có Zoom to Fit và Safe Margins.
 - Nhấn **+** để chọn và kéo sắp xếp các nút trong Button Editor, nhấn OK để lưu riêng từng monitor. Restore Defaults khôi phục bộ nút ban đầu. Khi panel hẹp, các nút bị khuất nằm trong **»**.
 
+## Trim Mode trong Program Monitor
+
+- Nhấp đúp mép nối của hai clip hình hoặc dùng **Sequence → Trim Mode**. **Shift+T** khi Timeline hoặc Program có focus chọn điểm cắt gần playhead nhất trên track hình được target, đang hiện và không khóa.
+- Bên trái là khung cuối của clip đi ra, bên phải là khung đầu của clip đi vào. Hai timecode theo nguồn, hai bộ đếm theo số frame thay đổi từ lúc mở. Mỗi bên xem riêng clip trước khi chồng transition.
+- Chọn giữa hai hình để **Rolling Edit**, chọn trái hoặc phải để **Ripple Out / Ripple In**. Kéo ngang trên hình hoặc tại mép cắt Timeline. Giữ **Ctrl** ở một bên để trim thường, có thể để lại khoảng trống. Đóng khoảng trống trước khi trở lại Rolling.
+- Bấm **−5 / −1 / +1 / +5** để tinh chỉnh. Nút giữa áp dụng Cross Dissolve vào cut chưa có transition rồi thoát. Khi kéo, **Esc** hủy bản xem thử. Thả chuột ghi một bước undo. Bấm **Shift+T**, Esc khi không kéo hoặc click nền Timeline để thoát.
+- Linked Selection chỉ chỉnh cạnh trùng thời điểm. Track khóa không dịch theo Ripple. Reverse, Frame Hold, Time Remapping và nguồn offline chưa hỗ trợ chỉnh cạnh. Phát bình thường sẽ rời Trim Mode. Dynamic trimming, phát lặp quanh cut và Slip/Slide bốn khung thuộc phần tiếp theo.
+
+Tham khảo [Trim Mode của Adobe](https://helpx.adobe.com/premiere/desktop/edit-projects/trim-clips/about-trim-mode.html).
+
 ## Chỉnh trực tiếp trên Timeline
 
 - Dùng Selection (V) để kéo clip. Kéo bình thường ghi đè vùng đích. Giữ Ctrl khi thả để chèn và đẩy phần sau trên các track đích cùng những track bật Sync Lock. Vị trí cũ để trống. Esc khi kéo hủy thao tác.

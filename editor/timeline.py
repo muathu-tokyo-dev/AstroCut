@@ -321,6 +321,7 @@ def render_segments(pr) -> list[tuple[float, float, int]]:
 
 
 class TimelineCanvas(QWidget):
+    trim_monitor = None
     clipDoubleClicked = pyqtSignal(str)
     requestSpeedDialog = pyqtSignal()
     viewChanged = pyqtSignal()
@@ -988,6 +989,8 @@ class TimelineCanvas(QWidget):
             if ty > ey1 or ty + h < ey0:
                 continue
             cl = pr.clips_on(tr.id)      # clips being moved on top: they overwrite what they cover
+            if self.trim_monitor and self.trim_monitor.pending:
+                cl = [self.trim_monitor.shown(c) for c in cl]
             for c in [x for x in cl if x.id not in dragged] + [x for x in cl if x.id in dragged]:
                 ext = ((c.trans_in or {}).get("dur", 0) + (c.trans_out or {}).get("dur", 0)) * self.pps
                 if self.x_of(c.end) + ext < ex0 or self.x_of(c.start) - ext > ex1:
@@ -996,6 +999,8 @@ class TimelineCanvas(QWidget):
             for c in cl:
                 if c.trans_in or c.trans_out or c.audio_fade_in or c.audio_fade_out:
                     self.transitions.paint(p, c, ty, h)
+            if self.trim_monitor:
+                self.trim_monitor.paint_edges(p, tr, ty, h)
             if tr.locked:
                 band = QRectF(HEADER_W, ty, W - HEADER_W, h)
                 p.fillRect(band, QColor(0, 0, 0, 90))
@@ -1588,6 +1593,12 @@ class TimelineCanvas(QWidget):
             return
         if e.button() != Qt.MouseButton.LeftButton:
             return
+        if self.trim_monitor and self.trim_monitor.active:
+            if pos.x() >= HEADER_W and pos.y() >= self.ruler_y() + RULER_H:
+                if self.trim_monitor.timeline_press(pos, e.modifiers()):
+                    return
+            else:
+                self.trim_monitor.leave()
         self.pressed.emit()
         win = self.window()
         on_ruler = pos.y() < self.ruler_y() + RULER_H and pos.x() >= HEADER_W
@@ -1815,6 +1826,9 @@ class TimelineCanvas(QWidget):
 
     def mouseMoveEvent(self, e):
         pos = e.position()
+        if self.trim_monitor and self.trim_monitor.drag:
+            self.trim_monitor.move_edit(pos.x())
+            return
         d = self._drag
         if d is None:
             self._update_cursor(pos)
@@ -2101,6 +2115,9 @@ class TimelineCanvas(QWidget):
                 nc.in_point = on.in_point + delta * on.speed
 
     def mouseReleaseEvent(self, e):
+        if self.trim_monitor and self.trim_monitor.drag:
+            self.trim_monitor.finish()
+            return
         d = self._drag
         self._drag = None
         self.setCursor(Qt.CursorShape.ArrowCursor)
@@ -2214,6 +2231,14 @@ class TimelineCanvas(QWidget):
             return
         c, r, tr = self.clip_at(e.position())
         if c is not None:
+            if self.trim_monitor and tr.kind == "video" and self.s.tool in ("select", "rolling", "ripple"):
+                edge = self._edge_at(c, r, pos)
+                prev, nxt = self.pr.neighbors(c)
+                pair = (prev, c) if edge == "l" else (c, nxt) if edge == "r" else None
+                if pair and all(pair):
+                    self._drag = None
+                    self.trim_monitor.enter(*pair)
+                    return
             self.clipDoubleClicked.emit(c.id)
         elif e.position().y() < self.ruler_y() + RULER_H:
             self.zoom_fit()

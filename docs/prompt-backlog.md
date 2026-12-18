@@ -45,3 +45,7 @@ Mốc: commit `641ce3e` (18/12/2026). Mỗi prompt độc lập, một việc, t
 **P-21 (G) SRT round-trip test.**
 
 **P-22 (G) Đo hiệu năng** EC rebuild và History với dự án lớn; tối ưu nếu vượt ngưỡng.
+
+**P-23A Trim Mode** đã xong (`p23a_test`). Hai hình, Ripple, Rolling, trim thường, Shift+T.
+
+**P-23B Dynamic Trimming** đề xuất tiếp theo. Xem lặp quanh cut, J/K/L và Slip/Slide bốn hình.
