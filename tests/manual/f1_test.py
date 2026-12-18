@@ -186,6 +186,23 @@ old = Project.from_dict({"width": W, "height": H, "tracks": [{"id": "v", "kind":
                                     "trans_in": {"type": "wipe", "dur": 1}}]})
 check("params" not in old.clip("x").trans_in, "old project: no params added")
 
+# Strips, including a partial last row, must match full-frame premultiplied arithmetic.
+from editor.render import composite_offscreen
+from types import SimpleNamespace
+rng = np.random.default_rng(16)
+canvas, layer = rng.integers(0, 256, (2, 77, 117, 4), dtype=np.uint8)
+alpha, border = rng.random((2, 77, 117), dtype=np.float32)
+alpha[:32] = border[:32] = 0
+alpha[32:64] = 0
+la = layer.astype(np.float32) / 255.
+base = canvas.astype(np.float32) / 255.
+a, b = alpha[..., None], border[..., None]
+expected = la * a + base * (1 - la[..., 3:4] * a)
+expected = np.array([0., 1., 0., 1.], np.float32) * b + expected * (1 - b)
+mods = SimpleNamespace(film=None, matte=lambda w, h, k: (alpha, border, (0, 255, 0)))
+composite_offscreen(canvas, layer, mods, 117, 77, 1.)
+check(np.array_equal(canvas, np.clip(expected * 255 + .5, 0, 255).astype(np.uint8)), "strip matte matches every pixel")
+
 # speed at 1080p
 p = project("iris_round", {"softness": 30, "border_width": 4})
 p.width, p.height = 1920, 1080

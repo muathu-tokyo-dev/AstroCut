@@ -2517,6 +2517,8 @@ class TimelineCanvas(QWidget):
         tm.addAction("Remove All Transitions", lambda: win.apply_transition(None, "both"))
         m.addSeparator()
         if media:
+            m.addAction("Match Frame (F)", lambda: win.match_frame(c))
+            win.replace_menu(m, c)
             m.addAction("Replace Footage… (Ctrl+H)", lambda: win.replace_footage(c.path))
         m.addAction("Rename…", lambda: self._rename_clip(c))
         if c.kind in ("video", "audio"):
@@ -2572,7 +2574,42 @@ class TimelineCanvas(QWidget):
             return []
         return [x.split("|")[0] for x in bytes(md.data(MEDIA_MIME)).decode("utf-8").split("\n") if x]
 
+    def _replace_drop(self, e, dropping):
+        """Alt on an existing clip replaces that edit. Never fall through to an overwrite on failure."""
+        md = e.mimeData()
+        if not md.hasFormat(MEDIA_MIME) or not e.modifiers() & Qt.KeyboardModifier.AltModifier:
+            return False
+        self.drop_temp_track()
+        c, rect, _ = self.clip_at(e.position())
+        self._drop_hint = None
+        lines = bytes(md.data(MEDIA_MIME)).decode("utf-8").splitlines()
+        if not c or not rect.contains(e.position()) or len(lines) != 1:
+            self.update()
+            if dropping:
+                self.s.message.emit("Replace: drop a single source onto a timeline clip.", 2500)
+            e.ignore()
+            return True
+        parts = lines[0].split("|")
+        source = len(parts) == 4  # Source Monitor supplies a fourth field (video/audio/both)
+        match = source and bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if not dropping:
+            label = "Replace • Match Frame" if match else "Replace With Clip"
+            self._drop_hint = (c.track_id, c.start, c.duration, label)
+            e.acceptProposedAction()
+        else:
+            item = (parts[0], float(parts[1]) if len(parts) > 1 else 0.,
+                    float(parts[2]) if len(parts) > 2 else -1., parts[3] if source else "")
+            mode = "match" if match else "source" if source else "bin"
+            if self.window().replace_edit(mode, c, item):
+                e.acceptProposedAction()
+            else:
+                e.ignore()
+        self.update()
+        return True
+
     def dragMoveEvent(self, e):
+        if self._replace_drop(e, False):
+            return
         md = e.mimeData()
         paths = self._media_lines(md)
         if paths and all(self.s.is_offline(p) for p in paths):    # Media Offline cannot go into a sequence
@@ -2663,6 +2700,8 @@ class TimelineCanvas(QWidget):
         self.update()
 
     def dropEvent(self, e):
+        if self._replace_drop(e, True):
+            return
         self._drop_hint = None
         md = e.mimeData()
         win = self.window()

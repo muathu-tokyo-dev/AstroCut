@@ -23,7 +23,7 @@ Cập nhật sau kiểm kê: P-01 (B1) ✅ — hover sạch, xác nhận stopwat
 | J | Transition video mới (Iris, Slide, Split, Band Wipe…) | ⬜ | P2 | P-11 | P-13 (F) |
 | J | Test pixel riêng dip/push/wipe/zoom | 🟢 | P1 | — | P-14 (G) |
 | F | Test ngữ nghĩa Ripple/Rolling/Slip/Slide | ❓ | P1 | — | P-15 (G) |
-| F | Replace Edit, Match Frame | ⬜ | P2 | — | P-16 |
+| F | Replace Edit, Match Frame | ✅ | P2 | — | P-16 |
 | E | Duplicate Sequence | ⬜ | P2 | — | P-17 |
 | N | Export audio-only / video-only, hủy job có test | ❓ | P1 | — | P-18 (G) |
 | N | QC sau export (thời lượng, stream, loudness) | ⬜ | P3 | P-18 | P-19 |

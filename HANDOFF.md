@@ -12,11 +12,9 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
-Mỗi phần dưới đây đã xong, có test và đã commit; chi tiết ở commit / README / TECHNICAL_MAP. Sau phần mới nhất, bộ 79 script đạt (FAILED SCRIPTS: 0, REG_SAME).
+Mỗi phần dưới đây đã xong, có test và đã commit; chi tiết ở commit / README / TECHNICAL_MAP. P-16 đạt mọi lượt. Lượt đầy đủ cuối 78/80, REG_SAME. Hai phép đo tốc độ r3 (asdict) và t7 (seek proxy) dao động, chạy riêng lại đều đạt với ngưỡng cũ, REG_SAME. f1 đạt sau tối ưu matte theo dải.
 
-**P-04** (`p04_test`): Ctrl+C/V và menu chuột phải trong Effect Controls, nhiều thuộc tính, FX theo loại và thứ tự, linked audio, Pin To Clip, một undo. Xem README và TECHNICAL_MAP.
-
-**Đợt G** (`g1`, `g2`): test tích hợp, hiệu năng, xuất chỉ hình, chuyển cảnh, trim, SRT và hủy export. Chi tiết commit d5d6a11.
+**P-16** (`p16_test`): F mở frame gốc, Replace With Clip từ Source/Bin, Alt và Alt+Shift khi thả. Chỉ media tương thích, không thay nest. Đã thử Qt offscreen, chưa thử kéo bằng chuột thật. Xem README và TECHNICAL_MAP.
 
 **Đợt C–F** (`61e1313`, `32a4c18`, `d732068`, `ecebac6`, `52e9d63`; test `c1`, `d1`, `d2`, `e1`, `f1`): `fx_registry.py`, Favorites/Recently Used, preset `.acpreset`; 9 hiệu ứng video + 6 hiệu ứng audio track; audio transition thật (Constant Power/Gain, Exponential; `audio_fade_plan`, adapter `transitions.py`); 6 transition video mới + tham số (`composite_offscreen`, 1080p ~0.2 s/khung trong vùng transition). Giới hạn: Corner Pin chưa có tay nắm trên Program; Levels chưa tách kênh; hiệu ứng audio mới chỉ cấp track; Noise Gate không automation (`agate` FFmpeg 9.1 bỏ qua lệnh); timeline vẫn vẽ fade audio trong clip, crossfade audio chỉ căn giữa; Zoom chưa có tâm; chưa có Basic Blur, Clock/Radial Wipe, Dip to Color.
 
@@ -35,7 +33,7 @@ Mỗi phần dưới đây đã xong, có test và đã commit; chi tiết ở c
 
 ## 5. Việc tiếp theo
 
-Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Việc kế tiếp chờ người dùng chọn: các mục backlog chưa làm (P-16, P-17, P-19, P-20 trong `docs/prompt-backlog.md`) hoặc các mục "còn mở" dưới đây. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
+Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Việc kế tiếp chờ người dùng chọn: các mục backlog chưa làm (P-17, P-19, P-20 trong `docs/prompt-backlog.md`) hoặc các mục "còn mở" dưới đây. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
 
 **Còn mở của đợt C:** Preset audio; báo không tương thích bằng cách làm mờ mục trong panel (hiện báo ở thanh trạng thái); preset chưa có thư mục con; schema tham số đầy đủ (nhóm, điều kiện hiển thị, control chuyên biệt EQ/curve/LUT).
 
@@ -44,7 +42,7 @@ Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Việc k
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 79 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 80 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

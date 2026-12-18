@@ -545,9 +545,9 @@ _GAM = np.clip(((np.arange(4096, dtype=np.float32) / 4095.0) ** (1 / 2.2)) * 255
 def composite_offscreen(arr: np.ndarray, layer: np.ndarray, mods: "Mods", W: int, H: int, k: float) -> None:
     """Put a layer drawn into its own image onto the canvas (both premultiplied BGRA uint8, in place):
     through the transition's matte (+ border), or as a Film Dissolve blended in linear light."""
-    la = layer.astype(np.float32) / 255.0
-    base = arr.astype(np.float32) / 255.0
     if mods.film is not None:
+        la = layer.astype(np.float32) / 255.0
+        base = arr.astype(np.float32) / 255.0
         w = la[..., 3:4] * float(mods.film)
         straight = np.clip(la[..., :3] / np.maximum(la[..., 3:4], 1e-6), 0, 1)
         lin_l = _LIN[(straight * 255 + 0.5).astype(np.uint8)]
@@ -559,13 +559,23 @@ def composite_offscreen(arr: np.ndarray, layer: np.ndarray, mods: "Mods", W: int
         arr[:] = out
         return
     alpha, border, col = mods.matte(W, H, k)
-    a = alpha[..., None]
-    out = la * a + base * (1 - la[..., 3:4] * a)
-    if border is not None:
-        b = border[..., None]
-        c = np.array([col[0] / 255, col[1] / 255, col[2] / 255, 1.0], np.float32)
-        out = c * b + out * (1 - b)
-    arr[:] = np.clip(out * 255 + 0.5, 0, 255).astype(np.uint8)
+    # Work in strips to keep the float buffers in cache. Most rows have no border.
+    color = np.array([col[0] / 255, col[1] / 255, col[2] / 255, 1.0], np.float32)
+    for y in range(0, H, 32):
+        rows = slice(y, y + 32)
+        a = alpha[rows, :, None]
+        b = border[rows] if border is not None else None
+        if not np.any(a) and (b is None or not np.any(b)):
+            continue
+        la = layer[rows].astype(np.float32) / 255.0
+        base = arr[rows].astype(np.float32) / 255.0
+        out = la * a + base * (1 - la[..., 3:4] * a)
+        if b is not None:
+            yy, xx = np.nonzero(b)
+            if yy.size:
+                amount = b[yy, xx, None]
+                out[yy, xx] = color * amount + out[yy, xx] * (1 - amount)
+        arr[rows] = np.clip(out * 255 + 0.5, 0, 255).astype(np.uint8)
 
 
 def visible_span(project: Project, c: Clip, nb=None) -> tuple[float, float]:

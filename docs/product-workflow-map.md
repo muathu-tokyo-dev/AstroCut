@@ -9,9 +9,9 @@ Luồng chính của người dùng (Premiere-style), từ đầu đến cuối:
 | 1 | A. Home / Project | New/Open/Recent, autosave, Save As | ✅ | Autosave + khôi phục; không có packaging (⬜). |
 | 2 | B. Import / Media | Import file/thư mục, kéo thả, proxy, relink offline | ✅ | Metadata/label ✅; Replace Footage 🟢. |
 | 3 | C. Project Panel | Bin lồng nhau, List/Icon, sort/filter, rename, kéo vào bin | ✅ | Giai đoạn 5 (ui5). |
-| 4 | D. Source Monitor | Mở clip, In/Out, Insert/Overwrite, subclip | ✅ | Match Frame ⬜. |
+| 4 | D. Source Monitor | Mở clip, In/Out, Insert/Overwrite, subclip | ✅ | Match Frame ✅ (F). |
 | 5 | E. Sequence | New/Nest/settings, nhiều sequence | ✅ | Duplicate Sequence ⬜. |
-| 6 | F. Timeline edit | Selection/Razor/Ripple/Rolling/Slip/Slide, snap, link, track target | 🟡 | Công cụ có, test ngữ nghĩa Ripple/Rolling/Slip/Slide ❓; Replace Edit ⬜; Append ❓. |
+| 6 | F. Timeline edit | Selection/Razor/Ripple/Rolling/Slip/Slide, snap, link, track target | 🟡 | Công cụ có, test ngữ nghĩa Ripple/Rolling/Slip/Slide ❓; Replace Edit ✅; Append ❓. |
 | 7 | G. Program Monitor | Phát, J/K/L, In/Out sequence, safe margins, chỉnh Motion trên màn hình | ✅ | Đường đi Position ⬜ (B3). |
 | 8 | H. Effect Controls | Motion/Opacity/Time Remap/Volume/effect, keyframe, đồ thị | 🟡 | Stopwatch xóa key không hỏi (B1); Velocity chỉ xem (B2); không Spatial (B3). |
 | 9 | I. Effects / presets | Duyệt cây, tìm, kéo lên clip, preset | 🟡 | Không Favorites/Recently Used (C); 17 effect video (D thiếu một số). |
@@ -27,4 +27,4 @@ Luồng chính của người dùng (Premiere-style), từ đầu đến cuối:
 1. **H (keyframe)** — mất dữ liệu khi tắt stopwatch (P0) → B1.
 2. **J (audio)** — nhãn Constant Power sai (P0) → E.
 3. **H (đồ thị)** — Velocity Graph không chỉnh được, không có đường đi Position → B2, B3.
-4. **F** — test ngữ nghĩa các công cụ trim; Replace Edit, Match Frame → G/backlog.
+4. **F** — test ngữ nghĩa các công cụ trim; Replace Edit, Match Frame → `p16_test` ✅.

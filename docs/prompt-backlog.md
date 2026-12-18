@@ -32,7 +32,7 @@ Mốc: commit `641ce3e` (18/12/2026). Mỗi prompt độc lập, một việc, t
 
 **P-15 (G) Test ngữ nghĩa** Ripple/Rolling/Slip/Slide (vị trí, in_point, độ dài, clip lân cận).
 
-**P-16 Replace Edit + Match Frame.**
+**P-16 Replace Edit + Match Frame.** Đã xong, `p16_test`.
 
 **P-17 Duplicate Sequence** (sao chép packed sequence, tên mới, bin giữ nguyên).
 

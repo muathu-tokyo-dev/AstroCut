@@ -59,6 +59,14 @@ Kéo tiêu đề để ghép panel hoặc tách thành cửa sổ riêng. Viền
 | Alt + nhấp | Chọn riêng phần hình hoặc phần tiếng của clip đã liên kết |
 | Ctrl + thả file | Chèn file (đẩy các clip phía sau ra) thay vì ghi đè |
 
+## Match Frame và Replace Edit
+
+- Đặt playhead trên clip rồi nhấn **F** (Sequence → Match Frame). Source mở đúng frame gốc, kể cả khi đổi tốc độ, phát ngược hoặc giữ hình. Vị trí trên Timeline không đổi. AstroCut ưu tiên track hình đích cao nhất có clip media đang bật, sau đó mới tới track tiếng đích. Ngay điểm cắt, clip bên phải được dùng. Muốn chỉ rõ clip, bấm chuột phải lên clip dưới playhead rồi chọn Match Frame.
+- Chọn clip trên Timeline rồi mở **Clip → Replace With Clip** hoặc dùng menu chuột phải. **From Source Monitor** dùng điểm In (mặc định là đầu file) và lấy đủ thời lượng của đoạn dựng, bỏ qua Out. **From Bin** dùng một file hoặc subclip đang chọn trong Project. Có thể giữ **Alt** khi kéo từ Source hoặc Project lên clip để thay trực tiếp.
+- **From Source Monitor, Match Frame** căn frame đang xem trong Source vào vị trí playhead trên Timeline. Có thể giữ **Alt+Shift** khi kéo từ Source. Ví dụ clip nằm từ giây 3 đến 6, playhead ở giây 4 và Source ở giây 3 thì đoạn thay ở tốc độ thường lấy từ giây 2 đến 5 của nguồn mới.
+- Khi kéo, Linked Selection quyết định có thay cả cặp hay không. Kéo biểu tượng Video Only hoặc Audio Only trong Source để thay riêng hình hoặc tiếng. Menu áp dụng cho các clip được chọn. Giữ điểm cắt, chuyển cảnh, hiệu ứng, keyframe và vị trí clip khác. Ctrl+Z hoàn tác một lần cho cả thao tác. Warp Stabilizer cần phân tích lại khi thay nguồn.
+- Áp dụng cho media cùng loại có đủ thời lượng và luồng âm thanh. Nếu thiếu nguồn, khác loại hoặc có track đích bị khóa, toàn bộ lần thay bị từ chối. Không áp dụng cho nest hoặc đồ họa. **Replace Footage** (Ctrl+H) vẫn thay file trên toàn dự án.
+
 ## Sao chép keyframe trong Effect Controls
 
 1. Chọn clip, mở Effect Controls (Shift+5). Chọn key hoặc kéo khung qua nhiều dòng thuộc tính rồi nhấn Ctrl+C.

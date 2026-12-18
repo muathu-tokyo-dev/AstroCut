@@ -100,7 +100,7 @@ Chi tiết hiệu ứng/transition/preset: [effects-system-audit.md](effects-sys
 | Link/unlink, group, enable/disable | ✅ | o3, l2, t5 | — |
 | Speed/Duration, reverse, freeze frame | ✅ | t5 | — |
 | Nest | ✅ | l2, s2 | Tiếng nest không lên track audio (§10) |
-| Insert/Overwrite/Lift/Extract/Ripple Delete/gap | ✅ | p2, t1 | Append ❓, Replace Edit ⬜, Match Frame ⬜ |
+| Insert/Overwrite/Lift/Extract/Ripple Delete/gap | ✅ | p2, t1 | Append ❓, Replace Edit ✅, Match Frame ✅ (`p16_test`) |
 | Công cụ: Selection, Track Select, Ripple, Rolling, Rate Stretch, Razor, Slip, Slide, Pen, Hand, Zoom, Type | 🟢/✅ | `timeline.TOOLS`; m3 (Track Select, Zoom, Pen), t1 | Ripple/Rolling/Slip/Slide: chưa thấy test ngữ nghĩa riêng ❓ → kiểm lại (backlog) |
 
 ## H. Motion, compositing, keyframes
@@ -187,7 +187,7 @@ Xem [effects-system-audit.md](effects-system-audit.md). Tóm tắt: 17 effect vi
 3. ❌ **Ô số Effect Controls hiện viền khi rê** (`theme.py` `#Value:hover`). P1, B1.
 4. 🟡 **Velocity Graph chỉ hiển thị**; **không có Spatial Interpolation**. P1, B2/B3.
 5. 🟡 Transition hình chỉ có type/dur/before — không tham số riêng; 5/6 loại chưa so pixel riêng. P1, F.
-6. ⬜ Duplicate Sequence, Match Frame, Replace Edit, QC, Packaging. P1–P2.
+6. ⬜ Duplicate Sequence, QC, Packaging. P1–P2.
 7. 🟡 Thời gian là `float` giây trong model (không phải frame nguyên) — rủi ro tích lũy làm tròn; hiện bù bằng `round(…, 4)` và snap theo khung. Theo dõi, không đổi định dạng (xem architecture-map).
 
 ## Chưa rõ (cần probe)

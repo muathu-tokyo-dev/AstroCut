@@ -736,6 +736,7 @@ class MainWindow(QMainWindow):
         act(m, "Enable / Disable Clip", lambda: s.toggle_enabled(), "Shift+E")
         m.addSeparator()
         act(m, "Make Subclip…", self.make_subclip, "Ctrl+U")
+        self.replace_menu(m)
         act(m, "Replace Footage…", lambda: self.replace_footage(), "Ctrl+H")
         act(m, "Group", s.group_selected, "Ctrl+G")
         act(m, "Ungroup", s.ungroup_selected, "Ctrl+Shift+G")
@@ -768,6 +769,7 @@ class MainWindow(QMainWindow):
         act(m, "Trim Previous Edit to Playhead", lambda: s.ripple_trim("prev", ripple=False), "Ctrl+Alt+Q")
         act(m, "Trim Next Edit to Playhead", lambda: s.ripple_trim("next", ripple=False), "Ctrl+Alt+W")
         m.addSeparator()
+        act(m, "Match Frame", lambda: self.match_frame(), "F")
         act(m, "Insert", lambda: self.source.send("insert"), ",")
         act(m, "Overwrite", lambda: self.source.send("overwrite"), ".")
         act(m, "Lift", self.lift, ";")
@@ -1086,6 +1088,84 @@ class MainWindow(QMainWindow):
         paths = [p for p in paths if self.s.is_offline(p)]
         if paths and confirm_remove(self, self.s, paths):
             self.s.remove_media(paths)
+
+    def match_frame(self, clip=None):
+        c = clip if clip is not None else self.s.match_target()
+        t = self.s.playhead
+        if c is None or not c.start <= t < c.end:
+            self.statusBar().showMessage("Match Frame: move the playhead over media on a targeted track.", 4000)
+            return False
+        m = self.s.project.media.get(c.path)
+        if m is None or self.s.is_offline(c.path):
+            self.statusBar().showMessage("Match Frame: source media is offline.", 4000)
+            return False
+        self.stop()
+        if c.kind == "image":
+            a, b, at = -1., -1., 0.
+        else:
+            at = self.renderer.source_time(self.s.project, c, t)
+            if c.kind == "video":
+                # Same frame index as the decoder, including reverse and fractional speeds.
+                fps = m.fps or 30.
+                at = int(at * fps + 1e-4) / fps
+            a = c.hold if c.hold >= 0 else c.in_point
+            span = (1 / (m.fps or 30.) if c.hold >= 0 else
+                    c.source_duration if c.reverse else c.remap_offset(c.duration) * c.speed)
+            b = min(m.duration, a + span)
+        if self.source.media is m:
+            self.source.stop()
+            self.source.in_pt, self.source.out_pt = a, b
+            self.source.seek(at)
+        else:
+            self.open_in_source(c.path, a, b, at)
+        if c.kind == "audio":
+            self.source.stream.setCurrentIndex(c.stream)
+        self.show_panel("source")
+        return True
+
+    def replace_menu(self, menu, clip=None):
+        sub = menu.addMenu("Replace With Clip")
+        for mode, title in (("source", "From Source Monitor"),
+                            ("match", "From Source Monitor, Match Frame"),
+                            ("bin", "From Bin")):
+            sub.addAction(title, lambda checked=False, mode=mode: self.replace_edit(mode, clip))
+
+    def replace_edit(self, mode, clip=None, dropped=None):
+        if dropped is not None:
+            path, start, end, part = dropped
+            clips = self.s.project.linked(clip) if self.s.linked_selection else [clip]
+            if part:
+                clips = [c for c in clips if (c.kind == "audio") == (part == "a")]
+            limit = end if end > 0 and mode == "bin" else None
+        else:
+            clips = self.s.selected_clips()
+            if clip and clip not in clips:
+                clips = self.s.project.linked(clip) if self.s.linked_selection else [clip]
+            limit = None
+            if mode == "bin":
+                paths = self.project_panel.selected_paths()
+                if len(paths) != 1:
+                    self.statusBar().showMessage("Select one media item or subclip in the Project panel.", 4000)
+                    return False
+                path, start = paths[0], 0.
+                sc = self.s.project.subclip(path) if path.startswith("sub:") else None
+                if sc:
+                    path, start, limit = sc["path"], sc["in"], sc["out"]
+            else:
+                path = self.source.media.path if self.source.media else ""
+                start = max(0., self.source.in_pt)
+        if mode == "match" and (not self.source.media or path != self.source.media.path):
+            self.statusBar().showMessage("Drag from the Source Monitor to match playheads.", 4000)
+            return False
+        if any(self.tracking(c.id) or any(self.stabilizing(c.id, fx["id"]) for fx in c.effects) for c in clips):
+            self.statusBar().showMessage("Wait for clip analysis to finish before replacing.", 4000)
+            return False
+        self.stop()
+        self.source.stop()
+        ok = self.s.replace_edit(clips, path, start, self.source.t if mode == "match" else None, limit)
+        if ok and dropped is not None:
+            self.s.select([c.id for c in clips], linked=False, grouped=False)
+        return ok
 
     def replace_footage(self, key: str | None = None) -> bool:
         """Replace Footage (Project panel right-click, Clip menu): choose another file for a Project item;

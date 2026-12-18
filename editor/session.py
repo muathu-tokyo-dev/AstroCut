@@ -252,6 +252,84 @@ class Session(QObject):
             self.message.emit(f"{m.display} is shorter than before: clips past its end show nothing.", 6000)
         return True
 
+    def match_target(self) -> Clip | None:
+        """Topmost targeted picture first, then targeted sound. A cut belongs to the incoming clip."""
+        for kind in ("video", "audio"):
+            for tr in self.project.tracks_of(kind):
+                if not tr.targeted or (tr.hidden if kind == "video" else tr.muted):
+                    continue
+                for c in self.project.clips_on(tr.id):
+                    if c.enabled and c.path and c.kind in ("video", "audio", "image") and c.start <= self.playhead < c.end:
+                        return c
+        return None
+
+    def replace_edit(self, clips, path, source_in=0., match=None, limit=None) -> bool:
+        """Replace timeline instances only. Validate the entire selection before changing any clip."""
+        def reject(reason):
+            self.message.emit("Replace With Clip: " + reason, 5000)
+            return False
+
+        m = self.project.media.get(path)
+        if not clips or m is None:
+            return reject("Select a timeline clip and a source media file.")
+        if self.is_offline(path):
+            return reject("The source media is offline.")
+        # A split edit is one source range: a late audio start must keep its offset.
+        ranges = {}
+        for c in clips:
+            group = c.link_id or c.id
+            left, right = ranges.get(group, (c.start, c.end))
+            ranges[group] = min(left, c.start), max(right, c.end)
+        plan = []
+        for c in clips:
+            if self.track_locked(c.track_id):
+                return reject("A destination track is locked.")
+            if c.kind not in ("video", "audio", "image") or not c.path:
+                return reject("Only media clips can be replaced.")
+            if c.kind == "audio":
+                if c.stream >= m.n_audio:
+                    return reject("Missing audio stream. Drag Video Only to replace just the picture.")
+            elif c.kind != m.kind:
+                return reject("Select a source of the same media type.")
+            left, right = ranges[c.link_id or c.id]
+            if match is not None and not left <= self.playhead < right:
+                return reject("Move the sequence playhead inside the target clip.")
+            start = max(0., source_in)
+            hold = -1.
+            if c.kind == "image":
+                start = 0.
+            elif c.hold >= 0:
+                hold = start = match if match is not None else start
+                if not 0 <= start < (m.duration if limit is None else min(m.duration, limit)):
+                    return reject("The held frame is outside the new source.")
+            else:
+                if match is None:
+                    start += (right - c.end if c.reverse else c.start - left) * c.speed
+                elif c.start <= self.playhead < c.end:
+                    start = match - (c.src_time(self.playhead) - c.in_point)
+                else:
+                    # The other half of a J/L cut covers the playhead.
+                    dt = c.end - self.playhead if c.reverse else self.playhead - c.start
+                    start = match - dt * c.speed
+                span = c.source_duration if c.reverse else c.remap_offset(c.duration) * c.speed
+                end = min(m.duration, limit) if limit is not None else m.duration
+                if start < -1e-6 or start + span > end + 1e-6 or start >= end:
+                    return reject("Insufficient source media for the existing edit.")
+            plan.append((c, max(0., start), hold))
+
+        invalidated = False
+        for c, start, hold in plan:
+            if (c.path, c.in_point, c.hold) != (path, start, hold):
+                for fx in c.effects:
+                    if fx["type"] == "warp_stabilizer" and "analysis" in fx:
+                        del fx["analysis"]
+                        invalidated = True
+            c.path, c.in_point, c.hold = path, start, hold
+        self.structure()
+        note = " Reanalyze Warp Stabilizer." if invalidated else ""
+        self.message.emit("Replaced with " + m.display + "." + note, 4000)
+        return True
+
     def replace_footage(self, old: str, new: str) -> bool:
         """Replace Footage: the Project item `old` (and every clip in every sequence and every subclip that
         uses it) now uses the file `new`. In / out points are clamped to the new file's duration. One undo step."""
