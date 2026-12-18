@@ -88,7 +88,8 @@ def list_transitions(project) -> list[Transition]:
             if cross:
                 d = c.audio_fade_in
                 out.append(Transition(f"a:{c.id}:in", "audio", c.audio_fade_in_type, c.track_id, aprev.id, c.id,
-                                      c.start - d / 2, c.start + d / 2, "center",
+                                      c.start - d*c.audio_before, c.start + d*(1-c.audio_before),
+                                      {0.: "start", .5: "center", 1.: "end"}.get(c.audio_before, "custom"),
                                       {"out_dur": aprev.audio_fade_out, "out_type": aprev.audio_fade_out_type}))
             else:
                 out.append(Transition(f"a:{c.id}:in", "audio", c.audio_fade_in_type, c.track_id, None, c.id,
@@ -138,11 +139,13 @@ def update(project, tid: str, type: str | None = None, duration: float | None = 
     if kind == "a":
         if type is not None and type not in AUDIO_TRANSITIONS and type != "":
             return False
-        if align is not None and align != "center":
-            return False                        # audio crossfades are centred on the cut
+        if align is not None and align not in ("center", "start", "end"):
+            return False
         t = get(project, tid)
         if t is None:
             return False
+        if align is not None and t.left and t.right:
+            project.clip(t.right).audio_before = {"center": .5, "start": 0., "end": 1.}[align]
         clips = [project.clip(x) for x in (t.left, t.right) if x]
         for x in clips:
             s_ = "in" if x.id == t.right else "out"

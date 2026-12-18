@@ -37,6 +37,9 @@ REST = "__rest__"       # stem key of the audio inside nests
 # ------------------------------------------------------------------ what goes into which stem
 def _clip_sig(c, project) -> dict:
     d = asdict(c)
+    if c.seq_ref:
+        d["_nested"] = project.packed
+        d["_sources"] = [(k, v.offline, v.channels_mode, v.fps, media_missing(k)) for k,v in project.media.items()]
     m = project.media.get(c.path)
     if m:
         d["_media"] = (m.channels_mode, m.offline, m.fps, m.native_fps)
@@ -75,6 +78,7 @@ def stem_project(project: Project, tid: str | None, copy_: bool = True, all_trac
         t.solo = False
         if all_tracks or t.id == tid:
             t.muted = False
+            t.send_db = -96.
             # effect automation stays (it is pre-fader, rendered into the stem); volume / pan go live
             fx_auto = {k: v for k, v in (t.automation or {}).items() if k.startswith("fx:")}
             t.volume, t.pan, t.automation = 1.0, 0.0, fx_auto
@@ -103,7 +107,7 @@ def keys(project: Project) -> dict[str, str]:
         out[tr.id] = hashlib.sha1(json.dumps(sig, sort_keys=True, default=str).encode()).hexdigest()
     nests = []
     for c in project.clips:
-        if c.kind == "nest" and c.enabled and not c.muted:
+        if c.kind == "nest" and c.enabled and not c.muted and not c.split_audio:
             nests += fu._nest_audio(project, c, 0)
     if nests:
         sig = [_clip_sig(c, project) for c in nests]
@@ -219,6 +223,8 @@ class LiveMix(QObject):
                 t = (s0 + np.arange(m)) / SR
             kv = sound.track_auto(tr, "volume")
             g = np.interp(t, [k[0] for k in kv], [k[1] for k in kv]).astype(np.float32) if kv else tr.volume
+            if tr.send_db > -96 and project.submix_db > -96:
+                g = g * (1 + 10**((tr.send_db + project.submix_db)/20))
             kp = sound.track_auto(tr, "pan")
             p = (np.interp(t, [k[0] for k in kp], [k[1] for k in kp]) if kp
                  else np.full(m, tr.pan)).clip(-1, 1).astype(np.float32)

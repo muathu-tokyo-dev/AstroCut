@@ -220,6 +220,8 @@ class MainWindow(QMainWindow):
         self.lumetri = LumetriPanel(s, lambda: self.last_frame)
         self.scopes = ScopesPanel()
         self.essential_sound = EssentialSound(s, self)
+        from .panels.clip_mixer import ClipMixer
+        self.clip_mixer = ClipMixer(s)
         self.mixer = AudioMixer(s)
         self.mixer.ctl = self
         self.graphics_panel = EssentialGraphics(s)
@@ -235,6 +237,7 @@ class MainWindow(QMainWindow):
             ("effect_controls", "Effect Controls", self.effect_controls), ("effects", "Effects", self.effects),
             ("lumetri", "Color", self.lumetri), ("scopes", "Scopes", self.scopes),
             ("essential_sound", "Sound", self.essential_sound), ("mixer", "Audio Track Mixer", self.mixer),
+            ("clip_mixer", "Audio Clip Mixer", self.clip_mixer),
             ("graphics", "Graphics", self.graphics_panel), ("captions", "Captions", self.captions),
             ("text", "Text", self.text_panel), ("markers", "Markers", self.markers_panel),
             ("history", "History", self.history_panel), ("info", "Info", self.info_panel),
@@ -399,7 +402,7 @@ class MainWindow(QMainWindow):
             self.resizeDocks([D["project"], D["timeline"]], [int(Hh * 0.62), int(Hh * 0.38)], V)
         elif name == "Editing":
             put(L, "source")
-            tab("source", "effect_controls", "mixer", "text")
+            tab("source", "effect_controls", "mixer", "clip_mixer", "text")
             put(R, "program")
             put(B, "project")
             split("project", "timeline", H)
@@ -430,7 +433,7 @@ class MainWindow(QMainWindow):
             self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.55), int(Hh * 0.45)], V)
         elif name == "Audio":
             put(L, "mixer")
-            tab("mixer", "effect_controls")
+            tab("mixer", "clip_mixer", "effect_controls")
             put(R, "program")
             split("program", "essential_sound", H)
             put(B, "project")

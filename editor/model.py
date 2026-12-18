@@ -536,6 +536,7 @@ class Track:
     height: int = 0        # px in the timeline; 0 = default for the kind
     # Audio Track Mixer: effect rack [{"id", "type", "on", "v"}] (sound.TRACK_FX), automation
     # {"volume" | "pan": [[t, v], ...]} in sequence time, and the automation mode (sound.AUTO_MODES)
+    send_db: float = -96.
     effects: list = field(default_factory=list)
     automation: dict = field(default_factory=dict)
     auto_mode: str = "read"
@@ -570,6 +571,9 @@ class Clip:
     group_id: str = ""         # Clip > Group: grouped clips are selected and moved together
     # kind "nest" (Clip > Nest): the nested sequence {"tracks": [...], "clips": [...]}, times from 0
     nested: dict | None = None     # old projects only: moved into a real sequence when loaded
+    split_audio: bool = False
+    audio_before: float = .5
+    audio_fx: list = field(default_factory=list)
     seq_ref: str = ""              # kind "nest": id of the sequence it shows (Project.seq_data)
     # made from a synthetic Project item (synthetic.py): the item's id, and what the clip needs to draw
     # itself (kind "leader": the Counting Leader setup); color mattes keep their color in `fill`
@@ -1147,6 +1151,7 @@ class Project:
     # Text-Based Editing transcript (see transcript.py): [{"s", "e", "words": [[s, e, w], ...]}, ...]
     transcript: list = field(default_factory=list)
     # the sequence's Mix track (master) volume in dB, like Premiere's "Mix 0.0"; <= MIX_MIN_DB = silent
+    submix_db: float = 0.
     master_volume: float = 0.0
     # volume keyframes on the Mix row: [[t (sequence time), dB], ...], linear in dB, added to master_volume
     mix_keys: list = field(default_factory=list)
@@ -1196,6 +1201,7 @@ class Project:
         self.clips, self.tracks, self.markers, self.transcript, self.mix_keys = [], default_tracks(), [], [], []
         self.in_point = self.out_point = -1.0
         self.patch_video = self.patch_audio = ""
+        self.submix_db = 0.
         self.master_volume = 0.0
         self.settings = {}
 
@@ -1204,7 +1210,7 @@ class Project:
                 "tracks": [asdict(t) for t in self.tracks], "clips": [asdict(c) for c in self.clips],
                 "markers": _plain(self.markers), "in_point": self.in_point, "out_point": self.out_point,
                 "patch_video": self.patch_video, "patch_audio": self.patch_audio,
-                "transcript": _plain(self.transcript), "master_volume": self.master_volume,
+                "transcript": _plain(self.transcript), "master_volume": self.master_volume, "submix_db": self.submix_db,
                 "mix_keys": _plain(self.mix_keys), "settings": _plain(self.settings)}
 
     def _unpack(self, d: dict, own: bool = False) -> None:
@@ -1233,6 +1239,7 @@ class Project:
         self.patch_video = d.get("patch_video", "")
         self.patch_audio = d.get("patch_audio", "")
         self.transcript = cp(d.get("transcript", []))
+        self.submix_db = float(d.get("submix_db", 0.))
         self.master_volume = float(d.get("master_volume", 0.0))
         self.mix_keys = [[float(k[0]), float(k[1])] for k in d.get("mix_keys", [])]
         self.settings = cp(d.get("settings", {}))
@@ -1310,7 +1317,7 @@ class Project:
     def refs_of(self, sid: str) -> set[str]:
         """Sequences that sequence `sid` shows through nest clips (directly)."""
         d = self.seq_data(sid) or {}
-        return {c.get("seq_ref") for c in d.get("clips", []) if c.get("kind") == "nest" and c.get("seq_ref")}
+        return {c.get("seq_ref") for c in d.get("clips", []) if c.get("seq_ref")}
 
     def reaches(self, sid: str, target: str) -> bool:
         """Does sequence `sid` show `target` (itself or through nests at any depth)? Used to refuse cycles."""
@@ -1400,7 +1407,7 @@ class Project:
         return [c for c in self.clips if c.link_id == clip.link_id]
 
     def max_duration(self, clip: Clip, in_point: float | None = None, speed: float | None = None) -> float:
-        if clip.kind == "nest":
+        if clip.kind == "nest" or clip.seq_ref:
             end = max((c["start"] + c["duration"] for c in (self.nest_source(clip) or {}).get("clips", [])),
                       default=0.0)
             ip = clip.in_point if in_point is None else in_point
@@ -1706,6 +1713,8 @@ def _describe_flat(prev: dict, cur: dict) -> str:
     cap_tracks = {t["id"] for t in cur.get("tracks", []) if t.get("kind") == "caption"}
 
     def noun(items):
+        if len(items) == 2 and all(c.get("seq_ref") for c in items) and {c["kind"] for c in items} == {"nest", "audio"}:
+            return "Nested Sequence"
         kinds = {("caption" if c["track_id"] in cap_tracks else c["kind"]) for c in items}
         k = kinds.pop() if len(kinds) == 1 else "clip"
         name = {"caption": "Caption", **_KIND_NAMES}.get(k, "Clip")

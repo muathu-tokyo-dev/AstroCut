@@ -362,11 +362,11 @@ def audio_fade_plan(project, clips) -> dict:
             have_post, have_pre = _handles(project, a)[1], _handles(project, b)[0]
             if abs(fo - fi) < 1e-6 and have_pre + have_post >= fo - 1e-9:
                 # one window for both: centred, or slid toward the side that has the media
-                ws = min(max(cut - fo / 2, cut - have_pre), cut + have_post - fo)
+                ws = min(max(cut - fo * b.audio_before, cut - have_pre), cut + have_post - fo)
                 post, pre = max(0.0, ws + fo - cut), max(0.0, cut - ws)
                 fout_st, fin_st = ws, ws
             else:                                 # each fade as far over the cut as its media allows
-                post, pre = min(fo / 2, have_post), min(fi / 2, have_pre)
+                post, pre = min(fo * (1-b.audio_before), have_post), min(fi * b.audio_before, have_pre)
                 fout_st, fin_st = cut + post - fo, cut - pre
             pa, pb = plan[id(a)], plan[id(b)]
             pa["post"], pb["pre"] = post, pre
@@ -473,13 +473,18 @@ def audible_clips(project: Project, depth: int = 0) -> list[Clip]:
     out = []
     for c in project.clips:
         if c.kind == "nest":
-            if c.enabled and not c.muted:
+            if c.enabled and not c.muted and not c.split_audio:
                 out += _nest_audio(project, c, depth)
             continue
         tr = tracks.get(c.track_id)
         if tr is None or c.kind != "audio" or c.muted or not c.enabled or tr.muted or (solo and not tr.solo):
             continue
         if c.volume <= 0 and not c.animated("volume"):
+            continue
+        if c.seq_ref:
+            sub = project.nest_project(c)
+            if depth < 8 and sub and audible_clips(sub, depth + 1):
+                out.append(c)
             continue
         if getattr(project.media.get(c.path), "offline", False) or media_missing(c.path):        # Media Offline: silent (FFmpeg cannot open a missing file)
             continue
@@ -613,6 +618,29 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
         return "duck" if c.role == "music" and c.duck else "other"
 
     clips = audible_clips(project)
+    # Render each child once through its own master bus before applying the parent's trim and rack.
+    nested = {}
+    resolved = []
+    for c in clips:
+        if c.kind == "audio" and c.seq_ref:
+            if c.seq_ref not in nested:
+                sub = project.nest_project(c)
+                if sub is None or not audible_clips(sub):
+                    nested[c.seq_ref] = None
+                else:
+                    wav = os.path.join(work_dir, f"nested_{os.getpid()}_{next(_script_no)}.wav")
+                    cmd = build_audio_mix_command(sub, wav, work_dir)
+                    cmd[cmd.index("pcm_s16le")] = "pcm_f32le"
+                    result = run(cmd)
+                    if result.returncode:
+                        raise RuntimeError(result.stderr.decode("utf8", "replace")[-800:])
+                    nested[c.seq_ref] = wav
+            if not nested[c.seq_ref]:
+                continue
+            c = copy.copy(c)
+            c.path = nested[c.seq_ref]
+        resolved.append(c)
+    clips = resolved
     plan = audio_fade_plan(project, clips)
     # a file used by several clips is opened once and split: ffmpeg can stall when the same file is opened
     # twice with different input seeks and both streams meet in one amix
@@ -664,8 +692,10 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
                    "Right Only": "c1|c1=c1", "Swap Left/Right": "c1|c1=c0"}.get(media.channels_mode)
             if pan:
                 ch.append("pan=stereo|c0=" + pan)
+        if c.audio_fx:
+            ch.extend(sound.track_filters(Track("audio", "", effects=c.audio_fx)))
         ch += sound.clip_filters(c)          # Essential Sound: repair, clarity, reverb
-        bus = bool(sound.track_filters(tr) or sound.track_auto(tr, "volume") or sound.track_auto(tr, "pan"))
+        bus = bool(tr.send_db > -96 or sound.track_filters(tr) or sound.track_auto(tr, "volume") or sound.track_auto(tr, "pan"))
         gain = (1.0 if bus else tr.volume) * 10 ** (getattr(c, "gain", 0.0) / 20)     # + Clip > Audio Gain
         if c.animated("volume"):
             # short frames: the expression is evaluated once per frame (default frames step audibly late)
@@ -727,7 +757,13 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
                 g.filters.append(f"[{blab}l2][{blab}r2]join=inputs=2:channel_layout=stereo[{blab}]")
             else:
                 g.filters.append(f"[{blab}in]{_chain(g, ch or ['anull'], blab)}[{blab}]")
-            groups[grp].append(f"[{blab}]")
+            if tr.send_db > -96 and project.submix_db > -96:
+                g.filters.append(f"[{blab}]asplit=2[{blab}dry][{blab}send]")
+                gain = 10**((tr.send_db + project.submix_db)/20)
+                g.filters.append(f"[{blab}send]volume={_n(gain)}[{blab}return]")
+                groups[grp].extend([f"[{blab}dry]", f"[{blab}return]"])
+            else:
+                groups[grp].append(f"[{blab}]")
 
     finals = []
     if groups["duck"] and groups["dialogue"]:

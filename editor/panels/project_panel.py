@@ -278,6 +278,26 @@ class Assets(QObject):
         p.end()
         return fr
 
+    def nest_wave(self, project, c):
+        from ..model import Project
+        from ..preview import digest
+        key = digest((c.seq_ref, project.packed, [(m.path, m.offline, m.channels_mode, m.fps)
+                                                  for m in project.media.values()]))
+        if key not in self._started:
+            self._started.add(key)
+            sub = project.nest_project(c)
+            if sub:
+                self.pool.submit(self._nested_job, key, Project.from_dict(project.to_dict()).nest_project(c))
+        return self.waves.get(key)
+
+    def _nested_job(self, key, sub):
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=self.tmp) as folder:
+            wav = os.path.join(folder, "child.wav")
+            if fu.run(fu.build_audio_mix_command(sub, wav, folder)).returncode == 0:
+                self.waves[key] = fu.waveform(wav, WAVE_RATE, duration=sub.duration())
+                self.updated.emit(key)
+
     def request_generated(self, path: str):
         """Waveform of a generated sound ("syn:…": a Bars and Tone tone, Counting Leader blips)."""
         if path in self._started:

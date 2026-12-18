@@ -28,7 +28,7 @@ class CutDiagram(QWidget):
         dur = ed.cv.fade_len(c, side)
         start = c.start if side == "in" else c.end - dur
         if ed.paired(c, side):
-            start -= transition_lead(c.trans_in)
+            start -= (c.audio_before * dur if c.kind == "audio" else transition_lead(c.trans_in))
         return start, dur
 
     def mousePressEvent(self, event):
@@ -131,8 +131,11 @@ class TransitionEditor:
                 win.show_effect_controls()
 
     def paired(self, c, side):
-        if side == "in" and c.kind != "audio":
-            return self.cv.pr.neighbors(c)[0]
+        if side == "in":
+            prev = self.cv.pr.neighbors(c)[0]
+            if c.kind != "audio" or (prev and prev.audio_fade_out and prev.audio_fade_out_type
+                                    and c.audio_fade_in and c.audio_fade_in_type):
+                return prev
         return None
 
     def block(self, c, side, ty, h):
@@ -140,13 +143,17 @@ class TransitionEditor:
         dur = cv.fade_len(c, side)
         if dur <= 0:
             return None
+        if side == "out" and c.kind == "audio":
+            nxt = cv.pr.neighbors(c)[1]
+            if nxt and self.paired(nxt, "in"):
+                return None
         if side == "out" and c.kind != "audio":
             nxt = cv.pr.neighbors(c)[1]
             if nxt and nxt.trans_in:  # renderer gives the paired transition priority
                 return None
         start = c.start if side == "in" else c.end - dur
         if self.paired(c, side):
-            start -= transition_lead(c.trans_in)
+            start -= (c.audio_before * dur if c.kind == "audio" else transition_lead(c.trans_in))
         r = cv.clip_rect(c, ty, h)
         top = r.top() + min(16, r.height() / 2)
         return QRectF(cv.x_of(start), top, max(3, dur * cv.pps), min(25, r.bottom() - top))
@@ -176,7 +183,8 @@ class TransitionEditor:
 
     def title(self, c, side):
         if c.kind == "audio":
-            return "Fade In" if side == "in" else "Fade Out"
+            from .transitions import AUDIO_TRANSITIONS
+            return AUDIO_TRANSITIONS.get(getattr(c, "audio_fade_"+side+"_type"), "Fade In" if side == "in" else "Fade Out")
         return TRANSITIONS.get(getattr(c, "trans_" + side).get("type"), "Transition")
 
     def paint(self, p, c, ty, h):
@@ -220,7 +228,7 @@ class TransitionEditor:
         fps = self.cv.pr.fps
         label = "Clip Start" if side == "in" else "Clip End"
         if self.paired(c, side):
-            ratio = c.trans_in.get("before", 0.5)
+            ratio = (c.audio_before if c.kind == "audio" else c.trans_in.get("before", 0.5))
             label = next((k for k, v in ALIGN.items() if abs(v-ratio) < 1e-6), "Custom Start")
         return f"{self.title(c, side)}   {fmt_tc(dur, fps)}   ({round(dur*fps)} frames)   {label}"
 
@@ -231,9 +239,9 @@ class TransitionEditor:
         side = key[1]
         fps = self.cv.pr.fps
         dur = self.cv.fade_len(c, side)
-        lead = transition_lead(c.trans_in) if self.paired(c, side) else 0
+        lead = (c.audio_before * dur if c.kind == "audio" else transition_lead(c.trans_in)) if self.paired(c, side) else 0
         self.cv._drag = dict(mode="transition", part=part, x0=pos.x(), frames=round(dur*fps),
-                             lead=round(lead*fps), original=getattr(c, self.attr(c)), moved=False)
+                             audio_before=c.audio_before, lead=round(lead*fps), original=getattr(c, self.attr(c)), moved=False)
 
     def attr(self, c):
         return ("audio_fade_" if c.kind == "audio" else "trans_") + self.selected[1]
@@ -248,16 +256,21 @@ class TransitionEditor:
         after = max(1, int(c.duration*fps + 1e-6))
         if prev:
             before = max(1, int(prev.duration*fps + 1e-6))
-            ratio = old.get("before", 0.5) if ratio is None else ratio
+            ratio = (c.audio_before if c.kind == "audio" else old.get("before", .5)) if ratio is None else ratio
             maximum = min(before/ratio if ratio else float("inf"), after/(1-ratio) if ratio < 1 else float("inf"))
             frames = min(frames, int(maximum + 1e-6))
         else:
             frames = min(frames, after)
         dur = max(1, frames) / fps
         new = dur if c.kind == "audio" else dict(old, dur=dur)
-        if prev:
+        if prev and c.kind == "audio":
+            if old == new and c.audio_before == ratio and prev.audio_fade_out == new:
+                return
+            prev.audio_fade_out = new
+            c.audio_before = ratio
+        elif prev:
             new["before"] = ratio
-        if old == new:
+        if old == new and not (prev and c.kind == "audio"):
             return
         setattr(c, attr, new)
         if live:
@@ -382,6 +395,10 @@ class TransitionEditor:
         c = self.current()
         if c and drag["moved"]:
             if cancel:
+                prev = self.paired(c, self.selected[1])
+                if prev and c.kind == "audio":
+                    c.audio_before = drag["audio_before"]
+                    prev.audio_fade_out = drag["original"]
                 setattr(c, self.attr(c), drag["original"])
                 self.s.changed.emit()
             else:
@@ -391,6 +408,10 @@ class TransitionEditor:
     def remove(self):
         c = self.current()
         if c and not self.s.track_locked(c.track_id):
+            prev = self.paired(c, self.selected[1])
+            if prev and c.kind == "audio":
+                prev.audio_fade_out = 0.
+                c.audio_before = .5
             setattr(c, self.attr(c), 0.0 if c.kind == "audio" else None)
             self.select(None)
             self.s.commit()
@@ -411,7 +432,7 @@ class TransitionEditor:
         c = self.current()
         if c and self.paired(c, self.selected[1]):
             for label, ratio in ALIGN.items():
-                m.addAction(label, lambda checked=False, r=ratio: self.change(c, round(c.trans_in["dur"]*self.cv.pr.fps), r))
+                m.addAction(label, lambda checked=False, r=ratio: self.change(c, round(self.cv.fade_len(c, "in")*self.cv.pr.fps), r))
         m.addSeparator()
         m.addAction("Clear", self.remove)
         return m
@@ -438,7 +459,7 @@ class TransitionEditor:
             combo = QComboBox()
             for name, ratio in ALIGN.items():
                 combo.addItem(name, ratio)
-            index = combo.findData(c.trans_in.get("before", 0.5))
+            index = combo.findData((c.audio_before if c.kind == "audio" else c.trans_in.get("before", 0.5)))
             if index < 0:
                 combo.addItem("Custom Start", None)
                 index = combo.count()-1

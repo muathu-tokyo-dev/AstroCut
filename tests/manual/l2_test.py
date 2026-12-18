@@ -169,9 +169,9 @@ check(s.nest_selected() is None and len(pr().clips) == 3, "audio-only selection 
 s.select([c.id for c in pr().clips], linked=False)
 n = w.nest("Scene 1")
 check(n is not None and n.kind == "nest" and n.label == "Scene 1" and n.name == "Scene 1", "Nest makes one clip")
-check(len(pr().clips) == 1 and len(pr().seq_data(n.seq_ref)["clips"]) == 3 and abs(n.duration - 4.0) < 1e-6, "selected clips moved inside")
+check(len(pr().clips) == 2 and pr().clips[1].kind == "audio" and len(pr().seq_data(n.seq_ref)["clips"]) == 3 and abs(n.duration - 4.0) < 1e-6, "selected clips moved inside")
 check(n.track_id == v1.id, "the nest sits on the lowest video track of the selection")
-check(s.history.labels[-1] == "Nest" and s.selected == [n.id], f"history label ({s.history.labels[-1]}) + selected")
+check(s.history.labels[-1] == "Nest" and set(s.selected) == {n.id, pr().clips[1].id}, f"history label ({s.history.labels[-1]}) + selected")
 f_nest = frame(1.5)
 d = np.abs(f_nest - f_before).mean()
 check(d < 1.5, f"nested picture matches the original ({d:.2f})")
@@ -182,12 +182,13 @@ check(a_before is not None and a_nest is not None and len(a_before) == len(a_nes
       and np.abs(a_before - a_nest).max() < 2, "nested audio mix equals the original")
 check(pr().max_duration(n) == 4.0, "a nest cannot be trimmed past its contents")
 # trim the head: razor at 1.0 and delete the left part
-s.razor(1.0, [n])
+s.razor(1.0, list(pr().clips))
 left = next(c for c in pr().clips if c.start < 0.5)
-s.select([left.id], linked=False)
+s.select([left.id], linked=True)
 s.delete()
-rest = pr().clips[0]
-check(len(pr().clips) == 1 and abs(rest.in_point - 1.0) < 1e-6 and abs(rest.start - 1.0) < 1e-6, "razor + delete trims it")
+rest = next(c for c in pr().clips if c.kind == "nest")
+audio = next(c for c in pr().clips if c.kind == "audio")
+check(len(pr().clips) == 2 and abs(rest.in_point - 1.0) < 1e-6 and abs(rest.start - 1.0) < 1e-6, "razor + delete trims it")
 d = np.abs(frame(1.5) - f_before).mean()
 check(d < 1.5, f"trimmed nest still shows the right frame ({d:.2f})")
 aud = fu.audible_clips(pr())
@@ -201,14 +202,14 @@ check(f_small[5, 5].sum() == 0 and f_small[90, 160].sum() > 0, "Motion scales th
 w.apply_effect_to(rest, "vfx:black_white")
 g = frame(1.5)[60:120, 110:210]
 check(np.abs(g[:, :, 0] - g[:, :, 2]).max() <= 2, "an effect on the nest changes everything inside")
-rest.speed = 2.0
-rest.duration = 1.5
+audio.speed = rest.speed = 2.0
+audio.duration = rest.duration = 1.5
 s.commit()
 aud = fu.audible_clips(pr())
 check(abs(aud[0].speed - 2.0) < 1e-6 and abs(aud[0].duration - 1.5) < 1e-6, "nest speed applies to its sound")
-check(s.unnest(rest) == [] and len(pr().clips) == 1, "Un-nest refuses a sped-up nest")
-rest.speed = 1.0
-rest.duration = 3.0
+check(s.unnest(rest) == [] and len(pr().clips) == 2, "Un-nest refuses a sped-up nest")
+audio.speed = rest.speed = 1.0
+audio.duration = rest.duration = 3.0
 s.commit()
 # save / load
 p_nest = os.path.join(out, "l2_nest.acut")
@@ -228,7 +229,7 @@ au = next(c for c in made if c.kind == "audio")
 check(au.link_id and au.link_id == vid.link_id, "video and audio stay linked")
 check(s.history.labels[-1] == "Un-nest", f"history label ({s.history.labels[-1]})")
 s.undo()
-check(len(pr().clips) == 1 and pr().clips[0].kind == "nest", "undo Un-nest")
+check(len(pr().clips) == 2 and any(c.kind == "nest" for c in pr().clips), "undo Un-nest")
 # a nest above other clips is transparent where empty
 s.reset(Project(), None)
 pump()

@@ -1313,7 +1313,8 @@ class TimelineCanvas(QWidget):
             self._paint_nest(p, c, QRectF(r.x(), r.y() + name_h + 2, r.width(), r.height() - name_h - 4))
         # dạng sóng
         if c.kind == "audio" and self.assets is not None and not offline:
-            wave = self.assets.waves.get(wave_key(c.path, c.stream))
+            wave = (self.assets.nest_wave(self.pr, c) if c.seq_ref and hasattr(self.assets, "nest_wave")
+                    else self.assets.waves.get(wave_key(c.path, c.stream)))
             if wave is None and c.path.startswith("syn:") and hasattr(self.assets, "request_generated"):
                 self.assets.request_generated(c.path)
             if wave is not None and len(wave):

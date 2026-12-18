@@ -712,7 +712,21 @@ class Session(QObject):
             self.clear_range(tr.id, t, t + dur)
         c = Clip("nest", tr.id, t, dur, seq_ref=sid, label=pr.seq_meta(sid)["name"])
         pr.clips.append(c)
+        self._pair_nest(c)
         return c
+
+    def _pair_nest(self, nest, preferred=None):
+        pr = self.project
+        sub = pr.nest_project(nest)
+        if not sub or not any(c.kind in ("audio", "nest") for c in sub.clips):
+            return
+        tr = self._free_track("audio", nest.start, nest.duration, preferred)
+        nest.split_audio = True
+        nest.link_id = new_id()
+        snd = Clip("audio", tr.id, nest.start, nest.duration, seq_ref=nest.seq_ref,
+                   label=nest.label, link_id=nest.link_id)
+        pr.clips.append(snd)
+        return snd
 
     def goto_history(self, i: int):
         """History panel: go back (or forward) to state i."""
@@ -1983,6 +1997,17 @@ class Session(QObject):
         used = {c.track_id for c in clips}
         ids = {c.id for c in clips}
         tracks = [asdict(t) for t in pr.tracks if t.id in used]
+        # One source track can keep its processing on the parent. For several,
+        # preserve every child strip and route the mix to a clean parent track.
+        rows = [row for row in tracks if row["kind"] == "audio"]
+        if len(rows) == 1:
+            rows[0].update(volume=1., pan=0., effects=[], automation={}, send_db=-96.,
+                           muted=False, solo=False)
+        else:
+            for row in rows:
+                for keys in row["automation"].values():
+                    for key in keys:
+                        key[0] -= t0
         inner = []
         for c in clips:
             d = asdict(c)
@@ -1999,7 +2024,13 @@ class Session(QObject):
                                      "tracks": tracks, "clips": inner})
         nest = Clip("nest", tr.id, t0, t1 - t0, label=name, seq_ref=sid)
         pr.clips.append(nest)
-        self.select([nest.id], linked=False)
+        home_audio = next((c.track_id for c in clips if c.kind == "audio"), None)
+        if len(rows) > 1:
+            bus = self.add_track("audio")
+            bus.solo = any(row["solo"] for row in rows)
+            home_audio = bus.id
+        snd = self._pair_nest(nest, home_audio)
+        self.select(([snd.id] if snd else []) + [nest.id], linked=False)
         self.structure()
         self.sequencesChanged.emit()
         return nest
@@ -2008,6 +2039,8 @@ class Session(QObject):
         """Put a nest's clips back on the timeline (the part the nest clip shows). Its own effects are dropped."""
         pr = self.project
         nest = nest or self.primary()
+        if nest and nest.kind == "audio" and nest.seq_ref and nest.link_id:
+            nest = next((c for c in pr.clips if c.link_id == nest.link_id and c.kind == "nest"), None)
         if nest is None or nest.kind != "nest":
             return []
         if abs(nest.speed - 1) > 1e-6 or nest.remap != 1.0 or "remap" in nest.keyframes:
@@ -2016,7 +2049,8 @@ class Session(QObject):
         sub = pr.nest_project(nest)
         a, b = nest.in_point, nest.in_point + nest.duration
         shift = nest.start - a
-        pr.clips = [c for c in pr.clips if c.id != nest.id]
+        pr.clips = [c for c in pr.clips if c.id != nest.id and not (
+            nest.link_id and c.link_id == nest.link_id and c.seq_ref == nest.seq_ref and c.kind == "audio")]
         made, link_map = [], {}
         for c in sorted(sub.clips, key=lambda x: x.start):
             if c.end <= a + 1e-6 or c.start >= b - 1e-6:
