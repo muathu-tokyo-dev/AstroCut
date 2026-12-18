@@ -90,6 +90,45 @@ class PanelChrome(QWidget):
                 bar.setTabButton(i, side, None)
                 b.deleteLater()
 
+    def _overflow(self, bar):
+        """Premiere's ">>" at the end of a panel group too narrow for its tabs: a menu of every panel in the
+        group (Qt still scrolls the chosen tab into view). Each tab's tooltip is its full name."""
+        for i in range(bar.count()):
+            if bar.tabToolTip(i) != bar.tabText(i):
+                bar.setTabToolTip(i, bar.tabText(i))
+        b = bar.findChild(QToolButton, "DockTabOverflow")
+        if b is None:
+            b = QToolButton(bar)
+            b.setObjectName("DockTabOverflow")
+            b.setText("\u00bb")
+            b.setToolTip("More panels in this group")
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            menu = QMenu(b)
+            menu.aboutToShow.connect(lambda bar=bar, menu=menu: self.fill_overflow(bar, menu))
+            b.setMenu(menu)
+        over = bar.sizeHint().width() > bar.width() + 1
+        b.setGeometry(bar.width() - 20, 0, 20, bar.height())
+        b.setVisible(over)
+        if over:
+            b.raise_()
+
+    def fill_overflow(self, bar, menu):
+        menu.clear()
+        for i in range(bar.count()):
+            a = menu.addAction(bar.tabText(i), lambda i=i, bar=bar: self.pick(bar, i))
+            a.setCheckable(True)
+            a.setChecked(i == bar.currentIndex())
+
+    def pick(self, bar, i):
+        """Bring a panel of the group to the front (the overflow menu, like clicking its tab)."""
+        title = bar.tabText(i)
+        bar.setCurrentIndex(i)
+        dock = next((d for d in self.host.docks.values() if d.windowTitle() == title), None)
+        if dock is not None:
+            dock.raise_()
+            self.host.focus_panel(dock)
+
     def sync(self):
         docks = {d.windowTitle(): d for d in self.host.docks.values() if d.isVisible() and not d.isFloating()}
         tabs = {}
@@ -101,6 +140,7 @@ class PanelChrome(QWidget):
             # strip immediately above the currently visible dock.
             if dock and bar.geometry().bottom() + 1 == dock.y() and bar.x() == dock.x():
                 self._menu(bar, dock)
+                self._overflow(bar)
                 tabs[dock] = bar
         dock = self.active
         if dock not in docks.values() or dock.visibleRegion().isEmpty():

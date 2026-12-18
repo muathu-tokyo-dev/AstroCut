@@ -126,6 +126,16 @@ class MainWindow(QMainWindow):
 
         self._build_panels()
         self.chrome = PanelChrome(self)
+        # a monitor unplugged or rearranged: floating panels (and the window) come back where they can be seen
+        self._screens_timer = QTimer(self)
+        self._screens_timer.setSingleShot(True)
+        self._screens_timer.setInterval(300)
+        self._screens_timer.timeout.connect(self._recover_docks)
+        app = QApplication.instance()
+        app.screenRemoved.connect(lambda *_: self._screens_timer.start())
+        app.screenAdded.connect(self._watch_screen)
+        for scr in app.screens():
+            self._watch_screen(scr)
         self._settle_layout = QTimer(self)
         self._settle_layout.setSingleShot(True)
         self._settle_layout.timeout.connect(self._finish_workspace)
@@ -138,7 +148,11 @@ class MainWindow(QMainWindow):
         self._build_menus()
         self._connect()
         self.resize(1600, 940)
+        geometry = self.settings.value("session/geometry")
+        if geometry:                    # the window as it was at the last quit (then fitted to today's screens)
+            self.restoreGeometry(geometry)
         self.set_workspace(self.settings.value("workspace", "Editing"))
+        self._ws_ready = True
         self.s.reset(Project(), None)
         self.autosave = QTimer(self)
         self.autosave.setInterval(180000)
@@ -365,6 +379,12 @@ class MainWindow(QMainWindow):
         old = self.settings.value("workspace", "Editing")
         if self._maximized_state is not None:
             self.toggle_maximize()
+        # the layout at the last quit comes back at the next start (until Reset to Saved Layout); switching
+        # workspaces inside a session lays them out from their saved layout and keeps the bottom row in place
+        # (t1), so a session layout is only read at start-up
+        startup = not getattr(self, "_ws_ready", False)
+        if reset:
+            self.settings.remove("session/layout/" + name)
         keep = None if reset or name not in WORKSPACES else self._bottom_row()
         self.settings.setValue("workspace", name)
         if name in self.ws_buttons:
@@ -468,8 +488,16 @@ class MainWindow(QMainWindow):
             geometry = self.settings.value("windowGeometry/"+name)
             if geometry:
                 self.restoreGeometry(geometry)
-        saved = self.settings.value("layouts/" + name)
+        session = startup and self.settings.value("session/layout/" + name)
+        saved = session or self.settings.value("layouts/" + name)
         restored = bool(saved and self.restoreState(saved, 1))
+        if restored and session:
+            # Qt shows panels of a tab group that were hidden when the state was saved: hide them again
+            shown = self.settings.value("session/visible/" + name, None, type=list)
+            if shown:
+                for key, d in D.items():
+                    if key not in shown and not d.isHidden():
+                        d.hide()
         if restored:
             for key in self.settings.value("activeTabs/"+name,[],type=list):
                 if key in D and not D[key].isHidden():
@@ -551,23 +579,50 @@ class MainWindow(QMainWindow):
         self.settings.remove("windowGeometry/"+cur)
         self.settings.remove("graphicWidth/"+cur)
         self.settings.remove("activeTabs/"+cur)
+        self.settings.remove("session/layout/"+cur)
         self.set_workspace("Editing",reset=True)
 
+    def save_session_layout(self):
+        """The window and the open workspace as they are now, for the next start."""
+        name = self.settings.value("workspace", "Editing")
+        state = self._maximized_state if self._maximized_state is not None else self.saveState(1)
+        self.settings.setValue("session/layout/" + name, state)
+        self.settings.setValue("session/visible/" + name, [k for k, d in self.docks.items() if not d.isHidden()])
+        self.settings.setValue("session/geometry", self.saveGeometry())
+        self.settings.sync()
+
+    def _watch_screen(self, scr):
+        scr.availableGeometryChanged.connect(lambda *_: self._screens_timer.start())
+        self._screens_timer.start()
+
     def _recover_docks(self):
+        """Floating panels, and the window itself, whose title bar is on no screen (a monitor was unplugged or
+        the layout was saved on another set of screens) move onto a screen that is there, fitted to it."""
         from PyQt6.QtCore import QPoint
         screens = [screen.availableGeometry() for screen in QApplication.screens()]
+        if not screens:
+            return
+
+        def seen(frame):
+            return any(s.intersected(frame).width() >= 60 and s.top() <= frame.top() < s.bottom() - 20
+                       for s in screens)
+
+        if not self.isMaximized() and not self.isFullScreen() and not seen(self.frameGeometry()):
+            screen = QApplication.primaryScreen().availableGeometry()
+            self.resize(self.size().boundedTo(screen.size()))
+            self.move(screen.topLeft())
+        home = self.screen() or QApplication.primaryScreen()
+        screen = home.availableGeometry()
         for dock in self.docks.values():
-            if dock.isFloating() and not dock.isHidden():
-                frame = dock.frameGeometry()
-                if not any(s.intersected(frame).width()>=60 and s.top()<=frame.top()<s.bottom()-20 for s in screens):
-                    screen = self.screen().availableGeometry()
-                    dock.resize(dock.size().boundedTo(screen.size()))
-                    dock.move(screen.topLeft()+QPoint(12,32))
+            if dock.isFloating() and not dock.isHidden() and not seen(dock.frameGeometry()):
+                dock.resize(dock.size().boundedTo(screen.size()))
+                dock.move(screen.topLeft()+QPoint(12,32))
 
     def save_layout(self):
         name = self.settings.value("workspace", "Editing")
         state = self._maximized_state if self._maximized_state is not None else self.saveState(1)
         self.settings.setValue("layouts/" + name, state)
+        self.settings.remove("session/layout/" + name)
         if name in self.custom_names():
             self.settings.setValue("windowGeometry/"+name,self.saveGeometry())
             self.settings.setValue("graphicWidth/"+name,self.docks["graphics"].width())
@@ -1029,8 +1084,8 @@ class MainWindow(QMainWindow):
         for i, name in enumerate(WORKSPACES):
             act(wm, name, lambda _, n=name: self.set_workspace(n), f"Alt+Shift+{i + 1}")
         wm.addSeparator()
-        act(wm, "Reset Current Workspace",
-            lambda: self.set_workspace(self.settings.value("workspace", "Editing"), reset=True))
+        act(wm, "Reset to Saved Layout",
+            lambda: self.set_workspace(self.settings.value("workspace", "Editing"), reset=True), "Alt+Shift+0")
         act(wm, "Save Changes to this Workspace", self.save_layout)
         act(wm, "Save as New Workspace…", lambda: self.save_as_workspace())
         custom = wm.addMenu("Custom Workspaces")
@@ -1621,6 +1676,7 @@ class MainWindow(QMainWindow):
             self.assets.shutdown()
             self.previews.close()
             tempfiles.remove(self.tmp, wait=1.0, idle=QApplication.processEvents)   # the player lets go late
+            self.save_session_layout()
             e.accept()
         else:
             e.ignore()

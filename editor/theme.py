@@ -122,6 +122,12 @@ QLabel {{ background: transparent; }}
 /* ---------- panel tabs */
 QTabBar {{ background: {PANEL}; qproperty-drawBase: 0; }}
 QMainWindow > QTabBar {{ qproperty-elideMode: ElideNone; qproperty-usesScrollButtons: true; }}
+/* the scroll arrows give way to the >> menu (PanelChrome._overflow), which sits in the room they keep */
+QMainWindow > QTabBar::scroller {{ width: 20px; }}
+QMainWindow > QTabBar QToolButton#ScrollLeftButton, QMainWindow > QTabBar QToolButton#ScrollRightButton {{ max-width: 0px; }}
+QToolButton#DockTabOverflow {{ background: {PANEL}; color: {TEXT_DIM}; border: none; font-weight: bold; }}
+QToolButton#DockTabOverflow:hover {{ color: {TEXT_BRIGHT}; background: {HOVER}; }}
+QToolButton#DockTabOverflow::menu-indicator {{ image: none; width: 0; }}
 QTabBar QToolButton {{ background: {PANEL}; border: none; padding: 0; }}
 QTabBar::tab {{ background: {PANEL}; color: {TEXT_DIM}; padding: 5px 8px 4px;
                border: none; border-bottom: 2px solid transparent; }}
