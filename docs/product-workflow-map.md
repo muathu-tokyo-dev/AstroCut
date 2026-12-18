@@ -1,0 +1,30 @@
+# AstroCut — Product Workflow Map
+
+Mốc kiểm kê: commit `641ce3e`, working tree sạch (18/12/2026). Trạng thái: ✅ đã xác minh bằng test · 🟢 có mã, chưa có test riêng · 🟡 một phần · 🎭 chỉ có UI/nhãn · ❌ hỏng · ⬜ thiếu · ❓ chưa rõ. Chi tiết bằng chứng: [system-audit.md](system-audit.md).
+
+Luồng chính của người dùng (Premiere-style), từ đầu đến cuối:
+
+| Bước | Module | Người dùng làm | Trạng thái | Ghi chú |
+|---|---|---|---|---|
+| 1 | A. Home / Project | New/Open/Recent, autosave, Save As | ✅ | Autosave + khôi phục; không có packaging (⬜). |
+| 2 | B. Import / Media | Import file/thư mục, kéo thả, proxy, relink offline | ✅ | Metadata/label ✅; Replace Footage 🟢. |
+| 3 | C. Project Panel | Bin lồng nhau, List/Icon, sort/filter, rename, kéo vào bin | ✅ | Giai đoạn 5 (ui5). |
+| 4 | D. Source Monitor | Mở clip, In/Out, Insert/Overwrite, subclip | ✅ | Match Frame ⬜. |
+| 5 | E. Sequence | New/Nest/settings, nhiều sequence | ✅ | Duplicate Sequence ⬜. |
+| 6 | F. Timeline edit | Selection/Razor/Ripple/Rolling/Slip/Slide, snap, link, track target | 🟡 | Công cụ có, test ngữ nghĩa Ripple/Rolling/Slip/Slide ❓; Replace Edit ⬜; Append ❓. |
+| 7 | G. Program Monitor | Phát, J/K/L, In/Out sequence, safe margins, chỉnh Motion trên màn hình | ✅ | Đường đi Position ⬜ (B3). |
+| 8 | H. Effect Controls | Motion/Opacity/Time Remap/Volume/effect, keyframe, đồ thị | 🟡 | Stopwatch xóa key không hỏi (B1); Velocity chỉ xem (B2); không Spatial (B3). |
+| 9 | I. Effects / presets | Duyệt cây, tìm, kéo lên clip, preset | 🟡 | Không Favorites/Recently Used (C); 17 effect video (D thiếu một số). |
+| 10 | J. Transitions | Cross/Dip/Push/Wipe/Zoom, sửa tại cắt | 🟡 | Ít tham số (F); audio "Constant Power" là fade tuyến tính một phía 🎭 (E). |
+| 11 | K. Color (Lumetri) | Basic/Creative/Curves/Wheels/HSL/Vignette, LUT, scopes | 🟡 | Scopes ❓. |
+| 12 | L. Audio | Clip gain/volume, Essential Sound, Track FX, Mixer, automation, ghi âm | ✅ | Clip Mixer ⬜; audio effect còn ít (D). |
+| 13 | M. Captions / Graphics | Text, caption track, SRT in/out | 🟡 | SRT round-trip ❓. |
+| 14 | N. Export | Preset, In/Out range, queue, loudnorm | 🟡 | Audio-only/video-only ❓; hủy job ❓; QC ⬜. |
+| 15 | O. Workspace / settings | Workspace layout, keyboard, preferences | ✅ | — |
+
+## Điểm gãy ưu tiên trên luồng
+
+1. **H (keyframe)** — mất dữ liệu khi tắt stopwatch (P0) → B1.
+2. **J (audio)** — nhãn Constant Power sai (P0) → E.
+3. **H (đồ thị)** — Velocity Graph không chỉnh được, không có đường đi Position → B2, B3.
+4. **F** — test ngữ nghĩa các công cụ trim; Replace Edit, Match Frame → G/backlog.

@@ -1,0 +1,30 @@
+# AstroCut — Feature Matrix
+
+Mốc: commit `641ce3e`, working tree sạch (18/12/2026). Status theo ký hiệu của [product-workflow-map.md](product-workflow-map.md). Prompt tương ứng ở [prompt-backlog.md](prompt-backlog.md) (mã `P-xx`).
+
+| Module | Feature | Existing Status | Priority | Dependencies | Suggested Prompt |
+|---|---|---|---|---|---|
+| H | Hover không hiện ô trong Effect Controls | 🟡 (viền `#Value:hover` toàn cục) | P1 | — | P-01 (B1) |
+| H | Xác nhận khi tắt stopwatch có key | ❌ (xóa key không hỏi) | P0 | — | P-01 (B1) |
+| H | Temporal Interpolation 7 mode, hiển thị rõ | 🟡 (menu "Interpolation") | P1 | — | P-01 (B1) |
+| H | Velocity Graph chỉnh trực tiếp | 🎭 (chỉ vẽ) | P1 | B1 | P-02 (B2) |
+| H | Spatial Interpolation Position + đường đi | ⬜ | P1 | B2 | P-03 (B3) |
+| H | Copy/Paste keyframe | ⬜ | P2 | B1 | P-04 |
+| I | Registry effect thống nhất (id, category, params, version) | 🟡 | P1 | — | P-05 (C) |
+| I | Favorites / Recently Used / tìm theo tag | ⬜ | P2 | P-05 | P-06 (C) |
+| I | Preset effect lưu theo project + import/export | 🟡 (QSettings) | P2 | P-05 | P-07 (C) |
+| I | Effect video mới: Flip, Corner Pin, Directional/Radial Blur, Unsharp, Levels, Color/Luma Key | ⬜ | P2 | P-05 | P-08 (D) |
+| L | Audio effect mới: Delay, Distortion, Chorus, Stereo Width, Gate, EQ băng | ⬜ | P2 | P-05 | P-09 (D) |
+| J | Audio crossfade Constant Power / Gain / Exponential thật | 🎭 | P0 | — | P-10 (E) |
+| J | Mô hình transition adapter (id, align, params, version) | ⬜ | P1 | P-10 | P-11 (E) |
+| J | Tham số transition (direction, border, softness, color) | 🟡 | P2 | P-11 | P-12 (F) |
+| J | Transition video mới (Iris, Slide, Split, Band Wipe…) | ⬜ | P2 | P-11 | P-13 (F) |
+| J | Test pixel riêng dip/push/wipe/zoom | 🟢 | P1 | — | P-14 (G) |
+| F | Test ngữ nghĩa Ripple/Rolling/Slip/Slide | ❓ | P1 | — | P-15 (G) |
+| F | Replace Edit, Match Frame | ⬜ | P2 | — | P-16 |
+| E | Duplicate Sequence | ⬜ | P2 | — | P-17 |
+| N | Export audio-only / video-only, hủy job có test | ❓ | P1 | — | P-18 (G) |
+| N | QC sau export (thời lượng, stream, loudness) | ⬜ | P3 | P-18 | P-19 |
+| A | Project packaging (Collect Files) | ⬜ | P3 | — | P-20 |
+| M | SRT round-trip test | ❓ | P2 | — | P-21 (G) |
+| G | Hiệu năng EC rebuild / History với dự án lớn | ❓ | P2 | — | P-22 (G) |
