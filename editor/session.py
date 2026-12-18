@@ -775,6 +775,7 @@ class Session(QObject):
     def set_tool(self, tool: str):
         if tool != "pen":
             self.pen_effect = None
+            self.pen_graphic = None
         self.tool = tool
         self.toolChanged.emit(tool)
 

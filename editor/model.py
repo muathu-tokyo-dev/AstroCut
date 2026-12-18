@@ -641,6 +641,9 @@ class Clip:
     reverb_type: str = "room"  # see sound.REVERB_TYPES (convolution impulse responses)
     eq: str = ""               # EQ preset (sound.EQ_PRESETS), "" = none
     # chữ
+    graphic_layers: list = field(default_factory=list)
+    paragraph_width: float = 0.
+    shape_points: list = field(default_factory=list)
     text: str = ""
     font_family: str = "Arial"
     font_size: int = 72

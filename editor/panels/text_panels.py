@@ -260,8 +260,18 @@ class EssentialGraphics(QScrollArea):
             return
         f = QFormLayout()
         f.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        from .graphic_layers import LayerStack
+        self.stack = LayerStack(self.s, c)
+        v.addWidget(self.stack)
         v.addLayout(f)
         if c.kind == "text":
+            pw = QDoubleSpinBox()
+            pw.setRange(0,100)
+            pw.setSpecialValueText("Point Text")
+            pw.setSuffix(" %")
+            pw.setValue(c.paragraph_width*100)
+            pw.valueChanged.connect(lambda x: self._apply("paragraph_width", x/100))
+            f.addRow("Paragraph Width", pw)
             te = QPlainTextEdit(c.text)
             te.setFixedHeight(64)
             te.textChanged.connect(lambda: self._apply("text", te.toPlainText()))

@@ -22,7 +22,7 @@ def _key(clip: Clip, H: int) -> str:
                  "outline_color", "outline_width", "bg_enabled", "bg_color", "bg_opacity", "shadows")
     else:
         attrs = ("shape", "shape_w", "shape_h", "fill", "stroke_color", "stroke_width", "radius")
-    return json.dumps([clip.kind, H] + [getattr(clip, a) for a in attrs], ensure_ascii=False)
+    return json.dumps([clip.kind, H, clip.paragraph_width, clip.shape_points, clip.graphic_layers] + [getattr(clip, a) for a in attrs], ensure_ascii=False)
 
 
 def qimage_to_np(img: QImage) -> np.ndarray:
@@ -45,7 +45,24 @@ def layer(clip: Clip, W: int, H: int) -> QImage | None:
     if img is not None:
         _cache.move_to_end(key)
         return img
-    img = _render_text(clip, W, H) if clip.kind == "text" else _render_shape(clip, W, H)
+    render = lambda c: _render_text(c,W,H) if c.kind=="text" else _render_shape(c,W,H)
+    if not clip.graphic_layers:
+        img = render(clip)
+    else:
+        img = QImage(W,H,QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(img)
+        try:
+            for item in clip.graphic_layers:
+                if item.get("hidden"):
+                    continue
+                child = clip if item.get("base") else Clip(item["kind"],"",0.,clip.duration,**item["style"])
+                part = render(child)
+                if part is not None:
+                    painter.drawImage(QPointF((W-part.width())/2+item.get("x",0)*W,
+                                              (H-part.height())/2+item.get("y",0)*H),part)
+        finally:
+            painter.end()
     _cache[key] = img
     while len(_cache) > _CACHE_MAX:
         _cache.popitem(last=False)
@@ -68,6 +85,25 @@ def _render_text(clip: Clip, W: int, H: int) -> QImage | None:
     font = make_font(clip, H)
     fm = QFontMetricsF(font)
     lines = text.split("\n")
+    if clip.paragraph_width > 0:
+        from PyQt6.QtGui import QTextLayout, QTextOption
+        wrapped = []
+        for paragraph in lines:
+            if not paragraph:
+                wrapped.append("")
+                continue
+            layout = QTextLayout(paragraph,font)
+            option = QTextOption()
+            option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+            layout.setTextOption(option)
+            layout.beginLayout()
+            encoded = paragraph.encode("utf-16-le")
+            while (line := layout.createLine()).isValid():
+                line.setLineWidth(max(8,clip.paragraph_width*W))
+                i = 2*line.textStart()
+                wrapped.append(encoded[i:i+2*line.textLength()].decode("utf-16-le"))
+            layout.endLayout()
+        lines = wrapped
     lh = fm.height()
     widths = [fm.horizontalAdvance(l) for l in lines]
     bw, bh = max(widths), lh * len(lines)
@@ -150,7 +186,11 @@ def _render_shape(clip: Clip, W: int, H: int) -> QImage | None:
     p.setBrush(QColor(clip.fill))
     p.setPen(QPen(QColor(clip.stroke_color), clip.stroke_width * k) if clip.stroke_width > 0 else Qt.PenStyle.NoPen)
     r = QRectF(pad, pad, sw, sh)
-    if clip.shape == "ellipse":
+    if clip.shape == "path" and clip.shape_points:
+        from .model import path_outline
+        from PyQt6.QtGui import QPolygonF
+        p.drawPolygon(QPolygonF([QPointF(pad+x*sw,pad+y*sh) for x,y in path_outline(clip.shape_points)]))
+    elif clip.shape == "ellipse":
         p.drawEllipse(r)
     else:
         rad = clip.radius * k

@@ -359,12 +359,13 @@ class MainWindow(QMainWindow):
     def set_workspace(self, name: str, reset: bool = False):
         """Lay out the panels of a workspace. The bottom row (Project | Timeline) keeps the height and the
         split it has now, so switching workspaces does not move it (like Premiere); `reset` = the preset sizes."""
-        if name not in WORKSPACES:
+        if name not in WORKSPACES+self.custom_names():
             name = "Editing"
+        self._workspace_label(name)
         old = self.settings.value("workspace", "Editing")
         if self._maximized_state is not None:
             self.toggle_maximize()
-        keep = None if reset else self._bottom_row()
+        keep = None if reset or name not in WORKSPACES else self._bottom_row()
         self.settings.setValue("workspace", name)
         if name in self.ws_buttons:
             self.ws_buttons[name].setChecked(True)
@@ -402,7 +403,7 @@ class MainWindow(QMainWindow):
             put(B, "timeline")
             self.resizeDocks([D["project"], D["source"]], [int(W * 0.55), int(W * 0.45)], H)
             self.resizeDocks([D["project"], D["timeline"]], [int(Hh * 0.62), int(Hh * 0.38)], V)
-        elif name == "Editing":
+        elif name == "Editing" or name in self.custom_names():
             put(L, "source")
             tab("source", "effect_controls", "mixer", "clip_mixer", "text")
             put(R, "program")
@@ -463,8 +464,17 @@ class MainWindow(QMainWindow):
             put(B, "timeline")
             self.resizeDocks([D["captions"], D["program"]], [int(W * 0.4), int(W * 0.6)], H)
             self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.6), int(Hh * 0.4)], V)
+        if name in self.custom_names():
+            geometry = self.settings.value("windowGeometry/"+name)
+            if geometry:
+                self.restoreGeometry(geometry)
         saved = self.settings.value("layouts/" + name)
         restored = bool(saved and self.restoreState(saved, 1))
+        if restored:
+            for key in self.settings.value("activeTabs/"+name,[],type=list):
+                if key in D and not D[key].isHidden():
+                    D[key].raise_()
+            QTimer.singleShot(0, self._recover_docks)
         both = bool(self.BOTTOM_LEFT.get(name) and self.BOTTOM_LEFT.get(old))
         if keep and self.dockWidgetArea(D["timeline"]) == B and not D["timeline"].isFloating():
             self._keep_bottom(keep, both)
@@ -487,17 +497,88 @@ class MainWindow(QMainWindow):
                 bottom = int(available * 0.44)
                 self.resizeDocks([program, tl], [available - bottom, bottom], Qt.Orientation.Vertical)
                 self._keep_bottom((bottom, 0), False)
+        graphics = self.docks["graphics"]
+        if not graphics.isFloating() and not graphics.visibleRegion().isEmpty():
+            width = self.settings.value("graphicWidth/"+name, 0, type=int) if restored else 0
+            if width or (name=="Graphics" and not restored):
+                self.resizeDocks([graphics],[width or max(370,round(self.width()*.3))], Qt.Orientation.Horizontal)
         if not tl.visibleRegion().isEmpty():
             self.focus_panel(tl)
+
+    def custom_names(self):
+        return self.settings.value("customWorkspaces", [], type=list)
+
+    def save_as_workspace(self, name=None):
+        if name is None:
+            name,ok = QInputDialog.getText(self,"New Workspace","Name")
+            if not ok:
+                return False
+        name = name.strip()
+        names = self.custom_names()
+        if (not name or any(ch in name for ch in "/\\") or
+                name.casefold() in {k.casefold() for k in WORKSPACES+names}):
+            self.statusBar().showMessage("Choose a unique workspace name without slashes.", 4000)
+            return False
+        self.settings.setValue("customWorkspaces",names+[name])
+        self.settings.setValue("workspace",name)
+        self.save_layout()
+        self._workspace_label(name)
+        return True
+
+    def _workspace_label(self,name):
+        self.ws_menu_button.setToolTip(name+" · Manage Workspaces")
+        if name not in WORKSPACES:
+            self.ws_group.setExclusive(False)
+            for b in self.ws_buttons.values():
+                b.setChecked(False)
+            self.ws_group.setExclusive(True)
+            self.ws_menu_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            self.ws_menu_button.setText(name)
+            self.ws_menu_button.setFixedWidth(min(200,self.ws_menu_button.fontMetrics().horizontalAdvance(name)+48))
+        else:
+            self.ws_menu_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+            self.ws_menu_button.setText("")
+            self.ws_menu_button.setFixedWidth(26)
+
+    def delete_workspace(self):
+        cur = self.settings.value("workspace","Editing")
+        if cur not in self.custom_names():
+            return
+        if QMessageBox.question(self,"Delete Workspace",f'Delete workspace "{cur}"?') != QMessageBox.StandardButton.Yes:
+            return
+        self.settings.setValue("customWorkspaces",[n for n in self.custom_names() if n != cur])
+        self.settings.remove("layouts/"+cur)
+        self.settings.remove("windowGeometry/"+cur)
+        self.settings.remove("graphicWidth/"+cur)
+        self.settings.remove("activeTabs/"+cur)
+        self.set_workspace("Editing",reset=True)
+
+    def _recover_docks(self):
+        from PyQt6.QtCore import QPoint
+        screens = [screen.availableGeometry() for screen in QApplication.screens()]
+        for dock in self.docks.values():
+            if dock.isFloating() and not dock.isHidden():
+                frame = dock.frameGeometry()
+                if not any(s.intersected(frame).width()>=60 and s.top()<=frame.top()<s.bottom()-20 for s in screens):
+                    screen = self.screen().availableGeometry()
+                    dock.resize(dock.size().boundedTo(screen.size()))
+                    dock.move(screen.topLeft()+QPoint(12,32))
 
     def save_layout(self):
         name = self.settings.value("workspace", "Editing")
         state = self._maximized_state if self._maximized_state is not None else self.saveState(1)
         self.settings.setValue("layouts/" + name, state)
+        if name in self.custom_names():
+            self.settings.setValue("windowGeometry/"+name,self.saveGeometry())
+            self.settings.setValue("graphicWidth/"+name,self.docks["graphics"].width())
+            self.settings.setValue("activeTabs/"+name,[k for k,d in self.docks.items()
+                                                        if not d.visibleRegion().isEmpty()])
         self.settings.sync()
 
     def factory_layout(self):
         name = self.settings.value("workspace", "Editing")
+        if name not in WORKSPACES:
+            return self.set_workspace("Editing",reset=True)
         self.settings.remove("layouts/" + name)
         self.set_workspace(name, reset=True)
 
@@ -505,14 +586,17 @@ class MainWindow(QMainWindow):
         """The ≡ next to the open workspace: switch, reset it, or open the Window menu's panels."""
         m.clear()
         cur = self.settings.value("workspace", "Editing")
-        for name in WORKSPACES:
-            a = m.addAction(name, lambda n=name: self.set_workspace(n))
+        for name in WORKSPACES+self.custom_names():
+            a = m.addAction(name, lambda checked=False,n=name: self.set_workspace(n))
             a.setCheckable(True)
             a.setChecked(name == cur)
         m.addSeparator()
         m.addAction("Reset to Saved Layout", lambda: self.set_workspace(cur, reset=True))
         m.addAction("Save Changes to this Workspace", self.save_layout)
-        if self.settings.contains("layouts/" + cur):
+        m.addAction("Save as New Workspace…", lambda: self.save_as_workspace())
+        if cur in self.custom_names():
+            m.addAction("Delete Workspace…", self.delete_workspace)
+        elif self.settings.contains("layouts/" + cur):
             m.addAction("Restore Default Layout", self.factory_layout)
         pm = m.addMenu("Panels")
         for key, d in self.docks.items():
@@ -794,10 +878,12 @@ class MainWindow(QMainWindow):
         act(m, "Duplicate", lambda: self.duplicate_sequences(), "Ctrl+Shift+/")
         act(m, "Find…", lambda: self.active_project().find())
         act(m, "Remove Unused…", lambda: self.active_project().remove_unused())
-        act(m, "Clear", lambda: self.timeline.transitions.remove() if self.timeline.transitions.current()
+        act(m, "Clear", lambda: self.active_project().remove_selected() if self.active_project(False)
+            else self.timeline.transitions.remove() if self.timeline.transitions.current()
             else s.delete(), ["Delete", "Backspace"])
         act(m, "Ripple Delete", lambda: s.delete(ripple=True), ["Shift+Delete", "Alt+Backspace"])
-        act(m, "Select All", lambda: s.select([c.id for c in s.project.clips], linked=False), "Ctrl+A")
+        act(m, "Select All", lambda: self.active_project().stack.currentWidget().selectAll()
+            if self.active_project(False) else s.select([c.id for c in s.project.clips], linked=False), "Ctrl+A")
         act(m, "Deselect All", lambda: s.select([]), "Ctrl+Shift+A")
         m.addSeparator()
         act(m, "Keyboard Shortcuts…", self.show_shortcuts, "Ctrl+Alt+K")
@@ -942,6 +1028,16 @@ class MainWindow(QMainWindow):
         act(wm, "Reset Current Workspace",
             lambda: self.set_workspace(self.settings.value("workspace", "Editing"), reset=True))
         act(wm, "Save Changes to this Workspace", self.save_layout)
+        act(wm, "Save as New Workspace…", lambda: self.save_as_workspace())
+        custom = wm.addMenu("Custom Workspaces")
+        def custom_menu():
+            custom.clear()
+            for name in self.custom_names():
+                custom.addAction(name, lambda checked=False,n=name:self.set_workspace(n))
+            custom.addSeparator()
+            custom.addAction("Delete Current Workspace…",self.delete_workspace).setEnabled(
+                self.settings.value("workspace") in self.custom_names())
+        custom.aboutToShow.connect(custom_menu)
         act(wm, "Restore Default Layout", self.factory_layout)
         m.addSeparator()
         panel_keys = {"project": "Shift+1", "source": "Shift+2", "timeline": "Shift+3",
@@ -1858,6 +1954,14 @@ class MainWindow(QMainWindow):
         """Pen tool: a closed path becomes the clip's opacity mask (feather etc. are kept)."""
         c = self.s.project.clip(clip_id)
         if c is None:
+            return
+        if getattr(self.s,"pen_graphic",None) == c.id:
+            self.s.pen_graphic = None
+            self.s.set_tool("select")
+            from .panels.graphic_layers import append_layer
+            append_layer(c,"path",pts)
+            self.s.commit()
+            self.graphics_panel.rebuild()
             return
         focus = getattr(self.s, "pen_effect", None)
         self.s.pen_effect = None

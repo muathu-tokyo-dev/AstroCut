@@ -709,7 +709,16 @@ class ProgramView(FrameView):
         if self.box is None or len(self.box) < 4:
             return None
         r = r or self.target_rect()
-        return [self._to_view(self.box[i], r) for i in range(4)]
+        pts = [self._to_view(self.box[i], r) for i in range(4)]
+        ses = self.monitor.session
+        if getattr(ses,"pen_graphic",None) and (c:=ses.primary()) and not c.graphic_layers:
+            center = (pts[0]+pts[2])/2
+            scale = c.value("scale",ses.playhead)
+            a = math.radians(c.value("rotation",ses.playhead))
+            dx = QPointF(math.cos(a),math.sin(a))*r.width()*scale/2
+            dy = QPointF(-math.sin(a),math.cos(a))*r.height()*scale/2
+            return [center-dx-dy,center+dx-dy,center+dx+dy,center-dx+dy]
+        return pts
 
     @staticmethod
     def from_layer(u, v, pts) -> QPointF:
@@ -770,7 +779,7 @@ class ProgramView(FrameView):
             ses.message.emit("Pen Tool: select a video, image or graphic clip first, then click points on it "
                              "to draw a mask.", 4000)
             return
-        if not self._pen and not getattr(ses,"pen_effect",None) and c.mask and c.mask.get("shape") == "path":
+        if not self._pen and not getattr(ses,"pen_graphic",None) and not getattr(ses,"pen_effect",None) and c.mask and c.mask.get("shape") == "path":
             for i, side, hq, _ in self.path_handles(c, pts):
                 if abs(hq.x() - pos.x()) < 6 and abs(hq.y() - pos.y()) < 6:
                     self._drag = {"mode": "handle", "i": i, "side": side, "pts": pts}
@@ -812,6 +821,8 @@ class ProgramView(FrameView):
             return
         if self._pen and e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.finish_pen()
+        elif getattr(self.monitor.session,"pen_graphic",None) and e.key()==Qt.Key.Key_Escape:
+            self.monitor.session.set_tool("select")
         elif (self._pen or getattr(self.monitor.session,"pen_effect",None)) and e.key() == Qt.Key.Key_Escape:
             self.cancel_pen()
             if getattr(self.monitor.session,"pen_effect",None):
