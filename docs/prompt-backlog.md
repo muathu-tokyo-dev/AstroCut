@@ -8,7 +8,7 @@ Mốc: commit `641ce3e` (18/12/2026). Mỗi prompt độc lập, một việc, t
 
 **P-03 (B3) Spatial Interpolation cho Position.** Đường đi Linear/Bezier với tay nắm trong Program Monitor; X/Y key lệch thời điểm; dự án cũ không đổi khi chưa bật; preview = export; lưu/mở, undo.
 
-**P-04 Copy/Paste keyframe** trong EC (Ctrl+C/V tại playhead, nhiều thuộc tính, cùng loại).
+**P-04 Copy/Paste keyframe** (đã xong, `p04_test`) trong EC (Ctrl+C/V tại playhead, nhiều thuộc tính, cùng loại).
 
 **P-05 (C) Registry effect.** Một registry (id ổn định, category, params, version, preview/export cùng hàm); migration id cũ; test mở project cũ.
 

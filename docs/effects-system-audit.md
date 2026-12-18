@@ -126,7 +126,7 @@ Tương tác timeline (giai đoạn 3, `transition_editor.py`): chọn, kéo mé
 | Temporal Interpolation | 🟡 7 mode có, nhưng chỉ trong menu chuột phải "Interpolation (n keyframes)" của `KeyLanes`; không gọi là Temporal | **B1** |
 | Spatial Interpolation | ⬜ Position X/Y là hai thuộc tính số độc lập; đường đi = tuyến tính theo từng trục | **B3** |
 | Fine-tune Velocity Graph | 🟡 Value Graph kéo tay cầm được (`_hit_handle`, `set_handle`); Velocity Graph chỉ vẽ (`velocities` lấy mẫu từ giá trị) | **B2** |
-| Copy/Paste keyframe | ⬜ (chỉ copy/paste cả effect) | C |
+| Copy/Paste keyframe | ✅ `KeyLanes.copy_keys/paste_keys`, `p04_test` | P-04 |
 
 ## 7. Gán yêu cầu hai file đặc tả vào đợt
 

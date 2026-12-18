@@ -12,9 +12,11 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
-Mỗi phần dưới đây đã xong, có test và đã commit; chi tiết ở commit / README / TECHNICAL_MAP. Sau phần mới nhất, bộ 78 script đạt (FAILED SCRIPTS: 0, REG_SAME).
+Mỗi phần dưới đây đã xong, có test và đã commit; chi tiết ở commit / README / TECHNICAL_MAP. Sau phần mới nhất, bộ 79 script đạt (FAILED SCRIPTS: 0, REG_SAME).
 
-**Đợt G — test tích hợp / hiệu năng** (test `g1`, `g2`): pixel Dip to Black/White, Push, Wipe, Zoom ở 0/25/50/75/100 %; Ripple/Rolling/Slip/Slide kéo thật trên timeline (giới hạn media, 1 undo); SRT round-trip; xuất video-only (Export Audio tắt: `settings["audio"]`, `encode_command(wav="")` → `-an`), audio-only, hủy. Sửa: Dip to Black/White không tác dụng trên Color Matte (`render._dipped`); SRT `,5`/`.25` là phần thập phân, dạng `mm:ss,mmm`, dòng trống trong caption không còn tách cue, UTF-16 chỉ khi có BOM (`model.decode_srt`); Slip/Slide làm tròn theo khung; hủy export đóng stdin encoder. Số đo (1500 clip, JSON 2.7 MB): commit ~100 ms, undo+redo ~420 ms, EC rebuild 10 hiệu ứng ~90 ms — dưới ngưỡng, chưa tối ưu.
+**P-04** (`p04_test`): Ctrl+C/V và menu chuột phải trong Effect Controls, nhiều thuộc tính, FX theo loại và thứ tự, linked audio, Pin To Clip, một undo. Xem README và TECHNICAL_MAP.
+
+**Đợt G** (`g1`, `g2`): test tích hợp, hiệu năng, xuất chỉ hình, chuyển cảnh, trim, SRT và hủy export. Chi tiết commit d5d6a11.
 
 **Đợt C–F** (`61e1313`, `32a4c18`, `d732068`, `ecebac6`, `52e9d63`; test `c1`, `d1`, `d2`, `e1`, `f1`): `fx_registry.py`, Favorites/Recently Used, preset `.acpreset`; 9 hiệu ứng video + 6 hiệu ứng audio track; audio transition thật (Constant Power/Gain, Exponential; `audio_fade_plan`, adapter `transitions.py`); 6 transition video mới + tham số (`composite_offscreen`, 1080p ~0.2 s/khung trong vùng transition). Giới hạn: Corner Pin chưa có tay nắm trên Program; Levels chưa tách kênh; hiệu ứng audio mới chỉ cấp track; Noise Gate không automation (`agate` FFmpeg 9.1 bỏ qua lệnh); timeline vẫn vẽ fade audio trong clip, crossfade audio chỉ căn giữa; Zoom chưa có tâm; chưa có Basic Blur, Clock/Radial Wipe, Dip to Color.
 
@@ -33,16 +35,16 @@ Mỗi phần dưới đây đã xong, có test và đã commit; chi tiết ở c
 
 ## 5. Việc tiếp theo
 
-Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Việc kế tiếp chờ người dùng chọn: các mục backlog chưa làm (P-04 Copy/Paste keyframe, P-16, P-17, P-19, P-20 trong `docs/prompt-backlog.md`) hoặc các mục "còn mở" dưới đây. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
+Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Việc kế tiếp chờ người dùng chọn: các mục backlog chưa làm (P-16, P-17, P-19, P-20 trong `docs/prompt-backlog.md`) hoặc các mục "còn mở" dưới đây. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
 
-**Còn mở của đợt C:** Copy/Paste keyframe trong EC (P-04); preset audio; báo không tương thích bằng cách làm mờ mục trong panel (hiện báo ở thanh trạng thái); preset chưa có thư mục con; schema tham số đầy đủ (nhóm, điều kiện hiển thị, control chuyên biệt EQ/curve/LUT).
+**Còn mở của đợt C:** Preset audio; báo không tương thích bằng cách làm mờ mục trong panel (hiện báo ở thanh trạng thái); preset chưa có thư mục con; schema tham số đầy đủ (nhóm, điều kiện hiển thị, control chuyên biệt EQ/curve/LUT).
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), Offline File (New Item), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone, tiếng nest lên track audio, send/submix, nhiều layer trong một graphic, tracking xoay/scale — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 78 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 79 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

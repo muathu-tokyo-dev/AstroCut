@@ -59,6 +59,14 @@ Kéo tiêu đề để ghép panel hoặc tách thành cửa sổ riêng. Viền
 | Alt + nhấp | Chọn riêng phần hình hoặc phần tiếng của clip đã liên kết |
 | Ctrl + thả file | Chèn file (đẩy các clip phía sau ra) thay vì ghi đè |
 
+## Sao chép keyframe trong Effect Controls
+
+1. Chọn clip, mở Effect Controls (Shift+5). Chọn key hoặc kéo khung qua nhiều dòng thuộc tính rồi nhấn Ctrl+C.
+2. Chọn clip đích nếu cần. Bấm thước thời gian **trong Effect Controls** để đặt playhead trong clip. Nhấn Ctrl+V hoặc dùng menu chuột phải trong vùng keyframe. Ở Timeline, Ctrl+C/V vẫn sao chép và dán clip.
+3. Key sớm nhất nằm tại playhead. Những key còn lại giữ khoảng cách thời gian, nội suy và tay nắm. Key trùng thời điểm trên cùng thuộc tính được thay thế. Nhóm vừa dán vẫn được chọn, có thể kéo ngay hoặc hoàn tác bằng Ctrl+Z.
+
+Khi dán sang clip khác, hiệu ứng phải có sẵn và khớp loại cùng thứ tự trong số các hiệu ứng cùng loại. Thuộc tính thiếu hoặc track khóa được bỏ qua và báo ở thanh trạng thái. Key vượt điểm Out được giữ nguyên. Bỏ chọn **Pin To Clip** trong menu chuột phải để xem và kéo chúng trở lại clip.
+
 ## Source Monitor và Program Monitor
 
 - Chọn Source (Shift+2) hoặc Program (Shift+4). Space, J/K/L, ←/→, Shift+←/→, Home/End và Ctrl+Shift+X điều khiển clip nguồn khi Source đang có focus. Ở các panel dựng khác, các phím này điều khiển sequence.

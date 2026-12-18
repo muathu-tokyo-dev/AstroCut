@@ -138,7 +138,7 @@ class EcRuler(QWidget):
         a, b = L.span()
         t = math.floor(a / step) * step
         n = 0
-        while t <= min(c.duration, b) + 1e-6 and n < 400:
+        while t <= b + 1e-6 and n < 400:
             x = L.x_of(t) + dx
             p.drawLine(QPointF(x, 10), QPointF(x, 15))
             sec = c.start + t
@@ -168,6 +168,7 @@ class EcRuler(QWidget):
             win = self.window()
             if getattr(win, "playing", False):
                 win.stop()
+            self.lanes.setFocus(Qt.FocusReason.MouseFocusReason)
             self._drag = True
             self._seek(e.position().x())
 
@@ -189,6 +190,9 @@ class KeyLanes(QWidget):
         super().__init__()
         self.ec = ec
         self.s = ec.s
+        self._copied_keys = None
+        self.pinned = True
+        self._last_time = 0.
         self.sel: set[int] = set()            # id() of selected key lists
         self._drag = None
         self.view = None                      # (t0, t1) clip time shown; None = the whole clip
@@ -199,8 +203,7 @@ class KeyLanes(QWidget):
     # ---- geometry
     def span(self) -> tuple[float, float]:
         """Clip time shown in the keyframe area (zoomed with the bar under it, Ctrl / Alt + wheel, = and -)."""
-        c = self.s.primary()
-        dur = c.duration if c else 1.0
+        dur = self.extent()
         if self.view is None:
             return 0.0, dur
         a, b = self.view
@@ -217,8 +220,7 @@ class KeyLanes(QWidget):
         return (x - LANE_PAD) / max(1e-6, self.pps()) + self.span()[0]
 
     def set_view(self, a: float, b: float):
-        c = self.s.primary()
-        dur = c.duration if c else 1.0
+        dur = self.extent()
         min_len = min(dur, 2.0 / max(1, self.s.project.fps))      # at most ~2 frames across
         b = max(b, a + min_len)
         if b - a >= dur - 1e-6:
@@ -325,6 +327,8 @@ class KeyLanes(QWidget):
             if g is not None:
                 vr, top = self.vel_rect(g), self._vel_scale(attr)
             for j, k in enumerate(keys):
+                if self.pinned and k[0] > c.duration + 1e-4:
+                    continue
                 pts.append((attr, k, QPointF(self.x_of(k[0]), lane.center().y()), "lane"))
                 if g is not None:
                     pts.append((attr, k, QPointF(self.x_of(k[0]), self._gy(g, k[1], lo, hi)), "graph"))
@@ -692,8 +696,11 @@ class KeyLanes(QWidget):
             if abs((gt0 + dt - ph) * self.pps()) < 6:
                 dt = ph - gt0
             touched = set()
+            # Keep the group intact even if the last pasted keys are past Out.
+            times = [item[2] for item in d["keys"]]
+            dt = max(-min(times), min(dt, max(0., c.duration - max(times))))
             for attr, k, t0, v0 in d["keys"]:
-                k[0] = round(max(0.0, min(c.duration, t0 + dt)), 4)
+                k[0] = round(t0 + dt, 4)
                 touched.add(attr)
             g = d["graph"]
             if g is not None:          # dragging in the value graph also changes the value
@@ -795,8 +802,16 @@ class KeyLanes(QWidget):
                 va.setEnabled(len(cc.keyframes.get(a, [])) > 1 and isinstance(chosen[0][1][1], (int, float)))
             m.addSeparator()
             m.addAction("Delete", self.delete_selected)
+        m.addAction("Copy Keyframes", self.copy_keys).setEnabled(bool(chosen))
+        m.addAction("Paste Keyframes", self.paste_keys).setEnabled(bool(self._copied_keys))
         m.addAction("Select All Keyframes (Ctrl+A)", self.select_all)
+        m.addSeparator()
+        pin = m.addAction("Pin To Clip")
+        pin.setCheckable(True)
+        pin.setChecked(self.pinned)
+        pin.triggered.connect(self.pin_to_clip)
         m.exec(e.globalPos())
+        m.deleteLater()
 
     def event(self, e):
         # Delete / Ctrl+A here act on keyframes, not on the app's shortcuts (Delete would remove the clip)
@@ -895,6 +910,115 @@ class KeyLanes(QWidget):
             if id(k) in self.sel and len(k) > 3:
                 del k[3:]
         self.s.commit()
+        self.update()
+
+    def copy_keys(self):
+        """Capture independent key lists, including spatial and temporal handles."""
+        c = self.s.primary()
+        if c is None or self._drag:
+            return
+        rows = []
+        for row, _, _ in self.lanes():
+            clip, attr = self.ec.target(row)
+            keys = [k for k in clip.keyframes.get(attr, []) if id(k) in self.sel]
+            if not keys:
+                continue
+            fx = None
+            if attr.startswith("fx:"):
+                fid = attr.split(":", 2)[1]
+                effect = next(e for e in clip.effects if e["id"] == fid)
+                kind = effect["type"]
+                peers = [e for e in clip.effects if e["type"] == kind]
+                fx = (kind, peers.index(effect))
+            rows.append((attr, fx, copy.deepcopy(keys)))
+        if not rows:
+            self.s.message.emit("Select keyframes to copy.", 3000)
+            return
+        start = min(k[0] for _, _, keys in rows for k in keys)
+        spatial = {k[0]: copy.deepcopy(c.spatial_at(k[0])) for attr, _, keys in rows
+                   if attr in POS_ATTRS for k in keys}
+        self._copied_keys = (c.id, start, rows, spatial)
+        self.s.message.emit(f"Copied {sum(len(keys) for _, _, keys in rows)} keyframes.", 2500)
+
+    def _paste_row(self, c, source, attr, fx):
+        if attr == "volume" and c.kind != "audio":
+            return "@a:volume" if self.ec._aclip else None
+        if fx:
+            _, fid, param = attr.split(":", 2)
+            kind, index = fx
+            peers = [e["id"] for e in c.effects if e["type"] == kind]
+            if source == c.id:
+                return attr if fid in peers else None
+            return f"fx:{peers[index]}:{param}" if index < len(peers) else None
+        return attr
+
+    def paste_keys(self):
+        c = self.s.primary()
+        if not c or self._drag or not self._copied_keys:
+            self.s.message.emit("Select a target clip and copy keyframes first.", 3000)
+            return
+        offset = self.s.playhead - c.start
+        if not -1e-6 <= offset <= c.duration + 1e-6:
+            self.s.message.emit("Move the playhead inside the target clip.", 3500)
+            return
+        source, start, rows, spatial = self._copied_keys
+        inserted = set()
+        skipped = beyond = 0
+        for attr, fx, keys in rows:
+            row = self._paste_row(c, source, attr, fx)
+            if row not in self.ec.rows:
+                skipped += len(keys)
+                continue
+            clip, prop = self.ec.target(row)
+            if self.s.track_locked(clip.track_id):
+                skipped += len(keys)
+                continue
+            # Merge by local time, never push later keys or flatten keys past Out.
+            new = copy.deepcopy(keys)
+            for k in new:
+                old = k[0]
+                k[0] = round(offset + (old - start), 4)
+                if prop in POS_ATTRS:
+                    clip.set_spatial(k[0], "linear")
+                    if spatial[old]:
+                        clip.spatial[f"{k[0]:.4f}"] = copy.deepcopy(spatial[old])
+                inserted.add(id(k))
+                beyond += k[0] > clip.duration + 1e-4
+            # Match Clip.key_at's tolerance, including frame times rounded on save.
+            keep = []
+            j = 0
+            for existing in clip.keyframes.get(prop, []):
+                while j < len(new) and new[j][0] < existing[0] - 1e-3:
+                    j += 1
+                if j == len(new) or abs(new[j][0] - existing[0]) >= 1e-3:
+                    keep.append(existing)
+            clip.keyframes[prop] = sorted(keep + new, key=lambda k: k[0])
+        if inserted:
+            self.sel = inserted
+            self.setFocus()
+            self.s.commit()
+            if self.view and not self.span()[0] <= offset <= self.span()[1]:
+                self.set_view(0, self.extent())
+        msg = f"Pasted {len(inserted)} keyframes."
+        if skipped:
+            msg += f" Skipped {skipped} (missing property or locked track)."
+        if beyond:
+            msg += f" {beyond} past Out." + (" Uncheck Pin To Clip to see them." if self.pinned else "")
+        self.s.message.emit(msg, 5000)
+
+    def extent(self):
+        c = self.s.primary()
+        if c is None:
+            return 1.0
+        if self.pinned:
+            return c.duration
+        return max(c.duration, self._last_time)
+
+    def pin_to_clip(self, on):
+        self.pinned = on
+        self.view = None
+        self.ec.refresh()
+        self.ec.view_changed()
         self.update()
 
     def delete_selected(self):
@@ -1061,7 +1185,7 @@ class EffectControls(QWidget):
         c = self.s.primary()
         if c is not None:
             a, b = self.lanes.span()
-            self.zoombar.set_view(c.duration, a, b)
+            self.zoombar.set_view(self.lanes.extent(), a, b)
         self.ruler.update()
 
     # ------------------------------------------------ which clip a row edits
@@ -1425,6 +1549,8 @@ class EffectControls(QWidget):
             if sp is not None:
                 sp.installEventFilter(self)
         self._sync()
+        if not self.lanes.pinned:
+            self.refresh()
         self.view_changed()
 
     # ------------------------------------------------ video effects (Clip.effects)
@@ -1949,6 +2075,7 @@ class EffectControls(QWidget):
         if c is None or self._building:
             return
         self._building = True
+        last = 0.0
         for attr, (sp, factor, strip, sw) in self.rows.items():
             cc, a = self.target(attr)
             if attr.startswith("plain:"):
@@ -1961,7 +2088,19 @@ class EffectControls(QWidget):
                 sp.setValue(val)
                 sp.blockSignals(False)
             if strip is not None:
+                keys = cc.keyframes.get(a)
+                if keys:
+                    last = max(last, keys[-1][0])
+                if sw.isChecked() != bool(keys):
+                    sw.blockSignals(True)
+                    sw.setChecked(bool(keys))
+                    sw.blockSignals(False)
                 strip.update()
+        if not self.lanes.pinned and self.lanes._drag is None and self.lanes._last_time != last:
+            self.lanes._last_time = last
+            if self.lanes.view and self.lanes.view[1] > self.lanes.extent():
+                self.lanes.view = None
+            self.view_changed()
         self._building = False
         self.lanes.update()
         self.ruler.update()

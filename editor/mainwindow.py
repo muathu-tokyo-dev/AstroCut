@@ -715,9 +715,9 @@ class MainWindow(QMainWindow):
         act(m, "Undo", s.undo, "Ctrl+Z")
         act(m, "Redo", s.redo, ["Ctrl+Shift+Z", "Ctrl+Y"])
         m.addSeparator()
-        act(m, "Copy", s.copy_selection, "Ctrl+C")
+        act(m, "Copy", lambda: self._copy_paste(False), "Ctrl+C")
         act(m, "Cut", s.cut_selection, "Ctrl+X")
-        act(m, "Paste", s.paste, "Ctrl+V")
+        act(m, "Paste", lambda: self._copy_paste(True), "Ctrl+V")
         act(m, "Paste Attributes", s.paste_attributes, "Ctrl+Alt+V")
         act(m, "Clear", lambda: self.timeline.transitions.remove() if self.timeline.transitions.current()
             else s.delete(), ["Delete", "Backspace"])
@@ -1968,6 +1968,20 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     # ================================================================ In/Out, marker, điều hướng
+    def _copy_paste(self, paste):
+        # Edit menu and remappable shortcuts follow the focused panel.
+        ec = self.effect_controls
+        widget = QApplication.focusWidget()
+        if widget is ec or (widget and ec.isAncestorOf(widget)):
+            if paste:
+                ec.lanes.paste_keys()
+            else:
+                ec.lanes.copy_keys()
+        elif paste:
+            self.s.paste()
+        else:
+            self.s.copy_selection()
+
     def _source_has_focus(self) -> bool:
         fw = QApplication.focusWidget()
         return fw is not None and (fw is self.source or self.source.isAncestorOf(fw))

@@ -112,7 +112,7 @@ Chi tiết hiệu ứng/transition/preset: [effects-system-audit.md](effects-sys
 | PIP, Adjustment Layer, Nest | ✅ | o3, t1, s2 | — |
 | Bật/tắt keyframe | 🟡 | `Clip.toggle_animation`; tắt **không hỏi** | → B1 |
 | Thêm/xóa, prev/next, kéo, chọn nhiều | ✅ | t2, ui4 | — |
-| Copy/Paste keyframe | ⬜ | — | → C |
+| Copy/Paste keyframe | ✅ | `KeyLanes` | P-04, `p04_test` |
 | 7 mode nội suy thời gian | ✅ | `INTERPOLATIONS`, `curve_value`; t2 | Chỉ ở menu chuột phải → B1 |
 | Spatial interpolation | ⬜ | — | → B3 |
 | Value Graph + tay cầm | ✅ | `KeyLanes._hit_handle`, `Clip.set_handle`; t2 | — |

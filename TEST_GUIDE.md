@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (78 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (79 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -62,6 +62,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | d2 | 6 hiệu ứng track mới đo trong bản trộn thật: Parametric EQ (+12 dB tại 1 kHz, dải xa ±1 dB, cắt −12 dB), Noise Gate (giảm > 30 dB dưới ngưỡng, tone qua ±1 dB, Reduction), Delay (echo +300/+600 ms, mức Mix/Feedback), Chorus (dao động mức, Mix 0 = khô), Distortion (hài bậc 3, trần = Output), Stereo Width (0 % mono, 200 % side +6 dB, 100 % y nguyên); automation Drive/Width/EQ gain; stem live mix; lưu/mở; Mixer: hộp thoại nhiều tham số = 1 undo, tooltip, menu + Effect, làn automation |
 | | k3 / k9 / k12 / k15 | Reduce Rumble/Reverb, Dynamics, chọn stream; live mix (stem, fader khi phát); convolution reverb + EQ preset; automation tham số hiệu ứng track |
 | | g1 | Tích hợp/hiệu năng: pixel Dip to Black/White, Push, Wipe, Zoom (mặc định) ở 0/25/50/75/100 % và ngoài vùng; Ripple (cạnh phải ±, cạnh trái tới đầu media, đẩy clip track khác), Rolling (giới hạn media B / độ dài tối thiểu), Slip (giới hạn đầu/cuối media), Slide (giới hạn in của C, kéo qua lại, khớp khung) — kéo chuột thật, mỗi lần 1 undo; SRT parse/make/decode (UTF-8/16/cp1258/Latin-1), import/export qua MainWindow; đo commit, undo+redo, EC rebuild trên dự án 1500 clip (dòng `INFO`) |
+| | p04 | Copy/Paste keyframe trong Effect Controls, linked audio, FX trùng loại, spatial, Pin To Clip, track khóa, undo/redo, focus Timeline |
 | | g2 | Xuất: MP4 có tiếng, MP4/ProRes chỉ hình (không có luồng audio, không mix, vẫn ghi .srt), GIF, MP3/WAV chỉ tiếng (ffprobe), hủy giữa chừng (Cancelled, không còn file dở, xuất lại được); hộp Export Audio trong dialog (tóm tắt, settings, tắt với WAV/MP3/GIF); dòng lệnh `encode_command` |
 | | f1 | Transition video: mọi loại A ở 0 % / B ở 100 %, loại cũ ở mặc định giữ hình cũ, Film Dissolve (tuyến tính, 25/50 %), Iris Round/Box (tâm, Reverse, viền), Band Wipe (ngang/dọc), Slide vs Push (4 hướng), Split (dọc/ngang), Edge Softness, Border, transition ở cuối clip, adapter params, lưu/mở, preview = export, tốc độ 1080p; EC: menu loại + hàng tham số, 1 undo |
 | | e1 | Audio transition: Constant Power/Gain/Exponential đo bằng DC trong bản trộn thật (25/50/75 %), crossfade giữa điểm cắt (A²+B² = 1, A+B = 1, nghe được clip A sau điểm cắt), cửa sổ trượt khi thiếu media, fade cũ không kiểu giữ nguyên filter; adapter `transitions` (list/update/remove, video align); áp từ Effects panel/Default Audio Transition (hai clip, 1 undo); menu đường cong EC; stem live mix; lưu/mở. Mức đo chia cho mức khô (file mono ra stereo = −3 dB) |

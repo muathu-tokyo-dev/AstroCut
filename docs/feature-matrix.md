@@ -11,7 +11,7 @@ Cập nhật sau kiểm kê: P-01 (B1) ✅ — hover sạch, xác nhận stopwat
 | H | Temporal Interpolation 7 mode, hiển thị rõ | 🟡 (menu "Interpolation") | P1 | — | P-01 (B1) |
 | H | Velocity Graph chỉnh trực tiếp | 🎭 (chỉ vẽ) | P1 | B1 | P-02 (B2) |
 | H | Spatial Interpolation Position + đường đi | ⬜ | P1 | B2 | P-03 (B3) |
-| H | Copy/Paste keyframe | ⬜ | P2 | B1 | P-04 |
+| H | Copy/Paste keyframe | ✅ | P2 | B1 | P-04 |
 | I | Registry effect thống nhất (id, category, params, version) | 🟡 | P1 | — | P-05 (C) |
 | I | Favorites / Recently Used / tìm theo tag | ⬜ | P2 | P-05 | P-06 (C) |
 | I | Preset effect lưu theo project + import/export | 🟡 (QSettings) | P2 | P-05 | P-07 (C) |
