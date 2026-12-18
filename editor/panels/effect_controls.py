@@ -84,8 +84,14 @@ def draw_key(p: QPainter, x: float, y: float, mode: str):
 class _AttrKeys:
     """Per-property handle kept in EffectControls.rows[attr][2] (menu actions for one property)."""
 
-    def __init__(self, lanes: "KeyLanes", attr: str):
+    def __init__(self, lanes: "KeyLanes", attr: str, prev, nxt):
         self.lanes, self.attr = lanes, attr
+        self.prev, self.nxt = prev, nxt
+
+    def sync_navigation(self, keys, t):
+        # Keys are sorted. Use the same tolerance as on_nav, including at a key.
+        self.prev.setEnabled(bool(keys and keys[0][0] < t - 1e-3))
+        self.nxt.setEnabled(bool(keys and keys[-1][0] > t + 1e-3))
 
     def _set_interp(self, t_rel, mode):
         c, attr = self.lanes.ec.target(self.attr)
@@ -1893,13 +1899,13 @@ class EffectControls(QWidget):
             v0 = len(v0)
         sp.setValue(v0 * factor)
         prev = QToolButton()
-        prev.setIcon(theme.icon("prev", 12))
+        prev.setIcon(theme.icon("prev", 12, theme.TEXT_BRIGHT))
         prev.setToolTip("Go to Previous Keyframe")
         add = QToolButton()
         add.setIcon(theme.icon("diamond", 12))
         add.setToolTip("Add / Remove Keyframe")
         nxt = QToolButton()
-        nxt.setIcon(theme.icon("next", 12))
+        nxt.setIcon(theme.icon("next", 12, theme.TEXT_BRIGHT))
         nxt.setToolTip("Go to Next Keyframe")
         nav = QHBoxLayout()
         nav.setSpacing(0)
@@ -1982,7 +1988,9 @@ class EffectControls(QWidget):
         prev.clicked.connect(lambda: on_nav(-1))
         nxt.clicked.connect(lambda: on_nav(1))
         g.addWidget(self._reset_button(key), r, 4, top)
-        self.rows[key] = (sp, factor, _AttrKeys(self.lanes, key), sw)
+        strip = _AttrKeys(self.lanes, key, prev, nxt)
+        strip.sync_navigation(c.keyframes.get(attr), self.s.playhead - c.start)
+        self.rows[key] = (sp, factor, strip, sw)
 
     def prop_name(self, key, label):
         """The property's name for messages: effect parameters carry their effect, linked audio says so."""
@@ -2089,6 +2097,7 @@ class EffectControls(QWidget):
                 sp.blockSignals(False)
             if strip is not None:
                 keys = cc.keyframes.get(a)
+                strip.sync_navigation(keys, self.s.playhead - cc.start)
                 if keys:
                     last = max(last, keys[-1][0])
                 if sw.isChecked() != bool(keys):

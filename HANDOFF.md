@@ -12,6 +12,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
+**Effect Controls** (`keynav_test`) mũi tên chỉ bật khi còn key theo hướng đó ở đúng hàng. Bộ đầy đủ 83/84, t7 đạt khi chạy lại, REG_SAME.
+
 **P-20** (`p20_test`) đã xong. File → Project Manager đóng gói bản sao, tự kèm sequence lồng, dùng link tương đối trong Media. Chưa có transcode hoặc trim. Bộ đầy đủ 82/83, benchmark t7 đạt khi chạy lại riêng, cả hai REG_SAME.
 
 **P-16** (`p16_test`): Match Frame và Replace With Clip. Hai phép đo r3 (asdict) và t7 (seek proxy) từng dao động theo tải hệ thống. f1 so khớp từng pixel sau tối ưu matte theo dải.
@@ -42,7 +44,7 @@ Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Việc k
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 83 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 84 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới
