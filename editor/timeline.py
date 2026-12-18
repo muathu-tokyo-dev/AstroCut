@@ -1365,6 +1365,20 @@ class TimelineCanvas(QWidget):
         p.setFont(f)
         p.drawText(QRectF(x0, r.y(), max(0.0, x_end - x0), name_h),
                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, txt)
+        media = self.pr.media.get(c.path)
+        if media and media.markers:
+            p.save()
+            p.setClipRect(r, Qt.ClipOperation.IntersectClip)
+            p.setPen(QColor("#202020"))
+            for marker in media.markers:
+                at = c.marker_time(marker["t"])
+                if at is None:
+                    continue
+                x = r.left() + r.width() * (at - c.start) / c.duration
+                p.setBrush(QColor(marker.get("color") or "#5ec75e"))
+                p.drawPolygon(QPolygonF([QPointF(x+i, r.top()+j) for i,j in
+                                          ((-4,1),(4,1),(4,7),(0,11),(-4,7))]))
+            p.restore()
         if handles:
             p.setPen(QPen(QColor(20, 20, 20, 200), 1))
             for side, hr in handles.items():
@@ -2341,9 +2355,9 @@ class TimelineCanvas(QWidget):
         best = min(self.pr.markers, key=lambda m: abs(self.x_of(m["t"]) - pos.x()), default=None)
         return best if best is not None and abs(self.x_of(best["t"]) - pos.x()) <= 6 else None
 
-    def edit_marker(self, mk) -> bool:
+    def edit_marker(self, mk, clock=None) -> bool:
         from .panels.info_panels import MarkerDialog
-        dlg = MarkerDialog(mk, self.pr.clock, self)
+        dlg = MarkerDialog(mk, clock or self.pr.clock, self)
         hook = getattr(self, "_dialog_hook", None)     # tests fill the dialog instead of exec()
         if hook is not None:
             ok = bool(hook(dlg))
@@ -2492,6 +2506,8 @@ class TimelineCanvas(QWidget):
         m.addSeparator()
         m.addAction("Speed / Duration… (Ctrl+R)", self.requestSpeedDialog.emit)
         if c.kind == "video":
+            from .clip_tools import sync_dialog
+            m.addAction("Synchronize…", lambda: sync_dialog(win))
             m.addAction("Scene Edit Detection…", lambda: win.scene_detection_dialog())
         m.addSeparator()
         if c.kind in ("video", "audio"):

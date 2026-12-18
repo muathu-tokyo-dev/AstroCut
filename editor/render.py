@@ -801,7 +801,7 @@ class Renderer:
             vs = visible_span(project, c)[0]       # a transition shows the clip before its cut
             if t < vs <= t + horizon:
                 soon.add(c.id)
-                if c.id not in self.streams and playback.streamable(c) and not media_missing(c.path):
+                if c.id not in self.streams and playback.streamable(c) and not (getattr(project.media.get(c.path), "offline", False) or media_missing(c.path)):
                     tr = project.track(c.track_id)
                     if tr is not None and getattr(tr, "hidden", False):
                         continue
@@ -822,7 +822,7 @@ class Renderer:
             if c.kind != "video" or not c.enabled:
                 continue
             vs, ve = visible_span(project, c)
-            if vs <= t < ve and playback.streamable(c) and not media_missing(c.path):
+            if vs <= t < ve and playback.streamable(c) and not (getattr(project.media.get(c.path), "offline", False) or media_missing(c.path)):
                 tr = project.track(c.track_id)
                 if tr is not None and getattr(tr, "hidden", False):
                     continue
@@ -931,7 +931,7 @@ class Renderer:
         src = clip.src_time(t)
         m = project.media.get(clip.path)
         hi = (m.duration - 1.0 / max(1.0, m.fps)) if m and m.duration > 0 else src
-        return max(0.0, min(src, hi))
+        return max(0.0, min(src, hi)) * (m.fps / m.native_fps if m and m.native_fps else 1.)
 
     # ------------------------------------------------ dựng khung hình
     def _nest(self, project: Project, c: Clip) -> Project | None:
@@ -1046,11 +1046,11 @@ class Renderer:
             return False
         tk = min(max(t, c.start), c.end - 1e-4)
         m = project.media.get(c.path)
-        return (abs(c.value("scale", tk) - 1) < 1e-6 and m is not None and m.width > 0
+        return (abs(c.value("scale", tk) - 1) < 1e-6 and m is not None and m.width > 0 and m.field_mode == "None"
                 and abs(m.width / max(1, m.height) - project.width / max(1, project.height)) < 1e-3)
 
     def _blit(self, project: Project, c: Clip, t: float, arr, W: int, H: int) -> bool:
-        if media_missing(c.path):
+        if (getattr(project.media.get(c.path), "offline", False) or media_missing(c.path)):
             return False
         r = self._frame_readers.get(c.id) or self._reader(project, c)
         st = self.source_time(project, c, t)
@@ -1087,7 +1087,7 @@ class Renderer:
         if any(abs(c.value(a, tk) - 0.5) > 1e-6 for a in ("pos_x", "pos_y", "anchor_x", "anchor_y")):
             return False
         if c.kind == "video":
-            if media_missing(c.path):
+            if (getattr(project.media.get(c.path), "offline", False) or media_missing(c.path)):
                 return True                     # the full-frame Media Offline card
             m = project.media.get(c.path)
             if m is None or m.width <= 0 or m.height <= 0:
@@ -1102,7 +1102,7 @@ class Renderer:
         jobs = []
         out = {}
         for c, _ in layers:
-            if c.kind != "video" or media_missing(c.path):
+            if c.kind != "video" or (getattr(project.media.get(c.path), "offline", False) or media_missing(c.path)):
                 continue
             slot = slots.get(c.path, 0)
             slots[c.path] = slot + 1
@@ -1155,7 +1155,7 @@ class Renderer:
             p.restore()
             self.boxes[c.id] = QPolygonF(QRectF(0, 0, W, H))
             return
-        if c.kind in ("video", "image") and media_missing(c.path):
+        if c.kind in ("video", "image") and (getattr(project.media.get(c.path), "offline", False) or media_missing(c.path)):
             draw_offline(p, QRectF(mods.dx * W, mods.dy * H, W, H), c.name, opacity)    # Media Offline (also exported)
             self.boxes[c.id] = QPolygonF(QRectF(0, 0, W, H))
             return
@@ -1167,6 +1167,10 @@ class Renderer:
                 return
             if c.interp != "sampling" and c.hold < 0:
                 frame = self._interpolated(project, c, st, frame)
+            media = project.media.get(c.path)
+            if media and media.field_mode != "None" and len(frame) > 1:
+                field = frame[int(media.field_mode == "Lower Field First")::2]
+                frame = cv2.resize(field, (frame.shape[1], frame.shape[0]))
             if not is_identity(c.lumetri):
                 frame = apply_lumetri(frame, c.lumetri)
             img = np_to_qimage(frame)

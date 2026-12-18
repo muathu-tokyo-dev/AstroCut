@@ -501,7 +501,7 @@ class SourceMonitor(QWidget):
         if self.playing:
             self.t0 = self.t
             self.clock.restart()
-            self.player.setPosition(int(self.t * 1000))
+            self.player.setPosition(int(self.t * self.player.playbackRate() * 1000))
         self._show()
 
     def _want_proxy(self):
@@ -536,14 +536,14 @@ class SourceMonitor(QWidget):
                 r = self._proxy_reader() or self.reader
                 self._settle.start()
             self.scrubbing = r is not self.reader
-            f = r.frame_at(self.t)
+            f = r.frame_at(self.t * (self.media.fps / self.media.native_fps if self.media.native_fps else 1.))
             if f is not None:
                 self.view.image = np_to_qimage(f.copy())
         clock = source_clock(self.media, self.source_mode)
         fps = clock.fps
         self.tc.display(clock, self.t)
         self.dur.setText(clock.show(range_duration(self._dur(), self.in_pt, self.out_pt), duration=True))
-        self.scrub.set_state(self._dur(), self.t, self.in_pt, self.out_pt, fps=fps)
+        self.scrub.set_state(self._dur(), self.t, self.in_pt, self.out_pt, self.media.markers if self.media else (), fps)
         self.view.update()
 
     def step(self, n):
@@ -592,7 +592,9 @@ class SourceMonitor(QWidget):
         self.t0 = self.t
         self.clock.start()
         if self.media.has_audio and self.rate == 1:
-            self.player.setPosition(int(self.t * 1000))
+            factor = self.media.fps / self.media.native_fps if self.media.native_fps else 1.
+            self.player.setPlaybackRate(factor)
+            self.player.setPosition(int(self.t * factor * 1000))
             self.player.play()
         else:
             self.player.pause()

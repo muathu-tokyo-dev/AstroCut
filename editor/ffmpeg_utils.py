@@ -481,7 +481,7 @@ def audible_clips(project: Project, depth: int = 0) -> list[Clip]:
             continue
         if c.volume <= 0 and not c.animated("volume"):
             continue
-        if media_missing(c.path):        # Media Offline: silent (FFmpeg cannot open a missing file)
+        if getattr(project.media.get(c.path), "offline", False) or media_missing(c.path):        # Media Offline: silent (FFmpeg cannot open a missing file)
             continue
         out.append(c)
     return sorted(out, key=lambda c: c.start)
@@ -619,7 +619,10 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
     spans: dict = {}
     def src_range(c):
         pl = plan[id(c)]
-        return c.in_point - pl["pre"] * c.speed, c.source_duration + (pl["pre"] + pl["post"]) * c.speed
+        m = project.media.get(c.path)
+        ratio = m.fps / m.native_fps if m and m.native_fps else 1.
+        return ((c.in_point - pl["pre"] * c.speed) * ratio,
+                (c.source_duration + (pl["pre"] + pl["post"]) * c.speed) * ratio)
     for c in clips:
         k = (_src_key(c.path), int(c.stream))
         s_in, s_len = src_range(c)
@@ -653,6 +656,14 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
         else:       # Maintain Audio Pitch off: played faster / slower like tape (pitch follows the speed)
             ch += ["aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo",
                    f"asetrate={_n(48000 * c.speed)}", "aresample=48000"]
+        media = project.media.get(c.path)
+        if media:
+            if media.native_fps:
+                ch.extend(atempo_chain(media.fps / media.native_fps))
+            pan = {"Mono": "0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1", "Left Only": "c0|c1=c0",
+                   "Right Only": "c1|c1=c1", "Swap Left/Right": "c1|c1=c0"}.get(media.channels_mode)
+            if pan:
+                ch.append("pan=stereo|c0=" + pan)
         ch += sound.clip_filters(c)          # Essential Sound: repair, clarity, reverb
         bus = bool(sound.track_filters(tr) or sound.track_auto(tr, "volume") or sound.track_auto(tr, "pan"))
         gain = (1.0 if bus else tr.volume) * 10 ** (getattr(c, "gain", 0.0) / 20)     # + Clip > Audio Gain

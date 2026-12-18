@@ -2288,7 +2288,12 @@ class ProjectPanel(QWidget):
                 swatch.fill(QColor(color))
                 labels.addAction(QIcon(swatch), name, lambda checked=False, n=name: self.label_items(n))
             m.addAction("Copy", self.copy_items)
+            from .. import clip_tools
             m.addAction("Automate To Sequence…", self.automate)
+            m.addAction("Merge Clips…", lambda: clip_tools.sync_dialog(self.controller(), self))
+            sub = m.addMenu("Modify")
+            for option in ("Audio Channels", "Interpret Footage", "Field Options", "Make Offline"):
+                sub.addAction(option + "…", lambda checked=False, opt=option: clip_tools.modify(self.controller(), opt, self))
         m.addAction("Paste", self.paste_items).setEnabled(bool(getattr(self.s, "project_clipboard", [])))
         m.addSeparator()
         if bins and not paths:          # a bin: open, rename, organise, clear

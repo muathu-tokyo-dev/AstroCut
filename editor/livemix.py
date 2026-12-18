@@ -35,8 +35,11 @@ REST = "__rest__"       # stem key of the audio inside nests
 
 
 # ------------------------------------------------------------------ what goes into which stem
-def _clip_sig(c) -> dict:
+def _clip_sig(c, project) -> dict:
     d = asdict(c)
+    m = project.media.get(c.path)
+    if m:
+        d["_media"] = (m.channels_mode, m.offline, m.fps, m.native_fps)
     d["_offline"] = media_missing(c.path)      # a file that goes offline / comes back: rebuild the stem
     tr = getattr(c, "_tr", None)
     if tr is not None:
@@ -96,14 +99,14 @@ def keys(project: Project) -> dict[str, str]:
         fx_auto = {k: v for k, v in (tr.automation or {}).items() if k.startswith("fx:")} \
             if tr.auto_mode != "off" else {}
         sig = {"fx": tr.effects, "fxauto": fx_auto,
-               "clips": [_clip_sig(c) for c in sorted(cl, key=lambda c: (c.start, c.id))]}
+               "clips": [_clip_sig(c, project) for c in sorted(cl, key=lambda c: (c.start, c.id))]}
         out[tr.id] = hashlib.sha1(json.dumps(sig, sort_keys=True, default=str).encode()).hexdigest()
     nests = []
     for c in project.clips:
         if c.kind == "nest" and c.enabled and not c.muted:
             nests += fu._nest_audio(project, c, 0)
     if nests:
-        sig = [_clip_sig(c) for c in nests]
+        sig = [_clip_sig(c, project) for c in nests]
         out[REST] = hashlib.sha1(json.dumps(sig, sort_keys=True, default=str).encode()).hexdigest()
     return out
 

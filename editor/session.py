@@ -77,7 +77,7 @@ class Session(QObject):
         self.audio_version += 1
         self._relinks = {}
         self._removed = set()
-        self.offline = {p for p in self.media_paths() if media_missing(p, fresh=True)}
+        self.offline = {p for p in self.media_paths() if media_missing(p, fresh=True) or getattr(self.project.media.get(p), "offline", False)}
         self.projectReset.emit()
         self.selectionChanged.emit()
         self.playheadChanged.emit(0.0)
@@ -154,7 +154,7 @@ class Session(QObject):
         self.selected = [s for s in self.selected if proj.clip(s)]
         self.dirty = True
         self.audio_version += 1
-        self.offline = {p for p in self.media_paths() if media_missing(p)}
+        self.offline = {p for p in self.media_paths() if media_missing(p) or getattr(self.project.media.get(p), "offline", False)}
         self.restoring = True       # undo / redo / History: the same project, not a newly opened one
         try:
             self.projectReset.emit()
@@ -180,12 +180,14 @@ class Session(QObject):
     def offline_text(self, path: str) -> str:
         m = self.project.media.get(path)
         name = m.display if m is not None else os.path.basename(path)
+        if m and m.offline:
+            return f"Media Offline: {name}. Use Link Media to reconnect."
         return (f"Media Offline: \"{name}\" was moved, renamed or deleted (last seen at {path}). "
                 "Right-click it in the Project panel > Link Media… to find it.")
 
     def check_offline(self) -> list[str]:
         """Look at the disk again; returns the paths that went offline since the last check."""
-        off = {p for p in self.media_paths() if media_missing(p, fresh=True)}
+        off = {p for p in self.media_paths() if media_missing(p, fresh=True) or getattr(self.project.media.get(p), "offline", False)}
         gone = sorted(off - self.offline)
         if off != self.offline:
             self.offline = off
@@ -223,6 +225,10 @@ class Session(QObject):
             return False
         new = self.canon(os.path.normpath(new))
         if new == old:
+            m = pr.media.get(old)
+            if m and m.offline:
+                m.offline = False
+                self.commit()
             media_missing(new, fresh=True)
             self.check_offline()
             return True
@@ -241,6 +247,7 @@ class Session(QObject):
             pr.media.pop(old)
             if new not in pr.media:
                 m.path = new
+                m.offline = False
                 if info is not None:
                     for k in ("duration", "width", "height", "fps", "has_audio", "audio_streams"):
                         setattr(m, k, getattr(info, k))
@@ -1829,7 +1836,7 @@ class Session(QObject):
     def scene_edit_detection(self, ids=None, cuts: bool = True, markers: bool = False,
                              threshold: float = 0.3) -> int:
         """Scene Edit Detection: find the picture changes in the selected video clips and add an edit
-        (and / or a sequence marker) at each. Returns how many were found."""
+        (and / or a source marker) at each. Returns how many were found."""
         pr = self.project
         found = []
         for c in [c for c in self._clips_of(ids) if c.kind == "video" and c.hold < 0 and not c.reverse
@@ -1837,16 +1844,18 @@ class Session(QObject):
             for s in fu.scene_cuts(c.path, c.in_point, c.source_duration, threshold):
                 t = c.start + (s - c.in_point) / max(1e-6, c.speed * max(1e-6, c.remap))
                 if c.start + MIN_CLIP < t < c.end - MIN_CLIP:
-                    found.append((c, round(t, 4)))
-        for c, t in sorted(found, key=lambda x: -x[1]):
+                    found.append((c, round(t, 4), s))
+        for c, t, source in sorted(found, key=lambda x: -x[1]):
             if cuts:
                 cur = next((x for x in pr.clips if x.track_id == c.track_id and x.start < t < x.end), None)
                 if cur is not None:
                     self.razor(t, [cur] + [x for x in pr.clips if cur.link_id and x.link_id == cur.link_id
                                            and x.id != cur.id])
-            if markers and not any(abs(m["t"] - t) < 1e-3 for m in pr.markers):
-                pr.markers.append({"t": t, "name": "Scene", "color": "#5ec75e", "dur": 0.0, "comment": ""})
-        pr.markers.sort(key=lambda m: m["t"])
+            if markers and c.path in pr.media:
+                points = pr.media[c.path].markers
+                if not any(abs(m["t"] - source) < 1e-3 for m in points):
+                    points.append(dict(t=source, name="Scene", color="#5ec75e", dur=0., comment=""))
+                    points.sort(key=lambda m: m["t"])
         if found:
             self.structure()
         return len(found)

@@ -816,6 +816,11 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         act(m, "Remove Attributes…", self.remove_attributes_dialog)
         act(m, "Audio Gain…", self.audio_gain_dialog, "G")
+        from . import clip_tools
+        act(m, "Synchronize…", lambda: clip_tools.sync_dialog(self))
+        act(m, "Merge Clips…", lambda: clip_tools.sync_dialog(self, self.active_project()))
+        for option in ("Audio Channels", "Interpret Footage", "Field Options", "Make Offline"):
+            act(m, option + "…", lambda checked=False, opt=option: clip_tools.modify(self, opt))
         act(m, "Scene Edit Detection…", self.scene_detection_dialog)
         vo = m.addMenu("Video Options")
         act(vo, "Frame Hold Options…", self.frame_hold_dialog)
@@ -1092,6 +1097,12 @@ class MainWindow(QMainWindow):
         self.request_render()
 
     def _on_changed(self):
+        if self.source.media:
+            media = self.s.project.media.get(self.source.media.path)
+            if media and media is not self.source.media:
+                self.source.media = media
+            self.source.scrub.markers = media.markers if media else []
+            self.source.scrub.update()
         self._sync_timecode()
         if self.playing and self._live_on:
             # fader / pan / automation / mute / solo are heard at once; only a changed stem stops playback
@@ -2301,40 +2312,63 @@ class MainWindow(QMainWindow):
             if prv:
                 self.seek(prv[-1])
 
-    def jump_marker(self, direction):
-        ms = [m["t"] for m in self.s.project.markers]
+    def marker_context(self):
+        from .timecode import source_clock
+        pr = self.s.project
         t = self.s.playhead
-        cand = [x for x in ms if (x > t + 1e-3 if direction > 0 else x < t - 1e-3)]
+        if self._source_has_focus() and self.source.media:
+            m = pr.media.get(self.source.media.path)
+            if m:
+                return m.markers, self.source.t, source_clock(m), None
+        focus = QApplication.focusWidget()
+        if focus is not None and (self.program is focus or self.program.isAncestorOf(focus)):
+            return pr.markers, t, pr.clock, None
+        for c in reversed(self.s.selected_clips()):
+            m = pr.media.get(c.path)
+            if m and c.start <= t < c.end:
+                return m.markers, c.src_time(t), source_clock(m), c
+        return pr.markers, t, pr.clock, None
+
+    def jump_marker(self, direction):
+        markers, t, clock, clip = self.marker_context()
+        times = [m["t"] for m in markers]
+        if clip:
+            times = [clip.marker_time(x) for x in times]
+            t = self.s.playhead
+        cand = [x for x in times if x is not None and (x - t) * direction > 1e-3]
         if cand:
-            self.seek(min(cand) if direction > 0 else max(cand))
+            cue = self.source.cue if self._source_has_focus() and markers is not self.s.project.markers else self.seek
+            cue(min(cand) if direction > 0 else max(cand))
 
     def marker_here(self):
-        t = self.s.playhead
-        return next((m for m in self.s.project.markers if abs(m["t"] - t) < 1e-3), None)
+        markers, t, clock, clip = self.marker_context()
+        return next((m for m in markers if abs(m["t"] - t) < .5 / clock.fps), None)
 
     def add_or_edit_marker(self):
-        """M adds a marker; M on an existing marker opens it (like Premiere)."""
-        mk = self.marker_here()
-        if mk is None:
+        if self.marker_here() is not None:
+            self.edit_marker_here()
+            return
+        markers, t, clock, clip = self.marker_context()
+        if markers is self.s.project.markers:
             self.s.add_marker()
-        else:
-            self.timeline.edit_marker(mk)
+            return
+        markers.append(dict(t=t, name=f"Marker {len(markers)+1}", color="#5ec75e", dur=0., comment=""))
+        markers.sort(key=lambda m: m["t"])
+        self.s.commit()
 
     def edit_marker_here(self):
         mk = self.marker_here()
         if mk is not None:
-            self.timeline.edit_marker(mk)
+            self.timeline.edit_marker(mk, self.marker_context()[2])
 
     def remove_marker(self):
-        t = self.s.playhead
-        ms = self.s.project.markers
-        hit = min(ms, key=lambda m: abs(m["t"] - t), default=None)
-        if hit and abs(hit["t"] - t) < 0.25:
-            ms.remove(hit)
+        mk = self.marker_here()
+        if mk is not None:
+            self.marker_context()[0].remove(mk)
             self.s.commit()
 
     def clear_markers(self):
-        self.s.project.markers = []
+        self.marker_context()[0].clear()
         self.s.commit()
 
     def add_track(self, kind):

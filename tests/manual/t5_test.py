@@ -263,7 +263,8 @@ c2 = next(c for c in pr().clips if c.kind == "video")
 s.select([c2.id])
 n = s.scene_edit_detection(markers=True)
 vids = sorted((c for c in pr().clips if c.kind == "video"), key=lambda c: c.start)
-check(n == 1 and len(vids) == 2 and abs(vids[1].start - 2.0) < 0.1 and pr().markers,
+check(n == 1 and len(vids) == 2 and abs(vids[1].start - 2.0) < 0.1 and not pr().markers
+      and pr().media[vids[0].path].markers,
       f"an edit and a marker at the cut ({[round(c.start, 2) for c in vids]})")
 
 s.dirty = False

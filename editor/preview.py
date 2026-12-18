@@ -51,7 +51,7 @@ def clip_key(pr, c, files, seen):
             state.setdefault("dependencies", {})[path] = files[path]
     media = pr.media.get(c.path)
     if media:
-        state["source"] = media.width, media.height, media.fps, media.duration
+        state["source"] = media.width, media.height, media.fps, media.duration, media.offline, media.field_mode, media.native_fps
     if c.kind == "nest" and c.seq_ref not in seen:
         sub = pr.nest_project(c)
         if sub:

@@ -501,6 +501,11 @@ class MediaInfo:
     vcodec: str = ""
     acodec: str = ""
     timecode: str = ""
+    markers: list = field(default_factory=list)
+    offline: bool = False
+    channels_mode: str = "Stereo"
+    native_fps: float = 0.
+    field_mode: str = "None"
 
     @property
     def name(self) -> str:
@@ -875,6 +880,27 @@ class Clip:
         self.mask = None
         for attr in [a for a in self.keyframes if a.startswith("mask:")]:
             del self.keyframes[attr]
+
+    def marker_time(self, source):
+        """Invert monotone time remapping. Return None outside the trimmed interval."""
+        if self.hold >= 0:
+            return self.start if abs(source - self.hold) < .001 else None
+        offset = source - self.in_point
+        if offset < 0 or offset >= self.source_duration:
+            return None
+        if self.reverse:
+            offset = max(0., self.source_duration - offset - .001)
+        if not self.keyframes.get("remap"):
+            t = self.start + offset / max(self.remap * self.speed, 1e-9)
+            return t if t < self.end else None
+        lo, hi = 0., self.duration
+        for _ in range(26):
+            mid = (lo + hi) / 2
+            if self.remap_offset(mid) * self.speed < offset:
+                lo = mid
+            else:
+                hi = mid
+        return self.start + lo
 
     def src_time(self, t: float) -> float:
         """Sequence time -> source time: Time Remapping and speed, backwards for Reverse Speed, one frame

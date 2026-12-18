@@ -35,3 +35,5 @@ Cập nhật sau kiểm kê: P-01 (B1) ✅ — hover sạch, xác nhận stopwat
 | A | Project packaging (Collect Files) | ✅ | P3 | — | P-20 |
 | M | SRT round-trip test | ❓ | P2 | — | P-21 (G) |
 | G | Hiệu năng EC rebuild / History với dự án lớn | ❓ | P2 | — | P-22 (G) |
+
+**P-27 Clip Marker và Synchronize** (p27_test). M, Scene Edit Detection, Synchronize, Merge Clips, Modify và Make Offline. Waveform so 180 giây đầu trên UI thread. Merge là sequence, kênh tối đa stereo. Field dùng nội suy một trường. Chưa kiểm thử footage interlaced thật.

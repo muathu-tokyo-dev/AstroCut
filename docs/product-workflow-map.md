@@ -28,3 +28,5 @@ Luồng chính của người dùng (Premiere-style), từ đầu đến cuối:
 2. **J (audio)** — nhãn Constant Power sai (P0) → E.
 3. **H (đồ thị)** — ✅ Velocity Graph và đường đi Position (B2, B3).
 4. **F** — test ngữ nghĩa các công cụ trim; Replace Edit, Match Frame → `p16_test` ✅.
+
+**P-27 Clip Marker và Synchronize** (p27_test). M, Scene Edit Detection, Synchronize, Merge Clips, Modify và Make Offline. Waveform so 180 giây đầu trên UI thread. Merge là sequence, kênh tối đa stereo. Field dùng nội suy một trường. Chưa kiểm thử footage interlaced thật.

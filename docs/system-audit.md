@@ -195,3 +195,5 @@ Xem [effects-system-audit.md](effects-system-audit.md). Tóm tắt: 17 effect vi
 ## Chưa rõ (cần probe)
 
 Pan keyframe cấp clip; Append edit; ngữ nghĩa Ripple/Rolling/Slip/Slide có test riêng hay không; SRT round-trip có test riêng; Scopes.
+
+**P-27 Clip Marker và Synchronize** (p27_test). M, Scene Edit Detection, Synchronize, Merge Clips, Modify và Make Offline. Waveform so 180 giây đầu trên UI thread. Merge là sequence, kênh tối đa stereo. Field dùng nội suy một trường. Chưa kiểm thử footage interlaced thật.
