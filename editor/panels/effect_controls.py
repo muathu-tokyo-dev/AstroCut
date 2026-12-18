@@ -13,8 +13,8 @@ import math
 
 from .. import fx_presets, theme
 from ..effects import EFFECT_DEFS, fx_attr
-from ..model import (BLEND_MODES, CURVE_MODES, INTERPOLATIONS, MASK_DEFAULT, TRANSITIONS, Clip, key_infl, key_interp,
-                     key_tangent, keys_velocity)
+from ..model import (BLEND_MODES, CURVE_MODES, INTERPOLATIONS, MASK_DEFAULT, POS_ATTRS, SPATIAL_MODES, TRANSITIONS,
+                     Clip, key_infl, key_interp, key_tangent, keys_velocity)
 from ..session import Session
 from ..widgets import ScrubSpin, Section
 
@@ -725,6 +725,8 @@ class KeyLanes(QWidget):
             if i is not None and Clip.join_velocity(keys, i):
                 self.s.commit()
         elif d["mode"] in ("move", "handle", "vel") and d["moved"]:
+            if d["mode"] == "move":                   # Position keys moved: their path handles go with them
+                c.move_spatial([(t0, k[0]) for a, k, t0, v0 in d["keys"] if a in POS_ATTRS])
             self.s.commit()
         elif d["mode"] == "move":                     # plain click on a key: jump to it
             self.s.set_playhead(c.start + d["grab"][1][0])
@@ -773,6 +775,19 @@ class KeyLanes(QWidget):
                 a.setChecked(all(key_interp(k) == mode for _, k in chosen))
                 grp.addAction(a)
                 a.triggered.connect(lambda _=False, mode=mode: self.set_interp_selected(mode))
+            pos = [(a, k) for a, k in chosen if a in POS_ATTRS]
+            if pos:                                   # Position keys: the motion path (Program Monitor)
+                sm = {c.spatial_mode(k[0]) for _, k in pos}
+                now = SPATIAL_MODES[sm.pop()] if len(sm) == 1 else "Mixed"
+                sub2 = m.addMenu(f"Spatial Interpolation: {now}")
+                sub2.setToolTip("The shape of the motion path through this Position keyframe")
+                grp2 = QActionGroup(m)
+                for mode, label in SPATIAL_MODES.items():
+                    a = sub2.addAction(label)
+                    a.setCheckable(True)
+                    a.setChecked(all(c.spatial_mode(k[0]) == mode for _, k in pos))
+                    grp2.addAction(a)
+                    a.triggered.connect(lambda _=False, mode=mode: self.set_spatial_selected(mode))
             m.addAction("Reset Curve Handles", self.reset_curves)
             if len(chosen) == 1:
                 va = m.addAction("Keyframe Velocity…", lambda: self.velocity_dialog(*chosen[0]))
@@ -860,6 +875,17 @@ class KeyLanes(QWidget):
             if id(k) in self.sel:
                 cc, a = self.ec.target(attr)
                 cc.set_interp(a, k[0], mode)
+        self.s.commit()
+        self.update()
+
+    def set_spatial_selected(self, mode):
+        """Spatial Interpolation of the selected Position keys (one undo step)."""
+        c = self.s.primary()
+        if c is None:
+            return
+        for attr, k in self.all_keys(c):
+            if id(k) in self.sel and attr in POS_ATTRS:
+                c.set_spatial(k[0], mode)
         self.s.commit()
         self.update()
 

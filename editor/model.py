@@ -95,6 +95,10 @@ def mask_local(m: dict, u: float, v: float, aspect: float) -> tuple[float, float
 INTERPOLATIONS = {"linear": "Linear", "bezier": "Bezier", "auto_bezier": "Auto Bezier",
                   "continuous": "Continuous Bezier", "hold": "Hold", "ease_in": "Ease In", "ease_out": "Ease Out"}
 CURVE_MODES = ("bezier", "auto_bezier", "continuous", "ease_in", "ease_out")     # keys with graph handles
+# Spatial Interpolation of Position keys (the motion path): Linear = straight (projects made before it, same
+# numbers), Bezier = curved through handles (auto from the neighbours until one is dragged)
+SPATIAL_MODES = {"linear": "Linear", "bezier": "Bezier"}
+POS_ATTRS = ("pos_x", "pos_y")
 # blend modes -> label (QPainter composition modes are picked in render.py)
 BLEND_MODES = {"normal": "Normal", "darken": "Darken", "multiply": "Multiply", "color_burn": "Color Burn",
                "lighten": "Lighten", "screen": "Screen", "color_dodge": "Color Dodge", "add": "Linear Dodge (Add)",
@@ -220,6 +224,28 @@ def keys_velocity(keys: list, t: float, side: str = "o") -> float:
         return (-3 * f(a) + 4 * f(a + h) - f(a + 2 * h)) / (2 * h)
     b = min(t1, t)
     return (3 * f(b) - 4 * f(b - h) + f(b - 2 * h)) / (2 * h)
+
+
+def _bez(p0, c1, c2, p1, s: float) -> tuple:
+    a, b, c, d = (1 - s) ** 3, 3 * (1 - s) ** 2 * s, 3 * (1 - s) * s * s, s ** 3
+    return (a * p0[0] + b * c1[0] + c * c2[0] + d * p1[0], a * p0[1] + b * c1[1] + c * c2[1] + d * p1[1])
+
+
+def bezier_at_length(p0, c1, c2, p1, f: float, n: int = 48) -> tuple:
+    """Point at fraction f (0..1) of the length of a cubic Bezier (equal steps of f = equal distances)."""
+    pts = [_bez(p0, c1, c2, p1, i / n) for i in range(n + 1)]
+    cum = [0.0]
+    for a, b in zip(pts, pts[1:]):
+        cum.append(cum[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+    if cum[-1] < 1e-12:
+        return pts[0] if f <= 0 else _bez(p0, c1, c2, p1, f)
+    target = max(0.0, min(1.0, f)) * cum[-1]
+    j = 1
+    while j < n and cum[j] < target:
+        j += 1
+    seg = cum[j] - cum[j - 1]
+    s = (j - 1 + ((target - cum[j - 1]) / seg if seg > 1e-15 else 0.0)) / n
+    return _bez(p0, c1, c2, p1, s)
 
 
 def _bezier_y(u: float, x1: float, y1: float, x2: float, y2: float) -> float:
@@ -506,6 +532,9 @@ class Clip:
     color_label: str = ""      # Label (LABELS): the clip's color in the Timeline ("" = by kind)
     fit: bool = True           # Scale to Frame Size: fitted into the frame; False = source pixels × scale
     keyframes: dict = field(default_factory=dict)   # attr -> [[t_tương_đối, giá_trị], ...]
+    # Spatial Interpolation of the Position keys: {"<clip time>": {"mode": "bezier", "i": [dx, dy], "o": [dx, dy]}}
+    # (handles in frame fractions, like pos_x / pos_y); a time missing here = Linear (the old straight path)
+    spatial: dict = field(default_factory=dict)
     # chuyển cảnh
     trans_in: dict | None = None    # {"type": "cross", "dur": 1.0}
     trans_out: dict | None = None
@@ -632,10 +661,133 @@ class Clip:
         setattr(self, attr, v)
 
     def value(self, attr: str, t_abs: float) -> float:
+        if self.spatial and attr in POS_ATTRS:
+            return self.position(t_abs - self.start)[0 if attr == "pos_x" else 1]
         keys = self.keyframes.get(attr)
         if not keys:
             return self.base_value(attr)
         return keys_value(keys, t_abs - self.start)
+
+    # ---- Spatial Interpolation (motion path of Position)
+    def _axis(self, attr: str, t_rel: float) -> float:
+        keys = self.keyframes.get(attr)
+        return keys_value(keys, t_rel) if keys else self.base_value(attr)
+
+    def pos_times(self) -> list:
+        """Clip times of the Position keys (X and Y may have their keys at different times)."""
+        out = []
+        for t in sorted(k[0] for a in POS_ATTRS for k in self.keyframes.get(a, [])):
+            if not out or t - out[-1] > 1e-3:
+                out.append(t)
+        return out
+
+    def spatial_at(self, t_rel: float) -> dict:
+        """Spatial settings of the Position key at t_rel ({} = Linear)."""
+        for k, v in self.spatial.items():
+            try:
+                if abs(float(k) - t_rel) < 1e-3:
+                    return v
+            except ValueError:
+                continue
+        return {}
+
+    def spatial_mode(self, t_rel: float) -> str:
+        m = self.spatial_at(t_rel).get("mode", "linear")
+        return m if m in SPATIAL_MODES else "linear"
+
+    def _spatial_key(self, t_rel: float) -> str:
+        for k in self.spatial:
+            try:
+                if abs(float(k) - t_rel) < 1e-3:
+                    return k
+            except ValueError:
+                continue
+        return f"{round(t_rel, 4):.4f}"
+
+    def set_spatial(self, t_rel: float, mode: str) -> None:
+        """Linear / Bezier for the Position key at t_rel (Linear removes its handles)."""
+        k = self._spatial_key(t_rel)
+        if mode == "bezier":
+            self.spatial[k] = {"mode": "bezier", **{s: v for s, v in self.spatial.get(k, {}).items() if s in "io"}}
+        else:
+            self.spatial.pop(k, None)
+
+    def set_spatial_handle(self, t_rel: float, side: str, dx: float, dy: float, both: bool = True) -> None:
+        """A path handle dragged in the Program Monitor: the key becomes Bezier; both = the opposite handle
+        mirrors it (a smooth path through the key); without, only this side moves."""
+        k = self._spatial_key(t_rel)
+        sp = dict(self.spatial.get(k, {}))
+        if sp.get("mode") != "bezier":
+            sp = {"mode": "bezier"}
+        other = "i" if side == "o" else "o"
+        if other not in sp:
+            sp[other] = [round(-x, 5) for x in self.path_handle(t_rel, side)]
+        sp[side] = [round(dx, 5), round(dy, 5)]
+        if both:
+            sp[other] = [round(-dx, 5), round(-dy, 5)]
+        self.spatial[k] = sp
+
+    def move_spatial(self, moves) -> None:
+        """Position keys moved in time [(old time, new time)]: their spatial settings go with them."""
+        taken = []
+        for t_old, t_new in {(round(a, 4), round(b, 4)) for a, b in moves if abs(b - a) > 1e-6}:
+            k = self._spatial_key(t_old)
+            if k in self.spatial:
+                taken.append((self.spatial.pop(k), t_new))
+        for v, t_new in taken:
+            self.spatial[f"{t_new:.4f}"] = v
+
+    def _pos_at_key(self, t_rel: float) -> tuple:
+        return self._axis("pos_x", t_rel), self._axis("pos_y", t_rel)
+
+    def path_handle(self, t_rel: float, side: str) -> tuple:
+        """(dx, dy) of a Bezier key's path handle: the stored one, else automatic (along its neighbours)."""
+        sp = self.spatial_at(t_rel)
+        if side in sp:
+            return tuple(sp[side])
+        ts = self.pos_times()
+        i = min(range(len(ts)), key=lambda j: abs(ts[j] - t_rel)) if ts else 0
+        if len(ts) < 2:
+            return 0.0, 0.0
+        a = self._pos_at_key(ts[max(0, i - 1)])
+        b = self._pos_at_key(ts[min(len(ts) - 1, i + 1)])
+        dx, dy = (b[0] - a[0]) / 6, (b[1] - a[1]) / 6
+        if i == 0 or i == len(ts) - 1:
+            dx, dy = dx * 2, dy * 2        # end keys: a third of the way to the only neighbour
+        return (dx, dy) if side == "o" else (-dx, -dy)
+
+    def position(self, t_rel: float) -> tuple:
+        """(pos_x, pos_y) at clip time t_rel. Between two Position keys where either is Bezier the point runs on
+        the curved path; how far along it follows the temporal interpolation (the straight path's progress)."""
+        x, y = self._axis("pos_x", t_rel), self._axis("pos_y", t_rel)
+        if not self.spatial:
+            return x, y
+        ts = self.pos_times()
+        if len(ts) < 2 or t_rel <= ts[0] or t_rel >= ts[-1]:
+            return x, y
+        i = next(j for j in range(len(ts) - 1) if ts[j] <= t_rel < ts[j + 1])
+        b0, b1 = self.spatial_mode(ts[i]) == "bezier", self.spatial_mode(ts[i + 1]) == "bezier"
+        if not (b0 or b1):
+            return x, y
+        p0, p1 = self._pos_at_key(ts[i]), self._pos_at_key(ts[i + 1])
+        h0 = self.path_handle(ts[i], "o") if b0 else (0.0, 0.0)
+        h1 = self.path_handle(ts[i + 1], "i") if b1 else (0.0, 0.0)
+        c1 = (p0[0] + h0[0], p0[1] + h0[1])
+        c2 = (p1[0] + h1[0], p1[1] + h1[1])
+        cx, cy = p1[0] - p0[0], p1[1] - p0[1]
+        l2 = cx * cx + cy * cy
+        if l2 < 1e-12:
+            f = (t_rel - ts[i]) / max(1e-9, ts[i + 1] - ts[i])
+        else:
+            f = max(0.0, min(1.0, ((x - p0[0]) * cx + (y - p0[1]) * cy) / l2))
+        return bezier_at_length(p0, c1, c2, p1, f)
+
+    def motion_path(self, n: int = 120) -> list:
+        """[(clip time, x, y)] along the Position keys (for drawing the path in the Program Monitor)."""
+        ts = self.pos_times()
+        if len(ts) < 2:
+            return []
+        return [(t, *self.position(t)) for t in (ts[0] + (ts[-1] - ts[0]) * i / n for i in range(n + 1))]
 
     def fx_mask_at(self, e: dict, t_abs: float) -> dict | None:
         """An effect's own mask (limits where the effect shows) with keyframes evaluated, or None."""

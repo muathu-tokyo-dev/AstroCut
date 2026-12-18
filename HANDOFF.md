@@ -18,6 +18,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 **B2 — Velocity Graph chỉnh trực tiếp** (test `t2`): vận tốc = đạo hàm thật của nội suy (`keys_velocity`), marker key chọn chung với đồ thị giá trị, thang có đơn vị + mốc 0 + giá trị âm + vạch giây, kéo tay nắm (dọc = tốc độ hai phía, ngang = influence, Ctrl tách, Ctrl+click nối, Esc hủy, thả = 1 undo), Keyframe Velocity… (nhập số). Không đổi định dạng dự án (dùng `so`/`si`/`s` sẵn có).
 
+**B3 — Spatial Interpolation cho Position** (test `t2`): menu Spatial Interpolation (Linear/Bezier) trên key Position, motion path + tay nắm kéo được trong Program Monitor (Ctrl một phía, Esc, 1 undo), key X/Y lệch thời điểm, trường mới `Clip.spatial` (rỗng = đường thẳng cũ, dự án cũ y nguyên), preview = export. Giới hạn: Velocity Graph của Position vẫn theo từng trục X/Y; chưa có Auto Bezier/Continuous riêng cho spatial (Bezier không kéo = tay nắm tự động); thao tác chuột mới thử bằng Qt offscreen. Sau B1, B2, B3 mỗi lần bộ 71 script đạt (FAILED SCRIPTS: 0, REG_SAME).
+
 **Redesign giai đoạn 5** — Project panel kiểu Premiere Pro 2021: bin lồng nhau (lưu dạng đường dẫn trong `Project.bins`, định dạng dự án không đổi, dự án cũ mở được), mở bin tại chỗ + đường dẫn + Navigate Up, New Bin (Ctrl+/) và đổi tên tại chỗ ở mọi view, kéo item/bin vào bin (List/Icon/Freeform/nút New Bin; mỗi lần một bước undo), Explorer → bin, Clear Bin không xóa file, thẻ Icon mới (thời lượng, badge góc dưới trái), lọc loại, Sort Icons, phím panel thắng phím Timeline, kéo item sang Source Monitor, giữ lựa chọn/cuộn khi rebuild. Test `ui5` (t3 dò badge bên trái). Bộ 71 script đạt (FAILED SCRIPTS: 0, REG_SAME); ảnh offscreen 1366×768, 1600×900, 1920×1080.
 
 **Redesign giai đoạn 4** — Source và Program Monitor. Xem README, TECHNICAL_MAP và `ui2_test`. Kiểm tra Qt offscreen ở 1366×768 và 1600×930, gồm nhập timecode, đổi focus, zoom, undo sau khi kéo In/Out và menu khi thu hẹp panel. Bộ 70 script đạt (FAILED SCRIPTS: 0, REG_SAME). Chưa đánh giá độ trễ phát và đồng bộ âm thanh trên thiết bị thật.
@@ -53,7 +55,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Giai đoạn 5 xong (xem §3). Chưa có yêu cầu chốt phạm vi giai đoạn 6 — hỏi người dùng trước khi làm.
+Đợt A, B1, B2, B3 xong (§3). Hàng đợi tiếp theo theo `docs/implementation-roadmap.md` và prompt `docs/prompt-backlog.md`: **C** registry + Effects Browser (Favorites, Recently Used) + preset (P-05…P-07) → **D** hiệu ứng mới có xử lý thật (P-08, P-09) → **E** audio transition thật — ưu tiên P0: "Constant Power" hiện là `afade` tuyến tính một phía (đo 0.25/0.5/0.75; đúng phải 0.383/0.707/0.924) + mô hình transition (P-10, P-11) → **F** transition video mới + tham số (P-12, P-13) → **G** test tích hợp/hiệu năng (P-14…P-22). Mỗi đợt: test riêng + bộ đầy đủ + commit/push.
 
 **Giới hạn còn lại của Project panel (chưa làm, nêu khi báo cáo):** bin chỉ mở tại chỗ (chưa mở thành panel/tab riêng như mặc định của Premiere); chưa có New Search Bin, hộp Find, Automate to Sequence, khóa bin (read-only), nhãn màu tùy chọn cho từng item, sắp xếp tay trong Icon View, Copy/Paste item; sequence và New Item tạo khi đang mở một bin vẫn vào root (chỉ Import/thả file vào bin đang mở). Kéo thả mới kiểm tra bằng Qt offscreen, chưa thử chuột thật trên Windows.
 

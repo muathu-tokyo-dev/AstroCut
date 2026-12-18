@@ -797,6 +797,8 @@ class ProgramView(FrameView):
         return super().event(e)
 
     def keyPressEvent(self, e):
+        if e.key() == Qt.Key.Key_Escape and self.cancel_path_drag():
+            return
         if self._pen and e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.finish_pen()
         elif self._pen and e.key() == Qt.Key.Key_Escape:
@@ -986,9 +988,69 @@ class ProgramView(FrameView):
             p.drawEllipse(pv, 5, 5)
             p.drawLine(QPointF(pv.x() - 8, pv.y()), QPointF(pv.x() + 8, pv.y()))
             p.drawLine(QPointF(pv.x(), pv.y() - 8), QPointF(pv.x(), pv.y() + 8))
+        self._paint_path(p, r)
         self._paint_tools(p, r)
         self._paint_overlay(p, r)
         p.end()
+
+    # ---- motion path (Spatial Interpolation of Position)
+    def _frame_pt(self, x: float, y: float, r: QRectF) -> QPointF:
+        w, h = self.render_size
+        return self._to_view(QPointF(x * w, y * h), r)
+
+    def motion_handles(self, c, r: QRectF):
+        """[(clip time, side, handle point, key point)] of the Bezier Position keys (view coordinates)."""
+        out = []
+        if c is None or not c.spatial:
+            return out
+        ts = c.pos_times()
+        for j, t in enumerate(ts):
+            if c.spatial_mode(t) != "bezier":
+                continue
+            px, py = c.position(t)
+            kp = self._frame_pt(px, py, r)
+            for side in ("i", "o"):
+                if (side == "i" and j == 0) or (side == "o" and j == len(ts) - 1):
+                    continue
+                dx, dy = c.path_handle(t, side)
+                out.append((t, side, self._frame_pt(px + dx, py + dy, r), kp))
+        return out
+
+    def _paint_path(self, p: QPainter, r: QRectF):
+        c = self.monitor.session.primary()
+        if c is None or c.kind == "audio" or not self.path_visible():
+            return
+        path = c.motion_path()
+        if not path:
+            return
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(QPen(QColor(255, 255, 255, 170), 1.2, Qt.PenStyle.DotLine))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPolyline(QPolygonF([self._frame_pt(x, y, r) for _, x, y in path]))
+        p.setPen(QPen(QColor(30, 30, 30), 1))
+        p.setBrush(QColor(255, 255, 255))
+        for t in c.pos_times():
+            q = self._frame_pt(*c.position(t), r)
+            p.drawEllipse(q, 3.5, 3.5)
+        p.setBrush(QColor(theme.ACCENT_2))
+        for t, side, hq, kp in self.motion_handles(c, r):
+            p.setPen(QPen(QColor(theme.ACCENT_2), 1))
+            p.drawLine(kp, hq)
+            p.setPen(QPen(QColor(30, 30, 30), 1))
+            p.drawRect(QRectF(hq.x() - 3, hq.y() - 3, 6, 6))
+        p.restore()
+
+    def path_visible(self) -> bool:
+        """The path shows while the clip's Position is animated on X or Y (with at least two keys)."""
+        c = self.monitor.session.primary()
+        return c is not None and len(c.pos_times()) >= 2
+
+    def _hit_path_handle(self, c, pos, r):
+        for t, side, hq, kp in self.motion_handles(c, r):
+            if abs(hq.x() - pos.x()) < 6 and abs(hq.y() - pos.y()) < 6:
+                return t, side, hq
+        return None
 
     @staticmethod
     def _rot_handle(pts):
@@ -1135,6 +1197,13 @@ class ProgramView(FrameView):
             if self.zoom and e.button() == Qt.MouseButton.LeftButton:
                 self.start_pan(pos)
             return
+        if e.button() == Qt.MouseButton.LeftButton and self.path_visible():
+            ph = self._hit_path_handle(c, pos, r)
+            if ph is not None:                    # a motion path handle (Bezier Position key)
+                self._drag = {"mode": "path", "t": ph[0], "side": ph[1], "off": ph[2] - pos, "r": r,
+                              "spatial": {k: dict(v) for k, v in c.spatial.items()},
+                              "split": bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier), "moved": False}
+                return
         pts = [self._to_view(self.box[i], r) for i in range(4)]
         if e.button() == Qt.MouseButton.LeftButton:
             h = self._hit_mask(c, pos, pts)
@@ -1162,6 +1231,19 @@ class ProgramView(FrameView):
             self._shape_drag["p1"] = QPointF(pos)
             self._shape_drag["shift"] = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             self.update()
+            return
+        if d is not None and d["mode"] == "path":
+            c = self.monitor.session.primary()
+            if c is not None:
+                r = d["r"]
+                w, h = self.render_size
+                q = pos + d["off"]
+                kx, ky = c.position(d["t"])
+                c.set_spatial_handle(d["t"], d["side"], (q.x() - r.x()) / r.width() - kx,
+                                     (q.y() - r.y()) / r.height() - ky, both=not d["split"])
+                d["moved"] = True
+                self.transformEdited.emit()
+                self.update()
             return
         if d is not None and d["mode"] == "vertex":
             c = self.monitor.session.primary()
@@ -1269,8 +1351,23 @@ class ProgramView(FrameView):
             return
         if self._drag is not None:
             d, self._drag = self._drag, None
+            if d["mode"] == "path" and not d["moved"]:
+                return
             if d["mode"] != "pen_new":
                 self.transformDone.emit()
+
+    def cancel_path_drag(self) -> bool:
+        """Esc while dragging a motion path handle: the path goes back, no undo step."""
+        d = self._drag
+        if d is None or d.get("mode") != "path":
+            return False
+        self._drag = None
+        c = self.monitor.session.primary()
+        if c is not None:
+            c.spatial = d["spatial"]
+            self.monitor.session.commit()
+        self.update()
+        return True
 
 
 class ProgramMonitor(QWidget):

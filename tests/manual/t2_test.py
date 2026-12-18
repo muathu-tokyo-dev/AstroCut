@@ -592,10 +592,148 @@ check(same, "saved and opened: the handles' speeds and influences are kept")
 R1, R2 = Renderer(), Renderer(export=True)
 diff = 0
 for t in (1.1, 2.3, 3.0):
-    _, a1 = R1.render(pr(), vid.start + t, 320, 180)
-    _, a2 = R2.render(back, vid.start + t, 320, 180)
+    a1 = R1.render(pr(), vid.start + t, 320, 180)[1].copy()     # the array views the QImage: keep a copy
+    a2 = R2.render(back, vid.start + t, 320, 180)[1].copy()
     diff = max(diff, float(abs(a1.astype(int) - a2.astype(int)).mean()))
 check(diff < 1.0, f"preview of the open project = export of the saved one ({diff:.3f})")
+
+# --- 8. B3: Spatial Interpolation of Position (motion path)
+from editor.model import POS_ATTRS
+vid = pr().clip(vid.id)
+vid.keyframes.clear()
+vid.effects = []
+vid.keyframes["pos_x"] = [[0.5, 0.2, "linear"], [2.5, 0.8, "bezier"], [4.5, 0.3, "linear"]]
+vid.keyframes["pos_y"] = [[1.0, 0.3, "linear"], [3.5, 0.7, "ease_in"]]      # X and Y keys at other times
+vid.scale = 0.3
+s.commit()
+s.select([vid.id])
+ec.expanded = set()
+ec.rebuild()
+pump(20)
+vid = pr().clip(vid.id)
+grid = [i / 20 for i in range(0, 121)]
+old_xy = [(keys_value(vid.keyframes["pos_x"], t), keys_value(vid.keyframes["pos_y"], t)) for t in grid]
+check(vid.spatial == {} and all((vid.value("pos_x", vid.start + t), vid.value("pos_y", vid.start + t)) == xy
+                                for t, xy in zip(grid, old_xy)), "no spatial settings: Position exactly as before")
+d = pr().to_dict()
+n_old = 0
+for sq in d["sequences"]:
+    for cd in sq.get("clips", []):
+        n_old += cd.pop("spatial", None) is not None      # a project saved before B3
+old_p = Project.from_dict(d)
+check(n_old > 0 and old_p.clip(vid.id).spatial == {} and old_p.clip(vid.id).value("pos_x", vid.start + 1.7) == vid.value("pos_x", vid.start + 1.7),
+      "projects saved before open with a straight path (same values)")
+ts = vid.pos_times()
+check(ts == [0.5, 1.0, 2.5, 3.5, 4.5], f"Position keys of X and Y together ({ts})")
+vid.set_spatial(2.5, "linear")
+check(vid.spatial == {}, "Linear = no entry (the old path)")
+
+# menu: Spatial Interpolation on Position keys only
+menus = []
+QMenu.exec = lambda self, *a: menus.append(self)
+L.sel = {id(k) for k in vid.keyframes["pos_x"] if k[0] == 2.5}
+L.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(2, 2), QPoint(2, 2)))
+subs = {a.menu().title(): a.menu() for a in menus[-1].actions() if a.menu()}
+sp_menu = next((m_ for t_, m_ in subs.items() if t_.startswith("Spatial Interpolation")), None)
+check(sp_menu is not None and sp_menu.title() == "Spatial Interpolation: Linear" and
+      [a.text() for a in sp_menu.actions()] == ["Linear", "Bezier"], "Position key menu: Spatial Interpolation (Linear / Bezier)")
+h0 = s.history.index
+next(a for a in sp_menu.actions() if a.text() == "Bezier").trigger()
+pump()
+vid = pr().clip(vid.id)
+check(vid.spatial_mode(2.5) == "bezier" and s.history.index == h0 + 1, "Bezier set in one step")
+vid.keyframes["opacity"] = [[1.0, 1.0], [2.0, 0.5]]
+L.sel = {id(vid.keyframes["opacity"][0])}
+L.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(2, 2), QPoint(2, 2)))
+check(not any(a.menu() and a.menu().title().startswith("Spatial") for a in menus[-1].actions()),
+      "…not on other properties")
+vid.keyframes.pop("opacity")
+s.commit()
+QMenu.exec = lambda self, *a: None
+
+vid = pr().clip(vid.id)
+on_keys = all(abs(vid.value("pos_x", vid.start + t) - keys_value(vid.keyframes["pos_x"], t)) < 1e-9 and
+              abs(vid.value("pos_y", vid.start + t) - keys_value(vid.keyframes["pos_y"], t)) < 1e-9 for t in ts)
+dev = max(math.hypot(vid.value("pos_x", vid.start + t) - x, vid.value("pos_y", vid.start + t) - y)
+          for t, (x, y) in zip(grid, old_xy))
+far = [t for t, (x, y) in zip(grid, old_xy) if abs(vid.value("pos_x", vid.start + t) - x) > 1e-9]
+check(on_keys and dev > 0.005 and min(far) > 1.0 - 1e-9 and max(far) < 3.5 + 1e-9,
+      f"Bezier key: the path curves next to it (up to {dev:.3f} of the frame), still passes every key")
+path = vid.motion_path(200)
+check(all(math.isfinite(x) and math.isfinite(y) for _, x, y in path), "motion path: finite points")
+
+# Program Monitor: path, handles, drag (mirrored), Ctrl split, Esc, one undo step
+w.set_workspace("Editing")
+pump(30)
+pv = w.program.view
+s.set_playhead(vid.start + 2.0)
+pump(30)
+r = pv.target_rect()
+hs = pv.motion_handles(vid, r)
+check(pv.path_visible() and len(hs) == 2, f"Program Monitor: the motion path with the Bezier key's two handles ({len(hs)})")
+pv.grab().save(os.path.join(out, "t2_path.png"))
+t_, side, hq, kp = next(h for h in hs if h[1] == "o")
+h1 = s.history.index
+drag(pv, hq, QPointF(hq.x() + 10, hq.y() - 30))
+vid = pr().clip(vid.id)
+sp = vid.spatial_at(2.5)
+check("o" in sp and "i" in sp and abs(sp["o"][0] + sp["i"][0]) < 1e-6 and abs(sp["o"][1] + sp["i"][1]) < 1e-6
+      and s.history.index == h1 + 1, f"dragging a path handle: both sides move (smooth), one undo step ({sp})")
+old_i = list(sp["i"])
+hs = pv.motion_handles(vid, r)
+t_, side, hq, kp = next(h for h in hs if h[1] == "o")
+CT = Qt.KeyboardModifier.ControlModifier
+mouse(pv, QEvent.Type.MouseButtonPress, hq.x(), hq.y(), CT)
+for i in range(1, 6):
+    mouse(pv, QEvent.Type.MouseMove, hq.x() + 4 * i, hq.y() + 4 * i, CT)
+mouse(pv, QEvent.Type.MouseButtonRelease, hq.x() + 20, hq.y() + 20, CT)
+pump()
+vid = pr().clip(vid.id)
+check(vid.spatial_at(2.5)["i"] == old_i and vid.spatial_at(2.5)["o"] != [-x for x in old_i],
+      "Ctrl + drag: only that handle moves (corner)")
+before = json.dumps(vid.spatial, sort_keys=True)
+h2 = s.history.index
+hs = pv.motion_handles(vid, r)
+t_, side, hq, kp = next(h for h in hs if h[1] == "i")
+pv.setFocus()
+mouse(pv, QEvent.Type.MouseButtonPress, hq.x(), hq.y())
+for i in range(1, 6):
+    mouse(pv, QEvent.Type.MouseMove, hq.x() - 5 * i, hq.y() + 3 * i)
+changed = json.dumps(pr().clip(vid.id).spatial, sort_keys=True) != before
+QApplication.sendEvent(pv, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, NM))
+mouse(pv, QEvent.Type.MouseButtonRelease, hq.x() - 25, hq.y() + 15)
+pump(40)
+vid = pr().clip(vid.id)
+check(changed and json.dumps(vid.spatial, sort_keys=True) == before and s.history.index == h2,
+      "Esc while dragging a path handle: the path goes back, no undo step")
+s.undo()
+pump()
+check(pr().clip(vid.id).spatial_at(2.5)["o"] == [-x for x in old_i], "undo: the smooth handles again")
+s.redo()
+pump()
+vid = pr().clip(vid.id)
+
+# keys moved in time keep their path handles
+vid.move_spatial([(2.5, 2.7), (2.5, 2.7)])
+check(vid.spatial_mode(2.7) == "bezier" and vid.spatial_mode(2.5) == "linear", "a moved Position key keeps its Spatial Interpolation")
+vid.move_spatial([(2.7, 2.5)])
+
+# preview = export, save / open
+path = os.path.join(out, "t2_spatial.hcproj")
+pr().save(path)
+back = Project.load(path)
+check(back.clip(vid.id).spatial == pr().clip(vid.id).spatial, "saved and opened: the path handles are kept")
+R1, R2 = Renderer(), Renderer(export=True)
+tt = vid.start + 2.0
+a1 = R1.render(pr(), tt, 320, 180)[1].copy()
+a2 = R2.render(back, tt, 320, 180)[1].copy()
+flat = Project.load(path)
+flat.clip(vid.id).spatial = {}
+a3 = Renderer(export=True).render(flat, tt, 320, 180)[1].copy()
+d12 = float(abs(a1.astype(int) - a2.astype(int)).mean())
+d13 = float(abs(a1.astype(int) - a3.astype(int)).mean())
+check(d12 < 1.5 and d13 > 4 * d12, f"preview = export on the curved path ({d12:.3f}); the straight path renders elsewhere ({d13:.2f})")
+QMenu.exec = lambda self, *a: None
 
 # --- 5. transitions: the incoming clip's stream starts before the cut; repeated-frame warning
 p = Project()

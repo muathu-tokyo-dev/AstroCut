@@ -2,7 +2,7 @@
 
 Mốc: commit `641ce3e`, working tree sạch (18/12/2026). Status theo ký hiệu của [product-workflow-map.md](product-workflow-map.md). Prompt tương ứng ở [prompt-backlog.md](prompt-backlog.md) (mã `P-xx`).
 
-Cập nhật sau kiểm kê: P-01 (B1) ✅ — hover sạch, xác nhận stopwatch, menu Temporal Interpolation (test `t2`). P-02 (B2) ✅ — Velocity Graph chỉnh trực tiếp + Keyframe Velocity (test `t2`).
+Cập nhật sau kiểm kê: P-01 (B1) ✅ — hover sạch, xác nhận stopwatch, menu Temporal Interpolation (test `t2`). P-02 (B2) ✅ — Velocity Graph chỉnh trực tiếp + Keyframe Velocity (test `t2`). P-03 (B3) ✅ — Spatial Interpolation Linear/Bezier cho Position + motion path trong Program Monitor (test `t2`).
 
 | Module | Feature | Existing Status | Priority | Dependencies | Suggested Prompt |
 |---|---|---|---|---|---|
