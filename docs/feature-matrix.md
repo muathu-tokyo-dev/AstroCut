@@ -2,6 +2,8 @@
 
 Mốc: commit `641ce3e`, working tree sạch (18/12/2026). Status theo ký hiệu của [product-workflow-map.md](product-workflow-map.md). Prompt tương ứng ở [prompt-backlog.md](prompt-backlog.md) (mã `P-xx`).
 
+Cập nhật sau kiểm kê: P-01 (B1) ✅ — hover sạch, xác nhận stopwatch, menu Temporal Interpolation (test `t2`).
+
 | Module | Feature | Existing Status | Priority | Dependencies | Suggested Prompt |
 |---|---|---|---|---|---|
 | H | Hover không hiện ô trong Effect Controls | 🟡 (viền `#Value:hover` toàn cục) | P1 | — | P-01 (B1) |

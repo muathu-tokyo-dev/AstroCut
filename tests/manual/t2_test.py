@@ -233,6 +233,182 @@ img.save(os.path.join(out, "t2_ec.png"))
 vel = L.velocities("pos_x", 40)
 check(max(abs(x[1]) for x in vel) > 0 and abs(vel[0][1]) < 1e-6, "velocity is 0 before the first key, > 0 while moving")
 
+# --- 6. B1: value fields, stopwatch confirmation, Temporal Interpolation
+from PyQt6.QtGui import QContextMenuEvent
+from PyQt6.QtWidgets import QToolButton, QWidget, QVBoxLayout
+from editor.widgets import ScrubSpin
+from editor.effects import fx_attr
+ec.expanded.clear()
+s.select([vid.id])
+ec.rebuild()
+pump(30)
+
+def looks(sp, hover):
+    sp.setAttribute(Qt.WidgetAttribute.WA_UnderMouse, hover)
+    sp.style().unpolish(sp)
+    sp.style().polish(sp)
+    sp.update()
+    pump()
+    return sp.grab().toImage()
+sp = ec.rows["opacity"][0]
+check(looks(sp, False) == looks(sp, True), "Effect Controls: hovering a value shows no box (only the scrub cursor)")
+check(sp.lineEdit().cursor().shape() == Qt.CursorShape.SizeHorCursor, "…the scrub cursor stays")
+looks(sp, False)
+host = QWidget()                     # the same field outside Effect Controls keeps the app-wide hover frame
+QVBoxLayout(host).addWidget(other := ScrubSpin())
+other.setRange(0, 100)
+other.setValue(50)
+host.show()
+pump()
+check(looks(other, False) != looks(other, True), "…the style is scoped to Effect Controls (the hover check is sensitive)")
+host.close()
+
+asked = []
+answer = [False]
+ec._confirm_hook = lambda title, text: (asked.append(text), answer[0])[1]
+def row_button(key, tip):
+    sp_ = ec.rows[key][0]
+    lay = sp_.parentWidget().layout()
+    r_ = lay.getItemPosition(lay.indexOf(sp_))[0]
+    navw = lay.itemAtPosition(r_, 3).widget()
+    return next(b for b in navw.findChildren(QToolButton) if b.toolTip() == tip)
+def sw_of(key):
+    return ec.rows[key][3]
+
+vid = pr().clip(vid.id)
+vid.keyframes["opacity"] = [[1.0, 1.0, "linear"], [3.0, 0.2, "linear"], [5.0, 0.6, "linear"]]
+s.commit()
+ec.rebuild()
+pump(20)
+check(not asked, "rebuilding Effect Controls with animated properties asks nothing")
+n_hist = (s.history.index, len(s.history.states))
+s.set_playhead(vid.start + 2.0)
+pump()
+sw = sw_of("opacity")
+sw.click()
+pump()
+vid = pr().clip(vid.id)
+check(len(asked) == 1 and '"Opacity"' in asked[0] and "3 keyframes" in asked[0],
+      f"turning the stopwatch off asks first, naming the property and the key count ({asked[-1:]})")
+check(sw.isChecked() and len(vid.keyframes.get("opacity", [])) == 3 and (s.history.index, len(s.history.states)) == n_hist,
+      "Cancel: button, keyframes and history stay as they were")
+answer[0] = True
+want = vid.value("opacity", s.playhead)
+sw_of("opacity").click()
+pump(20)
+vid = pr().clip(vid.id)
+check(not vid.animated("opacity") and abs(vid.opacity - want) < 1e-6 and abs(want - 0.6) < 1e-6,
+      f"confirm: keys gone, the value at the playhead is kept ({vid.opacity:.3f})")
+check(s.history.index == n_hist[0] + 1, "…in one undo step")
+s.undo()
+pump(20)
+vid = pr().clip(vid.id)
+check(len(vid.keyframes.get("opacity", [])) == 3 and sw_of("opacity").isChecked(), "one undo brings all 3 keyframes back")
+asked.clear()
+vid.keyframes.pop("rotation", None)
+s.commit()
+ec.rebuild()
+pump(20)
+sw_of("rotation").click()
+pump(20)
+vid = pr().clip(vid.id)
+check(vid.animated("rotation") and not asked, "turning animation on asks nothing")
+s.set_playhead(vid.start + 2.5)
+row_button("rotation", "Add / Remove Keyframe").click()
+pump(20)
+vid = pr().clip(vid.id)
+check(len(vid.keyframes["rotation"]) == 2 and not asked, "adding a key with the diamond asks nothing")
+row_button("rotation", "Add / Remove Keyframe").click()
+pump(20)
+vid = pr().clip(vid.id)
+check(len(vid.keyframes["rotation"]) == 1 and not asked, "removing a key with the diamond asks nothing")
+sw_of("rotation").click()
+pump(20)
+vid = pr().clip(vid.id)
+check(not vid.animated("rotation") and len(asked) == 1 and "1 keyframe." in asked[0],
+      f"a single keyframe is asked about too ({asked[-1:]})")
+
+# linked audio and an effect parameter
+asked.clear()
+aud = pr().clip(aud.id)
+aud.keyframes["volume"] = [[0.5, 1.0, "linear"], [4.0, 0.25, "linear"]]
+vid = pr().clip(vid.id)
+if not any(e["type"] == "gaussian_blur" for e in vid.effects):
+    w.apply_effect_to(vid, "vfx:gaussian_blur")
+vid = pr().clip(vid.id)
+e = next(e for e in vid.effects if e["type"] == "gaussian_blur")
+fa = fx_attr(e, "blurriness")
+vid.keyframes[fa] = [[0.5, 0.0, "linear"], [4.0, 40.0, "linear"]]
+s.commit()
+s.select([vid.id])
+ec.rebuild()
+pump(20)
+s.set_playhead(vid.start + 2.25)
+pump()
+answer[0] = True
+sw_of("@a:volume").click()
+pump(20)
+aud, vid = pr().clip(aud.id), pr().clip(vid.id)
+check(asked and "Audio › Level" in asked[-1] and "2 keyframes" in asked[-1] and not aud.animated("volume")
+      and abs(aud.volume - 0.625) < 1e-3 and vid.volume == 1.0,
+      f"linked audio Level: asked by name, its own keys removed, value at the playhead kept ({aud.volume:.3f})")
+answer[0] = False
+sw_of(fa).click()
+pump(20)
+vid = pr().clip(vid.id)
+check("Gaussian Blur › Blurriness" in asked[-1] and len(vid.keyframes.get(fa, [])) == 2 and sw_of(fa).isChecked(),
+      f"effect parameter: named with its effect; Cancel keeps its keys ({asked[-1]})")
+answer[0] = True
+sw_of(fa).click()
+pump(20)
+vid = pr().clip(vid.id)
+e_val = next(x for x in vid.effects if x["id"] == e["id"])["params"]["blurriness"]
+check(fa not in vid.keyframes and abs(e_val - 20.0) < 1e-3, f"…confirm keeps the effect's value at the playhead ({e_val})")
+s.undo()
+pump(20)
+check(len(pr().clip(vid.id).keyframes.get(fa, [])) == 2, "…and one undo brings the keys back")
+ec._confirm_hook = None
+from PyQt6.QtCore import QTimer
+seen = {}
+def press_esc():
+    box = QApplication.activeModalWidget()
+    if box is None:
+        return QTimer.singleShot(20, press_esc)
+    seen["default"] = box.defaultButton().text() if box.defaultButton() else None
+    seen["buttons"] = sorted(b.text() for b in box.buttons())
+    QApplication.sendEvent(box, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, NM))
+QTimer.singleShot(20, press_esc)
+res = ec.confirm_clear_keys("Opacity", 3)
+check(res is False and seen.get("default") == "Cancel" and "Delete Keyframes" in seen.get("buttons", []),
+      f"the real dialog: Cancel is the default, Esc cancels ({seen})")
+
+# Temporal Interpolation menu (7 modes, current mode shown, several keys at once)
+vid = pr().clip(vid.id)
+menus = []
+QMenu.exec = lambda self, *a: menus.append(self)
+L.sel = {id(k) for k in vid.keyframes["opacity"]}
+L.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(2, 2), QPoint(2, 2)))
+subs = [a.menu() for a in menus[-1].actions() if a.menu()]
+check(subs and subs[0].title() == "Temporal Interpolation: Linear (3 keyframes)" and len(subs[0].actions()) == 7,
+      f"keyframe menu: Temporal Interpolation with the current mode and 7 modes ({subs[0].title() if subs else None})")
+vid.keyframes["opacity"][1][2] = "ease_in"
+L.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(2, 2), QPoint(2, 2)))
+subs = [a.menu() for a in menus[-1].actions() if a.menu()]
+check(subs[0].title().startswith("Temporal Interpolation: Mixed") and not any(a.isChecked() for a in subs[0].actions()),
+      "keys with different modes: Mixed, nothing ticked")
+s.commit()
+h0 = s.history.index
+next(a for a in subs[0].actions() if a.text() == "Hold").trigger()
+pump()
+vid = pr().clip(vid.id)
+check(all(key_interp(k) == "hold" for k in vid.keyframes["opacity"]) and s.history.index == h0 + 1,
+      "Hold on all selected keys in one step")
+s.undo()
+pump()
+check([key_interp(k) for k in pr().clip(vid.id).keyframes["opacity"]] == ["linear", "ease_in", "linear"],
+      "undo restores each key's own mode")
+QMenu.exec = lambda self, *a: None
+
 # --- 5. transitions: the incoming clip's stream starts before the cut; repeated-frame warning
 p = Project()
 p.media[sample] = fu.probe(sample)

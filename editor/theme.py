@@ -216,6 +216,8 @@ QDoubleSpinBox#Value, QSpinBox#Value {{ background: transparent; border: 1px sol
     color: {ACCENT_2}; }}
 QDoubleSpinBox#Value:hover, QSpinBox#Value:hover {{ border-color: #3c3c3c; }}
 QDoubleSpinBox#Value:focus, QSpinBox#Value:focus {{ border-color: {ACCENT}; background: {FIELD}; }}
+#EffectControls QDoubleSpinBox#Value:hover:!focus, #EffectControls QSpinBox#Value:hover:!focus {{
+    border-color: transparent; background: transparent; }}
 QDoubleSpinBox#Value::up-button, QDoubleSpinBox#Value::down-button,
 QSpinBox#Value::up-button, QSpinBox#Value::down-button {{ width: 0; border: none; }}
 QDoubleSpinBox#Value::up-arrow, QDoubleSpinBox#Value::down-arrow,

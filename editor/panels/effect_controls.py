@@ -4,7 +4,7 @@ from __future__ import annotations
 from PyQt6.QtCore import QEvent, QMimeData, QObject, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QActionGroup, QColor, QDrag, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout,
-                             QInputDialog, QLabel, QMenu, QPushButton, QScrollArea, QSizePolicy, QSplitter,
+                             QInputDialog, QLabel, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter,
                              QToolButton, QVBoxLayout, QWidget)
 
 import copy
@@ -594,7 +594,11 @@ class KeyLanes(QWidget):
         if chosen:
             cur = key_interp(chosen[0][1])
             grp = QActionGroup(m)
-            sub = m.addMenu(f"Interpolation ({len(chosen)} keyframe{'s' if len(chosen) > 1 else ''})")
+            modes = {key_interp(k) for _, k in chosen}
+            now = INTERPOLATIONS[modes.pop()] if len(modes) == 1 else "Mixed"
+            sub = m.addMenu(f"Temporal Interpolation: {now} "
+                            f"({len(chosen)} keyframe{'s' if len(chosen) > 1 else ''})")
+            sub.setToolTip("How the value changes over time between this keyframe and the next")
             for mode, label in INTERPOLATIONS.items():
                 a = sub.addAction(label)
                 a.setCheckable(True)
@@ -685,6 +689,8 @@ class EffectControls(QWidget):
         self.row_boxes: dict[str, QWidget] = {}
         self.expanded: set[str] = set()
         self._building = False
+        self._confirm_hook = None                # tests: callable(title, text) -> bool instead of the dialog
+        self.setObjectName("EffectControls")     # scopes the Effect Controls value-field style (theme.py)
         self._trash = QWidget()                  # holds rebuilt-away widgets until deleteLater runs
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
@@ -1517,9 +1523,16 @@ class EffectControls(QWidget):
 
         def on_sw(on):
             cc = self.target(key)[0]
-            if on != cc.animated(attr):
-                cc.toggle_animation(attr, self.s.playhead)
-                self.s.commit()
+            if on == cc.animated(attr):
+                return
+            n = len(cc.keyframes.get(attr, [])) if not on else 0
+            if n and not self.confirm_clear_keys(self.prop_name(key, label), n):
+                sw.blockSignals(True)            # Cancel: the button, the keys and the history stay as they were
+                sw.setChecked(True)
+                sw.blockSignals(False)
+                return
+            cc.toggle_animation(attr, self.s.playhead)   # keeps the value at the playhead as the static value
+            self.s.commit()
 
         def on_add():
             cc = self.target(key)[0]
@@ -1557,6 +1570,34 @@ class EffectControls(QWidget):
         nxt.clicked.connect(lambda: on_nav(1))
         g.addWidget(self._reset_button(key), r, 4, top)
         self.rows[key] = (sp, factor, _AttrKeys(self.lanes, key), sw)
+
+    def prop_name(self, key, label):
+        """The property's name for messages: effect parameters carry their effect, linked audio says so."""
+        c, attr = self.target(key)
+        name = label
+        if attr.startswith("fx:") and c is not None:
+            fid = attr.split(":")[1]
+            e = next((e for e in c.effects if e.get("id") == fid), None)
+            if e is not None:
+                name = f"{EFFECT_DEFS.get(e.get('type'), {}).get('name', e.get('type'))} › {label}"
+        if key.startswith("@a:"):
+            name = f"Audio › {name}"
+        return name
+
+    def confirm_clear_keys(self, name, n):
+        """Turning the stopwatch off deletes the keyframes: ask first (Cancel is the default and Esc)."""
+        title = "Turn Off Animation"
+        text = (f"Turning off the stopwatch for \"{name}\" deletes its {n} keyframe{'s' if n != 1 else ''}.\n"
+                "The value at the current time is kept.")
+        if self._confirm_hook is not None:
+            return bool(self._confirm_hook(title, text))
+        box = QMessageBox(QMessageBox.Icon.Warning, title, text, parent=self)
+        ok = box.addButton("Delete Keyframes", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        return box.clickedButton() is ok
 
     def _plain(self, g, r, label, key, lo, hi, step, dec, factor=1.0, suffix="", audio=False):
         c, attr = self.target(key)
