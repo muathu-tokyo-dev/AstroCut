@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 import math
 
-from PyQt6.QtCore import Qt, QPointF, QRectF
+from PyQt6.QtCore import QElapsedTimer, QTimer, Qt, QPointF, QRectF
 from PyQt6.QtGui import QColor, QPainter, QPen, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QApplication, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
                              QToolButton, QLineEdit, QAbstractSpinBox, QTextEdit, QPlainTextEdit)
@@ -129,6 +129,15 @@ class TrimMonitor(QWidget):
         self.setMouseTracking(True)
         self.setMinimumHeight(115)
         self.active = self.applying = False
+        self.review = None
+        self.rate = 0
+        self.motion = QTimer(self)
+        self.motion.setInterval(16)
+        self.motion.timeout.connect(self.advance)
+        self.elapsed = QElapsedTimer()
+        self.pre = win.settings.value("trim/pre", 2., type=float)
+        self.post = win.settings.value("trim/post", 2., type=float)
+        self.four = FourUp(win)
         self.drag = None
         self.pending = {}
         self.frames = []
@@ -161,23 +170,128 @@ class TrimMonitor(QWidget):
             row.addWidget(btn)
         row.addWidget(self.inshift)
         row.addStretch()
+        self.options = QToolButton()
+        self.options.setText("…")
+        self.options.setToolTip("Trim Playback — Pre-roll / Post-roll")
+        self.options.clicked.connect(self.configure_review)
+        row.addWidget(self.options)
         for label in (self.outshift, self.inshift):
             label.setMinimumWidth(36)
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             label.setStyleSheet("color:#56abff;font:13px Consolas")
         self.outshift.setToolTip("Outgoing shift in frames")
         self.inshift.setToolTip("Incoming shift in frames")
-        self.setToolTip("Drag left or right for Ripple. Drag the center for Rolling. "
+        self.setToolTip("J / L shuttle, K applies the trim, Space loops around the cut. "
+                        "Drag left or right for Ripple. Drag the center for Rolling. "
                         "Ctrl-drag either side for a regular trim. Esc cancels.")
         self.s.projectReset.connect(self.leave)
         self.s.sequencesChanged.connect(self.leave)
         self.s.linkedSelectionChanged.connect(self.external_change)
         self.s.changed.connect(self.external_change)
         self.s.offlineChanged.connect(self.external_change)
-        self.s.playheadChanged.connect(self.external_change)
+        self.s.playheadChanged.connect(lambda _: None if self.review else self.external_change())
         self.escape = QShortcut(QKeySequence("Escape"), win)
         self.escape.setEnabled(False)
         self.escape.activated.connect(self.cancel)
+
+    def configure_review(self):
+        self.stop_dynamic()
+        from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QDoubleSpinBox
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Trim Playback")
+        form = QFormLayout(dialog)
+        fields = []
+        for name, value in (("Pre-roll", self.pre), ("Post-roll", self.post)):
+            spin = QDoubleSpinBox()
+            spin.setRange(.1, 60.)
+            spin.setSuffix(" s")
+            spin.setSingleStep(.1)
+            spin.setValue(value)
+            form.addRow(name, spin)
+            fields.append(spin)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec():
+            self.pre, self.post = [field.value() for field in fields]
+            self.win.settings.setValue("trim/pre", self.pre)
+            self.win.settings.setValue("trim/post", self.post)
+        dialog.deleteLater()
+
+    def toggle_review(self):
+        if self.review:
+            self.win.stop()
+            return
+        if self.drag or self.win._mixing:
+            return
+        self.stop_dynamic()
+        if not self.active:
+            return
+        cut = self.left.end if self.mode.startswith("out") else self.right.start
+        start = max(0., cut - self.pre)
+        end = min(self.s.project.duration(), cut + self.post)
+        self.review = (start, end, cut)
+        self.hide()
+        self.win.program.view.show()
+        self.win.program.view.setFocus()
+        self.win.source.stop()
+        self.win.shuttle = 1.
+        self.s.set_playhead(start)
+        self.win.play()
+
+    def end_review(self):
+        _, _, cut = self.review
+        self.s.set_playhead(cut)
+        self.review = None
+        if self.active:
+            self.win.program.view.hide()
+            self.show()
+            self.setFocus()
+            self.refresh()
+
+    def start_dynamic(self, direction):
+        if self.drag:
+            return
+        if self.review:
+            self.win.stop()
+        if not self.active:
+            return
+        if self.motion.isActive():
+            self.advance()
+        if not self.motion.isActive():
+            self.delta = 0
+        self.origin = self.delta
+        self.rate = direction * min(8, abs(self.rate) * 2) if self.rate * direction > 0 else direction
+        self.elapsed.start()
+        self.motion.start()
+        self.win.program.set_playing(True)
+        self.options.setEnabled(False)
+        self.update()
+
+    def advance(self):
+        if not self.active or not self.motion.isActive():
+            return
+        frames = self.origin + int(self.elapsed.elapsed() * self.rate * self.s.project.fps / 1000)
+        if frames != self.delta:
+            self.preview(frames)
+            if self.delta != frames:
+                self.stop_dynamic()
+
+    def stop_dynamic(self, discard=False):
+        if not self.motion.isActive():
+            return
+        self.motion.stop()
+        self.options.setEnabled(True)
+        self.rate = 0
+        self.win.program.set_playing(False)
+        if discard:
+            self.pending = {}
+            self.delta = 0
+            self.refresh()
+        else:
+            self.finish()
+        self.update()
 
     def external_change(self, *_):
         if self.active and not self.applying:
@@ -211,6 +325,8 @@ class TrimMonitor(QWidget):
         if tr.kind != "video" or tr.locked or tr.hidden or not a.enabled or not b.enabled:
             self.message("Choose an enabled cut on an unlocked video track.")
             return
+        if self.active:
+            self.leave()
         self.win.stop()
         self.win.source.stop()
         self.left, self.right = a, b
@@ -235,6 +351,14 @@ class TrimMonitor(QWidget):
         if not self.active:
             return
         self.active = False
+        if self.review:
+            self.review = None
+            self.win.stop()
+        if self.motion.isActive():
+            self.motion.stop()
+            self.options.setEnabled(True)
+            self.rate = 0
+            self.win.program.set_playing(False)
         self.drag = None
         self.pending = {}
         self.escape.setEnabled(False)
@@ -250,7 +374,11 @@ class TrimMonitor(QWidget):
         self.win.request_render()
 
     def cancel(self):
-        if self.drag is None:
+        if self.review:
+            self.win.stop()
+        elif self.motion.isActive():
+            self.stop_dynamic(discard=True)
+        elif self.drag is None:
             self.leave()
         else:
             self.drag = None
@@ -259,6 +387,7 @@ class TrimMonitor(QWidget):
             self.refresh()
 
     def transition(self):
+        self.stop_dynamic()
         if not self.active or self.drag:
             return
         if abs(self.left.end - self.right.start) > 1e-4 or self.left.trans_out or self.right.trans_in:
@@ -280,6 +409,7 @@ class TrimMonitor(QWidget):
         self.refresh()
 
     def nudge(self, frames):
+        self.stop_dynamic()
         if self.active and not self.drag:
             self.preview(frames)
             self.finish()
@@ -367,10 +497,11 @@ class TrimMonitor(QWidget):
             p.drawText(QRectF(i * w + 6, h + 4, w - 12, 22),
                        Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignRight if i else Qt.AlignmentFlag.AlignLeft), tc)
         p.setPen(QColor("#dfdfdf"))
-        p.drawText(QRectF(0, h + 4, self.width(), 22), Qt.AlignmentFlag.AlignCenter, NAMES[self.mode])
+        p.drawText(QRectF(0, h + 4, self.width(), 22), Qt.AlignmentFlag.AlignCenter, NAMES[self.mode] + (f"   {self.rate:+d}×" if self.rate else ""))
         p.end()
 
     def begin(self, x, side, ctrl=False, scale=4):
+        self.stop_dynamic()
         self.mode = side + "_only" if ctrl and side != "roll" else side
         self.drag = (x, scale)
         self.refresh()
@@ -429,3 +560,91 @@ class TrimMonitor(QWidget):
             for ty in (y+3, y+height-3):
                 painter.drawLine(QPointF(x, ty), QPointF(x + sign * 6, ty))
         painter.restore()
+
+class FourUp(QWidget):
+    """Show fixed boundaries above the two frames being changed by Slip or Slide."""
+    def __init__(self, win):
+        super().__init__(win.program)
+        self.win = win
+        self.hide()
+        win.program.layout().insertWidget(0, self, 1)
+        self.images = {}
+        self.readers = [Renderer() for _ in range(4)]
+        win.s.projectReset.connect(self.restore)
+        win.s.sequencesChanged.connect(self.restore)
+
+    def restore(self):
+        if self.isHidden():
+            return
+        self.hide()
+        self.images.clear()
+        for renderer in self.readers:
+            renderer.clear()
+        self.win.program.view.show()
+        self.win.request_render()
+
+    def preview(self, d):
+        pr = self.win.s.project
+        middle = pr.clip(d["clip"])
+        if not middle or middle.kind == "audio":
+            return
+        if self.isHidden():
+            self.win.program.view.hide()
+            self.show()
+        first, last = pr.neighbors(middle)
+        outer = [(first, True, "Previous Out"), (last, False, "Next In")]
+        inner = [(middle, False, "Clip In"), (middle, True, "Clip Out")]
+        slip = d["mode"] == "slip"
+        old = d["orig"][middle.id]
+        delta = middle.in_point - old.in_point if slip else middle.start - old.start
+        self.caption = f"{d['mode'].title()}   {round(delta * pr.fps):+d} frames"
+        scale = min(480, max(160, self.width() // 2)) / max(pr.width, pr.height)
+        w, h = max(2, round(pr.width * scale)), max(2, round(pr.height * scale))
+        for i, (clip, out, label) in enumerate(outer + inner if slip else inner + outer):
+            if not clip:
+                self.images.pop(i, None)
+                continue
+            t = max(clip.start, clip.end - 1 / pr.fps) if out else clip.start
+            key = (clip.id, t - clip.start, clip.in_point, clip.duration)
+            if i in self.images and key == self.images[i][0]:
+                continue
+            renderer = self.readers[i]
+            renderer.use_proxy = self.win.program.proxy.isChecked()
+            single = copy.copy(pr)
+            c = copy.copy(clip)
+            c.trans_in = c.trans_out = None
+            single.clips = [c]
+            img, _ = renderer.render(single, t, w, h)
+            media = pr.media.get(c.path)
+            fps = max(1, round(media.fps)) if media and media.fps else pr.fps
+            tc = fmt_tc(renderer.source_time(pr, c, t), fps)
+            self.images[i] = (key, img.copy(), label, tc)
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("#171717"))
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        center = self.width() / 2
+        height = max(60, self.height() - 23)
+        small = height * .36
+        for i in range(4):
+            w = center * (.64 if i < 2 else 1)
+            rect = QRectF(center + (1 if i % 2 else -w), 0 if i < 2 else small,
+                          w - 1, max(1, (small if i < 2 else height - small) - 19))
+            p.fillRect(rect, QColor("#070707"))
+            if i not in self.images:
+                p.setPen(QColor("#888"))
+                p.drawText(rect, Qt.AlignmentFlag.AlignCenter, "Gap")
+                continue
+            _, img, name, tc = self.images[i]
+            size = img.size().scaled(rect.size().toSize(), Qt.AspectRatioMode.KeepAspectRatio)
+            target = QRectF(0, 0, size.width(), size.height())
+            target.moveCenter(rect.center())
+            p.drawImage(target, img)
+            p.setPen(QColor("#bbb" if i < 2 else "#63b5ff"))
+            p.drawText(QRectF(rect.left(), rect.bottom(), w, 18), Qt.AlignmentFlag.AlignCenter,
+                       f"{name}   {tc}" if w > 155 else tc)
+        p.setPen(QColor("#ededed"))
+        p.drawText(QRectF(0, height, self.width(), 22), Qt.AlignmentFlag.AlignCenter, self.caption)
+        p.end()

@@ -1369,6 +1369,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         self.trim.leave()
+        self.trim.four.restore()
         self.voice.stop()
         if self.queue.busy():
             r = QMessageBox.question(self, "AstroCut", "The export queue is busy. Cancel pending exports and quality checks and quit?")
@@ -2286,12 +2287,23 @@ class MainWindow(QMainWindow):
         self.timeline.ensure_visible(self.s.playhead)
 
     def step(self, frames):
+        if self.trim.active:
+            if self.trim.review:
+                self.stop()
+            self.trim.nudge(frames)
+            return
         self.seek(self.s.playhead + frames / self.s.project.fps)
 
     def _has_audio(self) -> bool:
         return bool(fu.audible_clips(self.s.project))
 
     def toggle_play(self):
+        if self.trim.active:
+            if self.trim.motion.isActive():
+                self.trim.stop_dynamic()
+            else:
+                self.trim.toggle_review()
+            return
         if self.playing or self._mixing:
             self.stop()
         else:
@@ -2299,6 +2311,9 @@ class MainWindow(QMainWindow):
             self.play()
 
     def shuttle_key(self, direction):
+        if self.trim.active:
+            self.trim.start_dynamic(direction)
+            return
         if not self.playing:
             self.shuttle = float(direction)
             self.play()
@@ -2312,7 +2327,8 @@ class MainWindow(QMainWindow):
         self._sync_audio_mode()
 
     def play(self):
-        self.trim.leave()
+        if not self.trim.review:
+            self.trim.leave()
         self.source.stop()
         dur = self.s.project.duration()
         if dur <= 0:
@@ -2496,6 +2512,15 @@ class MainWindow(QMainWindow):
 
     def _tick(self):
         t = self._now()
+        if self.trim.review and t >= self.trim.review[1]:
+            t = self.play_t0 = self.trim.review[0]
+            self.clock.restart()
+            if self._live_on:
+                self.live.seek(t)
+            if self._use_audio:
+                self.player.setPosition(round(t * 1000))
+                if not self._audio_pending:
+                    self.player.play()
         pr = self.s.project
         dur = pr.duration()
         if self.renderer.streaming:
@@ -2528,6 +2553,11 @@ class MainWindow(QMainWindow):
         self.render_program()
 
     def stop(self):
+        if self.trim.motion.isActive():
+            self.trim.stop_dynamic()
+            return
+        if self.trim.review:
+            self.trim.end_review()
         if self._mixing:
             self._mix_cancelled = True     # stopped while preview audio was still rendering: don't start later
             self._mixing_ui_done()

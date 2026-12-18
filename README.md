@@ -117,7 +117,15 @@ Khi dán sang clip khác, hiệu ứng phải có sẵn và khớp loại cùng 
 - Bên trái là khung cuối của clip đi ra, bên phải là khung đầu của clip đi vào. Hai timecode theo nguồn, hai bộ đếm theo số frame thay đổi từ lúc mở. Mỗi bên xem riêng clip trước khi chồng transition.
 - Chọn giữa hai hình để **Rolling Edit**, chọn trái hoặc phải để **Ripple Out / Ripple In**. Kéo ngang trên hình hoặc tại mép cắt Timeline. Giữ **Ctrl** ở một bên để trim thường, có thể để lại khoảng trống. Đóng khoảng trống trước khi trở lại Rolling.
 - Bấm **−5 / −1 / +1 / +5** để tinh chỉnh. Nút giữa áp dụng Cross Dissolve vào cut chưa có transition rồi thoát. Khi kéo, **Esc** hủy bản xem thử. Thả chuột ghi một bước undo. Bấm **Shift+T**, Esc khi không kéo hoặc click nền Timeline để thoát.
-- Linked Selection chỉ chỉnh cạnh trùng thời điểm. Track khóa không dịch theo Ripple. Reverse, Frame Hold, Time Remapping và nguồn offline chưa hỗ trợ chỉnh cạnh. Phát bình thường sẽ rời Trim Mode. Dynamic trimming, phát lặp quanh cut và Slip/Slide bốn khung thuộc phần tiếp theo.
+- Linked Selection chỉ chỉnh cạnh trùng thời điểm. Track khóa không dịch theo Ripple. Reverse, Frame Hold, Time Remapping và nguồn offline chưa hỗ trợ chỉnh cạnh.
+
+### Dynamic Trimming
+
+- Trong Trim Mode, chọn trái, giữa hoặc phải để chỉ định cạnh chỉnh. **J** tua lùi và **L** tua tới. Nhấn liên tiếp cùng phím để tăng tốc đến 8×. Hình và bộ đếm cập nhật trong khi tua. **K** chốt một bước undo, **Esc** bỏ bản nháp. Tới giới hạn media, AstroCut dừng và chốt phần hợp lệ.
+- **Space** hoặc Play khi đang dừng để xem lặp quanh điểm cắt bằng đường phát có âm thanh. Bấm lại để về hai hình. Nút **…** mở Trim Playback, cho đặt Pre-roll và Post-roll theo giây, mặc định 2 giây mỗi phía. Tua chỉnh J/L chỉ xem hình.
+- Trên Timeline, kéo thân clip với **Y (Slip)** để đổi phần nguồn được dùng. Hai hình lớn là In/Out của clip, hai hình nhỏ là cạnh hai clip kề. Với **U (Slide)**, clip dịch trên Timeline, hai hình lớn hiển thị cạnh kề đang thay đổi. **Gap** cho biết không có clip sát cạnh đó. Thả chuột để chốt hoặc nhấn Esc để khôi phục. Clip chỉ có tiếng không mở bốn hình.
+
+Tham khảo [J/K/L](https://helpx.adobe.com/premiere/desktop/edit-projects/trim-clips/perform-j-k-l-dynamic-trimming-in-trim-mode.html) và [Slip](https://helpx.adobe.com/premiere/desktop/edit-projects/trim-clips/perform-slip-edits.html) của Adobe.
 
 Tham khảo [Trim Mode của Adobe](https://helpx.adobe.com/premiere/desktop/edit-projects/trim-clips/about-trim-mode.html).
 

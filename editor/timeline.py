@@ -815,6 +815,8 @@ class TimelineCanvas(QWidget):
     def keyPressEvent(self, e):
         if e.key() == Qt.Key.Key_Escape and (self._drag or {}).get("orig"):
             self._restore(self._drag)
+            if self.trim_monitor:
+                self.trim_monitor.four.restore()
             self._drag = None
             self.drop_temp_track()
             self.s.changed.emit()
@@ -1903,6 +1905,8 @@ class TimelineCanvas(QWidget):
         if d["mode"] == "move":
             d["insert"] = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
         getattr(self, "_do_" + d["mode"])(d, dt, pos)
+        if self.trim_monitor and d["mode"] in ("slip", "slide"):
+            self.trim_monitor.four.preview(d)
         # A long drag is a single history entry on release, even after a pause.
         self.s.changed.emit()
 
@@ -2082,39 +2086,68 @@ class TimelineCanvas(QWidget):
 
     def _do_slip(self, d, dt, pos):
         pr = self.pr
-        for i in d["ids"]:
-            c, o = pr.clip(i), d["orig"][i]
-            if c.kind not in TIMED_KINDS:
-                continue
+        # One common offset keeps linked streams in sync at a media limit.
+        clips = [pr.clip(i) for i in d["ids"] if d["orig"][i].kind in TIMED_KINDS]
+        if self.s.linked_selection and any(self.s.track_locked(x.track_id)
+                                           for c in clips for x in pr.linked(c)):
+            return
+        if not clips:
+            return
+        for c in clips:
+            if c.hold >= 0 or c.speed <= 0:
+                return
             m = pr.media.get(c.path)
-            hi = (m.duration - o.source_duration) if m and m.duration > 0 else o.in_point
-            c.in_point = max(0.0, min(hi, o.in_point - dt * o.speed))
+            if c.kind == "nest":
+                length = pr.max_duration(c, in_point=0, speed=1)
+            else:
+                length = m.duration if m and m.duration > 0 else c.in_point + c.source_duration
+            dt = max((c.in_point + c.source_duration - length) / c.speed, min(dt, c.in_point / c.speed))
+        for c in clips:
+            c.in_point = max(0., c.in_point - dt * c.speed)
 
     def _do_slide(self, d, dt, pos):
         pr = self.pr
-        c = pr.clip(d["clip"])
-        o = d["orig"][c.id]
-        prev, nxt = pr.neighbors(o)
-        lo = -(prev.duration - MIN_CLIP) if prev else -o.start
-        hi = (nxt.duration - MIN_CLIP) if nxt else 1e9
-        if prev and prev.kind in TIMED_KINDS:
-            hi = min(hi, pr.max_duration(prev) - prev.duration)
-        if nxt and nxt.kind in TIMED_KINDS:
-            lo = max(lo, -nxt.in_point / nxt.speed)
-        delta = max(lo, min(hi, dt))
-        c.start = o.start + delta
-        if prev:
-            pc = pr.clip(prev.id)
-            pc.duration = d["orig"][prev.id].duration + delta
-        if nxt:
-            nc = pr.clip(nxt.id)
-            on = d["orig"][nxt.id]
-            nc.start = on.start + delta
-            nc.duration = on.duration - delta
-            if nc.kind in TIMED_KINDS:
-                nc.in_point = on.in_point + delta * on.speed
+        middle = pr.clip(d["clip"])
+        if self.s.linked_selection and any(self.s.track_locked(x.track_id) for x in pr.linked(middle)):
+            return
+        groups = []
+        lo, hi = -middle.start, math.inf
+        for c in pr.linked(middle):
+            if c.id not in d["ids"]:
+                continue
+            prev, nxt = pr.neighbors(c)
+            lo = max(lo, -c.start)
+            if prev:
+                lo = max(lo, MIN_CLIP - prev.duration)
+                hi = min(hi, pr.max_duration(prev) - prev.duration)
+            if nxt:
+                hi = min(hi, nxt.duration - MIN_CLIP)
+                if nxt.kind in TIMED_KINDS:
+                    lo = max(lo, -nxt.in_point / nxt.speed)
+            # A gap can close, but cannot turn into an overwrite.
+            for other in pr.clips_on(c.track_id):
+                if other is c or other is prev or other is nxt:
+                    continue
+                if not prev and other.end <= c.start:
+                    lo = max(lo, other.end - c.start)
+                if not nxt and other.start >= c.end:
+                    hi = min(hi, other.start - c.end)
+            groups.append((prev, c, nxt))
+        if lo > 1e-6 or hi < -1e-6:
+            return
+        delta = max(min(lo, 0.), min(max(hi, 0.), dt))
+        if not delta:
+            return
+        for prev, c, nxt in groups:
+            c.start += delta
+            if prev:
+                self.s._trim_end(prev, prev.end + delta)
+            if nxt:
+                self.s._trim_start(nxt, nxt.start + delta)
 
     def mouseReleaseEvent(self, e):
+        if self.trim_monitor:
+            self.trim_monitor.four.restore()
         if self.trim_monitor and self.trim_monitor.drag:
             self.trim_monitor.finish()
             return

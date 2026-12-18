@@ -101,7 +101,7 @@ Chi tiết hiệu ứng/transition/preset: [effects-system-audit.md](effects-sys
 | Speed/Duration, reverse, freeze frame | ✅ | t5 | — |
 | Nest | ✅ | l2, s2 | Tiếng nest không lên track audio (§10) |
 | Insert/Overwrite/Lift/Extract/Ripple Delete/gap | ✅ | p2, t1 | Append ❓, Replace Edit ✅, Match Frame ✅ (`p16_test`) |
-| Công cụ: Selection, Track Select, Ripple, Rolling, Rate Stretch, Razor, Slip, Slide, Pen, Hand, Zoom, Type | 🟢/✅ | `timeline.TOOLS`; m3 (Track Select, Zoom, Pen), t1 | Ripple/Rolling/Slip/Slide (g1), Trim Mode hai khung (p23a). Chưa phát lặp quanh cut |
+| Công cụ: Selection, Track Select, Ripple, Rolling, Rate Stretch, Razor, Slip, Slide, Pen, Hand, Zoom, Type | 🟢/✅ | `timeline.TOOLS`; m3 (Track Select, Zoom, Pen), t1 | Ripple/Rolling/Slip/Slide (g1), Trim Mode hai khung (p23a). Loop, J/K/L, Slip/Slide bốn hình (p23b) |
 
 ## H. Motion, compositing, keyframes
 

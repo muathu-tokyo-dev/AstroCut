@@ -48,4 +48,4 @@ Mốc: commit `641ce3e` (18/12/2026). Mỗi prompt độc lập, một việc, t
 
 **P-23A Trim Mode** đã xong (`p23a_test`). Hai hình, Ripple, Rolling, trim thường, Shift+T.
 
-**P-23B Dynamic Trimming** đề xuất tiếp theo. Xem lặp quanh cut, J/K/L và Slip/Slide bốn hình.
+**P-23B Dynamic Trimming** đã xong (`p23b_test`). Xem lặp quanh cut, J/K/L và Slip/Slide bốn hình.
