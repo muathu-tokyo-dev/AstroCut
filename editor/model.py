@@ -193,6 +193,35 @@ def keys_value(keys: list, t: float):
     return keys[-1][1]
 
 
+def keys_velocity(keys: list, t: float, side: str = "o") -> float:
+    """Speed (value / second) of a keyframed property at clip time t: the derivative of keys_value inside
+    the segment holding t (at a key, side "o" reads the segment after it, "i" the one before). 0 before the
+    first and after the last key, on Hold segments, on zero-length segments and for mask paths."""
+    if len(keys) < 2 or isinstance(keys[0][1], list):
+        return 0.0
+    j = None
+    for n in range(len(keys) - 1):
+        a, b = keys[n][0], keys[n + 1][0]
+        if (a < t <= b) if side == "i" else (a <= t < b):
+            j = n
+            break
+    if j is None:
+        return 0.0
+    t0, t1 = keys[j][0], keys[j + 1][0]
+    dt = t1 - t0
+    if dt < 1e-9 or key_interp(keys[j]) == "hold":
+        return 0.0
+    h = dt * 1e-4                     # second-order differences, kept inside the segment (exact to ~1e-8)
+    f = lambda x: keys_value(keys, x)
+    if t - h >= t0 and t + h <= t1:
+        return (f(t + h) - f(t - h)) / (2 * h)
+    if t - h < t0:
+        a = max(t0, t)
+        return (-3 * f(a) + 4 * f(a + h) - f(a + 2 * h)) / (2 * h)
+    b = min(t1, t)
+    return (3 * f(b) - 4 * f(b - h) + f(b - 2 * h)) / (2 * h)
+
+
 def _bezier_y(u: float, x1: float, y1: float, x2: float, y2: float) -> float:
     """CSS-style cubic-bezier timing curve: y at x = u."""
     def bx(s):
@@ -714,6 +743,80 @@ class Clip:
                 infl["s" + other] = key_tangent(keys, j, other)[1]   # the other handle stays where it was
         del k[2:]
         k.append(m)
+        k.append(infl)
+
+    @staticmethod
+    def key_speed(keys: list, j: int, side: str) -> float:
+        """The speed the curve really has leaving (side "o") / arriving at ("i") key j (value / second)."""
+        return keys_velocity(keys, keys[j][0], side)
+
+    @staticmethod
+    def velocity_split(keys: list, j: int) -> bool:
+        """Do the speeds arriving at and leaving key j differ (Bezier with broken handles, Linear corner)?"""
+        if not 0 < j < len(keys) - 1:
+            return False
+        a, b = Clip.key_speed(keys, j, "i"), Clip.key_speed(keys, j, "o")
+        return abs(a - b) > 1e-4 * max(1.0, abs(a), abs(b))
+
+    @staticmethod
+    def set_velocity(keys: list, j: int, side: str, influence: float, speed: float, joined: bool) -> None:
+        """A Velocity Graph handle of key j dragged: its speed (value / second) and influence (0.02..1 of the
+        segment). joined: both sides take the speed (Continuous Bezier); else only this side changes and the
+        other keeps the speed it has now (Bezier, the handles are split)."""
+        k = keys[j]
+        other = "i" if side == "o" else "o"
+        has_other = 0 < j < len(keys) - 1
+        keep = Clip.key_speed(keys, j, other) if has_other else None
+        infl = dict(key_infl(k))
+        for x in ("s", "so", "si"):
+            infl.pop(x, None)
+        infl[side] = round(max(0.02, min(1.0, float(influence))), 4)
+        if joined and has_other:
+            infl["s"] = float(speed)
+            mode = "continuous"
+        else:
+            infl["s" + side] = float(speed)
+            if keep is not None:
+                infl["s" + other] = keep
+            mode = "bezier"
+        del k[2:]
+        k.append(mode)
+        k.append(infl)
+
+    @staticmethod
+    def join_velocity(keys: list, j: int) -> bool:
+        """Ctrl + click a split handle: both sides take their mean speed again (Continuous Bezier)."""
+        if not 0 < j < len(keys) - 1:
+            return False
+        sp = (Clip.key_speed(keys, j, "i") + Clip.key_speed(keys, j, "o")) / 2
+        k = keys[j]
+        infl = dict(key_infl(k))
+        for x in ("so", "si"):
+            infl.pop(x, None)
+        infl["s"] = sp
+        del k[2:]
+        k.append("continuous")
+        k.append(infl)
+        return True
+
+    @staticmethod
+    def set_key_velocity(keys: list, j: int, sides: dict, joined: bool) -> None:
+        """Keyframe Velocity dialog: sides = {"i" / "o": (speed value / second, influence 0..1)}."""
+        k = keys[j]
+        infl = dict(key_infl(k))
+        for x in ("s", "so", "si"):
+            infl.pop(x, None)
+        for side, (sp, inf) in sides.items():
+            infl[side] = round(max(0.02, min(1.0, float(inf))), 4)
+            infl["s" + side] = float(sp)
+        mode = "bezier"
+        if joined and len(sides) == 2:
+            infl["s"] = float(sides["o"][0])
+            infl.pop("so")
+            infl.pop("si")
+            mode = "continuous"
+        del k[2:]
+        k.append(mode)
         k.append(infl)
 
     @staticmethod

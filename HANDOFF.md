@@ -16,6 +16,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 **B1 — Effect Controls UX + bảo vệ keyframe** (test `t2`): rê ô giá trị không hiện khung (chỉ con trỏ kéo), tắt stopwatch có key hỏi xác nhận (tên thuộc tính + số key, Cancel mặc định, 1 undo), menu Temporal Interpolation hiện mode hiện tại. Bộ 71 script đạt (REG_SAME).
 
+**B2 — Velocity Graph chỉnh trực tiếp** (test `t2`): vận tốc = đạo hàm thật của nội suy (`keys_velocity`), marker key chọn chung với đồ thị giá trị, thang có đơn vị + mốc 0 + giá trị âm + vạch giây, kéo tay nắm (dọc = tốc độ hai phía, ngang = influence, Ctrl tách, Ctrl+click nối, Esc hủy, thả = 1 undo), Keyframe Velocity… (nhập số). Không đổi định dạng dự án (dùng `so`/`si`/`s` sẵn có).
+
 **Redesign giai đoạn 5** — Project panel kiểu Premiere Pro 2021: bin lồng nhau (lưu dạng đường dẫn trong `Project.bins`, định dạng dự án không đổi, dự án cũ mở được), mở bin tại chỗ + đường dẫn + Navigate Up, New Bin (Ctrl+/) và đổi tên tại chỗ ở mọi view, kéo item/bin vào bin (List/Icon/Freeform/nút New Bin; mỗi lần một bước undo), Explorer → bin, Clear Bin không xóa file, thẻ Icon mới (thời lượng, badge góc dưới trái), lọc loại, Sort Icons, phím panel thắng phím Timeline, kéo item sang Source Monitor, giữ lựa chọn/cuộn khi rebuild. Test `ui5` (t3 dò badge bên trái). Bộ 71 script đạt (FAILED SCRIPTS: 0, REG_SAME); ảnh offscreen 1366×768, 1600×900, 1920×1080.
 
 **Redesign giai đoạn 4** — Source và Program Monitor. Xem README, TECHNICAL_MAP và `ui2_test`. Kiểm tra Qt offscreen ở 1366×768 và 1600×930, gồm nhập timecode, đổi focus, zoom, undo sau khi kéo In/Out và menu khi thu hẹp panel. Bộ 70 script đạt (FAILED SCRIPTS: 0, REG_SAME). Chưa đánh giá độ trễ phát và đồng bộ âm thanh trên thiết bị thật.

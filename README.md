@@ -27,7 +27,7 @@ Kéo tiêu đề để ghép panel hoặc tách thành cửa sổ riêng. Viền
 | Source | Xem file gốc. Đặt điểm vào/ra (I/O), rồi chèn (,), ghi đè (.) hoặc kéo xuống timeline |
 | Program | Kết quả dựng. Kéo hình để di chuyển, kéo góc để đổi cỡ, vùng an toàn, xuất khung hình, chọn chất lượng xem trước, bật proxy |
 | Timeline | Track V/A/Phụ đề với khóa, ẩn/hiện, M/S. Có thanh công cụ, marker, In/Out, hút cạnh, đồng hồ âm thanh |
-| Effect Controls | Vị trí, tỉ lệ, xoay, độ mờ, âm lượng, cân bằng kênh, **keyframe** (đồng hồ bấm giờ — tắt khi đã có keyframe sẽ hỏi trước, ◀ ◆ ▶; chuột phải key: Temporal Interpolation), chuyển cảnh, tốc độ |
+| Effect Controls | Vị trí, tỉ lệ, xoay, độ mờ, âm lượng, cân bằng kênh, **keyframe** (đồng hồ bấm giờ — tắt khi đã có keyframe sẽ hỏi trước, ◀ ◆ ▶; chuột phải key: Temporal Interpolation, Keyframe Velocity…; đồ thị vận tốc kéo được: dọc = tốc độ, ngang = ảnh hưởng, Ctrl tách hai phía, Esc hủy), chuyển cảnh, tốc độ |
 | Effects | Preset màu, hiệu ứng âm thanh, chuyển cảnh hình (Cross Dissolve, Dip to Black/White, Push, Wipe, Zoom) và chuyển cảnh âm thanh. Kéo thả lên clip |
 | Lumetri Color | Nhiệt độ màu, sắc độ, phơi sáng, tương phản, vùng sáng/tối, trắng/đen, bão hòa, độ rực, LUT `.cube`, vignette, preset có ảnh xem trước, nút Tự động |
 | Lumetri Scopes | Waveform, RGB Parade, Histogram, Vectorscope |

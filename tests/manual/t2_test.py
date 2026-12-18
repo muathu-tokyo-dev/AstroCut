@@ -409,6 +409,194 @@ check([key_interp(k) for k in pr().clip(vid.id).keyframes["opacity"]] == ["linea
       "undo restores each key's own mode")
 QMenu.exec = lambda self, *a: None
 
+# --- 7. B2: Velocity Graph you can drag
+import copy, json, math
+from editor.model import key_infl, keys_velocity
+def fd(keys, t, h=1e-3):          # independent central difference of the value curve
+    return (keys_value(keys, t + h) - keys_value(keys, t - h)) / (2 * h)
+ks = [[0.0, 0.0, "hold"], [1.0, 1.0, "linear"], [1.0, 2.0, "linear"], [2.0, 0.0, "bezier"], [3.0, 5.0]]
+vs = [keys_velocity(ks, t / 50) for t in range(0, 160)]
+check(all(math.isfinite(v) for v in vs) and all(v == 0 for v in vs[:50]),
+      "velocity: finite everywhere (Hold = 0, zero-length segment, no division by 0)")
+check(keys_velocity([[0.0, [[0, 0]]], [1.0, [[1, 1]]]], 0.5) == 0 and keys_velocity([[0.0, 1.0]], 0.0) == 0,
+      "…mask paths and single keys: 0")
+ks = [[0.0, 0.0, "linear"], [2.0, 10.0, "bezier"], [4.0, 0.0, "auto_bezier"], [6.0, 3.0, "ease_in"]]
+err = max(abs(keys_velocity(ks, t) - fd(ks, t)) for t in [x / 37 for x in range(1, 222)] if min(abs(t - k[0]) for k in ks) > 0.01)
+check(err < 0.05, f"velocity = derivative of the interpolation (max error {err:.4f})")
+
+ec.expanded.clear()
+vid = pr().clip(vid.id)
+vid.keyframes["pos_x"] = [[1.0, 0.3, "bezier"], [3.0, 0.6, "bezier"], [5.0, 0.4, "bezier"]]
+s.commit()
+s.select([vid.id])
+ec.expanded.add("pos_x")
+ec.rebuild()
+pump(30)
+vid = pr().clip(vid.id)
+g = next(gr for a, ln, gr in L.lanes() if a == "pos_x")
+vr = L.vel_rect(g)
+keys = vid.keyframes["pos_x"]
+vpts = [(k, pt) for a, k, pt, wh in L.key_points(vid) if a == "pos_x" and wh == "vel"]
+check(len(vpts) == 3 and all(vr.contains(pt) for _, pt in vpts), "every key has a marker in the velocity graph")
+check(L.vel_unit("pos_x") == "px/s" and L.vel_unit("rotation") == "°/s" and L.vel_unit("opacity") == "%/s",
+      "velocity scale in the property's unit per second")
+hs = L._vel_handles(vid, "pos_x", g)
+mid = [h for h in hs if h[0] is keys[1]]
+check(len(hs) == 4 and len(mid) == 2 and all(abs(h[2].y() - vr.center().y()) < 1 for h in mid),
+      "Bezier keys: in / out handles, flat Bezier = speed 0 (on the 0 line)")
+# click a key's marker in the velocity graph: selected everywhere (same keys)
+pt = vpts[1][1]
+mouse(L, QEvent.Type.MouseButtonPress, pt.x(), pt.y())
+mouse(L, QEvent.Type.MouseButtonRelease, pt.x(), pt.y())
+pump()
+check(L.sel == {id(keys[1])}, "clicking a key in the velocity graph selects it (the value graph shows the same key)")
+
+h0 = s.history.index
+ho = next(h for h in mid if h[1] == "o")
+drag(L, ho[2], QPointF(ho[2].x(), ho[2].y() - 14))
+vid = pr().clip(vid.id)
+keys = vid.keyframes["pos_x"]
+so, si = Clip.key_speed(keys, 1, "o"), Clip.key_speed(keys, 1, "i")
+top = L._vel_scale("pos_x")
+check(key_interp(keys[1]) == "continuous" and so > 0 and abs(so - si) < 1e-3 * max(1, abs(so)),
+      f"drag up: both sides faster together (Continuous) out {so:.4f} in {si:.4f} /s")
+check(abs(so - fd(keys, 3.0 + 0.002, 1e-4)) < 0.02 * max(1, abs(so)) and abs(si - fd(keys, 3.0 - 0.002, 1e-4)) < 0.02 * max(1, abs(si)),
+      "…the curve's real slope at the key is that speed")
+check(s.history.index == h0 + 1, "release = one undo step")
+before = copy.deepcopy(keys)
+hs = L._vel_handles(vid, "pos_x", g)
+hi_ = next(h for h in hs if h[0] is keys[1] and h[1] == "i")
+x0 = hi_[2].x()
+drag(L, hi_[2], QPointF(x0 - 8, hi_[2].y()))
+vid = pr().clip(vid.id)
+keys = vid.keyframes["pos_x"]
+check(1 / 3 < key_infl(keys[1])["i"] < 1 and abs(Clip.key_speed(keys, 1, "i") - si) < 0.03 * max(1, abs(si)),
+      f"drag along time: influence {key_infl(keys[1])['i']:.2f}, speed kept")
+# Ctrl + drag: split
+hs = L._vel_handles(vid, "pos_x", g)
+ho = next(h for h in hs if h[0] is keys[1] and h[1] == "o")
+si0 = Clip.key_speed(keys, 1, "i")
+CT = Qt.KeyboardModifier.ControlModifier
+mouse(L, QEvent.Type.MouseButtonPress, ho[2].x(), ho[2].y(), CT)
+for i in range(1, 6):
+    mouse(L, QEvent.Type.MouseMove, ho[2].x(), ho[2].y() + 6 * i, CT)
+mouse(L, QEvent.Type.MouseButtonRelease, ho[2].x(), ho[2].y() + 30, CT)
+pump()
+vid = pr().clip(vid.id)
+keys = vid.keyframes["pos_x"]
+check(key_interp(keys[1]) == "bezier" and Clip.velocity_split(keys, 1) and abs(Clip.key_speed(keys, 1, "i") - si0) < 0.02 * max(1, abs(si0))
+      and Clip.key_speed(keys, 1, "o") < so, "Ctrl + drag: only that side changes (handles split, Bezier)")
+hs = L._vel_handles(vid, "pos_x", g)
+ho = next(h for h in hs if h[0] is keys[1] and h[1] == "o")
+drag(L, ho[2], QPointF(ho[2].x(), ho[2].y() - 8))
+vid = pr().clip(vid.id)
+keys = vid.keyframes["pos_x"]
+check(Clip.velocity_split(keys, 1) and abs(Clip.key_speed(keys, 1, "i") - si0) < 0.02 * max(1, abs(si0)),
+      "…split handles stay split on a plain drag")
+hs = L._vel_handles(vid, "pos_x", g)
+ho = next(h for h in hs if h[0] is keys[1] and h[1] == "o")
+h1 = s.history.index
+mouse(L, QEvent.Type.MouseButtonPress, ho[2].x(), ho[2].y(), CT)
+mouse(L, QEvent.Type.MouseButtonRelease, ho[2].x(), ho[2].y(), CT)
+pump()
+vid = pr().clip(vid.id)
+keys = vid.keyframes["pos_x"]
+check(key_interp(keys[1]) == "continuous" and not Clip.velocity_split(keys, 1) and s.history.index == h1 + 1,
+      "Ctrl + click: handles joined again (one step)")
+# Esc while dragging
+before = copy.deepcopy(keys)
+h2 = s.history.index
+hs = L._vel_handles(vid, "pos_x", g)
+ho = next(h for h in hs if h[0] is keys[1] and h[1] == "o")
+L.setFocus()
+mouse(L, QEvent.Type.MouseButtonPress, ho[2].x(), ho[2].y())
+for i in range(1, 6):
+    mouse(L, QEvent.Type.MouseMove, ho[2].x() + 3 * i, ho[2].y() - 5 * i)
+moved = copy.deepcopy(pr().clip(vid.id).keyframes["pos_x"]) != before
+QApplication.sendEvent(L, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, NM))
+mouse(L, QEvent.Type.MouseButtonRelease, ho[2].x() + 15, ho[2].y() - 25)
+pump(40)
+vid = pr().clip(vid.id)
+check(moved and vid.keyframes["pos_x"] == before and s.history.index == h2 and L._drag is None,
+      "Esc while dragging: the curve goes back, no undo step")
+s.undo()
+pump()
+check(key_interp(pr().clip(vid.id).keyframes["pos_x"][1]) == "bezier", "undo: the split state again (each drag one step)")
+
+# typed values (Keyframe Velocity…)
+vid = pr().clip(vid.id)
+keys = vid.keyframes["pos_x"]
+L._velocity_hook = lambda cur: {"i": (-200.0, 50.0), "o": (300.0, 25.0), "joined": False}
+h3 = s.history.index
+L.velocity_dialog("pos_x", keys[1])
+vid = pr().clip(vid.id)
+keys = vid.keyframes["pos_x"]
+W_ = pr().width
+check(abs(Clip.key_speed(keys, 1, "o") * W_ - 300) < 3 and abs(Clip.key_speed(keys, 1, "i") * W_ + 200) < 3
+      and abs(key_infl(keys[1])["o"] - 0.25) < 1e-6 and s.history.index == h3 + 1,
+      "Keyframe Velocity: typed px/s and influence (negative speed too), one step")
+L._velocity_hook = None
+from PyQt6.QtCore import QTimer
+got = {}
+def close_dialog():
+    dlg = QApplication.activeModalWidget()
+    if dlg is None:
+        return QTimer.singleShot(20, close_dialog)
+    got["title"] = dlg.windowTitle()
+    dlg.reject()
+QTimer.singleShot(20, close_dialog)
+check(L.velocity_dialog("pos_x", keys[1]) is False and got.get("title") == "Keyframe Velocity",
+      "the real Keyframe Velocity dialog opens; Cancel changes nothing")
+
+# other properties, 3+ keys: Position Y, Scale, Rotation, Opacity, an effect parameter
+vid = pr().clip(vid.id)
+if not any(e["type"] == "gaussian_blur" for e in vid.effects):
+    w.apply_effect_to(vid, "vfx:gaussian_blur")
+    vid = pr().clip(vid.id)
+fa = fx_attr(next(e for e in vid.effects if e["type"] == "gaussian_blur"), "blurriness")
+props = {"pos_y": [0.4, 0.7, 0.2, 0.5], "scale": [1.0, 1.5, 0.8, 1.2], "rotation": [0, 90, -45, 10],
+         "opacity": [1.0, 0.3, 0.8, 0.1], fa: [0.0, 30.0, 10.0, 50.0]}
+for attr, vals in props.items():
+    vid = pr().clip(vid.id)
+    vid.keyframes[attr] = [[0.5 + 1.2 * i, v, "bezier"] for i, v in enumerate(vals)]
+    s.commit()
+    ec.expanded = {attr}
+    ec.rebuild()
+    pump(20)
+    vid = pr().clip(vid.id)
+    g = next(gr for a, ln, gr in L.lanes() if a == attr)
+    keys = vid.keyframes[attr]
+    ho = next(h for h in L._vel_handles(vid, attr, g) if h[0] is keys[2] and h[1] == "o")
+    hh = s.history.index
+    drag(L, ho[2], QPointF(ho[2].x() + 6, ho[2].y() + 12))
+    vid = pr().clip(vid.id)
+    keys = vid.keyframes[attr]
+    sp_ = Clip.key_speed(keys, 2, "o")
+    real = fd(keys, keys[2][0] + 0.002, 1e-4)
+    vel = L.velocities(attr, 80)
+    check(key_interp(keys[2]) == "continuous" and sp_ < 0 and abs(sp_ - real) < 0.02 * max(1, abs(sp_))
+          and s.history.index == hh + 1 and all(math.isfinite(v) for _, v in vel),
+          f"{attr}: drag down = falling speed {sp_:.3f}/s matches the curve ({real:.3f}), one step "
+          f"[{key_interp(keys[2])}, {s.history.index - hh}, {L.pps():.1f} px/s]")
+ec.expanded = {"pos_x", "rotation"}
+ec.rebuild()
+pump(20)
+L.grab().save(os.path.join(out, "t2_velocity.png"))
+
+# save / open and export give the same curve
+path = os.path.join(out, "t2_vel.hcproj")
+pr().save(path)
+back = Project.load(path)
+same = all(back.clip(vid.id).keyframes[a] == pr().clip(vid.id).keyframes[a] for a in props)
+check(same, "saved and opened: the handles' speeds and influences are kept")
+R1, R2 = Renderer(), Renderer(export=True)
+diff = 0
+for t in (1.1, 2.3, 3.0):
+    _, a1 = R1.render(pr(), vid.start + t, 320, 180)
+    _, a2 = R2.render(back, vid.start + t, 320, 180)
+    diff = max(diff, float(abs(a1.astype(int) - a2.astype(int)).mean()))
+check(diff < 1.0, f"preview of the open project = export of the saved one ({diff:.3f})")
+
 # --- 5. transitions: the incoming clip's stream starts before the cut; repeated-frame warning
 p = Project()
 p.media[sample] = fu.probe(sample)
