@@ -12,8 +12,8 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from . import ffmpeg_utils as fu
 from dataclasses import asdict
 
-from .model import (DEFAULT_STILL, MIN_CLIP, TIMED_KINDS, Clip, History, MediaInfo, Project, Track,
-                    default_tracks, media_kind_from_ext, media_missing, new_id)
+from .model import (BIN_SEP, DEFAULT_STILL, MIN_CLIP, TIMED_KINDS, Clip, History, MediaInfo, Project, Track,
+                    bin_join, bin_leaf, bin_parent, bin_within, default_tracks, media_kind_from_ext, media_missing, new_id)
 
 
 class Session(QObject):
@@ -655,6 +655,205 @@ class Session(QObject):
         self.dirty = True
         return m
 
+    # ------------------------------------------------ Project panel bins (nested: "Parent/Child" paths)
+    def item_keys(self) -> list[str]:
+        """Every Project item key: "seq:<id>", media path, "syn:<id>", "sub:<id>"."""
+        pr = self.project
+        return (["seq:" + m["id"] for m in pr.visible_seqs()] + list(pr.media) +
+                ["syn:" + x["id"] for x in pr.synthetics] + ["sub:" + x["id"] for x in pr.subclips])
+
+    def item_bin(self, key: str) -> str | None:
+        """The bin a Project item is in ("" = root; a bin that no longer exists counts as the root)."""
+        pr = self.project
+        if key.startswith("bin:"):
+            return bin_parent(key[4:]) if key[4:] in pr.bins else None
+        if key.startswith("seq:"):
+            d = pr.seq_meta(key[4:])
+        elif key.startswith("syn:"):
+            d = pr.synthetic(key)
+        elif key.startswith("sub:"):
+            d = pr.subclip(key)
+        else:
+            m = pr.media.get(key)
+            return None if m is None else (m.bin if m.bin in pr.bins else "")
+        if d is None:
+            return None
+        b = d.get("bin", "")
+        return b if b in pr.bins else ""
+
+    def _set_item_bin(self, key: str, b: str) -> bool:
+        pr = self.project
+        if key.startswith("seq:"):
+            d = pr.seq_meta(key[4:])
+        elif key.startswith("syn:"):
+            d = pr.synthetic(key)
+        elif key.startswith("sub:"):
+            d = pr.subclip(key)
+        else:
+            m = pr.media.get(key)
+            if m is None or m.bin == b:
+                return False
+            m.bin = b
+            return True
+        if d is None or d.get("bin", "") == b:
+            return False
+        d["bin"] = b
+        return True
+
+    def bin_name_ok(self, parent: str, name: str, old: str | None = None) -> str:
+        """"" when `name` can be a bin in `parent`, else why not."""
+        name = name.strip()
+        if not name:
+            return "A bin needs a name."
+        if BIN_SEP in name:
+            return f'A bin name cannot contain "{BIN_SEP}".'
+        p = bin_join(parent, name)
+        if p != old and p in self.project.bins:
+            return f'There is already a bin named "{name}" here.'
+        return ""
+
+    def new_bin(self, parent: str = "", name: str | None = None, commit: bool = True) -> str | None:
+        """New Bin inside `parent` ("Bin 1", "Bin 2"… when no name); one undo step. Returns its path."""
+        pr = self.project
+        if parent and parent not in pr.bins:
+            parent = ""
+        if name is None:
+            k = 1
+            while bin_join(parent, f"Bin {k}") in pr.bins:
+                k += 1
+            name = f"Bin {k}"
+        if self.bin_name_ok(parent, name):
+            return None
+        path = bin_join(parent, name.strip())
+        pr.bins.append(path)
+        if commit:
+            self.commit()
+            self.itemsChanged.emit()
+        return path
+
+    def _rebin(self, old: str, new: str):
+        """Bin `old` (and its sub-bins) becomes `new`: the list, the items in them, Freeform places/groups."""
+        pr = self.project
+
+        def mv(b):
+            return new + b[len(old):] if bin_within(b, old) and b else b
+        pr.bins = [mv(b) for b in pr.bins]
+        for k in self.item_keys():
+            raw = (pr.media[k].bin if k in pr.media else
+                   ((pr.seq_meta(k[4:]) if k.startswith("seq:") else pr.synthetic(k) if k.startswith("syn:")
+                     else pr.subclip(k)) or {}).get("bin", ""))
+            if raw and bin_within(raw, old):
+                self._set_item_bin(k, mv(raw))
+        ff = pr.freeform
+        for k in [k for k in ff if k.startswith("bin:") and bin_within(k[4:], old)]:
+            ff["bin:" + mv(k[4:])] = ff.pop(k)
+        for g in ff.get("__groups__", []):
+            g["keys"] = ["bin:" + mv(k[4:]) if k.startswith("bin:") and bin_within(k[4:], old) else k
+                         for k in g["keys"]]
+
+    def rename_bin(self, path: str, name: str) -> str | None:
+        """Rename a bin (its sub-bins and items follow); one undo step. Returns the new path, None when the
+        name is empty, has a "/" or is taken next to it (the reason goes to the status bar)."""
+        pr = self.project
+        if path not in pr.bins:
+            return None
+        why = self.bin_name_ok(bin_parent(path), name, old=path)
+        if why:
+            self.message.emit(why, 4000)
+            return None
+        new = bin_join(bin_parent(path), name.strip())
+        if new == path:
+            return path
+        self._rebin(path, new)
+        self.commit()
+        self.itemsChanged.emit()
+        return new
+
+    def move_to_bin(self, keys, bins, target: str) -> int:
+        """Move Project items (keys) and bins (paths) into the bin `target` ("" = root): one undo step.
+        A bin never goes into itself or a bin inside it, nor next to one with its name. Returns how many moved."""
+        pr = self.project
+        if target and target not in pr.bins:
+            return 0
+        n = 0
+        skipped = []
+        for b in sorted(set(bins), key=lambda x: x.count(BIN_SEP)):
+            if b not in pr.bins or bin_parent(b) == target:
+                continue
+            if bin_within(target, b) and target:
+                skipped.append(bin_leaf(b))
+                continue
+            new = bin_join(target, bin_leaf(b))
+            if new in pr.bins:
+                skipped.append(bin_leaf(b))
+                continue
+            self._rebin(b, new)
+            n += 1
+        for k in keys:
+            if not k.startswith("bin:") and self._set_item_bin(k, target):
+                n += 1
+        if skipped:
+            self.message.emit("Not moved (a bin cannot go into itself, or the name is taken there): " +
+                              ", ".join(skipped[:5]), 5000)
+        if n:
+            self.commit()
+            self.itemsChanged.emit()
+        return n
+
+    def bin_contents(self, bins) -> dict:
+        """What clearing these bins touches: {"bins", "items"} (all depths)."""
+        pr = self.project
+        roots = [b for b in bins if b in pr.bins]
+        sub = [b for b in pr.bins if any(bin_within(b, r) for r in roots)]
+        items = [k for k in self.item_keys() if any(bin_within(self.item_bin(k) or "", r) and self.item_bin(k)
+                                                  for r in roots)]
+        return {"bins": sub, "items": items}
+
+    def remove_bins(self, bins) -> dict:
+        """Clear bins: sub-bins go too, so do the items in them that nothing uses (media, subclips, generated
+        items). Sequences and media used in a sequence are kept and moved up to where the cleared bin was.
+        Files on disk are never touched. One undo step. Returns {"bins", "removed", "kept"}."""
+        pr = self.project
+        roots = [b for b in bins if b in pr.bins]
+        roots = [b for b in roots if not any(r != b and bin_within(b, r) for r in roots)]
+        if not roots:
+            return {"bins": 0, "removed": 0, "kept": []}
+        info = self.bin_contents(roots)
+        used = {c.get("path") for sid in pr.sequence_ids() for c in (pr.seq_data(sid) or {}).get("clips", [])}
+        used |= {x["path"] for x in pr.subclips if not any(bin_within(x.get("bin", ""), r) and x.get("bin")
+                                                           for r in roots)}
+        kept, gone_media, removed = [], [], 0
+
+        def home(k):
+            b = self.item_bin(k) or ""
+            r = next(r for r in roots if bin_within(b, r))
+            return bin_parent(r)
+        for k in info["items"]:
+            if k.startswith("seq:") or (k.startswith("syn:") and pr.synthetic_clips(k[4:])) or \
+                    (k in pr.media and k in used):
+                self._set_item_bin(k, home(k))
+                kept.append(k)
+            elif k.startswith("sub:"):
+                pr.subclips = [x for x in pr.subclips if "sub:" + x["id"] != k]
+                removed += 1
+            elif k.startswith("syn:"):
+                pr.synthetics = [x for x in pr.synthetics if "syn:" + x["id"] != k]
+                pr.freeform.pop(k, None)
+                removed += 1
+            elif k in pr.media:
+                gone_media.append(k)
+        gone = set(info["bins"])
+        pr.bins = [b for b in pr.bins if b not in gone]
+        for b in gone:
+            pr.freeform.pop("bin:" + b, None)
+        if gone_media:
+            self.remove_media(gone_media)       # commits (one step with the rest)
+            removed += len(gone_media)
+        else:
+            self.commit()
+        self.itemsChanged.emit()
+        return {"bins": len(gone), "removed": removed, "kept": kept}
+
     def import_files(self, paths, bin_name: str = "") -> int:
         paths = [p for p in paths if os.path.isfile(p) and media_kind_from_ext(p)]
         # ffprobe the new files several at a time (each is a process: threads just wait for it), then add
@@ -672,9 +871,10 @@ class Session(QObject):
         n = 0
         with self.batch():
             for p in paths:
+                fresh = self.canon(p) not in self.project.media
                 m = self.ensure_media(p, infos.get(self.canon(p)))
                 if m:
-                    if bin_name:
+                    if bin_name and fresh and bin_name in self.project.bins:
                         m.bin = bin_name
                     n += 1
         if n:

@@ -615,6 +615,20 @@ def _draw_icon(name: str, size: int, color: str) -> QPixmap:
         poly([(10, 2), (7, 5.5), (13, 5.5)], fill=True)
     elif name == "folder":
         poly([(2, 5), (8, 5), (10, 7), (18, 7), (18, 16), (2, 16)])
+    elif name == "folder_new":        # New Bin
+        poly([(2, 5), (8, 5), (10, 7), (18, 7), (18, 16), (2, 16)])
+        line(10, 9, 10, 14)
+        line(7.5, 11.5, 12.5, 11.5)
+    elif name == "folder_up":         # Navigate Up (out of a bin)
+        poly([(2, 5), (8, 5), (10, 7), (18, 7), (18, 16), (2, 16)])
+        line(10, 14.5, 10, 9.5)
+        poly([(10, 8.5), (7.5, 11.5), (12.5, 11.5)], fill=True)
+    elif name == "sort":              # Sort Icons
+        line(3, 5, 11, 5)
+        line(3, 10, 9, 10)
+        line(3, 15, 7, 15)
+        line(15, 4, 15, 15)
+        poly([(15, 17), (12.5, 13.5), (17.5, 13.5)], fill=True)
     elif name == "new":
         p.drawRect(QRectF(4, 3, 12, 14))
         line(10, 7, 10, 13)

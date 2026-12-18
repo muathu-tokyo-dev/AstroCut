@@ -94,7 +94,7 @@ pp.grid.resize(600, 400)
 pump()
 img = pp.grid.viewport().grab().toImage()
 r = pp.grid.visualItemRect(g)
-dark = sum(1 for x in range(r.right() - 40, r.right()) for y in range(r.top(), r.bottom())
+dark = sum(1 for x in range(r.left(), r.left() + 48) for y in range(r.top(), r.bottom())   # badge: bottom left
            if 0 <= x < img.width() and 0 <= y < img.height() and QImage.pixel(img, x, y) & 0xFFFFFF == 0xE8E8E8)
 pp.grid.viewport().grab().save(os.path.join(out, "t3_icons.png"))
 check(dark > 3, f"the badge is painted on the thumbnail ({dark} glyph pixels)")

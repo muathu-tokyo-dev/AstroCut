@@ -932,6 +932,7 @@ class MainWindow(QMainWindow):
         self.project_panel.importRequested.connect(self.import_dialog)
         self.project_panel.newItem.connect(self.new_item)
         self.source.insertRequested.connect(self._source_insert)
+        self.source.openRequested.connect(self.open_in_source)
         self.timeline.clipDoubleClicked.connect(self._clip_dbl)
         self.timeline.requestSpeedDialog.connect(self.speed_dialog)
         self.timeline.viewChanged.connect(self.timeline_panel.sync_scroll)
@@ -1273,7 +1274,7 @@ class MainWindow(QMainWindow):
         paths, _ = QFileDialog.getOpenFileNames(self, "Import Media", self.project_panel.last_folder(), MEDIA_FILTER)
         if paths:
             self.settings.setValue("media_dir", os.path.dirname(paths[0]))
-            self.s.import_files(paths)
+            self.s.import_files(paths, bin_name=self.project_panel.cur_bin)     # into the open bin
 
     def _fit_if_first(self, was_empty):
         if was_empty:

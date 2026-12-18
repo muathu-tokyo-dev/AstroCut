@@ -12,6 +12,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
+**Redesign giai đoạn 5** — Project panel kiểu Premiere Pro 2021: bin lồng nhau (lưu dạng đường dẫn trong `Project.bins`, định dạng dự án không đổi, dự án cũ mở được), mở bin tại chỗ + đường dẫn + Navigate Up, New Bin (Ctrl+/) và đổi tên tại chỗ ở mọi view, kéo item/bin vào bin (List/Icon/Freeform/nút New Bin; mỗi lần một bước undo), Explorer → bin, Clear Bin không xóa file, thẻ Icon mới (thời lượng, badge góc dưới trái), lọc loại, Sort Icons, phím panel thắng phím Timeline, kéo item sang Source Monitor, giữ lựa chọn/cuộn khi rebuild. Test `ui5` (t3 dò badge bên trái). Bộ 71 script đạt (FAILED SCRIPTS: 0, REG_SAME); ảnh offscreen 1366×768, 1600×900, 1920×1080.
+
 **Redesign giai đoạn 4** — Source và Program Monitor. Xem README, TECHNICAL_MAP và `ui2_test`. Kiểm tra Qt offscreen ở 1366×768 và 1600×930, gồm nhập timecode, đổi focus, zoom, undo sau khi kéo In/Out và menu khi thu hẹp panel. Bộ 70 script đạt (FAILED SCRIPTS: 0, REG_SAME). Chưa đánh giá độ trễ phát và đồng bộ âm thanh trên thiết bị thật.
 
 **Redesign giai đoạn 3** — Timeline, track, clip và transition. Xem README, TECHNICAL_MAP §6, test t1. Bộ 70 script đạt (FAILED SCRIPTS: 0, REG_SAME). Đã so màu giữa khung hình của preview và 4 bản H.264 cho Cross Dissolve tại 0%, 50%, 100%, 25% trước điểm cắt. Fade âm thanh vẫn độc lập theo đầu clip.
@@ -43,17 +45,18 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 - Live mix: stem pre-fader, fader/pan/automation/mute/solo/Mix áp trực tiếp; `livemix.keys` không chứa chúng.
 - Đã thử và hỏng: GPU scale trong FFmpeg (`scale_d3d11`, `vpp_qsv`) trên driver Intel của máy; `-ss` cho input lavfi; `apad` sau `amix`.
 
-## 5. Việc tiếp theo (theo thứ tự)
+## 5. Việc tiếp theo
 
-1. Theo kế hoạch redesign, phần tiếp theo là Source và Program Monitor khi người dùng yêu cầu.
-2. Tối ưu tiếp (đo trước, A/B xen kẽ ≥ 4 vòng — số đo trên laptop dao động ±10 %): ghép layer trên GPU (OpenGL) nếu đo thấy cần.
+Giai đoạn 5 xong (xem §3). Chưa có yêu cầu chốt phạm vi giai đoạn 6 — hỏi người dùng trước khi làm.
 
-**Tùy chọn (chưa ai yêu cầu):** Offline File (New Item), Pixel Aspect Ratio khác vuông, hiệu ứng Timecode, dạng sóng thật cho Bars and Tone trong Project, tiếng nest lên track audio, send/submix, nhiều layer trong một graphic, tracking xoay/scale, hai hàng nút transport, Button Editor "+" trên monitor. Giới hạn đã biết: TECHNICAL_MAP §10.
+**Giới hạn còn lại của Project panel (chưa làm, nêu khi báo cáo):** bin chỉ mở tại chỗ (chưa mở thành panel/tab riêng như mặc định của Premiere); chưa có New Search Bin, hộp Find, Automate to Sequence, khóa bin (read-only), nhãn màu tùy chọn cho từng item, sắp xếp tay trong Icon View, Copy/Paste item; sequence và New Item tạo khi đang mở một bin vẫn vào root (chỉ Import/thả file vào bin đang mở). Kéo thả mới kiểm tra bằng Qt offscreen, chưa thử chuột thật trên Windows.
+
+**Còn từ trước:** kéo dock trên nhiều màn hình thật, độ trễ phát và đồng bộ âm thanh, shuttle nhanh/ngược ở Source (hiện tắt tiếng), lần thu voice-over đầu bằng micro thật (hỏi trước). Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%). Tùy chọn cũ chưa được yêu cầu: Offline File (New Item), PAR khác vuông, hiệu ứng Timecode, dạng sóng thật cho Bars and Tone, tiếng nest lên track audio, send/submix, nhiều layer trong một graphic, tracking xoay/scale, hai hàng nút transport — xem TECHNICAL_MAP §10.
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 70 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 71 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

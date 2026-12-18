@@ -319,6 +319,41 @@ def new_id() -> str:
     return uuid.uuid4().hex[:10]
 
 
+# ---- Project panel bins. Nested bins are paths ("Footage/B-Roll") in the flat list Project.bins, and an item's
+# "bin" field holds the full path ("" = the project's root): the file format stays as it was.
+BIN_SEP = "/"
+
+
+def bin_parent(b: str) -> str:
+    return b.rpartition(BIN_SEP)[0]
+
+
+def bin_leaf(b: str) -> str:
+    return b.rpartition(BIN_SEP)[2]
+
+
+def bin_join(parent: str, name: str) -> str:
+    return f"{parent}{BIN_SEP}{name}" if parent else name
+
+
+def bin_within(b: str, root: str) -> bool:
+    """`b` is the bin `root` or inside it (any depth); every bin is within the root ""."""
+    return not root or b == root or b.startswith(root + BIN_SEP)
+
+
+def normalize_bins(bins) -> list[str]:
+    """Bins in order, without duplicates or empty names, each parent listed (an old "A/B" adds "A")."""
+    out: list[str] = []
+    for b in bins:
+        b = BIN_SEP.join(x.strip() for x in str(b).split(BIN_SEP) if x.strip())
+        parts = b.split(BIN_SEP) if b else []
+        for i in range(1, len(parts) + 1):
+            p = BIN_SEP.join(parts[:i])
+            if p not in out:
+                out.append(p)
+    return out
+
+
 def media_kind_from_ext(path: str) -> str | None:
     ext = os.path.splitext(path)[1].lower()
     if ext in VIDEO_EXT:
@@ -1140,7 +1175,7 @@ class Project:
             p._unpack(d, own=not copy)
             p.seqs = [{"id": p.seq_id, "name": "Sequence 01", "bin": ""}]
         p.media = {k: build(MediaInfo, v) for k, v in d.get("media", {}).items()}
-        p.bins = list(d.get("bins", []))
+        p.bins = normalize_bins(d.get("bins", []))
         p.subclips = cp(d.get("subclips", []))
         p.freeform = cp(d.get("freeform", {}))
         p.synthetics = cp(d.get("synthetics", []))

@@ -290,9 +290,41 @@ class SourceMonitor(QWidget):
     starting = pyqtSignal()
     insertRequested = pyqtSignal(str, float, float, str)   # path, in, out, mode
     loaded = pyqtSignal(str)                                # the clip's name (panel title "Source: <name>")
+    openRequested = pyqtSignal(str)        # a Project item dropped on the monitor (its key): open it here
+
+    # drag a clip from the Project panel onto the Source Monitor: it opens there (like Premiere)
+    PROJECT_MIME = "application/x-astrocut-project-items"
+
+    def _project_key(self, e) -> str | None:
+        md = e.mimeData()
+        if not md.hasFormat(self.PROJECT_MIME):
+            return None
+        keys = [k for k in bytes(md.data(self.PROJECT_MIME)).decode("utf-8").split("\n")
+                if k and not k.startswith(("bin:", "seq:"))]
+        return keys[0] if keys else None
+
+    def dragEnterEvent(self, e):
+        if self._project_key(e):
+            e.setDropAction(Qt.DropAction.CopyAction)
+            e.accept()
+        else:
+            e.ignore()
+
+    def dragMoveEvent(self, e):
+        self.dragEnterEvent(e)
+
+    def dropEvent(self, e):
+        k = self._project_key(e)
+        if not k:
+            e.ignore()
+            return
+        e.setDropAction(Qt.DropAction.CopyAction)
+        e.accept()
+        QTimer.singleShot(0, lambda: self.openRequested.emit(k))
 
     def __init__(self, assets=None):
         super().__init__()
+        self.setAcceptDrops(True)
         self.assets = assets
         self.media: MediaInfo | None = None
         self.reader = None

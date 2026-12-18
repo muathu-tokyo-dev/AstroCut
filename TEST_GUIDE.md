@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (70 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (71 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -37,6 +37,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | u1 | Đổi workspace không làm min-width cửa sổ tăng dần; monitor kéo xuống được ≥ 75% chiều cao; track mặc định gọn; tên track bị cắt dần |
 | | n5 | Focus và viền xanh với Shift+1…7, menu tab, phóng to và thu nhỏ, mở lại panel đúng nhóm, lưu và khôi phục workspace. Menu panel (chuột phải tiêu đề/tab/vùng trống, nút ≡: Maximize/Restore, Undock/Dock, Close, Close Other); Full Screen Program (Ctrl+`, Esc, ← →); đường giữa Video/Audio nằm giữa vùng track khi mở project |
 | | n6 | Keyboard Shortcuts: mọi lệnh menu + công cụ, phím phụ, trùng phím bị từ chối, Clear/Undo/Reset, lưu, cửa sổ mới nạp lại |
+| Project panel (redesign 5) | ui5 | Bin lồng nhau (dự án cũ mở được), New Bin/đổi tên tại chỗ (List + Icon, rỗng/trùng/"/"/Esc), mở bin tại chỗ, đường dẫn + Navigate Up, kéo item/bin vào bin (List, Icon, Freeform, nút New Bin), Explorer vào bin, một bước undo mỗi lần chuyển, Clear Bin (hỏi, giữ media đang dùng và sequence, không xóa file), giữ lựa chọn/cuộn qua rebuild và đổi view, lọc loại, Sort Icons, phím panel thắng phím Timeline, thả sang Source Monitor, lưu/mở lại, ảnh 1366 và 1920 |
 | UI cơ bản | ui2 / ui3 / ui4 | Thả file vào Project, chiều cao Timeline, zoom monitor, timecode, focus, J/K, kéo In/Out, Safe Margins, Button Editor, render bar; nhiều track âm thanh, chiều cao track, dạng sóng; Effect Controls (keyframe, đồ thị, scrub) |
 | Timeline & sửa | p2 | Patching, targeting, sync lock, Lift/Extract |
 | | m1 / m2 / m3 | Drag Video/Audio Only; thanh zoom timeline; công cụ (Track Select, Zoom, Rect/Ellipse, Pen) |

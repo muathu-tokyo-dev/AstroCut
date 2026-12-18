@@ -23,7 +23,7 @@ Kéo tiêu đề để ghép panel hoặc tách thành cửa sổ riêng. Viền
 
 | Panel | Chức năng |
 |---|---|
-| Project | Kho media, có Bin (thư mục), xem dạng lưới hoặc danh sách, tìm kiếm, tạo proxy, tạo mục mới (nền màu, lớp điều chỉnh, chữ, hình khối) |
+| Project | Kho media kiểu Premiere Pro 2021: Bin lồng nhau (tạo Ctrl+/, đổi tên tại chỗ F2/Enter, nhấp đúp mở bin ngay trong panel, đường dẫn bin + nút Navigate Up), kéo nhiều mục vào/ra bin (List, Icon, Freeform, thả lên nút New Bin), nhập file vào bin đang mở hoặc bin dưới chuột; List/Icon/Freeform (Ctrl+Page Up/Down, Shift+\\), thẻ Icon có thời lượng và badge loại, rê chuột để tua (Shift+H bật/tắt), cỡ thumbnail Shift+[ / ]; tìm kiếm + lọc theo loại (kính lúp), Sort Icons; kéo item sang Source Monitor; tạo proxy, tạo mục mới (nền màu, lớp điều chỉnh, chữ, hình khối). Clear Bin không bao giờ xóa file trên đĩa |
 | Source | Xem file gốc. Đặt điểm vào/ra (I/O), rồi chèn (,), ghi đè (.) hoặc kéo xuống timeline |
 | Program | Kết quả dựng. Kéo hình để di chuyển, kéo góc để đổi cỡ, vùng an toàn, xuất khung hình, chọn chất lượng xem trước, bật proxy |
 | Timeline | Track V/A/Phụ đề với khóa, ẩn/hiện, M/S. Có thanh công cụ, marker, In/Out, hút cạnh, đồng hồ âm thanh |

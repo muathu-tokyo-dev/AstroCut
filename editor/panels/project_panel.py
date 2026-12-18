@@ -6,17 +6,21 @@ import subprocess
 from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 
-from PyQt6.QtCore import QEvent, QMimeData, QObject, QPoint, QRect, QSize, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
-from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListView, QListWidget,
-                             QListWidgetItem, QMenu, QMessageBox, QSlider, QStackedWidget, QStyle, QStyledItemDelegate,
-                             QStyleOptionViewItem, QToolButton,
+import html
+from urllib.parse import quote, unquote
+
+from PyQt6.QtCore import (QEvent, QItemSelectionModel, QMimeData, QObject, QPoint, QRect, QSize, Qt, QTimer, QUrl,
+                          pyqtSignal)
+from PyQt6.QtGui import QActionGroup, QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PyQt6.QtWidgets import (QAbstractItemView, QButtonGroup, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListView,
+                             QListWidget, QListWidgetItem, QMenu, QMessageBox, QSlider, QStackedWidget, QStyle,
+                             QStyledItemDelegate, QToolButton,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import ffmpeg_utils as fu
 from .. import recent, seekproxy, tempfiles, theme
 from .. import synthetic as sy
-from ..model import MediaInfo, media_kind_from_ext
+from ..model import MediaInfo, bin_join, bin_leaf, bin_parent, bin_within, media_kind_from_ext
 from ..session import Session
 from ..timeline import MEDIA_MIME, WAVE_RATE, fmt_tc, wave_key
 
@@ -24,6 +28,11 @@ ROLE_PATH = Qt.ItemDataRole.UserRole
 ROLE_BIN = Qt.ItemDataRole.UserRole + 1
 ROLE_TIP = Qt.ItemDataRole.UserRole + 2
 ROLE_BADGE = Qt.ItemDataRole.UserRole + 5     # Icon / Freeform View: what the item is (small icon on the thumbnail)
+ROLE_NAME = Qt.ItemDataRole.UserRole + 6      # Icon / Freeform View: the name under the thumbnail
+ROLE_DUR = Qt.ItemDataRole.UserRole + 7       # … and the duration on it
+# a drag inside the Project panel carries the item keys ("bin:<path>" for a bin) besides MEDIA_MIME (Timeline)
+PROJECT_MIME = "application/x-astrocut-project-items"
+BIN_COLOR = "#e8a23c"      # Premiere's Mango: bins
 
 # List View columns; the editable ones map to MediaInfo / subclip fields (Name -> label / name)
 # stored in this order; shown like Premiere: Name, Frame Rate, Media Start, Media End, then the rest (SHOWN)
@@ -53,39 +62,126 @@ def audio_format(m) -> str:
     return f"{sr} Hz" + (f" - {channels_text(ch)}" if ch else "")
 
 
+TILE_PAD, NAME_H = 4, 22      # Icon / Freeform card: space above the thumbnail, name row under it
+
+
+def tile_rects(view, rect: QRect) -> tuple[QRect, QRect]:
+    """(thumbnail, name row) of an Icon / Freeform card drawn in `rect`."""
+    isz = view.iconSize()
+    tw, th = min(isz.width(), max(8, rect.width() - 4)), isz.height()
+    x = rect.x() + (rect.width() - tw) // 2
+    thumb = QRect(x, rect.y() + TILE_PAD, tw, th)
+    return thumb, QRect(x, thumb.bottom() + 4, tw, NAME_H - 4)
+
+
 class _BadgeDelegate(QStyledItemDelegate):
-    """Icon / Freeform View: a small type icon at the bottom right of each thumbnail (audio only, video with
-    sound, sequence, item…)."""
+    """Icon / Freeform View card, like Premiere: the thumbnail (letterboxed on black), type badges at its bottom
+    left (audio only, video with sound, sequence, item…), the duration at its bottom right, the name under it;
+    a blue frame when selected, a lighter card under the mouse or under a drag. Bins are a big folder. The name
+    is renamed in place (F2 / Enter)."""
+    panel = None
+
+    def sizeHint(self, option, index):
+        w = option.widget
+        isz = w.iconSize() if w is not None else QSize(150, 84)
+        return QSize(isz.width() + 12, isz.height() + TILE_PAD + NAME_H + 4)
 
     def paint(self, painter, option, index):
-        super().paint(painter, option, index)
-        kind = index.data(ROLE_BADGE)
-        if not kind or kind not in BADGES:
-            return
-        opt = QStyleOptionViewItem(option)
-        self.initStyleOption(opt, index)
-        w = opt.widget
-        if w is None:
-            return
-        r = w.style().subElementRect(
-            QStyle.SubElement.SE_ItemViewItemDecoration, opt, w)
-        if opt.icon.isNull() or r.isEmpty():
-            return
-        sz = opt.icon.actualSize(opt.decorationSize)
-        ix = r.x() + (r.width() - sz.width()) // 2
-        iy = r.y() + (r.height() - sz.height()) // 2
-        names = BADGES[kind]
-        g = 14
-        bw, bh = len(names) * g + 4, g + 4
-        bx, by = ix + sz.width() - bw - 3, iy + sz.height() - bh - 3
+        view = option.widget
+        if view is None:
+            return super().paint(painter, option, index)
+        r = option.rect
+        thumb, name_r = tile_rects(view, r)
+        st = option.state
+        sel = bool(st & QStyle.StateFlag.State_Selected)
+        hover = bool(st & QStyle.StateFlag.State_MouseOver)
+        hint = index.data(ROLE_PATH) is not None and getattr(view, "_hint_key", None) == index.data(ROLE_PATH)
+        is_bin = index.data(ROLE_BIN) is not None
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 170))
-        painter.drawRoundedRect(bx, by, bw, bh, 3, 3)
-        for k, name in enumerate(names):
-            painter.drawPixmap(bx + 2 + k * g, by + 2, theme.icon(name, g, "#e8e8e8").pixmap(g, g))
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        if hover or hint:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#2e2e2e" if not hint else "#33404d"))
+            painter.drawRoundedRect(r.adjusted(1, 1, -1, -1), 4, 4)
+        fg = index.data(Qt.ItemDataRole.ForegroundRole)
+        offline = fg is not None and QColor(fg.color() if hasattr(fg, "color") else fg).name() == QColor(OFFLINE_TEXT).name()
+        if is_bin:
+            s = int(min(thumb.width(), thumb.height()) * 0.78)
+            pm = theme.icon("folder", s, BIN_COLOR).pixmap(s, s)
+            painter.drawPixmap(thumb.x() + (thumb.width() - s) // 2, thumb.y() + (thumb.height() - s) // 2, pm)
+        else:
+            painter.fillRect(thumb, QColor("#3a1512" if offline else "#101010"))
+            icon = index.data(Qt.ItemDataRole.DecorationRole)
+            if isinstance(icon, QIcon) and not icon.isNull():
+                big = max(icon.availableSizes() or [QSize(32, 32)], key=lambda z: z.width())
+                if max(big.width(), big.height()) >= 96:     # a picture: fill the thumbnail, keep its shape
+                    pm = icon.pixmap(big)
+                    pm = pm.scaled(thumb.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                                   Qt.TransformationMode.SmoothTransformation)
+                else:                       # a type glyph (no picture yet, generated items): small, centered
+                    s = min(48, thumb.height() - 8)
+                    pm = icon.pixmap(QSize(s, s))
+                    pm = pm.scaled(s, s, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                painter.drawPixmap(thumb.x() + (thumb.width() - pm.width()) // 2,
+                                   thumb.y() + (thumb.height() - pm.height()) // 2, pm)
+            g = 14
+            names = BADGES.get(index.data(ROLE_BADGE) or "", ())
+            if names:
+                bw, bh = len(names) * g + 4, g + 4
+                bx, by = thumb.x() + 3, thumb.bottom() - bh - 2
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(0, 0, 0, 170))
+                painter.drawRoundedRect(bx, by, bw, bh, 3, 3)
+                for k, name in enumerate(names):
+                    painter.drawPixmap(bx + 2 + k * g, by + 2, theme.icon(name, g, "#e8e8e8").pixmap(g, g))
+            dur = index.data(ROLE_DUR) or ""
+            if dur:
+                f = painter.font()
+                f.setPixelSize(10)
+                painter.setFont(f)
+                fm = painter.fontMetrics()
+                dw = fm.horizontalAdvance(dur) + 8
+                dr = QRect(thumb.right() - dw - 2, thumb.bottom() - 17, dw, 15)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(0, 0, 0, 170) if not offline else QColor(OFFLINE_TEXT))
+                painter.drawRoundedRect(dr, 3, 3)
+                painter.setPen(QColor("#f0f0f0"))
+                painter.drawText(dr, Qt.AlignmentFlag.AlignCenter, dur)
+                painter.setFont(option.font)
+        if sel:
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(theme.PLAYHEAD), 2))
+            painter.drawRoundedRect(thumb.adjusted(-1, -1, 1, 1), 3, 3)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(theme.SELECTION))
+            painter.drawRoundedRect(name_r.adjusted(-2, 0, 2, 0), 3, 3)
+        name = index.data(ROLE_NAME) or (index.data(Qt.ItemDataRole.DisplayRole) or "").split("\n")[0]
+        painter.setPen(QColor(OFFLINE_TEXT) if offline else QColor(theme.TEXT_BRIGHT if sel else theme.TEXT))
+        painter.setFont(option.font)
+        painter.drawText(name_r.adjusted(2, 0, -2, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                         painter.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, max(8, name_r.width() - 4)))
         painter.restore()
+
+    # ---- rename in place
+    def createEditor(self, parent, option, index):
+        e = QLineEdit(parent)
+        e.setObjectName("RenameEditor")
+        return e
+
+    def setEditorData(self, editor, index):
+        editor.setText(index.data(ROLE_NAME) or "")
+        editor.selectAll()
+
+    def updateEditorGeometry(self, editor, option, index):
+        view = option.widget
+        if view is not None:
+            editor.setGeometry(tile_rects(view, option.rect)[1].adjusted(-2, -2, 2, 2))
+
+    def setModelData(self, editor, model, index):
+        key, text = index.data(ROLE_PATH), editor.text()
+        if self.panel is not None and key and text.strip() != (index.data(ROLE_NAME) or ""):
+            QTimer.singleShot(0, lambda: self.panel.apply_rename(key, text))
 SCRUB_FRAMES = 20
 THUMB_MIN, THUMB_MAX = 80, 300      # Icon View thumbnail width range (slider)
 VIEW_ICON, VIEW_LIST, VIEW_FREE = 0, 1, 2
@@ -251,31 +347,94 @@ def dropped_files(md) -> list[str]:
 
 
 class _FileDrop:
-    """Accept files dragged in from File Explorer (calls self.on_files(paths))."""
+    """Drops on a Project view: files from File Explorer are imported (into the bin under the mouse, else the
+    open bin: self.on_files(paths, bin)); Project items and bins dragged inside the panel move into the bin
+    under the mouse (List View: also into the bin of the row under it, or the open bin on empty space).
+    The bin under a drag is highlighted (`_hint_key`)."""
     on_files = None
+    panel = None
+    _hint_key = None
 
     def _ext(self, e):
         md = e.mimeData()
-        return md.hasUrls() and not md.hasFormat(MEDIA_MIME)
+        return md.hasUrls() and not md.hasFormat(MEDIA_MIME) and not md.hasFormat(PROJECT_MIME)
+
+    def _internal(self, e):
+        return self.panel is not None and e.mimeData().hasFormat(PROJECT_MIME)
+
+    def _key_at(self, pos):
+        it = self.itemAt(pos)
+        if it is None:
+            return None
+        return it.data(0, ROLE_PATH) if isinstance(it, QTreeWidgetItem) else it.data(ROLE_PATH)
+
+    def drop_bin_at(self, pos) -> str | None:
+        """The bin a drop at `pos` goes into; None = not a bin drop (Icon / Freeform View: only on a bin)."""
+        k = self._key_at(pos)
+        return k[4:] if k and k.startswith("bin:") else None
+
+    def _set_hint(self, key):
+        if key != self._hint_key:
+            self._hint_key = key
+            self.viewport().update()
+
+    def _drag_keys(self, e) -> list[str]:
+        return [k for k in bytes(e.mimeData().data(PROJECT_MIME)).decode("utf-8").split("\n") if k]
 
     def dragEnterEvent(self, e):
+        if self._ext(e) or self._internal(e):
+            e.setDropAction(Qt.DropAction.CopyAction)
+            e.accept()
+            self.dragMoveEvent(e)
+        else:
+            e.ignore()
+
+    def dragMoveEvent(self, e):
+        pos = e.position().toPoint()
         if self._ext(e):
+            b = self.drop_bin_at(pos)
+            self._set_hint("bin:" + b if b else None)
+            e.setDropAction(Qt.DropAction.CopyAction)
+            e.accept()
+            return
+        if not self._internal(e):
+            e.ignore()
+            return
+        b = self.drop_bin_at(pos)
+        keys = self._drag_keys(e)
+        ok = b is not None and not any(k.startswith("bin:") and bin_within(b, k[4:]) for k in keys) and \
+            ("bin:" + b) not in keys
+        self._set_hint("bin:" + b if ok and b else None)
+        if ok:
             e.setDropAction(Qt.DropAction.CopyAction)
             e.accept()
         else:
             e.ignore()
 
-    def dragMoveEvent(self, e):
-        self.dragEnterEvent(e)
+    def dragLeaveEvent(self, e):
+        self._set_hint(None)
 
     def dropEvent(self, e):
-        if not self._ext(e):
+        self._set_hint(None)
+        pos = e.position().toPoint()
+        if self._ext(e):
+            e.setDropAction(Qt.DropAction.CopyAction)
+            e.accept()
+            if self.on_files:
+                self.on_files(dropped_files(e.mimeData()), self.drop_bin_at(pos))
+            return
+        if not self._internal(e):
             e.ignore()
             return
+        b = self.drop_bin_at(pos)
+        if b is None:
+            e.ignore()
+            return
+        # never a MoveAction: the view would delete the dragged rows itself after the drag
         e.setDropAction(Qt.DropAction.CopyAction)
         e.accept()
-        if self.on_files:
-            self.on_files(dropped_files(e.mimeData()))
+        keys = self._drag_keys(e)
+        QTimer.singleShot(0, lambda: self.panel.drop_into_bin(keys, b))
 
 
 def _drag_line(project, key: str) -> str:
@@ -287,8 +446,9 @@ def _drag_line(project, key: str) -> str:
 OFFLINE_TEXT = "#ff6b5e"     # Project item names of Media Offline files
 
 # label colors by type: a thin stripe at the start of each List View row (like Premiere)
-LABEL_COLORS = {"Video": "#5b7be8", "Audio": "#2fb5a0", "Image": "#b07ad8", "Sequence": "#3fbf4a",
-                "Subclip": "#e0a040", "Bin": "#c8a040", **{n: "#a68be0" for n, _ in sy.TYPES.values()}}
+# (Premiere's defaults: Video Violet, Audio Caribbean, Still Lavender, Sequence Forest, Bin Mango)
+LABEL_COLORS = {"Video": theme.LABELS["Violet"], "Audio": theme.LABELS["Caribbean"], "Image": theme.LABELS["Lavender"],
+                "Sequence": theme.LABELS["Forest"], "Subclip": theme.LABELS["Iris"], "Bin": BIN_COLOR, **{n: "#a68be0" for n, _ in sy.TYPES.values()}}
 
 
 def synthetic_thumb(it: dict, w: int = 96, h: int = 54) -> QPixmap:
@@ -327,22 +487,36 @@ def label_color(kind: str) -> str | None:
 class _Tree(_FileDrop, QTreeWidget):
     project = None      # callable returning the Project (set by ProjectPanel)
 
+    def drop_bin_at(self, pos) -> str | None:
+        """List View: onto a bin row = into it; onto an item = into its bin; empty space = the open bin."""
+        if self.panel is None:
+            return None
+        k = self._key_at(pos)
+        if k is None:
+            return self.panel.cur_bin
+        if k.startswith("bin:"):
+            return k[4:]
+        b = self.panel.s.item_bin(k)
+        return b if b is not None else self.panel.cur_bin
+
     def drawRow(self, painter, option, index):
         super().drawRow(painter, option, index)
         col = label_color(index.siblingAtColumn(1).data())
         if col:
             r = option.rect
             painter.fillRect(r.x(), r.y() + 2, 4, r.height() - 4, QColor(col))
+        if self._hint_key is not None and index.siblingAtColumn(0).data(ROLE_PATH) == self._hint_key:
+            painter.save()
+            painter.setPen(QPen(QColor(theme.PLAYHEAD), 1))
+            painter.drawRect(option.rect.adjusted(0, 0, -1, -1))
+            painter.restore()
 
     def mimeData(self, items):
-        md = QMimeData()
-        pr = self.project() if self.project else None
-        paths = [_drag_line(pr, i.data(0, ROLE_PATH)) for i in items if i.data(0, ROLE_PATH)]
-        md.setData(MEDIA_MIME, "\n".join(paths).encode("utf-8"))
-        return md
+        keys = [i.data(0, ROLE_PATH) for i in items if i.data(0, ROLE_PATH)]
+        return self.panel.mime_for(keys) if self.panel is not None else QMimeData()
 
     def mimeTypes(self):
-        return [MEDIA_MIME]
+        return [MEDIA_MIME, PROJECT_MIME]
 
 
 class _Grid(_FileDrop, QListWidget):
@@ -357,7 +531,7 @@ class _Grid(_FileDrop, QListWidget):
         if it is None:
             self.scrub_cb(self, None, 0.0)
             return
-        r = self.visualItemRect(it)
+        r = tile_rects(self, self.visualItemRect(it))[0]       # across the thumbnail, like Premiere
         self.scrub_cb(self, it, (e.position().x() - r.x()) / max(1, r.width()))
 
     def leaveEvent(self, e):
@@ -366,18 +540,23 @@ class _Grid(_FileDrop, QListWidget):
             self.scrub_cb(self, None, 0.0)
 
     def mimeData(self, items):
-        md = QMimeData()
-        pr = self.project() if self.project else None
-        md.setData(MEDIA_MIME, "\n".join(_drag_line(pr, i.data(ROLE_PATH)) for i in items).encode("utf-8"))
-        return md
+        keys = [i.data(ROLE_PATH) for i in items if i.data(ROLE_PATH)]
+        return self.panel.mime_for(keys) if self.panel is not None else QMimeData()
 
     def mimeTypes(self):
-        return [MEDIA_MIME]
+        return [MEDIA_MIME, PROJECT_MIME]
 
 
 class _Free(_Grid):
     """Freeform View: cards placed anywhere; moving one inside the view keeps it where it is dropped."""
     moved_cb = None
+
+    def _onto_bin(self, e) -> bool:
+        """A card of this view dragged onto a bin card (not one of the dragged ones): goes into that bin."""
+        if not self._internal(e):
+            return False
+        b = self.drop_bin_at(e.position().toPoint())
+        return b is not None and ("bin:" + b) not in self._drag_keys(e)
 
     def dragEnterEvent(self, e):
         if e.source() is self:
@@ -386,13 +565,15 @@ class _Free(_Grid):
             super().dragEnterEvent(e)
 
     def dragMoveEvent(self, e):
-        if e.source() is self:
+        if e.source() is self and not self._onto_bin(e):
+            self._set_hint(None)
             QListWidget.dragMoveEvent(self, e)
         else:
             super().dragMoveEvent(e)
 
     def dropEvent(self, e):
-        if e.source() is self:
+        if e.source() is self and not self._onto_bin(e):
+            self._set_hint(None)
             QListWidget.dropEvent(self, e)
             if self.moved_cb:
                 self.moved_cb()
@@ -498,6 +679,39 @@ class _Free(_Grid):
         super().mouseDoubleClickEvent(e)
 
 
+class _NewBinButton(QToolButton):
+    """New Bin button: Project items dropped on it go into a new bin (like Premiere)."""
+    panel = None
+
+    def __init__(self):
+        super().__init__()
+        self.setAcceptDrops(True)
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasFormat(PROJECT_MIME):
+            e.setDropAction(Qt.DropAction.CopyAction)
+            e.accept()
+        else:
+            e.ignore()
+
+    def dropEvent(self, e):
+        if not e.mimeData().hasFormat(PROJECT_MIME) or self.panel is None:
+            e.ignore()
+            return
+        e.setDropAction(Qt.DropAction.CopyAction)
+        e.accept()
+        keys = [k for k in bytes(e.mimeData().data(PROJECT_MIME)).decode("utf-8").split("\n") if k]
+        QTimer.singleShot(0, lambda: self.panel.new_bin(keys))
+
+
+FILTERS = [("all", "All Items"), ("video", "Video"), ("audio", "Audio"), ("image", "Still Images"),
+           ("sequence", "Sequences"), ("subclip", "Subclips"), ("item", "Generated Items"), ("offline", "Offline Media")]
+SORTS = [("user", "User Order"), ("name", "Name"), ("type", "Media Type"), ("duration", "Duration"),
+         ("rate", "Frame Rate")]
+NAV_KEYS = {Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Home, Qt.Key.Key_End,
+            Qt.Key.Key_PageUp, Qt.Key.Key_PageDown}
+
+
 class _MetaDelegate(QStyledItemDelegate):
     """Only the metadata columns of the List View can be edited."""
 
@@ -525,13 +739,33 @@ class ProjectPanel(QWidget):
         pl = QHBoxLayout(prow)
         pl.setContentsMargins(8, 5, 8, 1)
         pl.setSpacing(6)
+        # Navigate Up (shown inside a bin), like Premiere's folder-up arrow before the path
+        self.up_btn = QToolButton()
+        self.up_btn.setObjectName("BrowseButton")
+        self.up_btn.setIcon(theme.icon("folder_up", 16, "#c8c8c8"))
+        self.up_btn.setToolTip("Navigate Up: back to the bin this one is in")
+        self.up_btn.clicked.connect(self.go_up)
+        self.up_btn.hide()
+        pl.addWidget(self.up_btn)
         pic = QLabel()
         pic.setPixmap(theme.icon("filmstrip", 14, "#9a9a9a").pixmap(14, 14))
         pl.addWidget(pic)
         self.proj_name = QLabel("Untitled")
         self.proj_name.setObjectName("Dim")
-        pl.addWidget(self.proj_name, 1)
+        pl.addWidget(self.proj_name)
+        # the open bin's path: "› Footage › B-Roll" (each part a link back to that bin)
+        self.bin_path = QLabel("")
+        self.bin_path.setObjectName("BinPath")
+        self.bin_path.setTextFormat(Qt.TextFormat.RichText)
+        self.bin_path.linkActivated.connect(lambda h: self.open_bin(unquote(h[4:]) if h.startswith("bin:") else ""))
+        pl.addWidget(self.bin_path, 1)
         v.addWidget(prow)
+        self.cur_bin = ""             # the bin open in the panel ("" = the project's root)
+        self._expanded: set[str] = set()    # List View: bins opened with their arrow
+        st = recent.settings()
+        self.type_filter = str(st.value("project_filter", "all") or "all")
+        self.icon_sort = str(st.value("project_icon_sort", "user") or "user")
+        self.hover_scrub = str(st.value("project_hover_scrub", "true")).lower() not in ("false", "0")
         top = QWidget()
         tl = QHBoxLayout(top)
         tl.setContentsMargins(6, 3, 6, 4)
@@ -539,7 +773,11 @@ class ProjectPanel(QWidget):
         self.count.setObjectName("Dim")
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search…")
-        self.search.addAction(theme.icon("search", 16), QLineEdit.ActionPosition.LeadingPosition)
+        self.search.setClearButtonEnabled(True)
+        # the magnifier opens the filter menu (which kinds of item to show), like Premiere's search field
+        self._search_act = self.search.addAction(theme.icon("search", 16), QLineEdit.ActionPosition.LeadingPosition)
+        self._search_act.setToolTip("Filter: show only one kind of item")
+        self._search_act.triggered.connect(self._show_filter_menu)
         self.search.setMaximumWidth(260)
         self.search.textChanged.connect(self.rebuild)
         tl.addWidget(self.search, 1)
@@ -566,6 +804,10 @@ class ProjectPanel(QWidget):
         self._in_item_change = False
         self.tree = _Tree()
         self.tree.project = lambda: self.s.project
+        self.tree.panel = self
+        self.tree.setExpandsOnDoubleClick(False)       # double-click opens the bin, the arrow expands it
+        self.tree.itemExpanded.connect(lambda it: self._bin_expanded(it, True))
+        self.tree.itemCollapsed.connect(lambda it: self._bin_expanded(it, False))
         self.tree.setHeaderLabels(COLUMNS)
         for vis, logical in enumerate(SHOWN):        # Name, Frame Rate, Media Start, Media End, …
             self.tree.header().moveSection(self.tree.header().visualIndex(logical), vis)
@@ -589,12 +831,14 @@ class ProjectPanel(QWidget):
         self.tree.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
         self.tree.setAcceptDrops(True)
         self.tree.on_files = self.import_dropped
+        self.tree.setMouseTracking(True)
         self.tree.itemDoubleClicked.connect(self._dbl_tree)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._menu)
 
         self.grid = _Grid()
         self.grid.project = lambda: self.s.project
+        self.grid.panel = self
         self.grid.setViewMode(QListWidget.ViewMode.IconMode)
         self.grid.setIconSize(QSize(150, 84))
         self.grid.setGridSize(QSize(166, 124))
@@ -606,12 +850,13 @@ class ProjectPanel(QWidget):
         self.grid.setAcceptDrops(True)
         self.grid.viewport().setAcceptDrops(True)   # setMovement(Static) switches viewport drops off
         self.grid.on_files = self.import_dropped
-        self.grid.itemDoubleClicked.connect(lambda it: self.openInSource.emit(it.data(ROLE_PATH)))
+        self.grid.itemDoubleClicked.connect(lambda it: self.open_key(it.data(ROLE_PATH)))
         self.grid.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.grid.customContextMenuRequested.connect(self._menu)
         self.grid.setMouseTracking(True)
         self.grid.scrub_cb = self._scrub
         self.grid.setItemDelegate(_BadgeDelegate(self.grid))
+        self.grid.setSpacing(0)
 
         self.free = _Free()
         self.free.project = lambda: self.s.project
@@ -623,8 +868,12 @@ class ProjectPanel(QWidget):
         self.free.setSpacing(6)
         self.free.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.free.setItemDelegate(_BadgeDelegate(self.free))
+        for view in (self.grid, self.free):
+            view.itemDelegate().panel = self
+            view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)    # F2 / Enter (eventFilter)
+            view.setUniformItemSizes(False)
         for view in (self.tree, self.grid, self.free):
-            view.installEventFilter(self)       # Delete / Shift+Delete (eventFilter)
+            view.installEventFilter(self)       # the panel's keys (eventFilter)
         self.free.setDragEnabled(True)
         self.free.setAcceptDrops(True)
         self.free.viewport().setAcceptDrops(True)
@@ -633,7 +882,7 @@ class ProjectPanel(QWidget):
         self.free.on_files = self.import_dropped
         self.free.moved_cb = self.save_freeform
         self.free.panel = self
-        self.free.itemDoubleClicked.connect(lambda it: self.openInSource.emit(it.data(ROLE_PATH)))
+        self.free.itemDoubleClicked.connect(lambda it: self.open_key(it.data(ROLE_PATH)))
         self.free.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.free.customContextMenuRequested.connect(self._menu)
         self.free.setMouseTracking(True)
@@ -652,20 +901,26 @@ class ProjectPanel(QWidget):
         bl.setContentsMargins(4, 2, 4, 2)
         bl.setSpacing(2)
 
-        def tb(ic, tip, fn):
-            b = QToolButton()
+        def tb(ic, tip, fn, cls=QToolButton):
+            b = cls()
             b.setIcon(theme.icon(ic, 18))
             b.setToolTip(tip)
             b.clicked.connect(fn)
             bl.addWidget(b)
             return b
-        tb("list", "List View", lambda: self.set_view(VIEW_LIST))
-        tb("grid", "Icon View (hover over a clip to scrub it)", lambda: self.set_view(VIEW_ICON))
-        tb("freeform", "Freeform View (arrange clips anywhere)", lambda: self.set_view(VIEW_FREE))
+        # List / Icon / Freeform: one is lit (the current view), like Premiere's bottom bar
+        self.view_buttons = QButtonGroup(self)
+        for view, ic, tip in ((VIEW_LIST, "list", "List View (Ctrl+Page Up)"),
+                              (VIEW_ICON, "grid", "Icon View (Ctrl+Page Down) — hover over a clip to scrub it"),
+                              (VIEW_FREE, "freeform", "Freeform View — arrange clips anywhere")):
+            b = tb(ic, tip, lambda _=False, v=view: self.set_view(v))
+            b.setCheckable(True)
+            b.setObjectName("ViewButton")
+            self.view_buttons.addButton(b, view)
         self.thumb_size = QSlider(Qt.Orientation.Horizontal)
         self.thumb_size.setRange(THUMB_MIN, THUMB_MAX)
         self.thumb_size.setFixedWidth(90)
-        self.thumb_size.setToolTip("Thumbnail size (Icon and Freeform View)")
+        self.thumb_size.setToolTip("Thumbnail size (Icon and Freeform View) — Shift+[ / Shift+]")
         try:
             w0 = int(recent.settings().value("project_thumb", 150))
         except (TypeError, ValueError):
@@ -675,8 +930,15 @@ class ProjectPanel(QWidget):
         bl.addSpacing(6)
         bl.addWidget(self.thumb_size)
         bl.addStretch(1)
-        tb("export", "Import Media (Ctrl+I)", self.importRequested.emit)
-        tb("folder", "New Bin", self.new_bin)
+        # Sort Icons (Icon View): User Order, Name, Media Type, Duration, Frame Rate
+        self.sort_btn = tb("sort", "Sort Icons", lambda: None)
+        self.sort_btn.setMenu(self._sort_menu())
+        self.sort_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        tb("import", "Import Media (Ctrl+I)", self.importRequested.emit)
+        # New Bin (Ctrl+/); drop Project items on it: a new bin holding them
+        self.new_bin_btn = tb("folder_new", "New Bin (Ctrl+/)\nDrop items here to put them in a new bin",
+                              lambda: self.new_bin(), cls=_NewBinButton)
+        self.new_bin_btn.panel = self
         b = tb("new", "New Item", lambda: None)
         b.setMenu(self.new_item_menu(b))
         b.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -684,22 +946,27 @@ class ProjectPanel(QWidget):
            lambda: self.remove_selected())
         v.addWidget(bottom)
 
-        sc = QShortcut(QKeySequence("Shift+P"), self)
-        sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        sc.activated.connect(lambda: self.set_poster_frame())
+        for keys, fn in (("Shift+P", lambda: self.set_poster_frame()), ("Ctrl+/", lambda: self.new_bin()),
+                         ("Ctrl+F", self.focus_search)):
+            sc = QShortcut(QKeySequence(keys), self)
+            sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            sc.activated.connect(fn)
         self.set_thumb_size(self.thumb_size.value(), save=False)
         try:          # List View unless the user picked another view last time
             view = int(recent.settings().value("project_view", VIEW_LIST))
         except (TypeError, ValueError):
             view = VIEW_LIST
         self.stack.setCurrentIndex(view if view in (VIEW_ICON, VIEW_LIST, VIEW_FREE) else VIEW_LIST)
+        self.view_buttons.button(self.stack.currentIndex()).setChecked(True)
+        self.sort_btn.setEnabled(self.stack.currentIndex() == VIEW_ICON)
+        self._update_filter_look()
         self.tree.setIndentation(14)
         session.mediaAdded.connect(lambda m: (self.assets.request(m), self.rebuild()))
         session.batchDone.connect(self._on_batch_done)
         session.projectReset.connect(self._on_reset)
         session.sequencesChanged.connect(self._on_sequences)
         session.offlineChanged.connect(self.rebuild)
-        session.itemsChanged.connect(self.rebuild)
+        session.itemsChanged.connect(self._on_sequences)       # (bins too; a rename typed in place: later)
         assets.updated.connect(self._refresh_icon)
         assets.scrubReady.connect(self._on_scrub_ready)
 
@@ -724,25 +991,253 @@ class ProjectPanel(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(self.last_folder()))
 
     def set_view(self, view: int):
+        """List / Icon / Freeform View; the selection stays (by item)."""
+        keys = self.selected_keys()
         self.stack.setCurrentIndex(view)
         recent.settings().setValue("project_view", view)
+        b = self.view_buttons.button(view)
+        if b is not None:
+            b.setChecked(True)
+        self.sort_btn.setEnabled(view == VIEW_ICON)
+        self._select_keys(keys)
         self.update_count()
 
-    def rename_item(self, key: str):
-        """Rename a sequence, subclip, bin or clip name (List View edits in place, like F2)."""
-        if self.stack.currentIndex() == VIEW_LIST:
-            for it in self._all_tree_items():
-                if it.data(0, ROLE_PATH) == key:
-                    self.tree.setCurrentItem(it)
-                    self.tree.editItem(it, 0)
-                    return
+    def toggle_view(self):
+        """Shift+\\: List View <-> Icon View."""
+        self.set_view(VIEW_ICON if self.stack.currentIndex() == VIEW_LIST else VIEW_LIST)
+
+    def step_thumb(self, d: int):
+        """Shift+[ / Shift+]: smaller / larger thumbnails."""
+        self.thumb_size.setValue(self.thumb_size.value() + d * 30)
+
+    def toggle_hover_scrub(self, on: bool | None = None):
+        """Shift+H: hover scrub on / off (Icon and Freeform View)."""
+        self.hover_scrub = (not self.hover_scrub) if on is None else bool(on)
+        recent.settings().setValue("project_hover_scrub", "true" if self.hover_scrub else "false")
+        if not self.hover_scrub:
+            self._end_scrub()
+        self.s.message.emit(f"Hover Scrub {'on' if self.hover_scrub else 'off'}", 2500)
+
+    def focus_search(self):
+        self.search.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self.search.selectAll()
+
+    # ---- filter (magnifier menu) and icon order
+    def _filter_menu(self) -> QMenu:
+        m = QMenu(self)
+        grp = QActionGroup(m)
+        for k, label in FILTERS:
+            a = m.addAction(label, lambda k=k: self.set_filter(k))
+            a.setCheckable(True)
+            a.setChecked(self.type_filter == k)
+            grp.addAction(a)
+        self._last_filter_menu = m
+        return m
+
+    def _show_filter_menu(self):
+        self._filter_menu().exec(self.search.mapToGlobal(QPoint(0, self.search.height())))
+
+    def set_filter(self, f: str):
+        self.type_filter = f if f in dict(FILTERS) else "all"
+        recent.settings().setValue("project_filter", self.type_filter)
+        self._update_filter_look()
+        self.rebuild()
+
+    def _update_filter_look(self):
+        on = self.type_filter != "all"
+        self._search_act.setIcon(theme.icon("search", 16, theme.PLAYHEAD if on else theme.TEXT))
+        self.search.setPlaceholderText(f"Search in {dict(FILTERS)[self.type_filter]}…" if on else "Search…")
+
+    def _sort_menu(self) -> QMenu:
+        m = QMenu(self)
+        grp = QActionGroup(m)
+        self._sort_actions = {}
+        for k, label in SORTS:
+            a = m.addAction(label, lambda k=k: self.set_icon_sort(k))
+            a.setCheckable(True)
+            a.setChecked(self.icon_sort == k)
+            grp.addAction(a)
+            self._sort_actions[k] = a
+        return m
+
+    def set_icon_sort(self, k: str):
+        self.icon_sort = k if k in dict(SORTS) else "user"
+        recent.settings().setValue("project_icon_sort", self.icon_sort)
+        for key, a in self._sort_actions.items():
+            a.setChecked(key == self.icon_sort)
+        self.rebuild()
+
+    def _type_ok(self, key: str, m) -> bool:
+        f = self.type_filter
+        if f == "all":
+            return True
+        if f == "offline":
+            return self.is_offline_key(key)
+        kind = ("sequence" if key.startswith("seq:") else "item" if key.startswith("syn:") else
+                "subclip" if key.startswith("sub:") else m.kind)
+        return kind == f
+
+    # ---- bins: open in place, navigate up, move, new
+    def open_bin(self, path: str) -> bool:
+        """Show a bin's contents in the panel (in place); "" = the project's root."""
+        if path and path not in self.s.project.bins:
+            return False
+        if path != self.cur_bin:
+            self.cur_bin = path
+            self.rebuild()
+        return True
+
+    def go_up(self):
+        """Navigate Up: the bin this one is in; the bin we came out of is selected."""
+        if not self.cur_bin:
+            return
+        was = self.cur_bin
+        self.open_bin(bin_parent(was))
+        self._select_keys(["bin:" + was])
+
+    def open_key(self, key: str | None):
+        """Double-click: a bin opens in place, a sequence in the Timeline, a clip in the Source Monitor."""
+        if not key:
+            return
+        if key.startswith("bin:"):
+            self.open_bin(key[4:])
+        else:
+            self.openInSource.emit(key)
+
+    def _bin_expanded(self, it, on: bool):
+        if self._building:
+            return
+        k = it.data(0, ROLE_PATH) or ""
+        if k.startswith("bin:"):
+            (self._expanded.add if on else self._expanded.discard)(k[4:])
+
+    def _bin_items(self, b: str) -> list[str]:
+        """Items in a bin (any depth), by name: what dragging the bin to the Timeline puts there."""
+        names = {k: (n or "").lower() for k, _, n, *_ in self._entries()}
+        return sorted((k for k in self.s.item_keys() if self.s.item_bin(k) and bin_within(self.s.item_bin(k), b)),
+                      key=lambda k: names.get(k, k))
+
+    def mime_for(self, keys) -> QMimeData:
+        """Drag data: MEDIA_MIME (the Timeline; a bin brings what is in it) + the keys (moves inside the panel)."""
+        md = QMimeData()
         pr = self.s.project
-        if key.startswith("seq:"):
-            m = pr.seq_meta(key[4:])
-            if m is not None:
-                name, ok = QInputDialog.getText(self, "Rename", "Name:", text=m["name"])
-                if ok:
-                    self.s.rename_sequence(key[4:], name)
+        lines = []
+        for k in keys:
+            lines += [_drag_line(pr, x) for x in (self._bin_items(k[4:]) if k.startswith("bin:") else [k])]
+        lines = list(dict.fromkeys(x for x in lines if x))
+        if lines:
+            md.setData(MEDIA_MIME, "\n".join(lines).encode("utf-8"))
+        md.setData(PROJECT_MIME, "\n".join(keys).encode("utf-8"))
+        return md
+
+    def drop_into_bin(self, keys, b: str) -> int:
+        """Move Project items / bins (keys) into bin `b` ("" = root): one undo step. Returns how many moved."""
+        items = [k for k in keys if not k.startswith("bin:")]
+        bins = [k[4:] for k in keys if k.startswith("bin:")]
+        n = self.s.move_to_bin(items, bins, b)
+        if n:
+            if b and self.stack.currentWidget() is self.tree and bin_within(b, self.cur_bin):
+                self._expanded.add(b)
+                self.rebuild()
+            self.s.message.emit(f"Moved {n} item{'s' if n != 1 else ''} to {bin_leaf(b) if b else 'the project root'}",
+                                3000)
+        return n
+
+    def new_bin(self, keys=None, edit: bool = True, name: str | None = None) -> str | None:
+        """New Bin in the open bin ("Bin 1"…), named in place right away; with `keys`, those items go into it
+        (New Bin from Selection, or items dropped on the New Bin button). One undo step."""
+        keys = [k for k in (keys or []) if k]
+        path = self.s.new_bin(self.cur_bin, name=name, commit=False)
+        if path is None:
+            return None
+        items = [k for k in keys if not k.startswith("bin:")]
+        bins = [k[4:] for k in keys if k.startswith("bin:")]
+        if not (keys and self.s.move_to_bin(items, bins, path)):
+            self.s.commit()
+            self.s.itemsChanged.emit()
+        if keys:
+            self._expanded.add(path)
+            self.rebuild()
+        if edit:
+            QTimer.singleShot(0, lambda: self.rename_item("bin:" + path))
+        else:
+            self.select_key("bin:" + path)
+        return path
+
+    def _rename_selected(self):
+        keys = self.selected_keys()
+        view = self.stack.currentWidget()
+        ci = view.currentItem()
+        cur = (ci.data(0, ROLE_PATH) if view is self.tree else ci.data(ROLE_PATH)) if ci is not None else None
+        key = cur if cur in keys else (keys[0] if keys else None)
+        if key:
+            self.rename_item(key)
+
+    def rename_item(self, key: str):
+        """Rename a bin, sequence, subclip, generated item or clip name in place (F2 / Enter), in any view."""
+        if not key:
+            return
+        view = self.stack.currentWidget()
+        it = dict(self._view_items(view)).get(key)
+        if it is None:
+            self.select_key(key)
+            it = dict(self._view_items(view)).get(key)
+        if it is None:
+            return
+        view.clearSelection()
+        if view is self.tree:
+            it.setSelected(True)
+            self.tree.setCurrentItem(it)
+            self.tree.scrollToItem(it)
+            self.tree.editItem(it, 0)
+        else:
+            it.setSelected(True)
+            view.setCurrentItem(it)
+            view.scrollToItem(it)
+            view.editItem(it)
+
+    def apply_rename(self, key: str, text: str, from_tree: bool = False) -> bool:
+        """A name typed in place. Empty / taken / "/" bin names and empty names are refused (the old name
+        comes back); a clip with no name shows its file name again."""
+        text = (text or "").strip()
+        pr = self.s.project
+        if key.startswith("bin:"):
+            new = self.s.rename_bin(key[4:], text)
+            if new is None:
+                QTimer.singleShot(0, self.rebuild)
+                return False
+            if new != key[4:]:
+                self._expanded = {new + x[len(key) - 4:] if bin_within(x, key[4:]) else x for x in self._expanded}
+                if bin_within(self.cur_bin, key[4:]) and self.cur_bin:
+                    self.cur_bin = new + self.cur_bin[len(key) - 4:]
+                QTimer.singleShot(0, lambda: (self.rebuild(), self._select_keys(["bin:" + new])))
+            return True
+        m = pr.media.get(key)
+        if m is not None:           # a clip: its name; empty = the file name again
+            m.label = "" if text in ("", m.name) else text
+        elif not text:
+            QTimer.singleShot(0, self.rebuild)
+            return False
+        elif key.startswith("seq:"):
+            ok = self.s.rename_sequence(key[4:], text)
+            if not ok:
+                QTimer.singleShot(0, self.rebuild)
+            return ok
+        elif key.startswith("syn:"):
+            it_ = pr.synthetic(key)
+            if it_ is None:
+                return False
+            self.s.update_synthetic(it_["id"], name=text, commit=False)     # its clips are renamed too
+        elif key.startswith("sub:"):
+            sc = pr.subclip(key)
+            if sc is None:
+                return False
+            sc["name"] = text
+        else:
+            return False
+        self.s.commit()
+        QTimer.singleShot(0, self._refresh_names if from_tree else self.rebuild)
+        return True
 
     def _all_tree_items(self):
         out, stack = [], [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
@@ -764,21 +1259,53 @@ class ProjectPanel(QWidget):
         return nm
 
     def select_key(self, key: str):
-        """Select (and scroll to) a Project item in the current view."""
-        if self.stack.currentIndex() == VIEW_LIST:
-            self.tree.clearSelection()
-            for it in self._all_tree_items():
-                if it.data(0, ROLE_PATH) == key:
-                    it.setSelected(True)
-                    self.tree.setCurrentItem(it)
-                    self.tree.scrollToItem(it)
-            return
-        view = self.free if self.stack.currentIndex() == VIEW_FREE else self.grid
+        """Select (and scroll to) a Project item in the current view; its bin is opened (Icon / Freeform
+        View) or expanded (List View) first when it is not shown."""
+        b = self.s.item_bin(key)
+        if b is not None:
+            need = False
+            if self.stack.currentIndex() == VIEW_LIST:
+                if not bin_within(b, self.cur_bin):
+                    self.cur_bin, need = "", True
+                while b and b != self.cur_bin:
+                    if b not in self._expanded:
+                        self._expanded.add(b)
+                        need = True
+                    b = bin_parent(b)
+            elif b != self.cur_bin:
+                self.cur_bin, need = b, True
+            if need:
+                self.rebuild()
+        self._select_keys([key])
+
+    def _view_items(self, view) -> list:
+        """[(key, item)] of a view (bins: "bin:<path>")."""
+        if view is self.tree:
+            return [(it.data(0, ROLE_PATH), it) for it in self._all_tree_items()]
+        return [(view.item(i).data(ROLE_PATH), view.item(i)) for i in range(view.count())]
+
+    def _select_keys(self, keys, scroll: bool = True):
+        view = self.stack.currentWidget()
+        want = list(dict.fromkeys(k for k in keys if k))
         view.clearSelection()
-        for i in range(view.count()):
-            if view.item(i).data(ROLE_PATH) == key:
-                view.item(i).setSelected(True)
-                view.scrollToItem(view.item(i))
+        first = None
+        for k, it in self._view_items(view):
+            if k in want:
+                it.setSelected(True)
+                if first is None or k == want[0]:
+                    first = it
+        if first is not None:
+            auto = view.hasAutoScroll()
+            view.setAutoScroll(scroll)
+            if view is self.tree:
+                self.tree.setCurrentItem(first, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
+                if scroll:
+                    self.tree.scrollToItem(first)
+            else:
+                view.setCurrentItem(first, QItemSelectionModel.SelectionFlag.NoUpdate)
+                if scroll:
+                    view.scrollToItem(first)
+            view.setAutoScroll(auto)
 
     def set_thumb_size(self, w: int, save: bool = True):
         w = max(THUMB_MIN, min(THUMB_MAX, int(w)))
@@ -822,8 +1349,9 @@ class ProjectPanel(QWidget):
         self.assets.refresh_poster(m)
         return True
 
-    def import_dropped(self, paths):
-        n = self.s.import_files(paths)
+    def import_dropped(self, paths, b: str | None = None):
+        """Files dropped from File Explorer: into the bin under the mouse, else the open bin."""
+        n = self.s.import_files(paths, bin_name=self.cur_bin if b is None else b)
         if not n:
             self.s.message.emit("No supported media files in the drop.", 4000)
 
@@ -928,9 +1456,61 @@ class ProjectPanel(QWidget):
         if getattr(self, "_rebuild_pending", False):
             self.rebuild()
 
+    def _capture(self) -> dict:
+        """Selection, current item and scroll positions, to put back after a rebuild."""
+        view = self.stack.currentWidget()
+        ci = view.currentItem()
+        cur = (ci.data(0, ROLE_PATH) if view is self.tree else ci.data(ROLE_PATH)) if ci is not None else None
+        return {"sel": self.selected_keys(), "cur": cur,
+                "scroll": {id(v): (v.verticalScrollBar().value(), v.horizontalScrollBar().value())
+                           for v in (self.tree, self.grid, self.free)}}
+
+    def _restore(self, keep: dict):
+        view = self.stack.currentWidget()
+        sel = set(keep["sel"])
+        auto = view.hasAutoScroll()
+        view.setAutoScroll(False)       # setting the current item would scroll to it
+        if sel or keep["cur"]:
+            for k, it in self._view_items(view):
+                if k in sel:
+                    it.setSelected(True)
+                if k == keep["cur"]:
+                    if view is self.tree:
+                        self.tree.setCurrentItem(it, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
+                    else:
+                        view.setCurrentItem(it, QItemSelectionModel.SelectionFlag.NoUpdate)
+        if view is not self.free:
+            view.doItemsLayout()        # the scroll range now, not at the next paint (no jump to the top)
+        vs, hs = keep["scroll"].get(id(view), (0, 0))
+        view.verticalScrollBar().setValue(vs)
+        view.horizontalScrollBar().setValue(hs)
+        view.setAutoScroll(auto)
+
+    def _sorted_tiles(self, rows):
+        """Icon View order (Sort Icons). User Order = the panel's own order."""
+        k = self.icon_sort
+        if k == "name":
+            return sorted(rows, key=lambda r: r["name"].lower())
+        if k == "type":
+            return sorted(rows, key=lambda r: (r["kind"].split(" (")[0], r["name"].lower()))
+        if k == "duration":
+            return sorted(rows, key=lambda r: (getattr(r["m"], "duration", 0.0) if r["m"].kind != "image" else 0.0,
+                                               r["name"].lower()))
+        if k == "rate":
+            return sorted(rows, key=lambda r: (float(getattr(r["m"], "fps", 0.0) or 0.0), r["name"].lower()))
+        return rows
+
     def _rebuild_now(self):
+        """List View: the open bin's bins (expandable, nested) and items; Icon / Freeform View: the bins and items
+        directly in the open bin. A search or filter looks into every bin below the open one. The selection,
+        the current item and the scroll position stay."""
         q = self.search.text().strip().lower()
         pr = self.s.project
+        binset = set(pr.bins)
+        if self.cur_bin and self.cur_bin not in binset:
+            self.cur_bin = ""
+        cur = self.cur_bin
+        keep = self._capture()
         self._building = True
         self._scrubbing = None
         sorting = self.tree.isSortingEnabled()
@@ -938,29 +1518,70 @@ class ProjectPanel(QWidget):
         self.tree.clear()
         self.grid.clear()
         self.free.clear()
-        bins = {"": None}
-        for name in pr.bins:
-            it = QTreeWidgetItem([name, "Bin"] + [""] * (len(COLUMNS) - 2))
-            it.setIcon(0, theme.icon("folder", 18, "#e0b050"))
-            it.setData(0, ROLE_BIN, name)
-            self.tree.addTopLevelItem(it)
-            it.setExpanded(True)
-            bins[name] = it
-        n = 0
-        placed = []
-        for key, m, name, kind, dur, tip, fields, bin_ in self._entries():
-            if q and not any(q in str(x).lower() for x in (name, m.name, *fields.values())):
+        filtering = bool(q) or self.type_filter != "all"
+        entries = self._entries()
+        direct: dict[str, int] = {}         # items + bins directly in each bin
+        rows = []
+        for key, m, name, kind, dur, tip, fields, bin_ in entries:
+            b = bin_ if bin_ in binset else ""
+            direct[b] = direct.get(b, 0) + 1
+            if not bin_within(b, cur):
                 continue
-            n += 1
+            if filtering and not (self._type_ok(key, m) and
+                                  (not q or any(q in str(x).lower() for x in (name, m.name, *fields.values())))):
+                continue
+            rows.append({"key": key, "m": m, "name": name, "kind": kind, "dur": dur, "tip": tip, "fields": fields,
+                         "bin": b})
+        for x in pr.bins:
+            direct[bin_parent(x)] = direct.get(bin_parent(x), 0) + 1
+        inner = [x for x in pr.bins if x != cur and bin_within(x, cur)]
+        if filtering:
+            named = [x for x in inner if q and self.type_filter == "all" and q in bin_leaf(x).lower()]
+            need = set()
+            for x in [r["bin"] for r in rows] + named:
+                while x and x != cur:
+                    need.add(x)
+                    x = bin_parent(x)
+            tree_bins, tile_bins, tile_rows = [x for x in inner if x in need], named, rows
+        else:
+            tree_bins = inner
+            tile_bins = [x for x in inner if bin_parent(x) == cur]
+            tile_rows = [r for r in rows if r["bin"] == cur]
+
+        def n_text(x):
+            n = direct.get(x, 0)
+            return f"{n} item" if n == 1 else f"{n} items"
+
+        def bin_tip(x):
+            return (f"{bin_leaf(x)}\nBin, {n_text(x)}\nDouble-click to open it; drag items onto it to move them in")
+        # List View: bins (parents first), then the items under their bins
+        tree_bin_items = {}
+        for x in sorted(tree_bins, key=lambda x: x.count("/")):
+            it = QTreeWidgetItem([bin_leaf(x), "Bin"] + [""] * (len(COLUMNS) - 2))
+            it.setIcon(0, theme.icon("folder", 18, BIN_COLOR))
+            it.setData(0, ROLE_PATH, "bin:" + x)
+            it.setData(0, ROLE_BIN, x)
+            it.setToolTip(0, bin_tip(x))
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsEditable)
+            par = tree_bin_items.get(bin_parent(x))
+            if par is not None:
+                par.addChild(it)
+            else:
+                self.tree.addTopLevelItem(it)
+            tree_bin_items[x] = it
+        tiles = {}
+        tile_keys = {r["key"] for r in tile_rows}
+        frame = 1.0 / max(1, pr.fps)
+        for r in rows:
+            key, m, name, kind, dur, tip, fields = (r[k] for k in ("key", "m", "name", "kind", "dur", "tip", "fields"))
             res = f"{m.width}×{m.height}" if m.width else ""
             fps = fps_text(m.fps) if m.kind in ("video", "sequence", "synthetic") else ""
             off = self.is_offline_key(key)
             if off:       # Media Offline: red, with what happened and how to fix it
                 kind = kind.split(" (")[0] + " (offline)"
                 tip = self.s.offline_text(m.path)
-            frame = 1.0 / max(1, pr.fps)
             if key.startswith("sub:"):
-                sc = next((x for x in pr.subclips if "sub:" + x["id"] == key), None)
+                sc = pr.subclip(key)
                 mstart = fmt_tc(sc["in"], pr.fps) if sc else ""
                 mend = fmt_tc(max(sc["in"], sc["out"] - frame), pr.fps) if sc else ""
             elif m.kind == "image":
@@ -971,46 +1592,89 @@ class ProjectPanel(QWidget):
             it = QTreeWidgetItem([name, kind, dur, res, fps, fields["scene"], fields["shot"],
                                   fields["description"], fields["log_note"], mstart, mend])
             it.setData(0, ROLE_PATH, key)
-            it.setIcon(0, self._icon(m))
+            icon = self._icon(m)
+            it.setIcon(0, icon)
             it.setToolTip(0, tip)
             if off:
                 for col in range(len(COLUMNS)):
                     it.setForeground(col, QColor(OFFLINE_TEXT))
                 it.setToolTip(1, tip)
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsEditable)
-            parent = bins.get(bin_)
+            parent = tree_bin_items.get(r["bin"])
             if parent is not None:
                 parent.addChild(it)
             else:
                 self.tree.addTopLevelItem(it)
+            if key in tile_keys:
+                tiles[key] = dict(r, kind=kind, tip=tip, off=off, icon=icon)
+        for x, it in tree_bin_items.items():
+            it.setExpanded(filtering or x in self._expanded)
+        # Icon / Freeform View cards: bins first, then the items (Sort Icons)
+        order = [("bin", x) for x in sorted(tile_bins, key=lambda x: bin_leaf(x).lower())] + \
+            [("item", r["key"]) for r in self._sorted_tiles([r for r in tile_rows])]
+        placed = []
+        for what, k in order:
             for view in (self.grid, self.free):
-                g = QListWidgetItem(self._icon(m), f"{name}\n{'MEDIA OFFLINE' if off else dur}")
-                if off:
-                    g.setForeground(QColor(OFFLINE_TEXT))
-                g.setData(ROLE_PATH, key)
-                g.setData(ROLE_BADGE, self._badge(key, m))
-                g.setData(ROLE_TIP, tip)
-                g.setToolTip(tip)
+                if what == "bin":
+                    g = QListWidgetItem(theme.icon("folder", 48, BIN_COLOR), f"{bin_leaf(k)}\n{n_text(k)}")
+                    g.setData(ROLE_PATH, "bin:" + k)
+                    g.setData(ROLE_BIN, k)
+                    g.setData(ROLE_NAME, bin_leaf(k))
+                    g.setData(ROLE_DUR, "")
+                    g.setData(ROLE_TIP, bin_tip(k))
+                    g.setToolTip(bin_tip(k))
+                    key = "bin:" + k
+                else:
+                    t = tiles[k]
+                    key = k
+                    g = QListWidgetItem(t["icon"], f"{t['name']}\n{'MEDIA OFFLINE' if t['off'] else t['dur']}")
+                    if t["off"]:
+                        g.setForeground(QColor(OFFLINE_TEXT))
+                    g.setData(ROLE_PATH, k)
+                    g.setData(ROLE_NAME, t["name"])
+                    g.setData(ROLE_DUR, "MEDIA OFFLINE" if t["off"] else t["dur"])
+                    g.setData(ROLE_BADGE, self._badge(k, t["m"]))
+                    g.setData(ROLE_TIP, t["tip"])
+                    g.setToolTip(t["tip"])
+                g.setFlags(g.flags() | Qt.ItemFlag.ItemIsEditable)
                 view.addItem(g)
                 if view is self.free:
                     placed.append((g, key))
         self.tree.setSortingEnabled(sorting)
         self._layout_free(placed)
         self._building = False
-        self._shown = n
+        self._shown = len(order)
+        self._update_path()
+        self._restore(keep)
+        self.update_count()
+
+    def _update_path(self):
+        """Project file name, then the open bin's path ("› Footage › B-Roll", links back) and Navigate Up."""
         path = getattr(self.s, "path", None)
         self.proj_name.setText(os.path.basename(path) if path else "Untitled.hcproj")
         self.proj_name.setToolTip(path or "Not saved yet")
-        self.update_count()
+        cur = self.cur_bin
+        self.up_btn.setVisible(bool(cur))
+        if not cur:
+            self.bin_path.setText("")
+            self.bin_path.setToolTip("")
+            return
+        parts = cur.split("/")
+        out = []
+        for i, p in enumerate(parts):
+            if i == len(parts) - 1:
+                out.append(f"<span style='color:{theme.TEXT_BRIGHT}'>{html.escape(p)}</span>")
+            else:
+                href = "bin:" + quote("/".join(parts[: i + 1]))
+                out.append(f"<a href='{href}' style='color:{theme.TEXT_DIM}; text-decoration:none'>{html.escape(p)}</a>")
+        sep = f" <span style='color:{theme.TEXT_DIM}'>›</span> "
+        self.bin_path.setText(sep.lstrip() + sep.join(out))
+        self.bin_path.setToolTip("Open bin: " + cur.replace("/", " › "))
 
     def update_count(self):
         """ "7 items", or "1 of 7 items selected" while something is selected (like Premiere)."""
         n = getattr(self, "_shown", 0)
-        view = self.stack.currentWidget()
-        if view is self.tree:
-            k = sum(1 for it in self.tree.selectedItems() if it.data(0, ROLE_PATH))
-        else:
-            k = len(view.selectedItems())
+        k = len(self.selected_keys())
         if k:
             self.count.setText(f"{k} of {n} item selected" if n == 1 else f"{k} of {n} items selected")
         else:
@@ -1150,43 +1814,29 @@ class ProjectPanel(QWidget):
         key = it.data(0, ROLE_PATH)
         if not key:
             return
+        if col == 0:
+            self.apply_rename(key, it.text(0), from_tree=True)
+            return
         text = it.text(col).strip()
         pr = self.s.project
-        if key.startswith("seq:"):
-            if col != 0 or not self.s.rename_sequence(key[4:], text):
-                QTimer.singleShot(0, self.rebuild)     # sequences keep no metadata; undo a bad edit
+        if key.startswith(("seq:", "bin:")):
+            QTimer.singleShot(0, self.rebuild)     # sequences and bins keep no metadata; undo the edit
             return
         if key.startswith("syn:"):
             it_ = pr.synthetic(key)
             if it_ is None:
                 return
-            if col == 0:
-                if not text:
-                    QTimer.singleShot(0, self.rebuild)
-                    return
-                self.s.update_synthetic(it_["id"], name=text, commit=False)     # its clips are renamed too
-            else:
-                it_[META_COLS[col]] = text
-            self.s.commit()
-            QTimer.singleShot(0, self._refresh_names)
-            return
-        sc = pr.subclip(key) if key.startswith("sub:") else None
-        if sc is not None:
-            if col == 0:
-                if not text:
-                    QTimer.singleShot(0, self.rebuild)
-                    return
-                sc["name"] = text
-            else:
-                sc[META_COLS[col]] = text
+            it_[META_COLS[col]] = text
+        elif key.startswith("sub:"):
+            sc = pr.subclip(key)
+            if sc is None:
+                return
+            sc[META_COLS[col]] = text
         else:
             m = pr.media.get(key)
             if m is None:
                 return
-            if col == 0:
-                m.label = "" if text in ("", m.name) else text
-            else:
-                setattr(m, META_COLS[col], text)
+            setattr(m, META_COLS[col], text)
         self.s.commit()
         QTimer.singleShot(0, self._refresh_names)
 
@@ -1234,6 +1884,9 @@ class ProjectPanel(QWidget):
             pass        # the item went away (rebuild)
 
     def _scrub(self, view, g, frac):
+        if not self.hover_scrub:
+            self._end_scrub()
+            return
         key = g.data(ROLE_PATH) if g is not None else None
         m, a, b = self._real_media(key)
         if m is None or m.kind != "video" or self.s.is_offline(m.path):
@@ -1295,30 +1948,37 @@ class ProjectPanel(QWidget):
 
     def _dbl_tree(self, it, col):
         p = it.data(0, ROLE_PATH)
-        if p and col in META_COLS and col != 0:
+        if p and p.startswith("bin:"):
+            self.open_bin(p[4:])                 # opens in place (the arrow expands it)
+        elif p and col in META_COLS and col != 0:
             self.tree.editItem(it, col)          # metadata cells: double-click edits
         elif p:
             self.openInSource.emit(p)
 
-    def selected_paths(self) -> list[str]:
-        mode = self.stack.currentIndex()
-        if mode == VIEW_LIST:
+    def selected_keys(self) -> list[str]:
+        """Selected items and bins ("bin:<path>") of the current view."""
+        view = self.stack.currentWidget()
+        if view is self.tree:
             return [i.data(0, ROLE_PATH) for i in self.tree.selectedItems() if i.data(0, ROLE_PATH)]
-        view = self.free if mode == VIEW_FREE else self.grid
-        return [i.data(ROLE_PATH) for i in view.selectedItems()]
+        return [i.data(ROLE_PATH) for i in view.selectedItems() if i.data(ROLE_PATH)]
+
+    def selected_paths(self) -> list[str]:
+        """Selected Project items (no bins)."""
+        return [k for k in self.selected_keys() if not k.startswith("bin:")]
+
+    def selected_bins(self) -> list[str]:
+        return [k[4:] for k in self.selected_keys() if k.startswith("bin:")]
 
     # ------------------------------------------------ bin / menu
-    def new_bin(self):
-        name, ok = QInputDialog.getText(self, "New Bin", "Bin name:", text=f"Bin {len(self.s.project.bins) + 1}")
-        if ok and name.strip() and name.strip() not in self.s.project.bins:
-            self.s.project.bins.append(name.strip())
-            self.s.dirty = True
-            self.rebuild()
+    def _bin_targets(self, moving_bins) -> list[str]:
+        """Bins items can be moved to (not a moving bin or one inside it), root first."""
+        return [""] + [b for b in self.s.project.bins if not any(bin_within(b, x) for x in moving_bins)]
 
     def _menu(self, pos):
         """Right-click menu, in a fixed order: View on top, then what to do with the item (open, edit, put into
         the sequence), organise it, new items, file actions, Remove, and Properties always last."""
         paths = self.selected_paths()
+        bins = self.selected_bins()
         pr = self.s.project
         m = QMenu(self)
         vm = m.addMenu("View")
@@ -1326,7 +1986,28 @@ class ProjectPanel(QWidget):
             a = vm.addAction(name, lambda v=view: self.set_view(v))
             a.setCheckable(True)
             a.setChecked(self.stack.currentIndex() == view)
+        vm.addSeparator()
+        a = vm.addAction("Hover Scrub (Shift+H)", lambda: self.toggle_hover_scrub())
+        a.setCheckable(True)
+        a.setChecked(self.hover_scrub)
+        if self.cur_bin:
+            m.addAction("Navigate Up", self.go_up)
         m.addSeparator()
+        if bins and not paths:          # a bin: open, rename, organise, clear
+            if len(bins) == 1:
+                m.addAction("Open Bin", lambda: self.open_bin(bins[0]))
+                m.addAction("Rename (F2)", lambda: self.rename_item("bin:" + bins[0]))
+            self._move_menu(m, [], bins)
+            m.addSeparator()
+            m.addAction("New Bin", lambda: self.new_bin())
+            m.addAction("Import Media… (Ctrl+I)", self.importRequested.emit)
+            m.addSeparator()
+            m.addAction("Clear (Delete)", lambda: self.remove_selected())
+            self._last_menu = m
+            if getattr(self, "_no_exec_menu", False):
+                return
+            m.exec(self.sender().viewport().mapToGlobal(pos))
+            return
         offline = [self._real(p) for p in paths if self.is_offline_key(p)]
         if offline:       # Media Offline: the fixes come first among the item's actions
             m.addAction("Link Media…", lambda: self.window().link_media(offline))
@@ -1356,9 +2037,8 @@ class ProjectPanel(QWidget):
             m.addSeparator()
             if len(paths) == 1 and (paths[0].startswith(("seq:", "sub:", "syn:")) or self.stack.currentIndex() == VIEW_LIST):
                 m.addAction("Rename (F2)", lambda: self.rename_item(paths[0]))
-            mv = m.addMenu("Move to Bin")
-            for b_ in [""] + pr.bins:
-                mv.addAction(b_ or "(Root)", lambda b_=b_: self._move_to_bin(paths, b_))
+            self._move_menu(m, paths, bins)
+            m.addAction("New Bin from Selection", lambda: self.new_bin(paths + ["bin:" + b for b in bins]))
             pm_, _, _ = self._real_media(paths[0])
             if pm_ is not None and pm_.kind == "video" and not paths[0].startswith("sub:"):
                 st = self.scrub_time() if self._scrubbing is not None and self._scrubbing[2] == paths[0] else None
@@ -1372,7 +2052,7 @@ class ProjectPanel(QWidget):
         # new
         m.addSeparator()
         m.addMenu(self.new_item_menu(m))
-        m.addAction("New Bin", self.new_bin)
+        m.addAction("New Bin", lambda: self.new_bin())
         m.addAction("Import Media… (Ctrl+I)", self.importRequested.emit)
         if self.stack.currentIndex() == VIEW_FREE:
             m.addSeparator()
@@ -1403,23 +2083,22 @@ class ProjectPanel(QWidget):
             return
         m.exec(self.sender().viewport().mapToGlobal(pos))
 
+    def _move_menu(self, m: QMenu, paths, bins):
+        """Move to Bin ▸ (Root), Footage, Footage › B-Roll… (not into a bin being moved)."""
+        mv = m.addMenu("Move to Bin")
+        keys = list(paths) + ["bin:" + b for b in bins]
+        for b_ in self._bin_targets(bins):
+            a = mv.addAction(b_.replace("/", " › ") if b_ else "(Root)", lambda b_=b_: self._move_to_bin(keys, b_))
+            a.setIcon(theme.icon("folder", 14, BIN_COLOR))
+        return mv
+
     def _real(self, key: str) -> str:
         sc = self.s.project.subclip(key) if key.startswith("sub:") else None
         return sc["path"] if sc else key
 
     def _move_to_bin(self, paths, b):
-        for p in paths:
-            sc = self.s.project.subclip(p) if p.startswith("sub:") else None
-            if p.startswith("seq:") and self.s.project.seq_meta(p[4:]):
-                self.s.project.seq_meta(p[4:])["bin"] = b
-            elif sc is not None:
-                sc["bin"] = b
-            elif p.startswith("syn:") and self.s.project.synthetic(p) is not None:
-                self.s.project.synthetic(p)["bin"] = b
-            elif p in self.s.project.media:
-                self.s.project.media[p].bin = b
-        self.s.dirty = True
-        self.rebuild()
+        """Move to Bin (menu): items and "bin:<path>" keys into bin `b`, one undo step."""
+        return self.drop_into_bin(list(paths), b)
 
     def _proxy(self, paths):
         folder = os.path.join(os.path.dirname(self.s.path) if self.s.path else os.path.expanduser("~"),
@@ -1432,6 +2111,33 @@ class ProjectPanel(QWidget):
                 n += 1
         self.s.message.emit(f"Creating {n} proxies in the background… (saved to {folder})", 6000)
 
+    def _clear_bins(self, bins, permanent: bool = False) -> bool:
+        """Clear bins (asks first when one is not empty). Returns False when the user said no."""
+        info = self.s.bin_contents(bins)
+        n_items, n_sub = len(info["items"]), len(info["bins"]) - len(bins)
+        if n_items or n_sub or permanent:
+            names = ", ".join(f'"{bin_leaf(b)}"' for b in bins[:5]) + ("…" if len(bins) > 5 else "")
+            what = []
+            if n_items:
+                what.append(f"{n_items} item{'s' if n_items != 1 else ''}")
+            if n_sub:
+                what.append(f"{n_sub} bin{'s' if n_sub != 1 else ''}")
+            text = (f"Clear bin{'s' if len(bins) > 1 else ''} {names}" +
+                    (f" with {' and '.join(what)} in it" if what else "") + "?\n"
+                    "Items nothing uses are removed from the project. Sequences and media used in a sequence "
+                    "are kept and moved up out of the bin.\nFiles on disk are not deleted.\n" +
+                    ("This cannot be undone." if permanent else "Edit > Undo brings it back."))
+            if not self._confirm("Clear Bin" + (" Permanently" if permanent else ""), text):
+                return False
+        res = self.s.remove_bins(bins)
+        msg = f"Cleared {res['bins']} bin{'s' if res['bins'] != 1 else ''}"
+        if res["removed"]:
+            msg += f", removed {res['removed']} unused item{'s' if res['removed'] != 1 else ''}"
+        if res["kept"]:
+            msg += f"; kept {len(res['kept'])} in use (moved up)"
+        self.s.message.emit(msg + ". Files on disk are not touched.", 6000)
+        return True
+
     def _confirm(self, title: str, text: str) -> bool:
         hook = getattr(self, "_confirm_hook", None)     # tests answer here instead of a modal box
         if hook is not None:
@@ -1439,23 +2145,66 @@ class ProjectPanel(QWidget):
         return QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes
 
     def eventFilter(self, obj, e):
-        """Delete / Backspace in the Project panel removes the selected items (undoable); Shift+Delete removes
-        them for good. The keys stay here instead of clearing clips in the Timeline."""
+        """The Project panel's keys while one of its views has the focus (they win over the window's Timeline
+        keys): Delete / Backspace clears the selection (undoable), Shift+Delete for good; F2 / Enter renames in
+        place; arrows, Home / End, Page Up / Down move the selection (Shift extends it); Ctrl+A selects all;
+        Ctrl+Page Up / Down = List / Icon View; Shift+\\ toggles them; Shift+[ / ] thumbnail size;
+        Shift+H hover scrub."""
         t = e.type()
-        if t in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress) and \
-                e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and \
-                not (e.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)):
-            e.accept()
-            if t == QEvent.Type.KeyPress and self.selected_paths():
-                self.remove_selected(permanent=bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier))
-            return True
-        return super().eventFilter(obj, e)
+        if t not in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
+            return super().eventFilter(obj, e)
+        k, mods = e.key(), e.modifiers()
+        M = Qt.KeyboardModifier
+        ctrl, shift, alt = bool(mods & M.ControlModifier), bool(mods & M.ShiftModifier), bool(mods & M.AltModifier)
+        act = None
+        if k in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and not (ctrl or alt):
+            act = lambda: self.selected_keys() and self.remove_selected(permanent=shift)
+        elif (k == Qt.Key.Key_F2 or k in (Qt.Key.Key_Return, Qt.Key.Key_Enter)) and not (ctrl or alt or shift):
+            act = self._rename_selected
+        elif k == Qt.Key.Key_A and ctrl and not (shift or alt):
+            act = obj.selectAll
+        elif k == Qt.Key.Key_PageUp and ctrl and not alt:
+            act = lambda: self.set_view(VIEW_LIST)
+        elif k == Qt.Key.Key_PageDown and ctrl and not alt:
+            act = lambda: self.set_view(VIEW_ICON)
+        elif shift and not (ctrl or alt) and k in (Qt.Key.Key_BracketLeft, Qt.Key.Key_BraceLeft):
+            act = lambda: self.step_thumb(-1)
+        elif shift and not (ctrl or alt) and k in (Qt.Key.Key_BracketRight, Qt.Key.Key_BraceRight):
+            act = lambda: self.step_thumb(1)
+        elif shift and not (ctrl or alt) and k in (Qt.Key.Key_Backslash, Qt.Key.Key_Bar):
+            act = self.toggle_view
+        elif shift and not (ctrl or alt) and k == Qt.Key.Key_H:
+            act = self.toggle_hover_scrub
+        elif k in NAV_KEYS and not alt:
+            if t == QEvent.Type.ShortcutOverride:
+                e.accept()          # the view moves its selection, not the playhead
+                return True
+            return False
+        if act is None:
+            return super().eventFilter(obj, e)
+        e.accept()
+        if t == QEvent.Type.KeyPress:
+            act()
+        return True
 
     def remove_selected(self, permanent: bool = False):
         """Clear / Remove from Project. Sequences always ask first (everything in them goes; the last one
-        too: the Timeline then shows "(no sequences)"). Undo brings items back, except after Shift+Delete."""
+        too: the Timeline then shows "(no sequences)"). A bin with something in it asks too: what nothing uses
+        goes with it; sequences and media used in a sequence move up to where the bin was. Files on disk are
+        never touched. Undo brings items back, except after Shift+Delete."""
+        bins = self.selected_bins()
         paths = self.selected_paths()
+        if not paths and not bins:
+            return
+        if bins and not self._clear_bins(bins, permanent):
+            return
+        paths = [p for p in paths if p in set(self.s.item_keys())]
         if not paths:
+            if permanent:
+                self.s.history.reset(self.s.project)
+                self.s.history.labels[0] = "Delete Permanently"
+                self.s.changed.emit()
+            self.rebuild()
             return
         seqs = [p for p in paths if p.startswith("seq:")]
         pr = self.s.project
