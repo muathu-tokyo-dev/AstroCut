@@ -1,0 +1,139 @@
+"""AstroCut offscreen workflow. argv: app_dir scratch_dir."""
+import os
+import sys
+from pathlib import Path
+
+out = Path(sys.argv[2]) / "out"
+out.mkdir(parents=True, exist_ok=True)
+os.environ.update(QT_QPA_PLATFORM="offscreen", QT_QPA_FONTDIR=r"C:\Windows\Fonts",
+                  ASTROCUT_SETTINGS=str(out / f"test-{os.getpid()}.ini"))
+sys.path.insert(0, sys.argv[1])
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtWidgets import QApplication
+from PyQt6.QtTest import QTest
+from editor.mainwindow import MainWindow
+from editor.theme import apply_theme
+from editor.model import Project, Clip
+
+app = QApplication(sys.argv)
+apply_theme(app)
+w = MainWindow()
+w.resize(1560, 920)
+w.show()
+def pump():
+    for _ in range(10):
+        app.processEvents()
+pump()
+s = w.s
+p = s.project
+src = str(Path(sys.argv[2]) / "sample.mp4")
+from editor import ffmpeg_utils as fu, sound, livemix, transitions
+from editor.model import new_id
+import wave
+import numpy as np
+
+from PyQt6.QtWidgets import QSlider
+src = str(out / "A long clip name for stereo calibration.wav")
+with wave.open(src, "wb") as wav:
+    wav.setparams((2, 2, 48000, 0, "NONE", ""))
+    tone = np.sin(np.arange(96000)*2*np.pi*500/48000)
+    wav.writeframes((tone[:, None]*[16384, 8192]).astype("<i2").tobytes())
+s.ensure_media(src)
+tr = p.tracks_of("audio")[0]
+a, b = [Clip("audio", tr.id, i * 2., 2., path=src) for i in range(2)]
+a.keyframes = {"volume": [[0., 1., "linear"], [1., .5, "linear"]],
+               "pan": [[0., 0., "linear"], [1., .5, "linear"]]}
+b.volume = .25
+p.clips.extend([a,b])
+s.structure()
+w.show_panel("clip_mixer")
+pump()
+mix = w.clip_mixer
+mix.grab().save(str(out/"clip41.png"))
+s.set_playhead(1.)
+pump()
+assert mix.findChildren(QSlider)[0].value() == -60, "animated fader must follow the playhead"
+_, fader, pan, mode, db, meter, keys = mix.controls[tr.id]
+assert not fader.isEnabled() and pan.value() == 50 and "◆" in keys.text()
+count = s.history.index
+s.set_playhead(.5)
+assert round(fader.value()) == -25 and pan.value() == 25
+s.set_playhead(2.)
+assert mix.controls[tr.id][0] is b and mix.controls[tr.id][1].value() == -120
+s.set_playhead(4.)
+assert mix.controls[tr.id][0] is None
+s.set_playhead(1.2)
+assert s.history.index == count
+print("PASS read, interpolate, exact cut and gap")
+raw = str(out / "41.raw")
+assert livemix.render_stem(p, tr.id, raw, str(out))
+signal = np.fromfile(raw, "<f4").reshape(-1,2)
+w.live.stems[tr.id] = signal
+w.live.running = True
+mix.follow()
+meter = mix.controls[tr.id][5]
+assert np.allclose(meter.levels, [-18.06, -18.06], atol=.15), meter.levels
+s.set_playhead(.0)
+assert np.allclose(meter.peaks, [-6.02, -12.04], atol=.15), meter.peaks
+mix.grab().save(str(out / "levels41.png"))
+w.live.running = False
+w.live.stems.clear()
+wav = str(out / "check41.wav")
+result = fu.run(fu.build_audio_mix_command(p, wav, str(out)))
+assert result.returncode == 0, result.stderr
+with wave.open(wav) as f:
+    pcm = np.frombuffer(f.readframes(f.getnframes()), "<i2").reshape(-1,2)/32768.
+assert np.max(np.abs(pcm - signal)) < .0001
+print("PASS calibrated stereo peaks, live stem and WAV")
+s.set_playhead(.5)
+mode = mix.controls[tr.id][3]
+mode.setCurrentText("Touch")
+mix.playing = True
+w.live.running = True
+w.live.stems[tr.id] = signal
+mix.adjust(a, "volume", .1)
+assert np.max(np.abs(w.live.mix(p, 24000, 480))) < .05
+s.set_playhead(.6)
+mix.adjust(a, "volume", .2)
+mix.release(a, "volume", .2)
+assert s.history.index == count
+w.live.running = False
+w.live.stems.clear()
+mix.playback_stopped()
+pump()
+assert abs(a.value("volume", .6)-.2) < .001
+assert abs(a.value("volume", .8)-.6) < .001
+assert s.history.index == count+1
+s.undo()
+pump()
+a = s.project.clip(a.id)
+assert len(a.keyframes["volume"]) == 2
+print("PASS Touch, return, single Undo")
+assert mix.controls[tr.id][0] is a
+mix.playing = True
+mix.controls[tr.id][3].setCurrentText("Latch")
+mix.adjust(a, "pan", -.75)
+mix.release(a, "pan", -.75)
+for i in range(20, 52):
+    s.set_playhead(i / 30)
+mix.playback_stopped()
+pump()
+assert s.history.index == count+1
+assert abs(a.value("pan", 1.6) + .75) < .001
+assert a.pan == 0
+print("PASS Latch until stop, single Undo")
+s.undo()
+pump()
+b = s.project.clip(b.id)
+s.set_playhead(2.)
+mix.controls[tr.id][3].setCurrentText("Base")
+mix.release(b, "volume", .125)
+assert b.volume == .125 and not b.keyframes
+print("PASS base level without automation")
+b.keyframes["pan"] = [[i/150., float(.7*np.sin(i/10)), "linear"] for i in range(300)]
+result = fu.run(fu.build_audio_mix_command(s.project, str(out / "long41.wav"), str(out)))
+assert result.returncode == 0, result.stderr
+print("PASS 300 automation keys")
+s.dirty = False
+w.close()
+print("FAILS: 0")

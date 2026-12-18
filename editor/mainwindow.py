@@ -237,7 +237,7 @@ class MainWindow(QMainWindow):
         self.scopes = ScopesPanel()
         self.essential_sound = EssentialSound(s, self)
         from .panels.clip_mixer import ClipMixer
-        self.clip_mixer = ClipMixer(s)
+        self.clip_mixer = ClipMixer(s, self.live)
         self.mixer = AudioMixer(s)
         self.mixer.ctl = self
         self.graphics_panel = EssentialGraphics(s)
@@ -2888,6 +2888,7 @@ class MainWindow(QMainWindow):
             if playback_frame(pr, self.s.playhead) not in self.previews.valid:
                 self.renderer.warm(pr, self.s.playhead)
         self.playing = True
+        self.clip_mixer.playing = True
         self.play_t0 = self.s.playhead
         self.clock.start()
         self.program.dropped.reset()       # the dropped frame indicator starts again with each playback
@@ -2976,6 +2977,7 @@ class MainWindow(QMainWindow):
         self.meter.reset()
         self.mixer.master.reset()
         self.mixer.playback_stopped()
+        self.clip_mixer.playback_stopped()
         self.request_render()
 
     # ================================================================ phụ đề

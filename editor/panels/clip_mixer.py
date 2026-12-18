@@ -1,6 +1,10 @@
 """Audio Clip Mixer: one strip per audio track, following the clip at the CTI."""
 import json
 import math
+from copy import deepcopy
+import numpy as np
+from .audio_panels import AudioMeter
+from PyQt6.QtWidgets import QComboBox
 from PyQt6.QtCore import Qt, QTimer
 from .. import recent
 from PyQt6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QLabel, QSlider, QDoubleSpinBox,
@@ -10,14 +14,27 @@ from ..model import new_id
 
 
 class ClipMixer(QScrollArea):
-    def __init__(self, session):
+    def __init__(self, session, live=None):
         super().__init__()
         self.s = session
+        self.live = live
+        self.controls = {}
+        self.modes = {}
+        self.writes = {}
+        self.playing = self.pending = False
+        session.projectReset.connect(self.reset_writes)
+        session.projectReset.connect(self.refresh)
         self.ids = None
         self.setWidgetResizable(True)
         session.playheadChanged.connect(self.follow)
         session.changed.connect(self.refresh)
         session.structureChanged.connect(self.refresh)
+
+    def reset_writes(self):
+        self.writes.clear()
+        self.pending = False
+        if self.live:
+            self.live.clip_overrides.clear()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -36,7 +53,10 @@ class ClipMixer(QScrollArea):
                   for tr in p.tracks_of("audio")]
         ids = [(tr.id, c.id if c else None) for tr,c in strips]
         if self.ids == ids:
+            self.update_levels(t)
             return
+        self.finish()
+        self.controls.clear()
         self.ids = ids
         row = QWidget()
         layout = QHBoxLayout(row)
@@ -46,7 +66,10 @@ class ClipMixer(QScrollArea):
             title = QLabel(tr.name)
             title.setAlignment(Qt.AlignmentFlag.AlignCenter)
             col.addWidget(title)
-            label = QLabel(c.name[:17] if c else "—")
+            label = QLabel()
+            label.setFixedWidth(138)
+            label.setText(label.fontMetrics().elidedText(c.name, Qt.TextElideMode.ElideMiddle, 136)
+                          if c else "No Clip")
             label.setToolTip(c.name if c else "")
             col.addWidget(label)
             fx = QPushButton(f"fx   {len(c.audio_fx)} inserts" if c else "fx")
@@ -60,23 +83,37 @@ class ClipMixer(QScrollArea):
             fader.setRange(-600, 120)
             fader.setTickPosition(QSlider.TickPosition.TicksBothSides)
             fader.setTickInterval(60)
-            col.addWidget(fader, 1, Qt.AlignmentFlag.AlignHCenter)
+            mode = QComboBox()
+            mode.addItems(["Read", "Base", "Touch", "Latch"])
+            mode.setCurrentText(self.modes.get(tr.id, "Read"))
+            mode.setToolTip("Read automation, edit the base value, or record clip keyframes")
+            mode.currentTextChanged.connect(lambda text, tid=tr.id: self.set_mode(tid, text))
+            col.addWidget(mode)
+            indicator = QLabel()
+            indicator.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            col.addWidget(indicator)
+            pair = QHBoxLayout()
+            meter = AudioMeter(62)
+            meter.setToolTip("Stereo peak · live stem before track fader")
+            pair.addStretch()
+            pair.addWidget(fader)
+            pair.addWidget(meter)
+            pair.addStretch()
+            col.addLayout(pair, 1)
             readout = QLabel()
             readout.setAlignment(Qt.AlignmentFlag.AlignCenter)
             readout.setStyleSheet("color:#50acff")
             col.addWidget(readout)
-            if not c or tr.locked:
-                for widget in (fx, pan, fader):
-                    widget.setEnabled(False)
+            self.controls[tr.id] = c, fader, pan, mode, readout, meter, indicator
+            for widget in (fx, mode):
+                widget.setEnabled(bool(c and not tr.locked))
             if c:
-                fader.setValue(round(200*math.log10(max(.001, c.volume))))
-                readout.setText(f"{fader.value()/10:+.1f} dB")
-                pan.setValue(c.pan*100)
-                pan.editingFinished.connect(lambda x=c, b=pan: self.change(x, "pan", b.value()/100))
                 fx.clicked.connect(lambda checked=False, x=c, b=fx: self.menu(x,b))
                 fader.valueChanged.connect(lambda v, lab=readout: lab.setText(f"{v/10:+.1f} dB"))
-                fader.sliderReleased.connect(lambda x=c, b=fader: self.change(
-                    x, "volume", 10**(b.value()/200) if b.value()>-600 else 0.))
+                fader.sliderMoved.connect(lambda v, x=c: self.adjust(x, "volume", self.gain(v)))
+                fader.sliderReleased.connect(lambda x=c, b=fader: self.release(x, "volume", self.gain(b.value())))
+                pan.valueChanged.connect(lambda v, x=c: self.adjust(x, "pan", v/100))
+                pan.editingFinished.connect(lambda x=c, b=pan: self.release(x, "pan", b.value()/100))
             send = self.level("Send 1", tr, "send_db")
             col.addWidget(send)
         sub = QVBoxLayout()
@@ -86,6 +123,109 @@ class ClipMixer(QScrollArea):
         sub.addStretch()
         layout.addStretch()
         self.setWidget(row)
+        self.update_levels(t)
+
+    @staticmethod
+    def gain(value):
+        return 10**(value/200) if value > -600 else 0.
+
+    def set_mode(self, tid, mode):
+        self.finish()
+        self.modes[tid] = mode
+        self.update_levels(self.s.playhead)
+
+    def update_levels(self, t):
+        for tid, (c, fader, pan, mode, readout, meter, indicator) in self.controls.items():
+            name = mode.currentText()
+            enabled = mode.isEnabled() and name != "Read"
+            fader.setEnabled(enabled)
+            pan.setEnabled(enabled)
+            if not c:
+                readout.setText("—")
+                continue
+            for attr in ("volume", "pan"):
+                write = self.writes.get((c.id, attr))
+                if write and self.playing:
+                    c.set_value(attr, t, write[2])
+            base = name == "Base"
+            volume = c.volume if base else c.value("volume", t)
+            position = c.pan if base else c.value("pan", t)
+            if not fader.isSliderDown():
+                fader.setValue(round(200*math.log10(max(.001, volume))))
+                readout.setText(f"{fader.value()/10:+.1f} dB" if volume > .001 else "−∞ dB")
+            if not pan.hasFocus():
+                pan.blockSignals(True)
+                pan.setValue(position * 100)
+                pan.blockSignals(False)
+            indicator.setText("   ".join(("◆ " if c.key_at(a, t-c.start) else "◇ ") + text
+                                        for a, text in (("volume", "Level"), ("pan", "Pan"))))
+            samples = self.live.stems.get(tid) if self.live and self.live.running else None
+            if samples is not None:
+                start = max(0, round(t * 48000))
+                block = self.live.strip_samples(self.s.project, tid, start, min(800, round(c.end * 48000)-start))
+                if len(block):
+                    meter.set_levels(*map(float, 20*np.log10(np.maximum(np.abs(block).max(axis=0), 1e-5))))
+                    continue
+            meter.set_levels(-100., -100.)
+
+    def adjust(self, c, attr, value):
+        mode = self.modes.get(c.track_id, "Read")
+        t = self.s.playhead
+        if (mode not in ("Touch", "Latch") or not c.start <= t < c.end
+                or self.s.track_locked(c.track_id) or self.s.project.clip(c.id) is not c):
+            return
+        key = c.id, attr
+        if key not in self.writes:
+            self.writes[key] = [c, deepcopy(c), value]
+            if self.live and self.live.running:
+                self.live.clip_overrides.setdefault(c.id, self.writes[key][1])
+            if not c.animated(attr):
+                c.toggle_animation(attr, c.start)
+            previous = max(c.start, t - 1 / self.s.project.rate)
+            c.set_value(attr, previous, c.value(attr, previous))
+        self.writes[key][2] = value
+        c.set_value(attr, t, value)
+
+    def release(self, c, attr, value):
+        mode = self.modes.get(c.track_id, "Read")
+        if self.s.project.clip(c.id) is not c or self.s.track_locked(c.track_id):
+            return
+        if mode == "Base":
+            self.change(c, attr, value)
+        elif (c.id, attr) in self.writes and (mode == "Touch" or not self.playing):
+            self.finish()
+
+    def finish(self):
+        writes, self.writes = self.writes, {}
+        changed = False
+        for (_, attr), (c, old, value) in writes.items():
+            if self.s.project.clip(c.id) is not c:
+                continue
+            if self.modes.get(c.track_id) == "Touch":
+                back = max(c.start, min(c.end, self.s.playhead + 1 / self.s.project.rate))
+                c.set_value(attr, back, old.value(attr, back))
+            # A stationary latch only needs the ends of the flat segment.
+            points = []
+            for k in c.keyframes.get(attr, []):
+                if (len(points) >= 2 and all(x[2:] == ["linear"] for x in (*points[-2:], k))
+                        and points[-2][1] == points[-1][1] == k[1] == value
+                        and not old.key_at(attr, points[-1][0])):
+                    points.pop()
+                points.append(k)
+            c.keyframes[attr] = points
+            changed = True
+        self.pending |= changed
+        if self.pending and not self.playing:
+            self.pending = False
+            self.s.commit(label="Clip Automation")
+
+    def playback_stopped(self):
+        self.playing = False
+        self.finish()
+        if self.live:
+            self.live.clip_overrides.clear()
+        for controls in self.controls.values():
+            controls[5].reset()
 
     def level(self, title, obj, attr):
         b = QDoubleSpinBox()

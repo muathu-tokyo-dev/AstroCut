@@ -142,6 +142,7 @@ class LiveMix(QObject):
     def __init__(self, work_dir: str, parent=None):
         super().__init__(parent)
         self.work = work_dir
+        self.clip_overrides = {}  # clip id -> original clip before this automation pass
         self.stems: dict[str, np.memmap | None] = {}     # stem key → samples
         self.files: dict[str, str] = {}                   # content hash → raw file
         self._doomed: list[str] = []                     # unused stem files not deleted yet (still mapped)
@@ -205,6 +206,28 @@ class LiveMix(QObject):
         self._doomed = left
 
     # ---------------------------------------------------------- mixing
+    def strip_samples(self, project, tid, start, n):
+        """Pre-fader stereo stem, including changes being written since the last render."""
+        seg = np.asarray(self.stems[tid][start:start + n], np.float32)
+        for cid, original in self.clip_overrides.items():
+            if original.track_id != tid:
+                continue
+            current = project.clip(cid)
+            lo = max(0, round(original.start * SR) - start)
+            hi = min(len(seg), round(original.end * SR) - start)
+            if current is None or hi <= lo:
+                continue
+            t = (start + (lo + hi) / 2) / SR
+            def gain(c):
+                p = max(-1., min(1., c.value("pan", t)))
+                return c.value("volume", t) * np.array([min(1., 1-p), min(1., 1+p)])
+            before = gain(original)
+            # A silent channel cannot be recovered from a rendered stem until the next render.
+            factor = np.divide(gain(current), before, out=np.ones(2), where=before > 1e-6)
+            seg = seg.copy()
+            seg[lo:hi] *= factor
+        return seg
+
     def mix(self, project: Project, s0: int, n: int) -> np.ndarray:
         """n stereo frames from sample s0, with the tracks' current fader / pan / automation / mute / solo."""
         out = np.zeros((n, 2), np.float32)
@@ -217,7 +240,7 @@ class LiveMix(QObject):
             a = self.stems.get(tr.id)
             if a is None or tr.muted or (solo and not tr.solo) or s0 >= len(a):
                 continue
-            seg = np.asarray(a[s0:s0 + n], np.float32)
+            seg = self.strip_samples(project, tr.id, s0, n)
             m = len(seg)
             if t is None or len(t) != m:
                 t = (s0 + np.arange(m)) / SR
@@ -273,6 +296,7 @@ class LiveMix(QObject):
         self._feed.start()
 
     def stop(self):
+        self.clip_overrides.clear()
         self.running = False
         self._feed.stop()
         if self._sink:

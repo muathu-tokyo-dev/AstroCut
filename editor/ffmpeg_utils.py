@@ -417,8 +417,8 @@ def _dense_keys(keys: list, step: float = 0.05, per_seg: int = 24) -> list:
 def _keyframe_expr(keys: list, mul: float) -> str:
     """Biểu thức tuyến tính từng đoạn theo t (giây kể từ đầu clip)."""
     keys = sorted(keys, key=lambda k: k[0])
-    expr = _n(keys[-1][1] * mul)
-    for k0, k1 in reversed(list(zip(keys, keys[1:]))):
+    segments = []
+    for k0, k1 in zip(keys, keys[1:]):
         t0, v0, t1, v1 = k0[0], k0[1], k1[0], k1[1]
         if t1 - t0 < 1e-6:
             continue
@@ -426,7 +426,17 @@ def _keyframe_expr(keys: list, mul: float) -> str:
             seg = _n(v0 * mul)
         else:
             seg = f"{_n(v0 * mul)}+({_n((v1 - v0) * mul)})*(t-{_n(t0)})/{_n(t1 - t0)}"
-        expr = f"if(lt(t,{_n(t1)}),{seg},{expr})"
+        segments.append((t1, seg))
+    segments.append((None, _n(keys[-1][1] * mul)))
+
+    # Keep FFmpeg's expression nesting logarithmic for long automation takes.
+    def choose(lo, hi):
+        if hi == lo:
+            return segments[lo][1]
+        mid = (lo + hi) // 2
+        return f"if(lt(t,{_n(segments[mid][0])}),{choose(lo, mid)},{choose(mid+1, hi)})"
+
+    expr = choose(0, len(segments)-1)
     return f"if(lt(t,{_n(keys[0][0])}),{_n(keys[0][1] * mul)},{expr})"
 
 
@@ -705,7 +715,11 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
         elif abs(c.volume * gain - 1) > 1e-3:
             ch.append(f"volume={_n(c.volume * gain)}")
         # clip panner, then track panner (in series, like the live mix and Premiere)
-        if abs(c.pan) > 1e-3:
+        if c.animated("pan"):
+            pk = [[k[0] + pl["pre"], *k[1:]] for k in _dense_keys(c.keyframes["pan"])]
+            pan_expr = _keyframe_expr(pk, 1.)
+            ch.append(f"aeval='val(0)*clip(1-({pan_expr}),0,1)|val(1)*clip(1+({pan_expr}),0,1)':c=stereo")
+        elif abs(c.pan) > 1e-3:
             ch.append(PAN(max(-1.0, min(1.0, c.pan))))
         if not bus and abs(tr.pan) > 1e-3:
             ch.append(PAN(max(-1.0, min(1.0, tr.pan))))

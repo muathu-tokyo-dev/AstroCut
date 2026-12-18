@@ -14,11 +14,13 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (19/12/2026)
 
+**P-41** (`p41_test`). Audio Clip Mixer theo playhead, meter stereo live, Read/Base/Touch/Latch. Một lượt ghi một Undo. Kênh đã im hoàn toàn trong stem chỉ nghe lại sau khi render lại.
+
 **P-40** (`p40_test`). Edit Cameras trong menu cờ lê Program đổi thứ tự, tên và overlay. Phím số theo ô, giữ nguồn qua ID. Chưa đo bốn luồng 4K thật.
 
 **P-39** (`p39_test`). Synchronize, Merge Clips và multicam phân tích audio nền, chọn kênh và đoạn tối đa 180 s, xem trước, xác nhận kết quả mơ hồ và hủy. Chỉ hỗ trợ tốc độ thường.
 
-**P-38 Effect Controls** (`p38_test`). Add Edit và trim giữ đường cong, kể cả key ngoài clip. Pin To Clip ẩn key ngoài In/Out khi chọn và điều hướng. Bỏ ghim cho xem key sau Out. Đã so pixel sau cắt và mở lại, kiểm tra panel 560/820/1150 px offscreen. Chưa đo trực tiếp trên Premiere 15.x.
+**P-38** Razor/trim giữ key ngoài clip. Điều hướng theo Pin To Clip. Đã thử 560/820/1150 px offscreen, chưa đo trực tiếp Premiere 15.x.
 
 **P-35–P-37** Timeline, phím theo focus và monitor. Thiếu bảng phím từng panel và tiếng shuttle nhanh/ngược. 1080p 60 s offscreen rớt 2/1791 frame, seek p95 ≈ 323 ms.
 
@@ -43,7 +45,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-40. Tiếp theo theo roadmap P33–P52 (`C:\Users\imhyu\Documents\Codex\2026-12-18\c-d-n-c-code-base\outputs\AstroCut-Roadmap-P33-P52.md`): P-41 Audio Clip Mixer. Mỗi phần chạy test riêng và cả bộ, cập nhật tài liệu, commit và push.
+Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-41. Tiếp theo theo roadmap P33–P52 (`C:\Users\imhyu\Documents\Codex\2026-12-18\c-d-n-c-code-base\outputs\AstroCut-Roadmap-P33-P52.md`): P-42 Track Mixer và audio multicam. Mỗi phần chạy test riêng và cả bộ, cập nhật tài liệu, commit và push.
 
 **Còn mở của đợt C:** schema tham số đầy đủ (nhóm, điều kiện hiển thị, control chuyên biệt EQ/curve/LUT).
 
@@ -52,7 +54,7 @@ Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã tri
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 104 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 105 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới
