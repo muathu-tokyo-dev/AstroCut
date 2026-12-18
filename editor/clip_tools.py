@@ -1,5 +1,9 @@
 """Source-relative synchronization. All edits are planned before mutating the project."""
 from dataclasses import asdict
+from copy import deepcopy
+import subprocess
+from PyQt6.QtCore import QThread, pyqtSignal
+from PyQt6.QtWidgets import QLabel, QProgressBar, QPushButton, QTreeWidget, QTreeWidgetItem
 import numpy as np
 from PyQt6.QtWidgets import (QDialog, QFormLayout, QDialogButtonBox, QComboBox,
                              QLineEdit, QMessageBox, QDoubleSpinBox, QCheckBox)
@@ -8,34 +12,77 @@ from .timecode import source_clock
 from . import ffmpeg_utils as fu
 
 
-def samples(c):
-    cmd = [fu.FFMPEG, "-v", "error", "-ss", str(c.in_point), "-i", c.path,
-           "-map", f"0:a:{c.stream}", "-t", str(min(180., c.duration)), "-ac", "1",
-           "-ar", "2000", "-f", "f32le", "-"]
-    buf = fu.run(cmd)
-    x = np.frombuffer(buf.stdout, dtype="<f4")
-    if buf.returncode or x.size < 200 or x.std() < 1e-6:
-        raise ValueError("No usable audio in " + c.name)
+def samples(c, start=0., length=180., channel=0, cancelled=lambda: False):
+    duration = min(180., length, c.duration - start)
+    if start < 0 or duration < .1:
+        raise ValueError("Choose a range inside every clip.")
+    cmd = [fu.FFMPEG, "-nostdin", "-v", "error", "-ss", str(c.in_point + start), "-i", c.path,
+           "-map", f"0:a:{c.stream}", "-t", str(duration)]
+    if channel:
+        cmd += ["-af", f"pan=mono|c0=c{channel - 1}"]
+    cmd += ["-ac", "1", "-ar", "2000", "-f", "f32le", "-"]
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          creationflags=fu.NO_WINDOW) as proc:
+        while True:
+            if cancelled():
+                proc.kill()
+                proc.communicate()
+                raise InterruptedError()
+            try:
+                data, _ = proc.communicate(timeout=.1)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    x = np.frombuffer(data, dtype="<f4")
+    if proc.returncode or x.size < 200 or not np.isfinite(x).all() or x.std() < 1e-6:
+        raise ValueError(f"No usable audio in {c.name}. Try another range or channel.")
     x = x - x.mean()
     return x / np.linalg.norm(x)
 
 
-def lag(x, y):
+def match(x, y):
     n = 1 << (len(x) + len(y) - 1).bit_length()
-    corr = np.fft.irfft(np.fft.rfft(x, n) * np.fft.rfft(y[::-1], n), n)
+    corr = np.fft.irfft(np.fft.rfft(x, n) * np.fft.rfft(y[::-1], n), n)[:len(x) + len(y) - 1]
     peak = int(np.argmax(corr))
-    if corr[peak] < .18:
-        raise ValueError("No reliable audio match in the first 180 seconds.")
-    return (peak - len(y) + 1) / 2000.
+    best = corr[peak]
+    if best < .18:
+        raise ValueError("No reliable audio match. Try another range or channel.")
+    # Compare distinct events, excluding the central 20 ms on either side.
+    corr[max(0, peak - 40):peak + 41] = 0
+    return (peak - len(y) + 1) / 2000., bool(corr.max() >= .95 * best)
 
 
-def offsets(pr, clips, mode, ref, index=0):
+def lag(x, y):
+    return match(x, y)[0]
+
+
+def analyze(clips, ref, start=0., length=180., channel=0, cancelled=lambda: False,
+            progress=lambda n: None):
+    if any(c.reverse or c.speed != 1 or c.hold >= 0 or c.remap != 1 or c.keyframes.get("remap")
+           for c in clips):
+        raise ValueError("Audio matching requires normal speed clips.")
+    x = samples(ref, start, length, channel, cancelled)
+    progress(1)
+    delta, ambiguous = [], []
+    done = 1
+    for c in clips:
+        if cancelled():
+            raise InterruptedError()
+        if c is ref:
+            delta.append(0.)
+            continue
+        d, uncertain = match(x, samples(c, start, length, channel, cancelled))
+        delta.append(d)
+        if uncertain:
+            ambiguous.append(c.name)
+        done += 1
+        progress(done)
+    return delta, ambiguous
+
+
+def offsets(pr, clips, mode, ref, index=0, *, start=0., length=180., channel=0):
     if mode == "Audio":
-        if any(c.reverse or c.speed != 1 or c.hold >= 0 or c.remap != 1 or c.keyframes.get("remap")
-               for c in clips):
-            raise ValueError("Audio matching requires normal speed clips.")
-        x = samples(ref)
-        return [0. if c is ref else lag(x, samples(c)) for c in clips]
+        return analyze(clips, ref, start, length, channel)[0]
 
     def point(c):
         media = pr.media[c.path]
@@ -57,13 +104,14 @@ def offsets(pr, clips, mode, ref, index=0):
     return [anchor - point(c) for c in clips]
 
 
-def synchronize(s, clips, mode, ref, index=0):
+def synchronize(s, clips, mode, ref, index=0, *, delta=None):
     pr = s.project
     if len({c.track_id for c in clips}) != len(clips):
         raise ValueError("Select one clip per track.")
     if any(s.track_locked(c.track_id) for c in clips):
         raise ValueError("Unlock selected tracks first.")
-    delta = offsets(pr, clips, mode, ref, index)
+    if delta is None:
+        delta = offsets(pr, clips, mode, ref, index)
     shift = max(ref.start, -min(delta))
     starts = [round((shift + d) * pr.rate) / pr.rate for d in delta]
     for c, t in zip(clips, starts):
@@ -74,11 +122,12 @@ def synchronize(s, clips, mode, ref, index=0):
     s.structure()
 
 
-def merge(s, clips, mode, ref, index, name, folder, discard=False, multicam=False, master=None):
+def merge(s, clips, mode, ref, index, name, folder, discard=False, multicam=False, master=None, *, delta=None):
     pr = s.project
     if multicam and sum(c.kind=="video" for c in clips)<2:
         raise ValueError("Select at least two video sources.")
-    delta = offsets(pr, clips, mode, ref, index)
+    if delta is None:
+        delta = offsets(pr, clips, mode, ref, index)
     video, audio, items = [], [], []
     for c, d in zip(clips, delta):
         m = pr.media[c.path]
@@ -132,6 +181,158 @@ class Options(QDialog):
         return self.exec()
 
 
+class AudioAnalysis(QThread):
+    progress = pyqtSignal(int)
+
+    def __init__(self, clips, ref, start, length, channel):
+        super().__init__()
+        self.args = (*deepcopy((clips, ref)), start, length, channel)
+        self.result = None
+        self.error = ""
+
+    def run(self):
+        try:
+            self.result = analyze(*self.args, self.isInterruptionRequested, self.progress.emit)
+        except InterruptedError:
+            pass
+        except Exception as ex:
+            self.error = str(ex)
+
+
+class AudioReview(Options):
+    """Review results in the Qt event loop. The worker only sees copied clips."""
+    def __init__(self, parent, session, clips, ref):
+        super().__init__(parent, "Synchronize Audio")
+        self.s, self.clips, self.ref = session, clips, ref
+        self.project = session.project
+        self.seq = self.project.seq_id
+        self.version = session.history.index
+        self.snapshot = deepcopy(clips)
+        self.worker = self.delta = None
+        self.closing = self.stale = False
+        self.setMinimumWidth(490)
+        reference = QLabel()
+        reference.setText(ref.name)
+        reference.setWordWrap(True)
+        self.form.addRow("Reference", reference)
+        channels = min(self.project.media[c.path].channels for c in clips)
+        self.channel = self.combo("Track Channel", ["Mix Down"] + [str(i+1) for i in range(channels)])
+        duration = min(c.duration for c in clips)
+        self.start, self.length = QDoubleSpinBox(), QDoubleSpinBox()
+        for label, box, lo, hi in (("Start from Clip In", self.start, 0., max(0., duration - .1)),
+                                   ("Duration", self.length, .1, min(180., duration))):
+            box.setRange(lo, hi)
+            box.setSuffix(" s")
+            self.form.addRow(label, box)
+        self.length.setValue(min(180., duration))
+        self.start.valueChanged.connect(lambda v: self.length.setMaximum(min(180., duration - v)))
+        self.preview = QTreeWidget()
+        self.preview.setHeaderLabels(["Clip", "Offset from Reference"])
+        self.preview.setRootIsDecorated(False)
+        self.preview.setColumnWidth(0, 255)
+        self.preview.setMaximumHeight(160)
+        self.form.addRow(self.preview)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, len(clips))
+        self.form.addRow(self.bar)
+        self.status = QLabel("Choose a range, then click Analyze.")
+        self.status.setWordWrap(True)
+        self.form.addRow(self.status)
+        self.confirm = QCheckBox("Use these offsets despite multiple matches")
+        self.confirm.hide()
+        self.form.addRow(self.confirm)
+        buttons = QDialogButtonBox()
+        self.run_button = buttons.addButton("Analyze", QDialogButtonBox.ButtonRole.ActionRole)
+        self.apply = buttons.addButton("Apply", QDialogButtonBox.ButtonRole.ApplyRole)
+        buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
+        self.form.addRow(buttons)
+        self.run_button.clicked.connect(self.begin)
+        self.apply.clicked.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        self.confirm.toggled.connect(self.apply.setEnabled)
+        self.start.valueChanged.connect(self.reset)
+        self.length.valueChanged.connect(self.reset)
+        self.channel.currentIndexChanged.connect(self.reset)
+        self.apply.setEnabled(False)
+        session.projectReset.connect(self.invalidate)
+        session.sequencesChanged.connect(self.invalidate)
+        session.structureChanged.connect(self.invalidate)
+        session.offlineChanged.connect(self.invalidate)
+
+    def reset(self):
+        self.delta = None
+        self.preview.clear()
+        self.bar.setValue(0)
+        self.confirm.setChecked(False)
+        self.confirm.hide()
+        self.apply.setEnabled(False)
+        if not self.stale:
+            self.status.setText("Click Analyze to preview offsets.")
+
+    def invalidate(self):
+        self.stale = True
+        if self.worker:
+            self.worker.requestInterruption()
+        self.reset()
+        self.run_button.setEnabled(False)
+        self.status.setText("Project changed. Close and reopen Synchronize.")
+
+    def valid(self):
+        if (self.stale or self.s.project is not self.project or self.s.project.seq_id != self.seq
+                or self.s.history.index != self.version or self.clips != self.snapshot
+                or any(c.track_id and self.project.clip(c.id) is not c for c in self.clips)):
+            self.invalidate()
+            return False
+        return True
+
+    def busy(self, running):
+        for control in (self.start, self.length, self.channel, self.run_button):
+            control.setEnabled(not running and not self.stale)
+
+    def begin(self):
+        if self.worker or not self.valid():
+            return
+        self.reset()
+        self.busy(True)
+        self.status.setText("Analyzing audio…")
+        self.worker = AudioAnalysis(self.clips, self.ref, self.start.value(), self.length.value(),
+                                    self.channel.currentIndex())
+        self.worker.progress.connect(self.bar.setValue)
+        self.worker.finished.connect(self.finished_analysis)
+        self.worker.start()
+
+    def finished_analysis(self):
+        job, self.worker = self.worker, None
+        if self.closing:
+            super().reject()
+            return
+        self.busy(False)
+        if not self.valid():
+            return
+        if job.result is None:
+            self.status.setText(job.error or "Analysis canceled.")
+            return
+        self.delta, ambiguous = job.result
+        for c, d in zip(self.clips, self.delta):
+            QTreeWidgetItem(self.preview, [c.name, f"{d:+.3f} s  ({round(d*self.project.rate):+d} frames)"])
+        self.confirm.setVisible(bool(ambiguous))
+        self.apply.setEnabled(not ambiguous)
+        self.status.setText("Multiple matches for " + ", ".join(ambiguous) if ambiguous
+                            else "Review the offsets before applying.")
+
+    def accept(self):
+        if self.delta is not None and self.apply.isEnabled() and self.valid():
+            super().accept()
+
+    def reject(self):
+        if self.worker:
+            self.closing = True
+            self.status.setText("Canceling…")
+            self.worker.requestInterruption()
+        else:
+            super().reject()
+
+
 def sync_dialog(w, panel=None, multicam=False):
     s, pr = w.s, w.s.project
     title = "Create Multi-Camera Source Sequence" if multicam else "Merge Clips" if panel else "Synchronize Clips"
@@ -167,13 +368,22 @@ def sync_dialog(w, panel=None, multicam=False):
         dlg.form.addRow(discard)
     if dlg.ask():
         args = (s, clips, mode.currentText(), clips[ref.currentIndex()], marker.currentIndex())
+        delta = None
+        if args[2] == "Audio":
+            review = AudioReview(w, s, clips, args[3])
+            accepted = review.exec()
+            if accepted and review.valid():
+                delta = review.delta
+            review.deleteLater()
+            if delta is None:
+                return
         try:
             if panel:
                 sid = merge(*args, name.text().strip() or "Merged", panel.cur_bin, discard.isChecked(), multicam,
-                            sources[master.currentIndex()] if multicam and sources else None)
+                            sources[master.currentIndex()] if multicam and sources else None, delta=delta)
                 s.message.emit("Drag the new sequence from Project to the Timeline.",5000)
                 return sid
-            synchronize(*args)
+            synchronize(*args, delta=delta)
         except ValueError as ex:
             QMessageBox.warning(w, title, str(ex))
 

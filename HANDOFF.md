@@ -14,6 +14,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (19/12/2026)
 
+**P-39** (`p39_test`). Synchronize, Merge Clips và multicam phân tích audio nền, chọn kênh và đoạn tối đa 180 s, xem trước, xác nhận kết quả mơ hồ và hủy. Chỉ hỗ trợ tốc độ thường.
+
 **P-38 Effect Controls** (`p38_test`). Add Edit và trim giữ đường cong, kể cả key ngoài clip. Pin To Clip ẩn key ngoài In/Out khi chọn và điều hướng. Bỏ ghim cho xem key sau Out. Đã so pixel sau cắt và mở lại, kiểm tra panel 560/820/1150 px offscreen. Chưa đo trực tiếp trên Premiere 15.x.
 
 **P-37 Timeline** (`p37_test`). Paste theo track target, Paste Insert, Alt+kéo nhân bản, trim clip Reverse và xử lý transition khi Extract.
@@ -28,7 +30,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 **P-30–P-32** Project Manager, multicam và Graphics. Chưa có quản lý màu, trộn đa kênh, audio follows video hoặc keyframe riêng từng lớp. Nhóm graphic còn phẳng.
 
-**P-27–P-29:** tracking mask có thể trượt khi bị che; nest cũ dùng đường trộn cũ, chưa có nhiều bus/FX trên bus; Synchronize so waveform 180 s đầu trên UI thread; chưa thử footage interlaced thật.
+**P-27–P-29:** tracking mask có thể trượt khi bị che; nest cũ dùng đường trộn cũ, chưa có nhiều bus/FX trên bus; chưa thử footage interlaced thật.
 
 **Chưa làm từ các đợt trên (nêu khi báo cáo):** New Sequence: PAR, fields, color space… chỉ lưu và hiện lại; Project panel chưa khóa bin.
 
@@ -43,7 +45,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-38. Tiếp theo theo roadmap P33–P52 (`C:\Users\imhyu\Documents\Codex\2026-12-18\c-d-n-c-code-base\outputs\AstroCut-Roadmap-P33-P52.md`): P-39 Synchronize chạy nền. Ưu tiên thử dock nhiều màn hình, multicam và kiểm tra gói với footage thật. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
+Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-39. Tiếp theo theo roadmap P33–P52 (`C:\Users\imhyu\Documents\Codex\2026-12-18\c-d-n-c-code-base\outputs\AstroCut-Roadmap-P33-P52.md`): P-40 Multi-Camera Monitor. Mỗi phần chạy test riêng và cả bộ, cập nhật tài liệu, commit và push.
 
 **Còn mở của đợt C:** schema tham số đầy đủ (nhóm, điều kiện hiển thị, control chuyên biệt EQ/curve/LUT).
 
@@ -52,7 +54,7 @@ Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã tri
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 102 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 103 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới
