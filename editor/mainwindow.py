@@ -932,6 +932,7 @@ class MainWindow(QMainWindow):
         act(m, "Copy", lambda: self._copy_paste(False), "Ctrl+C")
         act(m, "Cut", s.cut_selection, "Ctrl+X")
         act(m, "Paste", lambda: self._copy_paste(True), "Ctrl+V")
+        act(m, "Paste Insert", lambda: self._copy_paste(True, insert=True), "Ctrl+Shift+V")
         act(m, "Paste Attributes", s.paste_attributes, "Ctrl+Alt+V")
         act(m, "Duplicate", lambda: self.duplicate_sequences(), "Ctrl+Shift+/")
         act(m, "Find…", lambda: self.active_project().find())
@@ -2445,9 +2446,11 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     # ================================================================ In/Out, marker, điều hướng
-    def _copy_paste(self, paste):
+    def _copy_paste(self, paste, insert=False):
         panel = self.active_project(False)
         if panel:
+            if insert:
+                return None
             return panel.paste_items() if paste else panel.copy_items()
         # Edit menu and remappable shortcuts follow the focused panel.
         ec = self.effect_controls
@@ -2458,7 +2461,7 @@ class MainWindow(QMainWindow):
             else:
                 ec.lanes.copy_keys()
         elif paste:
-            self.s.paste()
+            self.s.paste(insert=insert)
         else:
             self.s.copy_selection()
 

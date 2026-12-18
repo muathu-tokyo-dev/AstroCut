@@ -1541,18 +1541,53 @@ class Session(QObject):
         self.clipboard = [dict(asdict(c), start=c.start - t0) for c in clips]
         self.message.emit(f"Copied {len(clips)} clip", 2000)
 
-    def paste(self):
+    def _paste_dest(self, kinds) -> dict:
+        """Source track id -> destination track for a paste (Premiere 2021, before 22.5): per kind the
+        lowest copied track lands on the lowest targeted unlocked track, the others keep their spacing;
+        with nothing targeted the clip goes back to its own track. Locked or missing tracks get None."""
+        pr = self.project
+        out = {}
+        for kind in kinds:
+            # bottom-up: V1 first (video is stored top-first), A1 first
+            order = list(reversed(pr.tracks_of(kind))) if kind == "video" else pr.tracks_of(kind)
+            index = {t.id: i for i, t in enumerate(order)}
+            used = sorted(index[tid] for tid in {d["track_id"] for d in self.clipboard} if tid in index)
+            targets = [i for i, t in enumerate(order) if t.targeted and not t.locked]
+            offset = (targets[0] - used[0]) if targets and used and kind != "caption" else 0
+            for tid, i in index.items():
+                j = i + offset
+                dest = order[j] if 0 <= j < len(order) else None
+                out[tid] = None if dest is None or dest.locked else dest
+        return out
+
+    def paste(self, insert: bool = False):
+        """Paste (overwrite) or Paste Insert at the playhead onto the targeted tracks; never onto locked ones."""
         if not self.clipboard:
             return
         pr = self.project
         t = self.playhead
         link_map: dict = {}
         new_ids = []
-        dur = max(d["start"] + d["duration"] for d in self.clipboard)
-        for tid in {d["track_id"] for d in self.clipboard}:
-            if pr.track(tid):
-                self.clear_range(tid, t, t + dur)
+        dest = self._paste_dest({d["kind"] if d["kind"] in ("audio", "caption") else "video"
+                                 for d in self.clipboard} | {"video", "audio", "caption"})
+        items, skipped = [], 0
         for d in self.clipboard:
+            tr = dest.get(d["track_id"], "missing")
+            if tr is None:
+                skipped += 1
+                continue
+            items.append((d, tr))
+        if not items:
+            self.message.emit("Paste: the destination tracks are locked", 3000)
+            return
+        dur = max(d["start"] + d["duration"] for d, _ in items)
+        if insert:
+            self.ripple_insert_space(t, dur, {tr.id for _, tr in items if tr != "missing"})
+        else:
+            for d, tr in items:
+                if tr != "missing":
+                    self.clear_range(tr.id, t + d["start"], t + d["start"] + d["duration"])
+        for d, tr in items:
             c = Clip(**{k: copy.deepcopy(v) for k, v in d.items()})
             c.id = new_id()
             c.start = t + d["start"]
@@ -1560,10 +1595,14 @@ class Session(QObject):
                 c.link_id = link_map.setdefault(c.link_id, new_id())
             if c.group_id:
                 c.group_id = link_map.setdefault("g" + c.group_id, new_id())
-            if not pr.track(c.track_id):
+            if tr == "missing":
                 c.track_id = self._pick_track(c.kind, None, c.start, c.duration).id
+            else:
+                c.track_id = tr.id
             pr.clips.append(c)
             new_ids.append(c.id)
+        if skipped:
+            self.message.emit(f"Paste: {skipped} clip(s) skipped on locked tracks", 3000)
         self.select(new_ids, linked=False)
         self.set_playhead(t + dur)
         self.structure()

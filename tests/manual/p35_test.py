@@ -60,7 +60,7 @@ w.effect_controls.lanes.copy_keys = lambda: calls.append("keys copy")
 w.effect_controls.lanes.paste_keys = lambda: calls.append("keys paste")
 real_copy, real_paste = s.copy_selection, s.paste
 s.copy_selection = lambda: calls.append("clips copy")
-s.paste = lambda: calls.append("clips paste")
+s.paste = lambda insert=False: calls.append("clips paste")
 for key, panel, focus, want in (("project", "project", lambda: w.project_panel.stack.currentWidget(), "project"),
                                 ("effect_controls", "effect_controls", lambda: w.effect_controls, "keys"),
                                 ("timeline", "timeline", lambda: w.timeline.canvas if hasattr(w.timeline, "canvas")

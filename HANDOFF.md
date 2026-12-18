@@ -14,6 +14,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
+**P-37 Timeline từng frame** (`p37_test`). Paste xuống track target thấp nhất, không lên track khóa; Paste Insert (Ctrl+Shift+V) đẩy track target và track sync lock. Extract/Lift/Add Edit/Ripple Delete/Insert/Overwrite đã đúng sẵn, test khóa lại ở 29.97 DF và 25 fps.
+
 **P-36 Monitor khi phát** (`p36_test`). Playback và Paused Resolution riêng, chỉ báo dropped frames, rulers và guides. Đo 60 s 1080p (offscreen, máy đang bận): rớt 2/1791 frame, seek p95 ≈ 323 ms; lệch A/V chưa đo được offscreen (cần máy thật có loa). Chưa có tiếng khi shuttle nhanh/ngược.
 
 **P-35 Phím theo panel** (`p35_test`). Copy/Paste theo focus, J/K/L kiểu Premiere (K giữ: bước frame / phát chậm, dừng khi mất focus), Reassign phím trùng. Chưa có bảng phím riêng từng panel trong Keyboard Shortcuts.
@@ -43,7 +45,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-36. Tiếp theo theo roadmap P33–P52 (`C:\Users\imhyu\Documents\Codex\2026-12-18\c-d-n-c-code-base\outputs\AstroCut-Roadmap-P33-P52.md`): P-37 timeline và độ chính xác từng frame. Ưu tiên thử dock nhiều màn hình, multicam và kiểm tra gói với footage thật. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
+Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-37. Tiếp theo theo roadmap P33–P52 (`C:\Users\imhyu\Documents\Codex\2026-12-18\c-d-n-c-code-base\outputs\AstroCut-Roadmap-P33-P52.md`): P-38 (theo roadmap). Ưu tiên thử dock nhiều màn hình, multicam và kiểm tra gói với footage thật. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
 
 **Còn mở của đợt C:** schema tham số đầy đủ (nhóm, điều kiện hiển thị, control chuyên biệt EQ/curve/LUT).
 
