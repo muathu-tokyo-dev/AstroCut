@@ -38,6 +38,7 @@ from . import livemix
 from .livemix import LiveMix
 from .render import Renderer
 from .session import Session
+from .preview import playback_frame
 from .timeline import TOOLS, TimelinePanel, fmt_tc
 
 SETTLE_MS = 200     # no new frame asked for this long = the scrubbing stopped: draw from the original
@@ -71,6 +72,9 @@ class MainWindow(QMainWindow):
         self.renderer = Renderer()
         self.renderer.seek_proxies = self.assets.seek_proxies     # the same dict: filled as proxies get made
         self.tmp = tempfiles.make()
+        from .preview import PreviewCache
+        self.previews = PreviewCache(self.s, self.tmp)
+        self.preview_job = self.preview_end = None
         threading.Thread(target=tempfiles.sweep_once, daemon=True).start()   # folders left by a killed run
         self.last_frame = None
         self._maximized_state = None
@@ -207,6 +211,7 @@ class MainWindow(QMainWindow):
         self.timeline_panel.tc.formatChanged.connect(self._time_format)
         self.program.tc.formatChanged.connect(self._time_format)
         self.timeline = self.timeline_panel.canvas
+        self.timeline.previews = self.previews
         self.effect_controls = EffectControls(s, self)
         self.effects = EffectsPanel()
         self.lumetri = LumetriPanel(s, lambda: self.last_frame)
@@ -771,6 +776,21 @@ class MainWindow(QMainWindow):
         act(m, "Sequence Settings…", lambda: self.sequence_settings(s.project.seq_id))
         act(m, "Close Sequence Tab", lambda: s.close_tab(s.project.seq_id))
         m.addSeparator()
+        from .panels.render_preview import render_range, delete_previews
+        self.render_effects = act(m, "Render Effects In to Out", lambda: render_range(self, effects=True),
+                                  ["Return", "Enter"])
+        # Inline editors (Mix, timecode, rename) own Return while editing.
+        self.render_effects.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        for widget in (self.timeline_panel, self.timeline, self.program, self.program.view):
+            widget.addAction(self.render_effects)
+        act(m, "Render In to Out", lambda: render_range(self))
+        act(m, "Render Selection", lambda: render_range(self, selection=True))
+        act(m, "Delete Render Files", lambda: delete_previews(self))
+        act(m, "Delete In to Out Render Files", lambda: delete_previews(self, marked=True))
+        self.play_after_render = act(m, "Play After Rendering",
+                                     lambda checked: self.settings.setValue("play_after_render", checked),
+                                     checkable=True, checked=self.settings.value("play_after_render", True, type=bool))
+        m.addSeparator()
         act(m, "Add Edit", lambda: s.razor(s.playhead), "Ctrl+K")
         act(m, "Add Edit to All Tracks", lambda: s.razor(s.playhead, all_tracks=True), "Ctrl+Shift+K")
         trim = act(m, "Trim Mode", self.trim.toggle, "Shift+T")
@@ -930,6 +950,8 @@ class MainWindow(QMainWindow):
     # ================================================================ tín hiệu
     def _connect(self):
         s = self.s
+        for sig in (s.changed, s.projectReset, s.sequencesChanged):
+            sig.connect(self.previews.invalidate)
         s.changed.connect(self._on_changed)
         s.projectReset.connect(self._on_reset)
         for sig in (s.changed, s.structureChanged, s.projectReset):
@@ -1090,6 +1112,11 @@ class MainWindow(QMainWindow):
             return
         if not self.playing:
             self.renderer.close_idle()        # don't keep files locked that are not being shown
+        if self.previews.changed_files():
+            self.previews.invalidate()
+            self.renderer.clear()
+            self.timeline.update()
+            self.request_render()
         gone = self.s.check_offline()
         if gone:
             more = f" (and {len(gone) - 1} more)" if len(gone) > 1 else ""
@@ -1283,7 +1310,7 @@ class MainWindow(QMainWindow):
         except Exception as ex:
             QMessageBox.critical(self, "Error", f"Could not save:\n{ex}")
             return False
-        self.s.path = path
+        self.previews.saved_as(path)
         self.s.dirty = False
         self.settings.setValue("last_dir", os.path.dirname(path))
         self._add_recent(path, thumb=True)
@@ -1391,6 +1418,10 @@ class MainWindow(QMainWindow):
         return change
 
     def closeEvent(self, e):
+        if self.preview_job is not None:
+            self.preview_job.requestInterruption()
+            e.ignore()
+            return
         self.trim.leave()
         self.trim.four.restore()
         self.voice.stop()
@@ -1407,6 +1438,7 @@ class MainWindow(QMainWindow):
             self.source.player.setSource(QUrl())
             self.renderer.clear()
             self.assets.shutdown()
+            self.previews.close()
             tempfiles.remove(self.tmp, wait=1.0, idle=QApplication.processEvents)   # the player lets go late
             e.accept()
         else:
@@ -2268,7 +2300,8 @@ class MainWindow(QMainWindow):
         if self.renderer.streaming:
             self.renderer.stream_w = max(320, min(960, W))
         try:
-            img, arr = self.renderer.render(pr, t, W, H)
+            cached = self.previews.read(t, W, H) if self.playing and not self.trim.active else None
+            img, arr = cached if cached is not None else self.renderer.render(pr, t, W, H)
         except Exception as ex:
             self.statusBar().showMessage(f"Preview error: {ex}", 4000)
             return
@@ -2355,7 +2388,7 @@ class MainWindow(QMainWindow):
         dur = self.s.project.duration()
         if dur <= 0:
             return
-        if self.shuttle > 0 and self.s.playhead >= dur - 0.05:
+        if self.preview_end is None and self.shuttle > 0 and self.s.playhead >= dur - 0.05:
             self.s.set_playhead(0.0)
         pr = self.s.project
         if self.shuttle == 1.0 and fu.ffmpeg_ok() and livemix.supported(pr) and livemix.has_audio(pr):
@@ -2518,7 +2551,9 @@ class MainWindow(QMainWindow):
             pr = self.s.project
             self.renderer.streaming = True
             self.renderer.stream_w = max(320, min(960, self._render_size(True)[0]))
-            self.renderer.warm(pr, self.s.playhead)
+            self.previews.refresh()
+            if playback_frame(pr, self.s.playhead) not in self.previews.valid:
+                self.renderer.warm(pr, self.s.playhead)
         self.playing = True
         self.play_t0 = self.s.playhead
         self.clock.start()
@@ -2545,7 +2580,12 @@ class MainWindow(QMainWindow):
                     self.player.play()
         pr = self.s.project
         dur = pr.duration()
-        if self.renderer.streaming:
+        if self.preview_end is not None and t >= self.preview_end:
+            end = self.preview_end
+            self.stop()
+            self.s.set_playhead(min(dur, end))
+            return
+        if self.renderer.streaming and playback_frame(pr, t) not in self.previews.valid:
             self.renderer.preroll(pr, t)
         if t >= dur or (self.shuttle < 0 and t <= 0):
             self.stop()
@@ -2575,6 +2615,7 @@ class MainWindow(QMainWindow):
         self.render_program()
 
     def stop(self):
+        self.preview_end = None
         if self.trim.motion.isActive():
             self.trim.stop_dynamic()
             return

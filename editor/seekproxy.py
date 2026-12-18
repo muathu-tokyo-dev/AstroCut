@@ -50,7 +50,7 @@ def path_for(src: str) -> str | None:
         st = os.stat(src)
     except OSError:
         return None
-    key = f"{os.path.abspath(src).lower()}|{st.st_size}|{int(st.st_mtime)}"
+    key = f"cavlc-1|{os.path.abspath(src).lower()}|{st.st_size}|{int(st.st_mtime)}"
     return os.path.join(CACHE_DIR, hashlib.sha1(key.encode("utf-8")).hexdigest()[:20] + ".mp4")
 
 
@@ -101,7 +101,8 @@ def needed(m) -> bool:
 def command(src: str, out: str) -> list[str]:
     return [fu.FFMPEG, "-y", "-v", "error", "-nostdin", "-threads", "4", "-i", src, "-map", "0:v:0", "-an", "-sn",
             "-vf", "scale='min(960,iw)':-2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-            "-g", "8", "-bf", "0", "-pix_fmt", "yuv420p", out]
+            # CAVLC and a single reference reduce decode work during repeated random seeks.
+            "-coder", "0", "-refs", "1", "-g", "8", "-bf", "0", "-pix_fmt", "yuv420p", out]
 
 
 def make(src: str) -> str | None:

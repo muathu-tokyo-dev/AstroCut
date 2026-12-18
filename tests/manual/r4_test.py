@@ -37,18 +37,22 @@ def pump(n=10):
 QMenu.exec = lambda self, *a: None
 src = os.path.join(scratch, "sample.mp4")
 
-def old_segments(pr):       # the implementation before the sweep, as the reference
+def reference_segments(pr):   # brute force per interval, including transition handles
     hidden = {t.id for t in pr.tracks if getattr(t, "hidden", False)}
     vis = [c for c in pr.clips if c.kind in VISUAL_KINDS and c.track_id not in hidden]
-    cuts = sorted({round(x, 6) for c in vis for x in (c.start, c.end)})
+    from editor.render import visible_span
+    spans = [(c, *visible_span(pr, c)) for c in vis]
+    trans = [(a, min(b, a + c.trans_in["dur"])) for c, a, b in spans if c.trans_in]
+    cuts = sorted({round(x, 6) for _, a, b in spans for x in (a, b)} |
+                  {round(x, 6) for pair in trans for x in pair})
     out_ = []
     for a, b in zip(cuts, cuts[1:]):
         mid = (a + b) / 2
-        on = [c for c in vis if c.start <= mid < c.end]
+        on = [c for c, start, end in spans if start <= mid < end]
         if not on:
             continue
         total = sum(clip_cost(c) for c in on) + max(0, len(on) - 2)
-        level = 0 if total == 0 else (1 if total <= 2 else 2)
+        level = 2 if total > 2 or any(x <= mid < y for x, y in trans) else 1
         if out_ and out_[-1][2] == level and abs(out_[-1][1] - a) < 1e-6:
             out_[-1] = (out_[-1][0], b, level)
         else:
@@ -72,11 +76,11 @@ for trial in range(25):
         p.clips.append(c)
     if trial % 4 == 0 and vids:
         vids[0].hidden = True
-    if tlm.render_segments(p) != old_segments(p):
+    if tlm.render_segments(p) != reference_segments(p):
         same = False
-        print("  differs:", tlm.render_segments(p)[:4], old_segments(p)[:4])
+        print("  differs:", tlm.render_segments(p)[:4], reference_segments(p)[:4])
         break
-check(same, "render bar: the sweep gives exactly the old result (25 random sequences)")
+check(same, "render bar: the sweep matches brute force (25 random sequences)")
 
 # ---------------------------------------------------------------- clone / _restore
 c = Clip("video", "t", 1.0, 2.0, path="x.mp4")

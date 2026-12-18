@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QFrame, QGridLayout, QHBoxL
 from . import theme
 from .model import MIN_CLIP, TIMED_KINDS, TRANSITIONS, Clip, Track, clone
 from .session import Session
+from .preview import clip_cost, render_segments
 from .transition_editor import TransitionEditor
 
 HEADER_W = 244
@@ -258,67 +259,12 @@ def fmt_tc(t: float, fps: float = 30) -> str:
 
 
 VISUAL_KINDS = ("video", "image", "color", "adjust", "text", "shape", "nest", "bars", "leader")
-RENDER_COLORS = {0: QColor(70, 185, 95), 1: QColor(222, 190, 48), 2: QColor(222, 64, 52)}
-
-
-def clip_cost(c: Clip) -> int:
-    """How heavy a clip is to preview: 1 point per effect that is computed per frame."""
-    cost = 0
-    if c.has_lumetri():
-        cost += 1
-    if c.mask:
-        cost += 1
-    if c.blend != "normal":
-        cost += 1
-    if abs(c.remap - 1.0) > 1e-6 or "remap" in c.keyframes:
-        cost += 1
-    if abs(c.speed - 1.0) > 1e-6:
-        cost += 1
-    if c.kind in ("adjust", "nest"):
-        cost += 1
-    cost += sum(1 for e in c.effects if e.get("on", True))
-    if c.trans_in or c.trans_out:
-        cost += 1
-    return cost
-
-
-def render_segments(pr) -> list[tuple[float, float, int]]:
-    """Render bar under the ruler: (start, end, level) with 0 = green (light, plays smoothly),
-    1 = yellow (effects, should still play), 2 = red (heavy: stacked effects / many layers, may lag).
-    AstroCut has no preview-render cache, so green means "nothing to render" rather than "rendered"."""
-    hidden = {t.id for t in pr.tracks if getattr(t, "hidden", False)}
-    vis = [c for c in pr.clips if c.kind in VISUAL_KINDS and c.track_id not in hidden]
-    # sweep over the cut points (each clip adds its cost where it starts, takes it off where it ends):
-    # O(n log n) instead of looking at every clip for every cut (painted on each timeline repaint)
-    ev: dict = {}
-    for c in vis:
-        a, b = round(c.start, 6), round(c.end, 6)
-        ea, eb = ev.setdefault(a, [0, 0]), ev.setdefault(b, [0, 0])
-        if b > a:
-            k = clip_cost(c)
-            ea[0] += k
-            ea[1] += 1
-            eb[0] -= k
-            eb[1] -= 1
-    cuts = sorted(ev)
-    out: list[tuple[float, float, int]] = []
-    cost = n = 0
-    for a, b in zip(cuts, cuts[1:]):
-        cost += ev[a][0]
-        n += ev[a][1]
-        if n <= 0:
-            continue
-        total = cost + max(0, n - 2)
-        level = 0 if total == 0 else (1 if total <= 2 else 2)
-        if out and out[-1][2] == level and abs(out[-1][1] - a) < 1e-6:
-            out[-1] = (out[-1][0], b, level)
-        else:
-            out.append((a, b, level))
-    return out
+RENDER_COLORS = {0: QColor("#47ca56"), 1: QColor("#f6d84a"), 2: QColor("#ef4545")}
 
 
 class TimelineCanvas(QWidget):
     trim_monitor = None
+    previews = None
     clipDoubleClicked = pyqtSignal(str)
     requestSpeedDialog = pyqtSignal()
     viewChanged = pyqtSignal()
@@ -1103,6 +1049,13 @@ class TimelineCanvas(QWidget):
         """Top of the visible area (the canvas sits in a scroll area): where the sticky ruler is drawn."""
         return float(max(0, -self.y())) if self.parentWidget() is not None else 0.0
 
+    def render_bars(self):
+        if self.previews is None:
+            return render_segments(self.pr)
+        if self.previews.bars is None:
+            self.previews.refresh()
+        return self.previews.bars
+
     def _paint_ruler(self, p: QPainter):
         W = self.width()
         pr = self.pr
@@ -1115,8 +1068,8 @@ class TimelineCanvas(QWidget):
             b = pr.out_point if pr.out_point >= 0 else pr.duration()
             p.fillRect(QRectF(self.x_of(a), 0, (b - a) * self.pps, RULER_H), QColor(45, 140, 235, 45))
             p.fillRect(QRectF(self.x_of(a), RULER_H - 3, (b - a) * self.pps, 3), QColor(77, 161, 255, 200))
-        # render bar: green = light, yellow = effects, red = heavy (may lag)
-        for a, b, level in render_segments(pr):
+        # Green is reserved for complete, current preview frames.
+        for a, b, level in self.render_bars():
             p.fillRect(QRectF(self.x_of(a), RULER_H - 3, (b - a) * self.pps, 3), RENDER_COLORS[level])
         clock = pr.clock
         step = next((s for s in (1 / clock.fps, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800)
@@ -1759,6 +1712,15 @@ class TimelineCanvas(QWidget):
                 QToolTip.showText(e.globalPos(), "Mix volume (dB) — drag to change, click to type, Alt+click resets, "
                                   "mouse wheel ±0.5 dB" if on else "Mix — the sequence's master track", self)
                 return True
+            if pos.x() >= HEADER_W and RULER_H - 5 <= pos.y() < RULER_H:
+                t = self.t_of(pos.x())
+                for a, b, level in self.render_bars():
+                    if a <= t < b:
+                        label = ("Rendered", "Unrendered", "Unrendered • May drop frames")[level]
+                        clock = self.pr.clock
+                        QToolTip.showText(e.globalPos(), f"{label}    {clock.show(a)} – {clock.show(b)}"
+                                          f"    Duration {clock.show(b-a, duration=True)}", self)
+                        return True
             if self.in_mix_row(pos):
                 QToolTip.showText(e.globalPos(), "Mix volume keyframes — Ctrl+click or the Pen tool adds a point, "
                                   "drag moves, Delete / Alt+click removes", self)

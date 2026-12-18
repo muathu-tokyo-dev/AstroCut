@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import os
 
 import cv2
 import numpy as np
@@ -251,8 +252,16 @@ def _vignette_mask(w: int, h: int, amount: float) -> np.ndarray:
     return cv2.merge([m, m, m])
 
 
-@lru_cache(maxsize=8)
 def load_cube(path: str) -> np.ndarray | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return _load_cube(path, st.st_mtime_ns, st.st_size)
+
+
+@lru_cache(maxsize=8)
+def _load_cube(path, mtime, size_bytes) -> np.ndarray | None:
     """Đọc LUT .cube và nội suy sẵn thành bảng 64×64×64 (chỉ số [b][g][r] -> BGR)."""
     try:
         size = 0

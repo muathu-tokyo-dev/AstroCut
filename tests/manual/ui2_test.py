@@ -214,7 +214,7 @@ pr.clips.clear()
 s.place_media(src, 0.0)                       # 0-8 plain
 s.structure()
 segs = tl.render_segments(pr)
-check(segs == [(0.0, 8.0, 0)], f"plain clip = green: {segs}")
+check(segs == [(0.0, 8.0, 1)], f"unrendered plain clip = yellow: {segs}")
 v1 = next(c for c in pr.clips if c.kind == "video")
 v1.lumetri = {"exposure": 0.5}
 check(tl.render_segments(pr) == [(0.0, 8.0, 1)], "clip with color correction = yellow")
@@ -223,10 +223,10 @@ v1.blend = "screen"
 check(tl.render_segments(pr) == [(0.0, 8.0, 2)], "three effects stacked = red")
 v1.lumetri, v1.mask, v1.blend = {}, None, "normal"
 pr.clips.append(Clip("text", V["V2"].id, 2.0, 2.0))
-check(tl.render_segments(pr) == [(0.0, 8.0, 0)], "plain two-layer composite stays green")
+check(tl.render_segments(pr) == [(0.0, 8.0, 1)], "unrendered two-layer composite stays yellow")
 pr.clips.append(Clip("adjust", V["V3"].id, 2.0, 1.0))
 segs = tl.render_segments(pr)
-check([lv for _, _, lv in segs] == [0, 1, 0], f"adjustment layer + 3 layers = yellow only there: {segs}")
+check([lv for _, _, lv in segs] == [1, 2, 1], f"adjustment layer + 3 layers = red only there: {segs}")
 audio_only = [c for c in pr.clips if c.kind == "audio"]
 check(all(not (c.start <= 9 < c.end) for c in audio_only), "sanity")
 

@@ -111,6 +111,17 @@ Khi dán sang clip khác, hiệu ứng phải có sẵn và khớp loại cùng 
 - Ở 29.97 DF, sau `00:00:59;29` là `00:01:00;02`. Phút chia hết cho 10 vẫn bắt đầu ở `;00`. Nhập nhãn bị bỏ qua sẽ giữ ô nhập để sửa. Dùng `+1` để tiến đúng một hình.
 - Xuất H.264/HEVC MP4 hoặc ProRes MOV cùng tốc độ sequence sẽ ghi timecode đầu đoạn khi có mốc khác 0, xuất từ In khác 0 hoặc dùng DF. Khi đổi tốc độ xuất, AstroCut không gắn timecode của sequence.
 
+## Render preview trên Timeline
+
+Thanh dưới thước Timeline báo **đỏ** ở đoạn có thể phát không mượt, **vàng** ở đoạn nhẹ chưa render và **xanh lá** khi đã có preview hợp lệ. Rê chuột lên thanh để xem timecode và thời lượng. Đỏ và vàng là ước tính theo hiệu ứng và số lớp hình.
+
+1. Đặt In và Out bằng I và O. Bỏ cả hai mốc để xét toàn sequence.
+2. Khi Timeline hoặc Program đang nhận phím, nhấn **Enter** để chạy **Sequence > Render Effects In to Out** (chỉ vùng đỏ). Chọn **Render In to Out** để xử lý cả vùng đỏ và vàng. **Render Selection** chỉ render các khoảng có clip hình được chọn.
+3. Mở **Render Details** để xem tốc độ xử lý. **Cancel** giữ các frame hoàn tất. Tắt **Sequence > Play After Rendering** nếu không muốn tự phát sau khi render.
+4. Chọn **Delete In to Out Render Files** hoặc **Delete Render Files** trong Sequence để xóa preview của vùng đánh dấu hoặc toàn sequence hiện tại. Xác nhận bằng OK. Media gốc được giữ nguyên.
+
+AstroCut lưu preview video PNG không mất dữ liệu ở kích thước phát (tối đa 960 px cạnh dài, có thể giảm theo Video Previews). Dự án đã lưu dùng thư mục `%LOCALAPPDATA%\AstroCut\Video Previews`. Dự án chưa lưu dùng thư mục tạm. Preview có thể chiếm nhiều dung lượng. Khi thay đổi nội dung hình, đoạn bị ảnh hưởng cần render lại. Khi dừng và khi xuất, AstroCut dựng hình trực tiếp từ nguồn.
+
 ## Source Monitor và Program Monitor
 
 - Chọn Source (Shift+2) hoặc Program (Shift+4). Space, J/K/L, ←/→, Shift+←/→, Home/End và Ctrl+Shift+X điều khiển clip nguồn khi Source đang có focus. Ở các panel dựng khác, các phím này điều khiển sequence.

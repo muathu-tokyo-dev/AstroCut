@@ -80,6 +80,7 @@ Chi tiết hiệu ứng/transition/preset: [effects-system-audit.md](effects-sys
 
 | Tính năng | TT | Bằng chứng | Vấn đề / thiếu |
 |---|---|---|---|
+| Render preview video | ✅ | `preview.py`, `render_preview.py`, p25 | PNG tối đa 960 px cạnh dài, export độc lập, chưa có Render Audio riêng |
 | Preview thật (render chung với export) | ✅ | `render.py` `Renderer.render`; e2e, t6 (khung đường nhanh = QPainter) | — |
 | Phát, bước, timecode, độ phân giải phát | ✅ | ui2, ui4, o5 | Độ trễ/đồng bộ trên máy thật chưa đánh giá |
 | Zoom/Fit, Safe Margins | ✅ | ui2, ui4 | Rulers/Guides ⬜ |

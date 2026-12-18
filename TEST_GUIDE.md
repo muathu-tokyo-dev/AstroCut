@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (88 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (89 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -70,6 +70,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | keynav | Mũi tên trước/sau theo từng thuộc tính, vị trí playhead, FX, audio, rebuild và undo |
 | | graph | Đổi chiều cao từng graph, Esc, chỉnh giá trị và tốc độ không đổi thời gian, số đọc, retime, tay nắm dốc, tốc độ âm, Hold và panel hẹp |
 | | p23a | Trim Mode, hai frame nguồn, Shift+T, Ripple/Rolling, Ctrl, kéo, Esc, linked A/V, Sync Lock, undo/redo, lưu mở |
+| | p25 | Preview cache, Enter, Render In to Out, hủy, xóa, Undo, nest, LUT, chuyển cảnh, so sánh pixel và tốc độ |
 | | p24 | Timecode DF/NDF, phút 1/10 và giờ 1, Start Time, Timeline/Program, Source và timecode MP4 |
 | | p23b | Loop quanh cut, J/K/L, Esc, Slip/Slide bốn khung, linked A/V và lịch sử |
 | | g2 | Xuất: MP4 có tiếng, MP4/ProRes chỉ hình (không có luồng audio, không mix, vẫn ghi .srt), GIF, MP3/WAV chỉ tiếng (ffprobe), hủy giữa chừng (Cancelled, không còn file dở, xuất lại được); hộp Export Audio trong dialog (tóm tắt, settings, tắt với WAV/MP3/GIF); dòng lệnh `encode_command` |

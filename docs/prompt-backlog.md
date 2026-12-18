@@ -48,6 +48,8 @@ Mốc: commit `641ce3e` (18/12/2026). Mỗi prompt độc lập, một việc, t
 
 **P-23A Trim Mode** đã xong (`p23a_test`). Hai hình, Ripple, Rolling, trim thường, Shift+T.
 
+**P-25 Render Preview** đã xong (`p25_test`). Cache phát video, thanh màu, Enter, In/Out, vùng chọn, tiến độ, hủy và xóa.
+
 **P-24 Sequence Settings và Timecode** đã xong (`p24_test`). Start Time, DF/NDF, Timeline và Program đồng bộ, timecode nguồn và xuất cùng rate.
 
 **P-23B Dynamic Trimming** đã xong (`p23b_test`). Xem lặp quanh cut, J/K/L và Slip/Slide bốn hình.
