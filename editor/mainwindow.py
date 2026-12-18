@@ -217,6 +217,8 @@ class MainWindow(QMainWindow):
         self.timeline.previews = self.previews
         self.effect_controls = EffectControls(s, self)
         self.effects = EffectsPanel()
+        self.effects.session = s
+        s.selectionChanged.connect(self.effects.compatibility)
         self.lumetri = LumetriPanel(s, lambda: self.last_frame)
         self.scopes = ScopesPanel()
         self.essential_sound = EssentialSound(s, self)
@@ -1857,6 +1859,18 @@ class MainWindow(QMainWindow):
         c = self.s.project.clip(clip_id)
         if c is None:
             return
+        focus = getattr(self.s, "pen_effect", None)
+        self.s.pen_effect = None
+        if focus and focus[0] == clip_id and c.effect(focus[1]):
+            c.effect(focus[1])["mask"] = dict(MASK_DEFAULT, shape="path", pts=pts, feather=.01)
+            for a in list(c.keyframes):
+                if a.startswith(f"fx:{focus[1]}:mask:"):
+                    del c.keyframes[a]
+            self.s.mask_focus = focus
+            self.s.set_tool("select")
+            self.s.commit()
+            self.show_effect_controls()
+            return
         base = {**MASK_DEFAULT, "feather": 0.01, **(c.mask or {})}
         for a in [a for a in c.keyframes if a.startswith("mask:")]:
             del c.keyframes[a]                 # a newly drawn path replaces the animated one
@@ -1938,7 +1952,8 @@ class MainWindow(QMainWindow):
             return
         from .tracking import mask_box
         speed = max(1e-6, c.speed)
-        pts = [(round((t - c.in_point) / speed, 4), x, y) for t, x, y in res]
+        poses = {round((row[0]-c.in_point)/speed,4): row[3:] or (1.,0.) for row in res}
+        pts = [(round((t - c.in_point) / speed, 4), x, y) for t, x, y, *_ in res]
         if backward:
             pts = sorted(q for q in pts if -1e-3 <= q[0] <= t_rel0 + 1e-3)
             keep = lambda attr: [k for k in c.keyframes.get(attr, []) if k[0] > t_rel0 + 1e-3]
@@ -1949,9 +1964,28 @@ class MainWindow(QMainWindow):
         if c.mask.get("shape") == "path":
             base = c.mask_at(c.start + t_rel0)["pts"]
             bx, by, _, _ = mask_box({"shape": "path", "pts": base})
-            new = [[t, [[q[0] + x - bx, q[1] + y - by] + list(q[2:]) for q in base]] for t, x, y in pts]
+            import math
+            media = self.s.project.media.get(c.path)
+            aspect = media.width/max(1,media.height) if media else 1.
+            def moved(q,t,x,y):
+                scale,angle = poses[t]
+                a = math.radians(angle)
+                out = []
+                for i in range(0,len(q),2):
+                    u = (q[i] - (0 if i else bx))*aspect
+                    v = q[i+1] - (0 if i else by)
+                    out.extend([(0 if i else x)+scale*(u*math.cos(a)-v*math.sin(a))/aspect,
+                                (0 if i else y)+scale*(u*math.sin(a)+v*math.cos(a))])
+                return out
+            new = [[t,[moved(q,t,x,y) for q in base]] for t,x,y in pts]
             c.keyframes["mask:pts"] = merge(keep("mask:pts"), new)
         else:
+            initial = c.mask_at(c.start+t_rel0)
+            for attr in ("w","h","rotation"):
+                key = "mask:"+attr
+                values = [[t, initial[attr]+poses[t][1] if attr=="rotation" else initial[attr]*poses[t][0]]
+                          for t,_,_ in pts]
+                c.keyframes[key] = merge(keep(key),values)
             c.keyframes["mask:x"] = merge(keep("mask:x"), [[t, x] for t, x, _ in pts])
             c.keyframes["mask:y"] = merge(keep("mask:y"), [[t, y] for t, _, y in pts])
         self.s.commit()

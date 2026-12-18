@@ -120,7 +120,7 @@ class EffectsPanel(QWidget):
                     continue
                 if not x.matches(q):
                     continue
-                it = QTreeWidgetItem([x.name])
+                it = QTreeWidgetItem([x.name.split("/")[-1] if x.kind=="preset" else x.name])
                 it.setData(0, Qt.ItemDataRole.UserRole, x.id)
                 it.setData(0, PATH_ROLE, path)
                 it.setToolTip(0, x.tooltip() + ("\n★ Favorite" if x.id in favs else ""))
@@ -134,8 +134,18 @@ class EffectsPanel(QWidget):
         def entries(ids):
             return [e for e in (reg.get(k) for k in ids) if e is not None]
 
+        def group(items, depth=0):
+            leaves, folders = [], {}
+            for item in items:
+                parts = item.name.split("/")
+                if depth < min(12,len(parts)-1):
+                    folders.setdefault(parts[depth],[]).append(item)
+                else:
+                    leaves.append(item)
+            return [(k,group(v,depth+1)) for k,v in folders.items()] + leaves
+
         sections = [("Favorites", entries(reg.favorites())), ("Recently Used", entries(reg.recently_used())),
-                    ("Presets", reg.preset_entries())] + reg.tree()
+                    ("Presets", group(reg.preset_entries()))] + reg.tree()
         for name, items in sections:
             top = folder(name, items, "")
             if top is None:
@@ -152,6 +162,7 @@ class EffectsPanel(QWidget):
                 else:
                     n.setExpanded(p in ("Favorites", "Recently Used", "Presets", "Video Transitions"))
                 stack += [n.child(i) for i in range(n.childCount()) if n.child(i).childCount()]
+        self.compatibility()
         self._last_q = q
         if restore is not None:
             self.tree.setCurrentItem(restore)
@@ -159,6 +170,25 @@ class EffectsPanel(QWidget):
             self.tree.verticalScrollBar().setValue(sb)
 
     # ------------------------------------------------------------------ actions
+    def compatibility(self):
+        from .. import fx_registry as reg
+        from PyQt6.QtGui import QBrush
+        session = getattr(self,"session",None)
+        if not session:
+            return
+        clips = session.selected_clips()
+        stack = [self.tree.invisibleRootItem()]
+        while stack:
+            item = stack.pop()
+            stack.extend(item.child(i) for i in range(item.childCount()))
+            key = item.data(0,Qt.ItemDataRole.UserRole)
+            if key:
+                entry = reg.get(key)
+                dim = clips and entry and not any(reg.accepts(entry,c,session.project) for c in clips)
+                brush = QBrush(QColor("#777777")) if dim else QBrush()
+                if item.foreground(0) != brush:
+                    item.setForeground(0,brush)
+
     def _ask_text(self, title, label, text):
         if self._text_hook is not None:
             return self._text_hook(title, label, text)

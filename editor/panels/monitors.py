@@ -770,7 +770,7 @@ class ProgramView(FrameView):
             ses.message.emit("Pen Tool: select a video, image or graphic clip first, then click points on it "
                              "to draw a mask.", 4000)
             return
-        if not self._pen and c.mask and c.mask.get("shape") == "path":
+        if not self._pen and not getattr(ses,"pen_effect",None) and c.mask and c.mask.get("shape") == "path":
             for i, side, hq, _ in self.path_handles(c, pts):
                 if abs(hq.x() - pos.x()) < 6 and abs(hq.y() - pos.y()) < 6:
                     self._drag = {"mode": "handle", "i": i, "side": side, "pts": pts}
@@ -812,8 +812,11 @@ class ProgramView(FrameView):
             return
         if self._pen and e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.finish_pen()
-        elif self._pen and e.key() == Qt.Key.Key_Escape:
+        elif (self._pen or getattr(self.monitor.session,"pen_effect",None)) and e.key() == Qt.Key.Key_Escape:
             self.cancel_pen()
+            if getattr(self.monitor.session,"pen_effect",None):
+                self.monitor.session.set_tool("select")
+                self.monitor.session.selectionChanged.emit()
         elif self._pen and e.key() == Qt.Key.Key_Backspace:
             self._pen.pop()
             self.update()
@@ -952,7 +955,7 @@ class ProgramView(FrameView):
                 m = tgt[0]
                 u0, v0 = pts[1] - pts[0], pts[3] - pts[0]
                 rx, ry = m["w"] / 2 + m["expansion"], m["h"] / 2 + m["expansion"]
-                path_pts = (m.get("pts") or []) if m["shape"] == "path" and tgt[1] == "mask:" else []
+                path_pts = (m.get("pts") or []) if m["shape"] == "path" else []
                 from ..model import path_outline
                 outline = [self.from_layer(u, v, pts) for u, v in path_outline(path_pts)] if path_pts else []
                 from ..model import mask_point
@@ -999,6 +1002,14 @@ class ProgramView(FrameView):
             p.drawEllipse(pv, 5, 5)
             p.drawLine(QPointF(pv.x() - 8, pv.y()), QPointF(pv.x() + 8, pv.y()))
             p.drawLine(QPointF(pv.x(), pv.y() - 8), QPointF(pv.x(), pv.y() + 8))
+            handles = self.fx_handles(c, pts)
+            if handles:
+                p.setPen(QPen(QColor("#56b5ff"),1.5))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawPolygon(QPolygonF([q for q,_,_ in handles]))
+                p.setBrush(QColor("#182a40"))
+                for q,_,_ in handles:
+                    p.drawRect(QRectF(q.x()-4,q.y()-4,8,8))
         self._paint_path(p, r)
         self._paint_tools(p, r)
         self._paint_overlay(p, r)
@@ -1110,6 +1121,26 @@ class ProgramView(FrameView):
                 return name
         return None
 
+    def fx_handles(self, c, pts):
+        s = self.monitor.session
+        focus = getattr(s, "geometry_focus", None)
+        if not focus or not c or focus[0] != c.id or not pts or s.tool != "select":
+            return []
+        fx = c.effect(focus[1])
+        if not fx or not fx.get("on",True):
+            return []
+        pre = f"fx:{focus[1]}:"
+        def val(key):
+            return c.value(pre+key, s.playhead)/100
+        if fx["type"] == "corner_pin":
+            return [(self.from_layer(val(k+"_x"),val(k+"_y"),pts), k+"_x", k+"_y")
+                    for k in ("ul","ur","lr","ll")]
+        x0,x1,y0,y1 = val("left"),1-val("right"),val("top"),1-val("bottom")
+        xs = [(x0,"left"),((x0+x1)/2,None),(x1,"right")]
+        ys = [(y0,"top"),((y0+y1)/2,None),(y1,"bottom")]
+        return [(self.from_layer(xs[i][0],ys[j][0],pts), xs[i][1],ys[j][1])
+                for i,j in ((0,0),(1,0),(2,0),(2,1),(2,2),(1,2),(0,2),(0,1))]
+
     def mask_target(self, c):
         """(mask at the playhead, attribute prefix) the monitor shows / edits: the effect mask that has focus
         in Effect Controls ("fx:<id>:mask:"), else the clip's own mask ("mask:"); None if there is none."""
@@ -1208,6 +1239,11 @@ class ProgramView(FrameView):
             if self.zoom and e.button() == Qt.MouseButton.LeftButton:
                 self.start_pan(pos)
             return
+        if e.button() == Qt.MouseButton.LeftButton and not mon.session.track_locked(c.track_id):
+            for q, kx, ky in self.fx_handles(c,self.layer_pts(r)):
+                if (pos-q).manhattanLength() < 12:
+                    self._drag = dict(mode="fx", pts=self.layer_pts(r), keys=(kx,ky), focus=mon.session.geometry_focus)
+                    return
         if e.button() == Qt.MouseButton.LeftButton and self.path_visible():
             ph = self._hit_path_handle(c, pos, r)
             if ph is not None:                    # a motion path handle (Bezier Position key)
@@ -1238,6 +1274,20 @@ class ProgramView(FrameView):
     def mouseMoveEvent(self, e):
         d = self._drag
         pos = e.position()
+        if d and d["mode"] == "fx":
+            s = self.monitor.session
+            cid,fid = d["focus"]
+            c = s.project.clip(cid)
+            if c and c.effect(fid):
+                for key, value in zip(d["keys"],self.to_layer(pos,d["pts"])):
+                    if key:
+                        if key in ("right","bottom"):
+                            value = 1-value
+                        lo,hi = (-5,6) if "_" in key else (0,1)
+                        c.set_value(f"fx:{fid}:{key}",s.playhead,round(100*min(hi,max(lo,value)),2))
+                s.live()
+                self.update()
+            return
         if self._shape_drag is not None:
             self._shape_drag["p1"] = QPointF(pos)
             self._shape_drag["shift"] = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)

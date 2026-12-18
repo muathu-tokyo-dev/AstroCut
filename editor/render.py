@@ -613,6 +613,18 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
                 m.film = p if m.film is None else m.film * p
             elif not paired:
                 m.opacity *= 1 - p
+        elif kind in ("clock_wipe", "radial_wipe"):
+            def angular(W, H):
+                x, y = _grid(W, H)
+                theta = np.arctan2(x-W*prm["center_x"]/100, H*prm["center_y"]/100-y)
+                if prm["reverse"]:
+                    theta = -theta
+                phase = abs(theta)/np.pi if kind == "radial_wipe" else np.mod(theta/(2*np.pi),1.)
+                return (phase - s)*max(W,H)
+            if role == "in":
+                m.matte = _sdf_matte(angular, prm)
+            elif not paired:
+                m.matte = _sdf_matte(lambda W,H: -angular(W,H), prm)
         elif kind in ("iris_round", "iris_box", "band_wipe") or (kind == "wipe" and (
                 prm["direction"] != "left" or prm["softness"] > 0 or prm["border_width"] > 0)):
             if kind == "wipe":
@@ -638,8 +650,9 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
             elif not paired:
                 m.dx -= vx * s
                 m.dy -= vy * s
-        elif kind in ("dip_black", "dip_white"):
-            m.overlay_color = QColor(0, 0, 0) if kind == "dip_black" else QColor(255, 255, 255)
+        elif kind in ("dip_black", "dip_white", "dip_color"):
+            m.overlay_color = QColor(prm["color"] if kind == "dip_color" else
+                                     "#000000" if kind == "dip_black" else "#ffffff")
             if paired:
                 if role == "in":
                     if p < 0.5:
@@ -671,6 +684,8 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
                 m.scale *= 1 + 0.5 * _smooth(p)
                 if not paired:
                     m.opacity *= 1 - p
+            m.dx += (1 - m.scale) * (prm["center_x"] / 100 - .5)
+            m.dy += (1 - m.scale) * (prm["center_y"] / 100 - .5)
 
     if tin:
         d = max(1e-3, tin["dur"])

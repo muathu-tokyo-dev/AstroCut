@@ -35,7 +35,29 @@ def _frames(cap, n):
         yield cv2.cvtColor(cv2.resize(frame, (int(w * sc), int(h * sc))) if sc < 1 else frame, cv2.COLOR_BGR2GRAY)
 
 
-def track(path: str, t_from: float, t_to: float, box: tuple, progress=None) -> list[tuple[float, float, float]]:
+def similarity(first, current, box):
+    """Estimate scale and rotation from inlier features inside the original mask."""
+    h,w = first.shape
+    x,y,bw,bh = box
+    mask = np.zeros_like(first)
+    cv2.rectangle(mask,(int((x-bw/2)*w),int((y-bh/2)*h)),(int((x+bw/2)*w),int((y+bh/2)*h)),255,-1)
+    pts = cv2.goodFeaturesToTrack(first, 80, .01, 4, mask=mask)
+    if pts is None or len(pts)<5:
+        return None
+    nxt, ok, _ = cv2.calcOpticalFlowPyrLK(first,current,pts,None)
+    good = ok.ravel().astype(bool)
+    if good.sum()<5:
+        return None
+    mat, inliers = cv2.estimateAffinePartial2D(pts[good],nxt[good],ransacReprojThreshold=2.)
+    if mat is None or inliers.sum()<max(5,good.sum()*.6):
+        return None
+    a,b = mat[0,0],mat[1,0]
+    scale = float(np.hypot(a,b))
+    if .25 < scale < 4:
+        return scale, float(np.degrees(np.arctan2(b,a)))
+
+
+def track(path: str, t_from: float, t_to: float, box: tuple, progress=None) -> list[tuple]:
     """[(source time, cx, cy), ...] from t_from (the given box) to t_to, one per source frame.
     t_to < t_from tracks backward (the frames are read forward once, then walked in reverse)."""
     cap = cv2.VideoCapture(path)
@@ -52,11 +74,13 @@ def track(path: str, t_from: float, t_to: float, box: tuple, progress=None) -> l
     step = -1.0 / fps if back else 1.0 / fps
     cx, cy, bw, bh = box
     tmpl = None
+    pose = (1.,0.)
     out = []
     for i, g in enumerate(frames):
         H, W = g.shape
         tw, th = max(8, int(bw * W)), max(8, int(bh * H))
         if tmpl is None:
+            first = g
             x0, y0 = int(cx * W - tw / 2), int(cy * H - th / 2)
             x0, y0 = max(0, min(W - tw, x0)), max(0, min(H - th, y0))
             tmpl = g[y0:y0 + th, x0:x0 + tw].astype(np.float32)
@@ -76,7 +100,9 @@ def track(path: str, t_from: float, t_to: float, box: tuple, progress=None) -> l
                     cur = g[ny:ny + tmpl.shape[0], nx:nx + tmpl.shape[1]].astype(np.float32)
                     if cur.shape == tmpl.shape:
                         tmpl = tmpl * 0.85 + cur * 0.15
-        out.append((round(t_from + i * step, 4), round(cx, 5), round(cy, 5)))
+        if i:
+            pose = similarity(first,g,box) or pose
+        out.append((round(t_from + i * step, 4), round(cx, 5), round(cy, 5), *pose))
         if progress is not None:
             progress((i + 1) / n)
     cap.release()

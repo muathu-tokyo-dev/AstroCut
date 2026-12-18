@@ -1710,6 +1710,17 @@ class EffectControls(QWidget):
                          % (theme.ACCENT_2, theme.ACCENT_2))
         on.toggled.connect(lambda v: self.fx_enable(fid, v))
         extra = [on]
+        if e["type"] in ("corner_pin", "crop"):
+            edit = QToolButton()
+            edit.setText("Edit on Program")
+            edit.setCheckable(True)
+            edit.setChecked(getattr(self.s,"geometry_focus",None) == (c.id, fid))
+            def toggle(enabled):
+                self.s.geometry_focus = (c.id, fid) if enabled else None
+                self.ctl.program.view.update()
+                QTimer.singleShot(0, self.rebuild)
+            edit.toggled.connect(toggle)
+            extra.append(edit)
         for ic, tip, step, ok in (("up", "Move effect up (effects run top to bottom)", -1, idx > 0),
                                   ("down", "Move effect down", 1, idx < len(c.effects) - 1)):
             b = QToolButton()
@@ -1802,6 +1813,7 @@ class EffectControls(QWidget):
         shape.setObjectName("FxMaskShape")
         for name, val in (("None", None), ("Ellipse", "ellipse"), ("Rectangle", "rect")):
             shape.addItem(name, val)
+        shape.addItem("Free Draw Bezier", "path")
         m = e.get("mask")
         shape.setCurrentIndex(max(0, shape.findData(m["shape"] if m else None)))
         shape.setToolTip("Limit this effect to an area of the clip")
@@ -1811,6 +1823,8 @@ class EffectControls(QWidget):
         if not m:
             return row
         for key, label, lo, hi in self.FX_MASK_FIELDS:
+            if m.get("shape") == "path" and key in ("x","y","w","h"):
+                continue
             self._row(g, row, "Mask " + label, fx_attr(e, "mask:" + key), lo, hi, 0.5, 1, factor=100, suffix=" %")
             row += 1
             if key == "h":
@@ -1834,6 +1848,12 @@ class EffectControls(QWidget):
         c, e = self._fx_target(fid)
         if e is None:
             return
+        if shape == "path":
+            self.s.pen_effect = (c.id, fid)
+            self.s.set_tool("pen")
+            self.ctl.program.view.setFocus()
+            return
+        self.s.pen_effect = None
         pre = f"fx:{fid}:mask:"
         for a in [a for a in c.keyframes if a.startswith(pre)]:
             if shape is None or (e.get("mask") or {}).get("shape") != shape:
@@ -1918,7 +1938,7 @@ class EffectControls(QWidget):
         if name is None:
             e = c.effect(fids[0]) if fids else None
             default = EFFECT_DEFS[e["type"]]["name"] + " Preset" if e else "Preset"
-            name, ok = QInputDialog.getText(self, "Save Preset", "Preset name:", text=default)
+            name, ok = QInputDialog.getText(self, "Save Preset", "Name (use / for folders)", text=default)
             if not ok:
                 return None
             if fx_presets.get(name.strip()) is not None and not self.confirm_replace_preset(name.strip()):

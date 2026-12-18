@@ -304,6 +304,9 @@ TRANSITIONS = {
     "push": "Push",
     "wipe": "Wipe",
     "zoom": "Zoom",
+    "dip_color": "Dip to Color",
+    "clock_wipe": "Clock Wipe",
+    "radial_wipe": "Radial Wipe",
     "film_dissolve": "Film Dissolve",
     "iris_round": "Iris Round",
     "iris_box": "Iris Box",
@@ -326,6 +329,10 @@ _CENTER = [{"key": "center_x", "label": "Center X", "kind": "num", "default": 50
             "suffix": " %"}]
 _REVERSE = {"key": "reverse", "label": "Reverse", "kind": "bool", "default": False}
 TRANSITION_PARAMS = {
+    "dip_color": [{"key": "color", "label": "Color", "kind": "color", "default": "#000000"}],
+    "zoom": _CENTER,
+    "clock_wipe": _CENTER + _EDGE + [_REVERSE],
+    "radial_wipe": _CENTER + _EDGE + [_REVERSE],
     "push": [{"key": "direction", "label": "Direction", "kind": "choice", "default": "right", "choices": _FROM}],
     "slide": [{"key": "direction", "label": "Direction", "kind": "choice", "default": "right", "choices": _FROM}],
     "wipe": [{"key": "direction", "label": "Direction", "kind": "choice", "default": "left", "choices": _FROM}]

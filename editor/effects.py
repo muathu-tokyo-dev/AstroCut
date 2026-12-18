@@ -147,7 +147,14 @@ EFFECT_DEFS = {
                    _num("in_white", "Input White Level", 0, 255, 255.0, 1, 0),
                    _num("gamma", "Gamma", 0.1, 10, 1.0, 0.01, 2),
                    _num("out_black", "Output Black Level", 0, 255, 0.0, 1, 0),
-                   _num("out_white", "Output White Level", 0, 255, 255.0, 1, 0)]},
+                   _num("out_white", "Output White Level", 0, 255, 255.0, 1, 0)] +
+                  [_num(channel+"_"+key, channel.title()+" "+title, *spec)
+                   for channel in ("red", "green", "blue")
+                   for key,title,spec in (("in_black","Input Black",(0,255,0.,1,0)),
+                                          ("in_white","Input White",(0,255,255.,1,0)),
+                                          ("gamma","Gamma",(.1,10,1.,.01,2)),
+                                          ("out_black","Output Black",(0,255,0.,1,0)),
+                                          ("out_white","Output White",(0,255,255.,1,0)))]},
     "color_key": {
         "name": "Color Key", "cat": "Keying",
         "params": [{"key": "key_color", "label": "Key Color", "kind": "color", "default": "#0000ff"},
@@ -669,6 +676,19 @@ def unsharp_mask(a, p, k):
 
 
 def levels(a, p, k):
+    out = _levels(a, p, k)
+    for i, channel in enumerate(("blue", "green", "red")):
+        params = {key: p.get(channel+"_"+key, default) for key,default in
+                  zip(("in_black","in_white","gamma","out_black","out_white"), (0.,255.,1.,0.,255.))}
+        adjusted = _levels(out, params, k)
+        if adjusted is not out:
+            if out is a:
+                out = a.copy()
+            out[...,i] = adjusted[...,i]
+    return out
+
+
+def _levels(a, p, k):
     ib, iw, g, ob, ow = p["in_black"], p["in_white"], max(0.01, p["gamma"]), p["out_black"], p["out_white"]
     if ib <= 0 and iw >= 255 and abs(g - 1) < 1e-4 and ob <= 0 and ow >= 255:
         return a

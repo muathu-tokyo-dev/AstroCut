@@ -773,6 +773,8 @@ class Session(QObject):
             self.playheadChanged.emit(t)
 
     def set_tool(self, tool: str):
+        if tool != "pen":
+            self.pen_effect = None
         self.tool = tool
         self.toolChanged.emit(tool)
 
