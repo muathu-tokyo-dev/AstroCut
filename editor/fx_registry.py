@@ -34,8 +34,12 @@ INFO = {
                       ("noise", "hiss", "clean", "essential sound")),
     "audio:music_duck": ("Marks the clip as music and lowers it automatically under dialogue.",
                          ("ducking", "music", "voice", "essential sound")),
-    "afade": ("Fades the audio in at the clip start or out at the clip end.",
-              ("fade", "crossfade", "audio")),
+    "afade": ("Crossfade at a cut (or a fade at a clip end) that keeps the loudness even: equal power, "
+              "-3 dB at the middle.", ("fade", "crossfade", "audio", "constant power", "equal power")),
+    "atrans:gain": ("Crossfade that changes the level linearly: can sound like a dip at the middle.",
+                    ("fade", "crossfade", "audio", "linear", "constant gain")),
+    "atrans:exp": ("Logarithmic fade: the level moves evenly in decibels, so it sounds smooth to the ear.",
+                   ("fade", "crossfade", "audio", "logarithmic", "exponential", "smooth")),
     "trans:cross": ("Blends the outgoing clip into the incoming one.", ("dissolve", "fade", "mix", "blend")),
     "trans:dip_black": ("Fades the outgoing clip to black, then the incoming one up from black.",
                         ("fade", "black", "dip")),
@@ -84,6 +88,9 @@ def _builtins() -> list[Entry]:
                       ("audio:music_duck", "Music – Auto Ducking")):
         out.append(Entry(key, name, "audio_effect", ("Audio Effects",), *INFO[key]))
     out.append(Entry("afade", "Constant Power", "audio_transition", ("Audio Transitions",), *INFO["afade"]))
+    out.append(Entry("atrans:gain", "Constant Gain", "audio_transition", ("Audio Transitions",), *INFO["atrans:gain"]))
+    out.append(Entry("atrans:exp", "Exponential Fade", "audio_transition", ("Audio Transitions",),
+                     *INFO["atrans:exp"]))
     for cat in EFFECT_CATEGORIES:
         for k, d in EFFECT_DEFS.items():
             if d["cat"] == cat:

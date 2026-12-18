@@ -41,7 +41,7 @@ def pump(n=20):
 ids = [e.id for e in reg.BUILTINS]
 check(len(ids) == len(set(ids)), "registry ids are unique")
 want = ({f"vfx:{k}" for k in fx.EFFECT_DEFS} | {f"trans:{k}" for k in TRANSITIONS}
-        | {f"lumetri:{n}" for n in PRESETS if n != "Original"} | {"afade", "audio:dialogue", "audio:denoise",
+        | {f"lumetri:{n}" for n in PRESETS if n != "Original"} | {"afade", "atrans:gain", "atrans:exp", "audio:dialogue", "audio:denoise",
                                                                  "audio:music_duck"})
 check(set(ids) == want, "registry covers every effect, transition, color preset and audio item")
 check(all(e.name and e.desc and e.kind in reg.KIND_LABELS and e.path and e.version >= 1 for e in reg.BUILTINS),

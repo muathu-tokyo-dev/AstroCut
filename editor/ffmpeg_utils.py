@@ -310,6 +310,81 @@ def atempo_chain(speed: float) -> list[str]:
     return out
 
 
+FADE_FRAMES = "asetnsamples=n=96:p=0"     # 2 ms frames: the exponential fade's gain is evaluated per frame
+XFADE_EPS = 1e-3       # clips this close on a track meet at a cut (crossfade)
+EXP_FLOOR_DB = -60.0   # Exponential Fade: gain linear in dB from here to 0 dB (and exactly 0 at the silent end)
+
+
+def _track_key(c):
+    return id(c._tr) if getattr(c, "_tr", None) is not None else c.track_id
+
+
+def _handles(project, c) -> tuple[float, float]:
+    """Seconds of source sound (sequence time) before the clip's in point and after its out point."""
+    if getattr(c, "reverse", False) or c.kind != "audio" and c.kind != "video":
+        return 0.0, 0.0
+    sp = max(1e-6, c.speed)
+    m = project.media.get(c.path) if project is not None else None
+    md = float(getattr(m, "duration", 0.0) or 0.0)
+    before = max(0.0, c.in_point / sp)
+    after = max(0.0, (md - (c.in_point + c.source_duration)) / sp) if md > 0 else 0.0
+    return before, after
+
+
+def audio_fade_plan(project, clips) -> dict:
+    """id(clip) -> {"pre", "post", "fin", "fout"}: seconds the clip's sound is extended before its start /
+    after its end, and its fades as (start in sequence time, duration, curve). A typed fade-out whose clip
+    meets the next clip on the track at a typed fade-in is centred on the cut (half before, half after,
+    using the media past the edit points; with less media the fade moves inside the clip). Other fades
+    (and every untyped one: old projects) stay inside the clip, untyped ones linear as before."""
+    plan = {}
+    by_track: dict = {}
+    for c in clips:
+        by_track.setdefault(_track_key(c), []).append(c)
+        fin = (c.start, c.audio_fade_in, c.audio_fade_in_type or "old") if c.audio_fade_in > 0 else None
+        fout = ((c.end - c.audio_fade_out, c.audio_fade_out, c.audio_fade_out_type or "old")
+                if c.audio_fade_out > 0 else None)
+        plan[id(c)] = {"pre": 0.0, "post": 0.0, "fin": fin, "fout": fout}
+    for cs in by_track.values():
+        cs = sorted(cs, key=lambda x: x.start)
+        for a in cs:
+            if not (a.audio_fade_out > 0 and a.audio_fade_out_type):
+                continue
+            b = next((x for x in cs if x is not a and abs(x.start - a.end) < XFADE_EPS
+                      and x.audio_fade_in > 0 and x.audio_fade_in_type), None)
+            if b is None:
+                continue
+            cut = a.end
+            fo, fi = min(a.audio_fade_out, a.duration), min(b.audio_fade_in, b.duration)
+            have_post, have_pre = _handles(project, a)[1], _handles(project, b)[0]
+            if abs(fo - fi) < 1e-6 and have_pre + have_post >= fo - 1e-9:
+                # one window for both: centred, or slid toward the side that has the media
+                ws = min(max(cut - fo / 2, cut - have_pre), cut + have_post - fo)
+                post, pre = max(0.0, ws + fo - cut), max(0.0, cut - ws)
+                fout_st, fin_st = ws, ws
+            else:                                 # each fade as far over the cut as its media allows
+                post, pre = min(fo / 2, have_post), min(fi / 2, have_pre)
+                fout_st, fin_st = cut + post - fo, cut - pre
+            pa, pb = plan[id(a)], plan[id(b)]
+            pa["post"], pb["pre"] = post, pre
+            pa["fout"] = (fout_st, fo, a.audio_fade_out_type)
+            pb["fin"] = (fin_st, fi, b.audio_fade_in_type)
+    return plan
+
+
+def _fade_filters(direction: str, st: float, d: float, curve: str) -> list[str]:
+    """Filters of one fade (st: seconds from the start of the clip's chain)."""
+    if curve in ("old", "gain"):
+        return [f"afade=t={direction}:st={_n(max(0.0, st))}:d={_n(d)}"]
+    if curve == "power":
+        return [f"afade=t={direction}:st={_n(max(0.0, st))}:d={_n(d)}:curve=qsin"]
+    # exp: gain = (10^(dB/20) - floor) / (1 - floor), dB linear from EXP_FLOOR_DB to 0 over the fade
+    fl = 10 ** (EXP_FLOOR_DB / 20)
+    p = f"clip((t-{_n(st)})/{_n(d)},0,1)" if direction == "in" else f"clip(1-(t-{_n(st)})/{_n(d)},0,1)"
+    g = f"(pow(10,{_n(-EXP_FLOOR_DB / 20)}*({p}-1))-{_n(fl)})/{_n(1 - fl)}"
+    return [FADE_FRAMES, f"volume='{g}':eval=frame"]
+
+
 SMALL_FRAMES = "asetnsamples=n=480:p=0"     # 10 ms frames before per-frame volume expressions
 
 
@@ -535,18 +610,26 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
         return "duck" if c.role == "music" and c.duck else "other"
 
     clips = audible_clips(project)
+    plan = audio_fade_plan(project, clips)
     # a file used by several clips is opened once and split: ffmpeg can stall when the same file is opened
     # twice with different input seeks and both streams meet in one amix
     spans: dict = {}
+    def src_range(c):
+        pl = plan[id(c)]
+        return c.in_point - pl["pre"] * c.speed, c.source_duration + (pl["pre"] + pl["post"]) * c.speed
     for c in clips:
         k = (_src_key(c.path), int(c.stream))
-        lo, hi, n = spans.get(k, (c.in_point, c.in_point + c.source_duration, 0))
-        spans[k] = (min(lo, c.in_point), max(hi, c.in_point + c.source_duration), n + 1)
+        s_in, s_len = src_range(c)
+        lo, hi, n = spans.get(k, (s_in, s_in + s_len, 0))
+        spans[k] = (min(lo, s_in), max(hi, s_in + s_len), n + 1)
     shared: dict = {}      # key -> [base, labels, next]
 
     for i, c in enumerate(clips):
         tr = getattr(c, "_tr", None) or project.track(c.track_id)
         k = (_src_key(c.path), int(c.stream))
+        pl = plan[id(c)]
+        s_in, s_len = src_range(c)
+        t0 = c.start - pl["pre"]                 # sequence time of the chain's first sample
         lo, hi, uses = spans[k]
         if uses > 1:
             if k not in shared:
@@ -557,10 +640,9 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
             base, labs, nxt = shared[k]
             shared[k][2] += 1
             src = f"[{labs[nxt]}]"
-            ch = [f"atrim=start={_n(c.in_point - base)}:duration={_n(c.source_duration)}"]
+            ch = [f"atrim=start={_n(s_in - base)}:duration={_n(s_len)}"]
         else:
-            src = g.source((c.id, c.in_point, c.source_duration), c.path, c.in_point, c.source_duration,
-                           int(c.stream))
+            src = g.source((c.id, s_in, s_len), c.path, s_in, s_len, int(c.stream))
             ch = []
         ch += ["asetpts=PTS-STARTPTS"] + (["areverse"] if getattr(c, "reverse", False) else [])
         if abs(c.speed - 1) < 1e-6 or getattr(c, "keep_pitch", True):
@@ -574,7 +656,8 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
         if c.animated("volume"):
             # short frames: the expression is evaluated once per frame (default frames step audibly late)
             ch.append(SMALL_FRAMES)
-            ch.append(f"volume='{_keyframe_expr(_dense_keys(c.keyframes['volume']), gain)}':eval=frame")
+            vk = [[k_[0] + pl["pre"]] + list(k_[1:]) for k_ in _dense_keys(c.keyframes["volume"])]
+            ch.append(f"volume='{_keyframe_expr(vk, gain)}':eval=frame")
         elif abs(c.volume * gain - 1) > 1e-3:
             ch.append(f"volume={_n(c.volume * gain)}")
         # clip panner, then track panner (in series, like the live mix and Premiere)
@@ -582,14 +665,14 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
             ch.append(PAN(max(-1.0, min(1.0, c.pan))))
         if not bus and abs(tr.pan) > 1e-3:
             ch.append(PAN(max(-1.0, min(1.0, tr.pan))))
-        if c.audio_fade_in > 0:
-            ch.append(f"afade=t=in:st=0:d={_n(c.audio_fade_in)}")
-        if c.audio_fade_out > 0:
-            ch.append(f"afade=t=out:st={_n(max(0, c.duration - c.audio_fade_out))}:d={_n(c.audio_fade_out)}")
+        if pl["fin"] is not None:
+            ch += _fade_filters("in", pl["fin"][0] - t0, pl["fin"][1], pl["fin"][2])
+        if pl["fout"] is not None:
+            ch += _fade_filters("out", pl["fout"][0] - t0, pl["fout"][1], pl["fout"][2])
         # exactly the clip's samples in sequence time (cut, or padded when the source runs short), so the
-        # lanes below line every clip up to the sample
-        s0 = int(round(c.start * SR))
-        s1 = max(s0 + 1, int(round(c.end * SR)))
+        # lanes below line every clip up to the sample; a crossfade adds the sound past the edit points
+        s0 = int(round(t0 * SR))
+        s1 = max(s0 + 1, int(round((c.end + pl["post"]) * SR)))
         ch += [f"atrim=end_sample={s1 - s0}", f"apad=whole_len={s1 - s0}", AFMT]
         lab = f"a{i}"
         g.filters.append(f"{src}{_chain(g, ch, lab)}[{lab}]")

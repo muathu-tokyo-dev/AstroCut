@@ -1730,11 +1730,12 @@ class MainWindow(QMainWindow):
                 setattr(c, "audio_fade_in" if at_start else "audio_fade_out", 1.0)
             else:
                 setattr(c, "trans_in" if at_start else "trans_out", {"type": k, "dur": 1.0})
-        elif key == "afade":
+        elif key == "afade" or key.startswith("atrans:"):
             if not (targets_audio if c.kind != "audio" else [c]):
                 return refuse("Audio transitions go on audio clips (or video clips with linked audio).")
+            curve = "power" if key == "afade" else key.split(":", 1)[1]
             for a in (targets_audio if c.kind != "audio" else [c]):
-                setattr(a, "audio_fade_in" if at_start else "audio_fade_out", 1.0)
+                self.set_audio_transition(a, at_start, curve)
         elif key.startswith("vfx:"):
             k = key.split(":", 1)[1]
             tgt = c if c.kind != "audio" else next((x for x in self.s.project.linked(c) if x.kind != "audio"), None)
@@ -1793,6 +1794,22 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Effect applied", 2000)
         return True
 
+    def set_audio_transition(self, a: Clip, at_start: bool, curve: str = "power", dur: float = 1.0):
+        """An audio transition at the start / end of audio clip a. When a clip touches it there on the same
+        track, both get it: one crossfade centred on the cut (see ffmpeg_utils.audio_fade_plan)."""
+        from .model import AUDIO_TRANSITIONS
+        curve = curve if curve in AUDIO_TRANSITIONS else "power"
+        side, other = ("in", "out") if at_start else ("out", "in")
+        setattr(a, f"audio_fade_{side}", dur)
+        setattr(a, f"audio_fade_{side}_type", curve)
+        edge = a.start if at_start else a.end
+        for b in self.s.project.clips:
+            if b is a or b.kind != "audio" or b.track_id != a.track_id:
+                continue
+            if abs((b.end if at_start else b.start) - edge) < 1e-3:
+                setattr(b, f"audio_fade_{other}", dur)
+                setattr(b, f"audio_fade_{other}_type", curve)
+
     def _effect_used(self, key):
         """Recently Used in the Effects panel (rebuilt when the panel is next idle, not per clip)."""
         from . import fx_registry
@@ -1819,7 +1836,7 @@ class MainWindow(QMainWindow):
             partners = {x.id for x in self.s.project.linked(c) if x.kind != "audio"}
             if key.startswith(("vfx:", "preset:")) and c.kind == "audio" and any(x.id in partners for x in clips):
                 continue                       # the linked video clip (also selected) gets it
-            if key.startswith(("audio:", "afade")) and c.link_id:
+            if key.startswith(("audio:", "afade", "atrans:")) and c.link_id:
                 if c.link_id in seen:
                     continue
                 seen.add(c.link_id)
@@ -1864,7 +1881,7 @@ class MainWindow(QMainWindow):
         for c in clips:
             near_start = abs(self.s.playhead - c.start) <= abs(self.s.playhead - c.end)
             if audio and c.kind == "audio":
-                setattr(c, "audio_fade_in" if near_start else "audio_fade_out", 1.0)
+                self.set_audio_transition(c, near_start, "power")
             elif not audio and c.kind != "audio":
                 setattr(c, "trans_in" if near_start else "trans_out", {"type": "cross", "dur": 1.0})
         self.s.commit()

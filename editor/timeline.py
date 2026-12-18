@@ -2587,7 +2587,7 @@ class TimelineCanvas(QWidget):
         if md.hasFormat(EFFECT_MIME):
             c, r, tr = self.clip_at(e.position())
             eff = bytes(md.data(EFFECT_MIME)).decode("utf-8")
-            if c is not None and eff.startswith(("trans:", "afade")):
+            if c is not None and eff.startswith(("trans:", "afade", "atrans:")):
                 tgt, at_start, label, t0, dur = self.transition_spot(c, r, e.position().x(), eff)
                 self._drop_hint = (c.track_id, t0, dur, label)
             else:
@@ -2670,7 +2670,7 @@ class TimelineCanvas(QWidget):
             c, r, tr = self.clip_at(e.position())
             if c is not None:
                 eff = bytes(md.data(EFFECT_MIME)).decode("utf-8")
-                if eff.startswith(("trans:", "afade")):
+                if eff.startswith(("trans:", "afade", "atrans:")):
                     tgt, at_start, _, _, _ = self.transition_spot(c, r, e.position().x(), eff)
                     win.apply_effect_to(tgt, eff, at_start)
                 else:

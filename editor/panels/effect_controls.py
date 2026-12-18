@@ -1397,9 +1397,11 @@ class EffectControls(QWidget):
             self._plain(g, 0, "Balance", pre + "pan", -100, 100, 5, 0, factor=100, audio=True)
             clear_f = lambda: (setattr(aud, "audio_fade_in", 0.0), setattr(aud, "audio_fade_out", 0.0),
                                self.s.commit(), self.rebuild())
-            g = section("Constant Power", menu=lambda m: m.addAction("Clear Fades", clear_f))
+            g = section("Audio Fades", menu=lambda m: m.addAction("Clear Fades", clear_f))
             self._plain(g, 0, "Fade In", pre + "audio_fade_in", 0, 30, 0.25, 2, suffix=" s", audio=True)
             self._plain(g, 1, "Fade Out", pre + "audio_fade_out", 0, 30, 0.25, 2, suffix=" s", audio=True)
+            for r_, side in ((0, "in"), (1, "out")):
+                g.addWidget(self._fade_curve_combo(aud, side), r_, 3)
 
         if c.kind in ("video", "audio", "nest"):
             g = section("Speed / Duration")
@@ -1868,6 +1870,25 @@ class EffectControls(QWidget):
         if key.startswith("@a:"):
             name = f"Audio › {name}"
         return name
+
+    def _fade_curve_combo(self, aud, side):
+        """Curve of a clip fade: Linear (the old fade inside the clip) or an audio transition; a typed fade
+        meeting a typed fade of the touching clip is a crossfade on the cut."""
+        from ..model import AUDIO_TRANSITIONS
+        cb = QComboBox()
+        cb.setObjectName(f"FadeCurve_{side}")
+        cb.addItem("Linear (inside clip)", "")
+        for k, n in AUDIO_TRANSITIONS.items():
+            cb.addItem(n, k)
+        cb.setCurrentIndex(max(0, cb.findData(getattr(aud, f"audio_fade_{side}_type", ""))))
+        cb.setToolTip("Fade curve. Constant Power / Constant Gain / Exponential Fade on both sides of a cut "
+                      "make one crossfade centred on the cut.")
+
+        def on(i, a=aud):
+            setattr(a, f"audio_fade_{side}_type", cb.itemData(i))
+            self.s.commit()
+        cb.currentIndexChanged.connect(on)
+        return cb
 
     def confirm_replace_preset(self, name):
         """Save Preset with the name of an existing preset updates it: ask first (Cancel is the default)."""

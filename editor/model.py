@@ -294,6 +294,9 @@ def transition_lead(data):
     return data["dur"] * max(0.0, min(1.0, data.get("before", 0.5)))
 
 
+AUDIO_TRANSITIONS = {"power": "Constant Power", "gain": "Constant Gain", "exp": "Exponential Fade"}
+AUDIO_TRANSITION_DEFAULT = "power"            # Premiere's default audio transition
+
 TRANSITIONS = {
     "cross": "Cross Dissolve",
     "dip_black": "Dip to Black",
@@ -548,6 +551,10 @@ class Clip:
     muted: bool = False
     audio_fade_in: float = 0.0
     audio_fade_out: float = 0.0
+    # curve of each fade (AUDIO_TRANSITIONS); "" = the old linear fade inside the clip. A typed fade-out
+    # meeting a typed fade-in of the next clip on the track is a crossfade centred on the cut (ffmpeg_utils)
+    audio_fade_in_type: str = ""
+    audio_fade_out_type: str = ""
     role: str = ""
     denoise: float = 0.0
     enhance: bool = False
