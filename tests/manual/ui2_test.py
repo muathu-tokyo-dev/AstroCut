@@ -122,6 +122,59 @@ pump(10)
 check(abs(w.source.view.target_rect().width() - 640) < 1, "source monitor 50% of 1280 = 640")
 w.source.zoom.setCurrentIndex(0)
 
+# Monitor controls and focus routing
+from PyQt6.QtTest import QTest
+from PyQt6.QtCore import QTimer
+from PyQt6.QtWidgets import QListWidget
+from editor.recent import settings
+
+source = w.source
+w.show_panel("source")
+pump()
+before = s.playhead
+left = Qt.MouseButton.LeftButton
+QTest.mouseClick(source.tc, left)
+QTest.keyClicks(source.tc.field, "0120")
+QTest.keyClick(source.tc.field, Qt.Key.Key_Return)
+check(source.tc.text() == "00:00:01:20", "compact source timecode")
+QTest.keyClick(source, Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)
+check(source.tc.text() == "00:00:01:25" and s.playhead == before, "step five frames only in Source")
+QTest.keyClick(source, Qt.Key.Key_J)
+QTest.keyClick(source, Qt.Key.Key_J)
+check(source.playing and source.rate == -2 and not w.playing, "Source reverse shuttle")
+QTest.keyClick(source, Qt.Key.Key_K)
+check(not source.playing, "K stops source")
+source.set_marks(1, 4)
+ruler = source.scrub
+ruler.window_range(0, 5)
+check(source.dur.text() == "00:00:03:00" and ruler.bar.end == 5, "marked duration and ruler zoom")
+QTest.mousePress(ruler, left, pos=QPoint(round(ruler._x(1)), 16))
+pt = QPoint(round(ruler._x(2)), 16)
+QTest.mouseMove(ruler, pt)
+QTest.mouseRelease(ruler, left, pos=pt)
+check(abs(source.in_pt-2) < .04 and source.out_pt == 4, "drag In bracket")
+ruler.bar.fitRequested.emit()
+check(ruler.bar.end == ruler.duration, "reset ruler")
+QTest.keyClick(source, Qt.Key.Key_X, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+check(source.in_pt == source.out_pt == -1, "clear source range")
+source.btn_safe.click()
+check(source.btn_safe.isChecked() and not w.program.btn_safe.isChecked(), "independent safe margins")
+source.btn_safe.click()
+def hide_first():
+    dlg = app.activeModalWidget()
+    dlg.findChild(QListWidget).item(0).setCheckState(Qt.CheckState.Unchecked)
+    dlg.accept()
+QTimer.singleShot(0, hide_first)
+source.transport.plus.click()
+check(source.transport.buttons["in"].isHidden() and "in" not in settings().value("monitors/source").split(",")
+      and "in" in w.program.transport.order, "independent button editor")
+settings().remove("monitors/source")
+w.program.set_marks(1, 3)
+pump()
+check(w.program.dur.text() == "00:00:02:00" and source.in_pt == -1, "program range")
+w.program.set_marks(-1., -1.)
+pump()
+
 # --- 4. click on empty timeline space moves the playhead
 cv = w.timeline
 cv.set_zoom(60)

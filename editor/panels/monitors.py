@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMenu, QSizePolicy,
                              QStyle)
 
 from .. import theme
+from .monitor_controls import Scrubber, Timecode, Transport, range_duration
 from ..model import MediaInfo
 from ..render import CvReader, PipeReader, np_to_qimage
 
@@ -20,80 +21,20 @@ SEEK_PROXY_DELAY_MS = 3000  # a clip open this long gets its seek proxy (not at 
 from ..timeline import MEDIA_MIME, WAVE_RATE, fmt_tc, peak_columns, wave_display
 
 
-class Scrubber(QWidget):
-    """Thanh tua mini có In/Out, giống dưới monitor của Premiere."""
-    seek = pyqtSignal(float)
-
-    def __init__(self):
-        super().__init__()
-        self.duration = 0.0
-        self.value = 0.0
-        self.in_pt = -1.0
-        self.out_pt = -1.0
-        self.markers: list[float] = []
-        self.setFixedHeight(22)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-
-    def set_state(self, duration, value, in_pt=-1.0, out_pt=-1.0, markers=()):
-        self.duration, self.value, self.in_pt, self.out_pt = duration, value, in_pt, out_pt
-        self.markers = list(markers)
-        self.update()
-
-    def _x(self, t):
-        return 8 + (self.width() - 16) * (t / self.duration if self.duration > 0 else 0)
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        w = self.width()
-        p.fillRect(self.rect(), QColor(theme.PANEL))
-        # tick ruler
-        n = max(4, int((w - 16) / 14))
-        for i in range(n + 1):
-            x = int(self._x_frac(i / n)) + 0.5
-            major = i % 5 == 0
-            p.setPen(QColor(92, 92, 92) if major else QColor(62, 62, 62))
-            p.drawLine(QPointF(x, 15 - (6 if major else 3)), QPointF(x, 15))
-        p.setPen(QPen(QColor(70, 70, 70), 1))
-        p.drawLine(QPointF(8, 15.5), QPointF(w - 8, 15.5))
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        for xe in (8, w - 8):
-            p.setPen(QPen(QColor(120, 120, 120), 1.2))
-            p.setBrush(QColor(theme.PANEL))
-            p.drawEllipse(QPointF(xe, 15.5), 3, 3)
-        if self.duration > 0:
-            if self.in_pt >= 0 or self.out_pt >= 0:
-                a = self._x(max(0.0, self.in_pt))
-                b = self._x(self.out_pt if self.out_pt >= 0 else self.duration)
-                p.fillRect(QRectF(a, 9, b - a, 7), QColor(45, 140, 235, 70))
-            for m in self.markers:
-                x = self._x(m)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor("#5ec75e"))
-                p.drawPolygon(QPolygonF([QPointF(x - 3.5, 3), QPointF(x + 3.5, 3), QPointF(x + 3.5, 7),
-                                         QPointF(x, 10), QPointF(x - 3.5, 7)]))
-            x = self._x(self.value)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(theme.PLAYHEAD))
-            p.drawPolygon(QPolygonF([QPointF(x - 5.5, 1), QPointF(x + 5.5, 1), QPointF(x + 5.5, 8), QPointF(x, 14),
-                                     QPointF(x - 5.5, 8)]))
-            p.setPen(QPen(QColor(theme.PLAYHEAD), 1.2))
-            p.drawLine(QPointF(x, 13), QPointF(x, 21))
-        p.end()
-
-    def _x_frac(self, f):
-        return 8 + (self.width() - 16) * f
-
-    def _emit(self, x):
-        if self.duration > 0:
-            t = (x - 8) / max(1, self.width() - 16) * self.duration
-            self.seek.emit(max(0.0, min(self.duration, t)))
-
-    def mousePressEvent(self, e):
-        self._emit(e.position().x())
-
-    def mouseMoveEvent(self, e):
-        if e.buttons():
-            self._emit(e.position().x())
+def _safe_margins(p, r):
+    p.save()
+    p.setPen(QPen(QColor(232, 232, 232, 165), 1))
+    for k in (0.05, 0.1):
+        box = r.adjusted(r.width()*k, r.height()*k, -r.width()*k, -r.height()*k)
+        p.drawRect(box)
+        for y in (box.top(), box.bottom()):
+            p.drawLine(QPointF(r.center().x(), y-3), QPointF(r.center().x(), y+3))
+        for x in (box.left(), box.right()):
+            p.drawLine(QPointF(x-3, r.center().y()), QPointF(x+3, r.center().y()))
+    c = r.center()
+    p.drawLine(c - QPointF(8, 0), c + QPointF(8, 0))
+    p.drawLine(c - QPointF(0, 8), c + QPointF(0, 8))
+    p.restore()
 
 
 def _tbtn(icon=None, tip="", parent=None):
@@ -119,23 +60,30 @@ def _info_row(*widgets):
     return row
 
 
-def _transport(buttons):
-    ctr = QHBoxLayout()
-    ctr.setContentsMargins(6, 0, 6, 6)
-    ctr.setSpacing(4)
-    ctr.addStretch(1)
-    out = {}
+def _transport(key, buttons):
+    out, groups = {}, {}
+    group = 0
     for item in buttons:
         if item is None:
-            ctr.addSpacing(12)
+            group += 1
             continue
         ic, tip, fn = item
         b = _tbtn(ic, tip)
         b.clicked.connect(fn)
-        ctr.addWidget(b)
         out[ic] = b
-    ctr.addStretch(1)
-    return ctr, out
+        groups[ic] = group
+    return Transport(key, out, groups), out
+
+
+def _settings(monitor):
+    monitor.wrench = QToolButton()
+    monitor.wrench.setObjectName("MonitorSettings")
+    monitor.wrench.setIcon(theme.icon("wrench", 16, "#b4b4b4"))
+    monitor.wrench.setToolTip("Settings")
+    monitor.wrench.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+    monitor.settings_menu = QMenu(monitor.wrench)
+    monitor.settings_menu.aboutToShow.connect(monitor._fill_settings)
+    monitor.wrench.setMenu(monitor.settings_menu)
 
 
 ZOOM_LEVELS = [("Fit", 0.0), ("10%", 0.1), ("25%", 0.25), ("50%", 0.5), ("75%", 0.75),
@@ -201,6 +149,30 @@ class FrameView(QWidget):
         self.pan = QPointF(0, 0)
         self.update()
 
+    def wheelEvent(self, e):
+        delta = e.angleDelta().y()
+        if not delta:
+            return super().wheelEvent(e)
+        direction = 1 if delta > 0 else -1
+        if e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            size = self.native_size()
+            if not size:
+                return
+            old = self.target_rect()
+            factor = old.width() / size[0]
+            levels = [z for _, z in ZOOM_LEVELS if z and (z-factor)*direction > .0001]
+            if levels:
+                zoom = min(levels) if direction > 0 else max(levels)
+                combo = self.monitor.zoom
+                combo.setCurrentIndex(combo.findData(zoom))
+                pos = e.position()
+                self.pan = pos - QRectF(self.rect()).center() - (pos - old.center()) * (zoom / factor)
+                self.update()
+        else:
+            frames = 5 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
+            self.monitor.step(direction * frames)
+        e.accept()
+
     def start_pan(self, pos: QPointF):
         self._pan0 = (QPointF(pos), QPointF(self.pan))
         self.setCursor(Qt.CursorShape.ClosedHandCursor)
@@ -263,6 +235,8 @@ class SourceView(FrameView):
                 x = r.x() + r.width() * (self.monitor.t / max(1e-6, m.duration))
                 p.setPen(QPen(QColor(theme.ACCENT), 1.5))
                 p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
+        if m and m.kind != "audio" and self.monitor.btn_safe.isChecked():
+            _safe_margins(p, r)
         if m is None:
             p.setPen(QColor(theme.TEXT_DIM))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
@@ -313,6 +287,7 @@ class DragHandle(QToolButton):
 
 
 class SourceMonitor(QWidget):
+    starting = pyqtSignal()
     insertRequested = pyqtSignal(str, float, float, str)   # path, in, out, mode
     loaded = pyqtSignal(str)                                # the clip's name (panel title "Source: <name>")
 
@@ -353,10 +328,8 @@ class SourceMonitor(QWidget):
         v.setSpacing(0)
         self.view = SourceView(self)
         v.addWidget(self.view, 1)
-        self.tc = QLabel("00:00:00:00")
-        self.tc.setObjectName("Timecode")
-        self.name = QLabel("")
-        self.name.setObjectName("Dim")
+        self.scrub = Scrubber()
+        self.tc = Timecode(self.scrub)
         self.dur = QLabel("")
         self.dur.setObjectName("Duration")
         self.drag_v = DragHandle(self, "v")
@@ -369,26 +342,51 @@ class SourceMonitor(QWidget):
         self.stream.setFixedWidth(96)
         self.stream.hide()
         self.stream.currentIndexChanged.connect(self.set_stream)
-        v.addLayout(_info_row(self.tc, self.zoom, self.stream, None, self.drag_v, self.drag_a, self.name, None,
-                              self.dur))
-        self.scrub = Scrubber()
-        self.scrub.seek.connect(self.seek)
+        _settings(self)
+        v.addLayout(_info_row(self.tc, self.zoom, self.stream, None, self.drag_v, self.drag_a, None,
+                              self.wrench, self.dur))
+        self.scrub.seek.connect(self.cue)
         v.addWidget(self.scrub)
-        ctr, btns = _transport([
+        v.addWidget(self.scrub.bar)
+        self.scrub.marks.connect(self.set_marks)
+        self.transport, btns = _transport("source", [
             ("in", "Mark In (I)", self.mark_in),
             ("out", "Mark Out (O)", self.mark_out),
             None,
-            ("to_in", "Go to In (Shift+I)", lambda: self.seek(max(0, self.in_pt))),
+            ("to_in", "Go to In (Shift+I)", lambda: self.cue(max(0, self.in_pt))),
             ("step_back", "Step Back 1 Frame", lambda: self.step(-1)),
             ("play", "Play / Stop", self.toggle),
             ("step_fwd", "Step Forward 1 Frame", lambda: self.step(1)),
-            ("to_out", "Go to Out (Shift+O)", lambda: self.seek(self.out_pt if self.out_pt >= 0 else self._dur())),
+            ("to_out", "Go to Out (Shift+O)", lambda: self.cue(self.out_pt if self.out_pt >= 0 else self._dur())),
             None,
             ("insert", "Insert (,)", lambda: self.send("insert")),
             ("overwrite", "Overwrite (.)", lambda: self.send("overwrite")),
+            ("safe", "Safe Margins", lambda: self.view.update()),
         ])
+        self.btn_safe = btns["safe"]
+        self.btn_safe.setCheckable(True)
+        self.btn_safe.setIcon(theme.icon("safe", 18, "#b4b4b4", theme.ACCENT_2))
         self.btn_play = btns["play"]
-        v.addLayout(ctr)
+        v.addWidget(self.transport)
+
+    def _fill_settings(self):
+        m = self.settings_menu
+        m.clear()
+        a = m.addAction("Safe Margins", self.btn_safe.click)
+        a.setCheckable(True)
+        a.setChecked(self.btn_safe.isChecked())
+        m.addAction("Zoom to Fit", lambda: self.zoom.setCurrentIndex(0))
+        m.addAction("Clear In and Out", lambda: self.set_marks(-1., -1.))
+        m.addAction("Button Editor…", self.transport.edit)
+
+    def cue(self, t):
+        self.stop()
+        self.seek(t)
+
+    def set_marks(self, start, end):
+        if self.media:
+            self.in_pt, self.out_pt = start, end
+            self._show()
 
     def _dur(self):
         return self.media.duration if self.media and self.media.kind != "image" else 0.0
@@ -420,7 +418,6 @@ class SourceMonitor(QWidget):
         self._settle.stop()
         self.media = m
         self.in_pt, self.out_pt = in_pt, out_pt
-        self.name.setText(m.name)
         self.loaded.emit(m.name)
         self.view.native = (m.width, m.height) if m.width and m.height else None
         self.view.pan = QPointF(0, 0)
@@ -446,7 +443,8 @@ class SourceMonitor(QWidget):
         self.stream.blockSignals(False)
         self.stream.setVisible(m.n_audio > 1)
         self.player.setSource(QUrl.fromLocalFile(m.path) if m.has_audio else QUrl())
-        self.dur.setText(fmt_tc(self._dur()))
+        self.scrub.drag = None
+        self.scrub.fit()
         self.seek(at if at is not None else max(0.0, in_pt))
 
     def set_stream(self, i: int):
@@ -501,13 +499,14 @@ class SourceMonitor(QWidget):
             f = r.frame_at(self.t)
             if f is not None:
                 self.view.image = np_to_qimage(f.copy())
-        self.tc.setText(fmt_tc(self.t, int(round(self.media.fps)) if self.media else 30))
-        self.scrub.set_state(self._dur(), self.t, self.in_pt, self.out_pt)
+        fps = (self.media.fps if self.media else 0) or 30
+        self.tc.setText(fmt_tc(self.t, round(fps)))
+        self.dur.setText(fmt_tc(range_duration(self._dur(), self.in_pt, self.out_pt), round(fps)))
+        self.scrub.set_state(self._dur(), self.t, self.in_pt, self.out_pt, fps=fps)
         self.view.update()
 
     def step(self, n):
-        fps = self.media.fps if self.media else 30
-        self.seek(self.t + n / fps)
+        self.cue(self.t + n / self.scrub.fps)
 
     def mark_in(self):
         if self.media:
@@ -527,20 +526,37 @@ class SourceMonitor(QWidget):
         if self.media:
             self.insertRequested.emit(self.media.path, max(0.0, self.in_pt), self.out_pt, mode)
 
+    def toggle_play(self):
+        self.toggle()
+
     def toggle(self):
         if self.playing:
             self.stop()
-        elif self.media and self.media.kind != "image":
-            if self.t >= self._dur() - 0.05:
-                self.t = max(0.0, self.in_pt)
-            self.playing = True
-            self.t0 = self.t
-            self.clock.start()
-            if self.media.has_audio:
-                self.player.setPosition(int(self.t * 1000))
-                self.player.play()
-            self.btn_play.setIcon(theme.icon("pause", 22, "#d0d0d0"))
-            self.timer.start()
+        else:
+            self.shuttle_key(1)
+
+    def shuttle_key(self, direction):
+        if not self.media or not self._dur():
+            return
+        self.starting.emit()
+        if self.playing and self.rate * direction > 0:
+            self.rate = direction * min(8, abs(self.rate) * 2)
+        else:
+            self.rate = direction
+        if direction > 0 and self.t >= self._dur() - .001:
+            self.t = max(0., self.in_pt)
+        elif direction < 0 and self.t <= 0:
+            self.t = self.out_pt if self.out_pt > 0 else self._dur()
+        self.playing = True
+        self.t0 = self.t
+        self.clock.start()
+        if self.media.has_audio and self.rate == 1:
+            self.player.setPosition(int(self.t * 1000))
+            self.player.play()
+        else:
+            self.player.pause()
+        self.btn_play.setIcon(theme.icon("pause", 22, "#d0d0d0"))
+        self.timer.start()
 
     def stop(self):
         if self.playing:
@@ -550,10 +566,11 @@ class SourceMonitor(QWidget):
             self.btn_play.setIcon(theme.icon("play", 22, "#d0d0d0"))
 
     def _tick(self):
-        t = self.t0 + self.clock.elapsed() / 1000
+        t = self.t0 + self.rate * self.clock.elapsed() / 1000
+        start = self.in_pt if 0 <= self.in_pt < self.t0 else 0.
         end = self.out_pt if self.out_pt > self.t0 else self._dur()
-        if t >= end:
-            self.t = end
+        if (self.rate > 0 and t >= end) or (self.rate < 0 and t <= start):
+            self.t = end if self.rate > 0 else start
             self.stop()
         else:
             self.t = t
@@ -876,12 +893,7 @@ class ProgramView(FrameView):
         r = self.paint_base(p)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         if self.safe:
-            p.setPen(QPen(QColor(200, 200, 200, 120), 1))
-            for k in (0.05, 0.1):
-                p.drawRect(r.adjusted(r.width() * k, r.height() * k, -r.width() * k, -r.height() * k))
-            c = r.center()
-            p.drawLine(QPointF(c.x() - 10, c.y()), QPointF(c.x() + 10, c.y()))
-            p.drawLine(QPointF(c.x(), c.y() - 10), QPointF(c.x(), c.y() + 10))
+            _safe_margins(p, r)
         if self.box is not None and len(self.box) >= 4:
             pts = [self._to_view(self.box[i], r) for i in range(4)]
             p.setPen(QPen(QColor(theme.ACCENT_2), 1))
@@ -1239,8 +1251,8 @@ class ProgramMonitor(QWidget):
         v.setSpacing(0)
         self.view = ProgramView(self)
         v.addWidget(self.view, 1)
-        self.tc = QLabel("00:00:00:00")
-        self.tc.setObjectName("Timecode")
+        self.scrub = Scrubber()
+        self.tc = Timecode(self.scrub)
         self.quality = QComboBox()
         self.quality.addItems(["Full", "1/2", "1/4"])
         self.quality.setToolTip("Playback resolution (lower for smoother playback)")
@@ -1254,14 +1266,7 @@ class ProgramMonitor(QWidget):
         self.dur.setObjectName("Duration")
         self.zoom = _zoom_combo(self.view)
         # Settings (wrench), like Premiere's monitor settings menu
-        self.wrench = QToolButton()
-        self.wrench.setObjectName("MonitorSettings")
-        self.wrench.setIcon(theme.icon("wrench", 16, "#b4b4b4"))
-        self.wrench.setToolTip("Settings")
-        self.wrench.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.settings_menu = QMenu(self.wrench)
-        self.settings_menu.aboutToShow.connect(self._fill_settings)
-        self.wrench.setMenu(self.settings_menu)
+        _settings(self)
         v.addLayout(_info_row(self.tc, self.zoom, None, self.quality, self.wrench, self.proxy, self.dur))
         # Comparison View bar (shown while comparing)
         self.ref_t = 0.0
@@ -1293,10 +1298,11 @@ class ProgramMonitor(QWidget):
         cb.addWidget(self.compare_mode)
         self.compare_bar.hide()
         v.addWidget(self.compare_bar)
-        self.scrub = Scrubber()
         self.scrub.seek.connect(lambda t: self.ctl.seek(t))
         v.addWidget(self.scrub)
-        ctr, btns = _transport([
+        v.addWidget(self.scrub.bar)
+        self.scrub.marks.connect(self.set_marks)
+        self.transport, btns = _transport("program", [
             ("marker", "Add Marker (M)", lambda: self.session.add_marker()),
             ("in", "Mark In (I)", lambda: self.ctl.program_mark("in")),
             ("out", "Mark Out (O)", lambda: self.ctl.program_mark("out")),
@@ -1323,9 +1329,18 @@ class ProgramMonitor(QWidget):
         self.btn_safe = btns["safe"]
         self.btn_safe.setCheckable(True)
         self.btn_safe.setIcon(theme.icon("safe", 18, "#b4b4b4", theme.ACCENT_2))
-        v.addLayout(ctr)
+        v.addWidget(self.transport)
 
     compareChanged = pyqtSignal()
+
+    def step(self, n):
+        self.ctl.step(n)
+
+    def set_marks(self, start, end):
+        pr = self.session.project
+        if (start, end) != (pr.in_point, pr.out_point):
+            pr.in_point, pr.out_point = start, end
+            self.session.commit()
 
     def _toggle_hw(self):
         from .. import playback
@@ -1364,6 +1379,8 @@ class ProgramMonitor(QWidget):
         m.addSeparator()
         m.addAction("Export Frame…", lambda: self.ctl.export_frame())
         m.addAction("Full Screen", lambda: self.ctl.toggle_fullscreen())
+        m.addAction("Zoom to Fit", lambda: self.zoom.setCurrentIndex(0))
+        m.addAction("Button Editor…", self.transport.edit)
 
     def toggle_compare(self):
         on = not self.view.compare

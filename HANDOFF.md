@@ -12,6 +12,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
+**Redesign giai đoạn 4** — Source và Program Monitor. Xem README, TECHNICAL_MAP và `ui2_test`. Kiểm tra Qt offscreen ở 1366×768 và 1600×930, gồm nhập timecode, đổi focus, zoom, undo sau khi kéo In/Out và menu khi thu hẹp panel. Bộ 70 script đạt (FAILED SCRIPTS: 0, REG_SAME). Chưa đánh giá độ trễ phát và đồng bộ âm thanh trên thiết bị thật.
+
 **Redesign giai đoạn 3** — Timeline, track, clip và transition. Xem README, TECHNICAL_MAP §6, test t1. Bộ 70 script đạt (FAILED SCRIPTS: 0, REG_SAME). Đã so màu giữa khung hình của preview và 4 bản H.264 cho Cross Dissolve tại 0%, 50%, 100%, 25% trước điểm cắt. Fade âm thanh vẫn độc lập theo đầu clip.
 
 **Redesign UI giai đoạn 1–2** — Theme và tab (1629ab1), bố cục Editing, viền focus, menu tab, Shift+1…7, phóng to theo chuột, lưu/khôi phục bố cục từng workspace. Xem README và TECHNICAL_MAP. Đã chạy 70 script, FAILED SCRIPTS: 0, REG_SAME. Kiểm tra Qt offscreen ở 1366×768 và 1920×1080, chưa thử kéo panel trên nhiều màn hình thật.

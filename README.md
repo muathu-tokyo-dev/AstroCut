@@ -59,6 +59,14 @@ Kéo tiêu đề để ghép panel hoặc tách thành cửa sổ riêng. Viền
 | Alt + nhấp | Chọn riêng phần hình hoặc phần tiếng của clip đã liên kết |
 | Ctrl + thả file | Chèn file (đẩy các clip phía sau ra) thay vì ghi đè |
 
+## Source Monitor và Program Monitor
+
+- Chọn Source (Shift+2) hoặc Program (Shift+4). Space, J/K/L, ←/→, Shift+←/→, Home/End và Ctrl+Shift+X điều khiển clip nguồn khi Source đang có focus. Ở các panel dựng khác, các phím này điều khiển sequence.
+- Nhấp timecode màu xanh để nhập rồi nhấn Enter. Ví dụ ở 30 fps, `0120` là 1 giây 20 khung, `+12` tiến 12 khung, `-5` lùi 5 khung. Esc hủy. Có thể kéo ngang trên số để tua.
+- Dùng I/O rồi kéo hai dấu ngoặc ở nửa dưới thước để chỉnh vùng chọn. Chuột phải để đi tới hoặc xóa điểm. Đồng hồ bên phải hiển thị độ dài vùng chọn. Kéo hai đầu thanh bên dưới để zoom thời gian, kéo giữa để cuộn, nhấp đúp để xem toàn bộ.
+- Trên hình, lăn chuột để đi từng khung (giữ Shift để đi 5). Ctrl+lăn thay đổi độ phóng đại quanh con trỏ. Kéo bằng nút giữa để di chuyển hình. Menu cờ lê có Zoom to Fit và Safe Margins.
+- Nhấn **+** để chọn và kéo sắp xếp các nút trong Button Editor, nhấn OK để lưu riêng từng monitor. Restore Defaults khôi phục bộ nút ban đầu. Khi panel hẹp, các nút bị khuất nằm trong **»**.
+
 ## Chỉnh trực tiếp trên Timeline
 
 - Dùng Selection (V) để kéo clip. Kéo bình thường ghi đè vùng đích. Giữ Ctrl khi thả để chèn và đẩy phần sau trên các track đích cùng những track bật Sync Lock. Vị trí cũ để trống. Esc khi kéo hủy thao tác.

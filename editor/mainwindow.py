@@ -28,6 +28,7 @@ from .panels.color_fx import EffectsPanel, LumetriPanel, ScopesPanel
 from .panels.effect_controls import EffectControls
 from .panels.export import ExportDialog, ExportQueue
 from .panels.monitors import ProgramMonitor, SourceMonitor
+from .panels.monitor_controls import range_duration
 from .panels.project_panel import Assets, ProjectPanel
 from .panels.text_panels import CaptionsPanel, EssentialGraphics
 from .panels.transcript_panel import TranscriptPanel
@@ -195,6 +196,7 @@ class MainWindow(QMainWindow):
         s = self.s
         self.project_panel = ProjectPanel(s, self.assets)
         self.source = SourceMonitor(self.assets)
+        self.source.starting.connect(self.stop)
         self.source.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.program = ProgramMonitor(s, self)
         self.meter = AudioMeter(solo_buttons=True)
@@ -801,18 +803,18 @@ class MainWindow(QMainWindow):
         act(m, "Ellipse", lambda: self.new_item("ellipse"))
 
         m = mb.addMenu("&View")
-        act(m, "Play / Stop", self.toggle_play, "Space")
-        act(m, "Shuttle Left (J)", lambda: self.shuttle_key(-1), "J")
-        act(m, "Shuttle Stop (K)", self.stop, "K")
-        act(m, "Shuttle Right (L)", lambda: self.shuttle_key(1), "L")
-        act(m, "Step Back 1 Frame", lambda: self.step(-1), "Left")
-        act(m, "Step Forward 1 Frame", lambda: self.step(1), "Right")
-        act(m, "Step Back 5 Frames", lambda: self.step(-5), "Shift+Left")
-        act(m, "Step Forward 5 Frames", lambda: self.step(5), "Shift+Right")
+        act(m, "Play / Stop", lambda: self._transport_target().toggle_play(), "Space")
+        act(m, "Shuttle Left (J)", lambda: self._transport_target().shuttle_key(-1), "J")
+        act(m, "Shuttle Stop (K)", lambda: self._transport_target().stop(), "K")
+        act(m, "Shuttle Right (L)", lambda: self._transport_target().shuttle_key(1), "L")
+        act(m, "Step Back 1 Frame", lambda: self._transport_target().step(-1), "Left")
+        act(m, "Step Forward 1 Frame", lambda: self._transport_target().step(1), "Right")
+        act(m, "Step Back 5 Frames", lambda: self._transport_target().step(-5), "Shift+Left")
+        act(m, "Step Forward 5 Frames", lambda: self._transport_target().step(5), "Shift+Right")
         act(m, "Go to Previous Edit Point", lambda: self.jump_edit(-1), "Up")
         act(m, "Go to Next Edit Point", lambda: self.jump_edit(1), "Down")
-        act(m, "Go to Start", lambda: self.seek(0), "Home")
-        act(m, "Go to End", lambda: self.seek(s.project.duration()), "End")
+        act(m, "Go to Start", lambda: self.source.cue(0) if self._source_has_focus() else self.seek(0), "Home")
+        act(m, "Go to End", lambda: self.source.cue(self.source._dur()) if self._source_has_focus() else self.seek(s.project.duration()), "End")
         m.addSeparator()
         act(m, "Zoom In", lambda: self.timeline.set_zoom(self.timeline.pps * 1.4), ["=", "+"])
         act(m, "Zoom Out", lambda: self.timeline.set_zoom(self.timeline.pps / 1.4), "-")
@@ -1890,6 +1892,9 @@ class MainWindow(QMainWindow):
         fw = QApplication.focusWidget()
         return fw is not None and (fw is self.source or self.source.isAncestorOf(fw))
 
+    def _transport_target(self):
+        return self.source if self._source_has_focus() else self
+
     def mark(self, which):
         if self._source_has_focus():
             self.source.mark_in() if which == "in" else self.source.mark_out()
@@ -1910,7 +1915,7 @@ class MainWindow(QMainWindow):
 
     def goto_mark(self, which):
         if self._source_has_focus():
-            self.source.seek(max(0, self.source.in_pt) if which == "in" else
+            self.source.cue(max(0, self.source.in_pt) if which == "in" else
                              (self.source.out_pt if self.source.out_pt >= 0 else self.source._dur()))
             return
         pr = self.s.project
@@ -1919,6 +1924,9 @@ class MainWindow(QMainWindow):
             self.seek(t)
 
     def clear_marks(self):
+        if self._source_has_focus():
+            self.source.set_marks(-1., -1.)
+            return
         self.s.project.in_point = self.s.project.out_point = -1.0
         self.s.commit()
 
@@ -2046,9 +2054,9 @@ class MainWindow(QMainWindow):
         if self.docks["scopes"].isVisible():
             self.scopes.set_frame(self.last_frame)
         self.program.tc.setText(fmt_tc(t, pr.fps))
-        self.program.dur.setText(fmt_tc(pr.duration(), pr.fps))
-        self.program.scrub.set_state(max(pr.duration(), 0.01), t, pr.in_point, pr.out_point,
-                                     [m["t"] for m in pr.markers])
+        duration = pr.duration()
+        self.program.dur.setText(fmt_tc(range_duration(duration, pr.in_point, pr.out_point), pr.fps))
+        self.program.scrub.set_state(duration, t, pr.in_point, pr.out_point, pr.markers, pr.fps)
 
     def seek(self, t):
         if self.playing:
@@ -2083,6 +2091,7 @@ class MainWindow(QMainWindow):
         self._sync_audio_mode()
 
     def play(self):
+        self.source.stop()
         dur = self.s.project.duration()
         if dur <= 0:
             return

@@ -1,0 +1,315 @@
+"""Shared controls for the two preview monitors."""
+import math
+
+from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QPainter, QPolygonF
+from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QLabel, QLineEdit, QListWidget,
+                             QListWidgetItem, QMenu, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
+
+from .. import theme
+from ..recent import settings
+from ..timeline import ZoomScrollBar
+
+
+class Timecode(QLabel):
+    def __init__(self, ruler):
+        super().__init__("00:00:00:00")
+        self.ruler = ruler
+        self.setObjectName("Timecode")
+        self.setCursor(Qt.CursorShape.SizeHorCursor)
+        self.setToolTip("Click to enter timecode (HH:MM:SS:FF or 0120), +/- frames, or drag to scrub")
+        self.origin = None
+        self.field = QLineEdit(self)
+        self.field.setMaxLength(12)
+        self.field.hide()
+        self.field.setStyleSheet("font: 15px Consolas; padding: 0; border: 1px solid #52a9ff;")
+        self.field.installEventFilter(self)
+        self.field.returnPressed.connect(self.apply)
+
+    def eventFilter(self, obj, e):
+        if e.type() == QEvent.Type.ShortcutOverride:
+            e.accept()
+            return True
+        if e.type() == QEvent.Type.KeyPress and e.key() == Qt.Key.Key_Escape:
+            obj.hide()
+            self.ruler.parentWidget().setFocus()
+            return True
+        if e.type() == QEvent.Type.FocusOut:
+            obj.hide()
+        return super().eventFilter(obj, e)
+
+    def apply(self):
+        text = self.field.text().strip()
+        fps = self.ruler.fps
+        if text.startswith(("+", "-")) and text[1:].isdecimal():
+            t = self.ruler.value + int(text) / fps
+        else:
+            parts = text.split(":")
+            if len(parts) == 1 and len(text) <= 8:
+                text = text.zfill(8)
+                parts = [text[i:i+2] for i in range(0, 8, 2)]
+            if len(parts) > 4 or not all(s.isdecimal() and len(s) <= 2 for s in parts):
+                self.field.selectAll()
+                return
+            h, m, s, f = [0] * (4 - len(parts)) + list(map(int, parts))
+            t = h * 3600 + m * 60 + s + f / round(fps)
+        self.field.hide()
+        self.ruler.parentWidget().setFocus()
+        self.ruler.seek.emit(min(self.ruler.duration, max(0., t)))
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.origin = e.globalPosition().x(), self.ruler.value
+            self.dragged = False
+
+    def mouseMoveEvent(self, e):
+        if self.origin:
+            dx = e.globalPosition().x() - self.origin[0]
+            if abs(dx) >= 3 or self.dragged:
+                self.dragged = True
+                t = self.origin[1] + round(dx) / self.ruler.fps
+                self.ruler.seek.emit(min(self.ruler.duration, max(0., t)))
+
+    def mouseReleaseEvent(self, e):
+        if self.origin and not self.dragged:
+            self.field.setGeometry(self.rect())
+            self.field.setText(self.text())
+            self.field.show()
+            self.field.setFocus()
+            self.field.selectAll()
+        self.origin = None
+
+
+class Scrubber(QWidget):
+    seek = pyqtSignal(float)
+    marks = pyqtSignal(float, float)
+
+    def __init__(self):
+        super().__init__()
+        self.duration = self.value = 0.
+        self.fps = 30
+        self.in_pt = self.out_pt = -1.
+        self.markers = []
+        self.drag = None
+        self.setFixedHeight(23)
+        self.setMouseTracking(True)
+        self.setToolTip("Drag to scrub • Drag the lower brackets to trim In/Out • Right-click for range options")
+        self.bar = ZoomScrollBar()
+        self.bar.rangeChanged.connect(self.window_range)
+        self.bar.fitRequested.connect(self.fit)
+        self.bar.setToolTip("Drag either end to zoom, drag the center to scroll, double-click to fit")
+
+    def window_range(self, start, end):
+        total = max(self.duration, .001)
+        span = min(total, max(1 / self.fps, min(total, end) - start))
+        start = max(0., min(total - span, start))
+        self.bar.set_view(total, start, start + span)
+        self.update()
+
+    def fit(self):
+        self.window_range(0., self.duration)
+
+    def set_state(self, duration, value, in_pt=-1., out_pt=-1., markers=(), fps=30):
+        self.fps = max(1., fps or 30)
+        self.markers = markers
+        if self.drag not in ("in", "out") or duration != self.duration:
+            self.in_pt, self.out_pt = in_pt, out_pt
+        if duration != self.duration:
+            self.drag = None
+            self.duration = duration
+            self.fit()
+        elif value != self.value and not self.bar.start <= value <= self.bar.end:
+            half = (self.bar.end - self.bar.start) / 2
+            left = min(self.duration - 2 * half, value - half)
+            self.window_range(left, left + 2 * half)
+        self.value = value
+        self.update()
+
+    def _x(self, t):
+        return 8 + (self.width() - 16) * (t - self.bar.start) / (self.bar.end - self.bar.start)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(theme.PANEL))
+        w = self.width()
+        p.fillRect(8, 20, w - 16, 1, QColor("#696969"))
+        if self.duration <= 0:
+            return
+        a, b = self.bar.start, self.bar.end
+        unit = (b - a) * 10 / max(1, w - 16)
+        base = 10 ** math.floor(math.log10(unit))
+        tick = next(k * base for k in (1, 2, 5, 10) if k * base >= unit or k == 10)
+        for i in range(math.ceil(a / tick), math.floor(b / tick) + 1):
+            h = 9 if i % 5 == 0 else 4
+            p.fillRect(round(self._x(i * tick)), 20 - h, 1, h, QColor("#898989"))
+        if self.in_pt >= 0 or self.out_pt >= 0:
+            left = self._x(max(a, self.in_pt))
+            right = self._x(min(b, self.out_pt) if self.out_pt >= 0 else b)
+            if right > left:
+                p.fillRect(QRectF(left, 10, right-left, 11), QColor(158, 173, 189, 105))
+            for t, d in ((self.in_pt, 1), (self.out_pt, -1)):
+                if a <= t <= b:
+                    x = round(self._x(t))
+                    p.fillRect(x, 10, 2, 11, QColor("#efefef"))
+                    p.fillRect(x if d == 1 else x-5, 19, 7, 2, QColor("#efefef"))
+        p.setPen(Qt.PenStyle.NoPen)
+        for m in self.markers:
+            if a <= m["t"] <= b:
+                x = self._x(m["t"])
+                p.setBrush(QColor(m.get("color") or "#70bd64"))
+                p.drawPolygon(QPolygonF([QPointF(x+i, j) for i, j in ((-4,1),(4,1),(4,6),(0,10),(-4,6))]))
+        if a <= self.value <= b:
+            x = round(self._x(self.value))
+            color = QColor(theme.PLAYHEAD)
+            p.setBrush(color)
+            p.drawPolygon(QPolygonF([QPointF(x+i, j) for i, j in ((-6,1),(6,1),(6,7),(0,13),(-6,7))]))
+            p.fillRect(x, 10, 1, 13, color)
+
+    def hit(self, pos):
+        if pos.y() >= 10:
+            hits = [(abs(pos.x() - self._x(t)), name) for name, t in (("in", self.in_pt), ("out", self.out_pt))
+                    if t >= 0 and abs(pos.x() - self._x(t)) <= 6]
+            if hits:
+                return min(hits)[1]
+        return "seek"
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton and self.duration:
+            self.drag = self.hit(e.position())
+            self.initial = self.in_pt, self.out_pt
+            if self.drag == "seek":
+                self.mouseMoveEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if not self.drag:
+            self.setCursor(Qt.CursorShape.PointingHandCursor if self.hit(e.position()) == "seek"
+                           else Qt.CursorShape.SizeHorCursor)
+            return
+        t = self.bar.start + (e.position().x()-8) / max(1, self.width()-16) * (self.bar.end-self.bar.start)
+        t = min(self.duration, max(0., round(t*self.fps) / self.fps))
+        if self.drag == "seek":
+            self.seek.emit(t)
+        elif self.drag == "in":
+            end = self.out_pt if self.out_pt >= 0 else self.duration
+            self.in_pt = max(0., min(t, end - 1/self.fps))
+        else:
+            self.out_pt = min(self.duration, max(t, max(0., self.in_pt) + 1/self.fps))
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        if self.drag in ("in", "out") and self.initial != (self.in_pt, self.out_pt):
+            self.marks.emit(self.in_pt, self.out_pt)
+        self.drag = None
+
+    def contextMenuEvent(self, e):
+        m = QMenu(self)
+        m.addAction("Go to In", lambda: self.seek.emit(max(0., self.in_pt)))
+        m.addAction("Go to Out", lambda: self.seek.emit(self.out_pt if self.out_pt >= 0 else self.duration))
+        m.addSeparator()
+        m.addAction("Clear In", lambda: self.marks.emit(-1., self.out_pt))
+        m.addAction("Clear Out", lambda: self.marks.emit(self.in_pt, -1.))
+        m.addAction("Clear In and Out", lambda: self.marks.emit(-1., -1.))
+        m.addAction("Zoom to Fit", self.fit)
+        m.exec(e.globalPos())
+        m.deleteLater()
+
+
+def range_duration(duration, start, end):
+    return max(0., (end if end >= 0 else duration) - max(0., start))
+
+
+class Transport(QWidget):
+    """Keep buttons alive across layout changes, including hidden toggle states."""
+    def __init__(self, key, buttons, groups):
+        super().__init__()
+        self.key = "monitors/" + key
+        self.buttons, self.groups = buttons, groups
+        self.setFixedHeight(37)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        for btn in buttons.values():
+            btn.setParent(self)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.plus = QToolButton(self)
+        self.plus.setText("+")
+        self.plus.setToolTip("Button Editor")
+        self.plus.setStyleSheet("font-size:20px; color:#ccc; padding:0;")
+        self.plus.clicked.connect(self.edit)
+        self.more = QToolButton(self)
+        self.more.setText("»")
+        self.more.setToolTip("More controls")
+        self.more.clicked.connect(self.overflow)
+        order = settings().value(self.key, "", type=str).split(",")
+        self.order = list(dict.fromkeys(k for k in order if k in buttons)) or list(buttons)
+
+    def resizeEvent(self, e):
+        self.arrange()
+
+    def arrange(self):
+        width = self.width()
+        self.plus.setGeometry(width - 29, 3, 26, 28)
+        self.more.setGeometry(width - 56, 3, 26, 28)
+        positions = {}
+        x = 0
+        prev = None
+        for key in self.order:
+            if prev is not None and self.groups[prev] != self.groups[key]:
+                x += 8
+            positions[key] = x
+            x += self.buttons[key].width() + 1
+            prev = key
+        overflow = x > width - 34
+        self.more.setVisible(overflow)
+        start = max(3, min((width-x)//2, width-31-x))
+        self.hidden_keys = []
+        for key, btn in self.buttons.items():
+            btn.setVisible(key in positions)
+        for key, pos in positions.items():
+            btn = self.buttons[key]
+            if overflow and start + pos + btn.width() > width - 57:
+                self.hidden_keys.append(key)
+                btn.hide()
+            else:
+                btn.move(start + pos, 2)
+
+    def overflow(self):
+        menu = QMenu(self)
+        for k in self.hidden_keys:
+            b = self.buttons[k]
+            a = menu.addAction(b.icon(), b.toolTip(), b.click)
+            a.setCheckable(b.isCheckable())
+            a.setChecked(b.isChecked())
+        menu.exec(self.more.mapToGlobal(self.more.rect().bottomLeft()))
+        menu.deleteLater()
+
+    def edit(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Button Editor")
+        dlg.resize(440, 470)
+        layout = QVBoxLayout(dlg)
+        layout.addWidget(QLabel("Check buttons to show them. Drag to change their order."))
+        items = QListWidget()
+        items.setDragDropMode(QListWidget.DragDropMode.InternalMove)
+        layout.addWidget(items)
+
+        def populate(order):
+            items.clear()
+            for k in order + [k for k in self.buttons if k not in order]:
+                b = self.buttons[k]
+                item = QListWidgetItem(b.icon(), b.toolTip().split(" — ")[0], items)
+                item.setData(Qt.ItemDataRole.UserRole, k)
+                item.setCheckState(Qt.CheckState.Checked if k in order else Qt.CheckState.Unchecked)
+
+        populate(self.order)
+        flags = QDialogButtonBox.StandardButton
+        actions = QDialogButtonBox(flags.Ok | flags.Cancel | flags.RestoreDefaults)
+        actions.button(flags.RestoreDefaults).clicked.connect(lambda: populate(list(self.buttons)))
+        actions.accepted.connect(dlg.accept)
+        actions.rejected.connect(dlg.reject)
+        layout.addWidget(actions)
+        if dlg.exec():
+            order = [items.item(i).data(Qt.ItemDataRole.UserRole) for i in range(items.count())
+                     if items.item(i).checkState() == Qt.CheckState.Checked]
+            self.order = order or list(self.buttons)
+            settings().setValue(self.key, ",".join(self.order))
+            self.arrange()
+        dlg.deleteLater()
