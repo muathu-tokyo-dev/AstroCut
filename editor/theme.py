@@ -120,8 +120,8 @@ QTabBar::tab {{ background: #1c1c1c; color: {TEXT_DIM}; padding: 6px 14px 5px 14
 QTabBar::tab:selected {{ background: {PANEL}; color: {TEXT_BRIGHT}; border-bottom: 2px solid #d8d8d8; }}
 QTabBar::tab:hover:!selected {{ color: #e0e0e0; background: #202020; }}
 QTabBar#SequenceTabs {{ background: transparent; }}
-QTabBar#SequenceTabs::tab {{ padding: 2px 12px 1px 12px; background: transparent; }}
-QTabBar#SequenceTabs::tab:selected {{ background: #262626; }}
+QTabBar#SequenceTabs::tab {{ padding: 6px 12px 4px 12px; background: transparent; }}
+QTabBar#SequenceTabs::tab:selected {{ color: {TEXT_BRIGHT}; border-bottom: 2px solid #d8d8d8; }}
 QTabWidget::pane {{ border: none; }}
 #PanelTitle {{ background: {PANEL}; border-bottom: 1px solid #1a1a1a; border-top-left-radius: 4px;
               border-top-right-radius: 4px; }}

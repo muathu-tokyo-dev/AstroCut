@@ -16,7 +16,8 @@ from .model import MIN_CLIP, TIMED_KINDS, TRANSITIONS, Clip, Track, clone
 from .session import Session
 
 HEADER_W = 244
-RULER_H = 28
+RULER_H = 52        # time ruler band (sticky): numbers + ticks on top, markers / In-Out / render bar under them;
+RULER_ROW = 26      # its left end holds the timecode and the timeline buttons (like Premiere)
 MIX_H = 30          # the "Mix" (master) row under the audio tracks
 MIX_ID = "__mix__"  # _auto_sel / drag "tr" of the Mix row's volume keyframes
 TRACK_H = {"video": 40, "audio": 38, "caption": 30}
@@ -1034,13 +1035,13 @@ class TimelineCanvas(QWidget):
         if x >= HEADER_W:
             p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             p.setPen(QPen(QColor(theme.PLAYHEAD), 1))
-            p.drawLine(QPointF(x + 0.5, vy + RULER_H - 6), QPointF(x + 0.5, H))
+            p.drawLine(QPointF(x + 0.5, vy + RULER_ROW - 4), QPointF(x + 0.5, H))
             p.translate(0, vy)
             p.setBrush(QColor(theme.PLAYHEAD))
             p.setPen(Qt.PenStyle.NoPen)
             head = QPainterPath()
             head.addRoundedRect(QRectF(x - 6, 3, 13, 13), 2.5, 2.5)
-            head.addPolygon(QPolygonF([QPointF(x - 6, 12), QPointF(x + 7, 12), QPointF(x + 0.5, RULER_H - 5)]))
+            head.addPolygon(QPolygonF([QPointF(x - 6, 12), QPointF(x + 7, 12), QPointF(x + 0.5, RULER_ROW - 3)]))
             p.drawPath(head.simplified())
         p.end()
 
@@ -1076,7 +1077,7 @@ class TimelineCanvas(QWidget):
             x = int(self.x_of(t)) + 0.5
             major = abs(t / step - round(t / step)) < 1e-6
             p.setPen(QColor(120, 120, 120) if major else QColor(72, 72, 72))
-            p.drawLine(QPointF(x, RULER_H - (10 if major else 5)), QPointF(x, RULER_H - 2))
+            p.drawLine(QPointF(x, RULER_ROW - (10 if major else 5)), QPointF(x, RULER_ROW - 1))
             if major:
                 p.setPen(QColor(150, 150, 150))
                 p.drawText(QPointF(x + 4, 13), fmt_tc(t, pr.fps))
@@ -1091,9 +1092,10 @@ class TimelineCanvas(QWidget):
             if m.get("dur", 0) > 0:                       # duration marker: a bar along the ruler
                 col = QColor(m.get("color", "#5ec75e"))
                 col.setAlpha(150)
-                p.fillRect(QRectF(x, 14, self.x_of(m["t"] + m["dur"]) - x, 7), col)
-            p.drawPolygon(QPolygonF([QPointF(x - 5, 14), QPointF(x + 5, 14), QPointF(x + 5, 21),
-                                     QPointF(x, RULER_H - 3), QPointF(x - 5, 21)]))
+                p.fillRect(QRectF(x, RULER_ROW + 6, self.x_of(m["t"] + m["dur"]) - x, 7), col)
+            p.drawPolygon(QPolygonF([QPointF(x - 5, RULER_ROW + 6), QPointF(x + 5, RULER_ROW + 6),
+                                     QPointF(x + 5, RULER_ROW + 13), QPointF(x, RULER_H - 6),
+                                     QPointF(x - 5, RULER_ROW + 13)]))
         p.restore()
         p.fillRect(QRectF(0, RULER_H - 1, W, 1), QColor(20, 20, 20))
 
@@ -2859,9 +2861,9 @@ class TimelinePanel(QWidget):
         mv = QVBoxLayout(mid)
         mv.setContentsMargins(0, 0, 0, 0)
         mv.setSpacing(0)
-        # one tab per sequence (click = open it, double-click = rename, right-click = menu); they sit in the
-        # timecode row (no row of their own: more room for the tracks)
-        self.seq_tabs = QTabBar()
+        # one tab per sequence (click = open it, double-click = rename, right-click = menu); MainWindow puts
+        # them in the Timeline panel's title bar, in place of its name (like Premiere's sequence tabs)
+        self.seq_tabs = QTabBar(self)
         self.seq_tabs.setObjectName("SequenceTabs")
         self.seq_tabs.setDocumentMode(True)
         self.seq_tabs.setExpanding(False)
@@ -2880,12 +2882,13 @@ class TimelinePanel(QWidget):
         f2.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         f2.activated.connect(lambda: self.start_tab_rename(self.seq_tabs.currentIndex()))
         self.tab_edit = None
-        # the playhead timecode, with the timeline tool buttons in a row under it (like Premiere); the
-        # sequence tabs and the zoom slider on the timecode's row
+        # the playhead timecode, with the timeline tool buttons in a row under it (like Premiere): over the left
+        # end of the time ruler band (above the track headers), so the ruler and the tracks start at the top
         bar = QWidget()
-        bar.setFixedHeight(54)
+        bar.setObjectName("TimelineCorner")
+        bar.setFixedSize(HEADER_W, RULER_H - 1)
         bv = QVBoxLayout(bar)
-        bv.setContentsMargins(10, 2, 8, 2)
+        bv.setContentsMargins(10, 1, 8, 1)
         bv.setSpacing(0)
         top = QHBoxLayout()
         top.setSpacing(2)
@@ -2893,7 +2896,6 @@ class TimelinePanel(QWidget):
         self.tc.setObjectName("Timecode")
         self.tc.setFixedWidth(HEADER_W - 18)
         top.addWidget(self.tc)
-        top.addWidget(self.seq_tabs)
         top.addStretch(1)
         bv.addLayout(top)
         bl = QHBoxLayout()
@@ -2907,7 +2909,7 @@ class TimelinePanel(QWidget):
             b.setToolTip(tip)
             b.setCheckable(checkable)
             b.setChecked(checked)
-            b.setFixedSize(28, 26)
+            b.setFixedSize(28, 24)
             b.clicked.connect(fn)
             bl.addWidget(b)
             return b
@@ -2919,14 +2921,10 @@ class TimelinePanel(QWidget):
         tbtn("marker", "Add Marker (M)", lambda: self.s.add_marker())
         tbtn("wrench", "Timeline Display Settings", self._settings_menu)
         bl.addStretch(1)
-        lab = QLabel("Zoom")
-        lab.setObjectName("Dim")
-        top.addWidget(lab)
-        self.zoom = QSlider(Qt.Orientation.Horizontal)
+        # the zoom level (not shown: the scroll bar's handles, + / - and the Zoom tool zoom the timeline)
+        self.zoom = QSlider(Qt.Orientation.Horizontal, self)
         self.zoom.setRange(0, 1000)
-        self.zoom.setFixedWidth(150)
-        top.addWidget(self.zoom)
-        mv.addWidget(bar)
+        self.zoom.hide()
 
         self.canvas = TimelineCanvas(session, assets)
         sa = QScrollArea()
@@ -2937,6 +2935,10 @@ class TimelinePanel(QWidget):
         sa.verticalScrollBar().valueChanged.connect(lambda _: self.canvas.update())   # sticky ruler
         mv.addWidget(sa, 1)
         self.track_sa = sa
+        bar.setParent(sa)           # above the canvas, at the ruler band's left end (it does not scroll)
+        bar.move(0, 0)
+        bar.raise_()
+        self.corner = bar
         # The tracks keep their place in the panel (Video 1 / Audio 1 line where the user left it) when
         # the panel is resized or rebuilt by a workspace switch, and when tracks are added.
         self._anchor = None         # where the Video / Audio line is: 0 = top of the track area, 1 = bottom

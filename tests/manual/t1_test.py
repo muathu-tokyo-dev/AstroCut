@@ -272,11 +272,16 @@ y_snap = snap.mapTo(tp, snap.rect().center()).y()
 x_snap = snap.mapTo(tp, snap.rect().topLeft()).x()
 x_tc = tp.tc.mapTo(tp, tp.tc.rect().topLeft()).x()
 check(y_snap > y_tc + 10 and abs(x_snap - x_tc) < 30, f"tool buttons under the timecode (tc y {y_tc}, buttons y {y_snap})")
-y_tabs = tp.seq_tabs.mapTo(tp, tp.seq_tabs.rect().center()).y()
-check(abs(y_tabs - y_tc) <= 6 and tp.seq_tabs.height() >= tp.seq_tabs.sizeHint().height(),
-      f"sequence tabs share the timecode's row, not clipped (tabs y {y_tabs}, tc y {y_tc})")
+tdock = w.docks["timeline"]
+check(tp.seq_tabs.parent() is tdock._title_widget and tp.seq_tabs.isVisible() and not tdock._label.isVisible()
+      and tp.seq_tabs.height() >= tp.seq_tabs.sizeHint().height(),
+      "the sequence tabs are the Timeline panel's title (no second tab row)")
+check(not tp.zoom.isVisible(), "no zoom slider row")
 y_tracks = tp.track_sa.mapTo(tp, tp.track_sa.rect().topLeft()).y()
-check(y_tracks <= 60, f"the ruler starts right under the timecode / buttons ({y_tracks} px from the top)")
+corner = tp.corner.geometry()
+check(y_tracks <= 2 and corner.top() == 0 and corner.width() == tlm.HEADER_W and corner.height() < tlm.RULER_H
+      and y_snap - tp.track_sa.mapTo(tp, tp.track_sa.rect().topLeft()).y() < tlm.RULER_H,
+      f"timecode + buttons sit at the left end of the ruler band; ruler and tracks start at the top ({y_tracks})")
 
 # --- 9. the Video/Audio line keeps its place across workspaces
 bar.setValue(bar.maximum())

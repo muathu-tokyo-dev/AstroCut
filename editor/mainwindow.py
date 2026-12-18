@@ -199,6 +199,9 @@ class MainWindow(QMainWindow):
             ("queue", "Export Queue", self.queue),
         ):
             self._dock(key, title, w)
+        d = self.docks["timeline"]          # its title bar shows the sequence tabs instead of "Timeline: …"
+        d._label.hide()
+        d._title_widget.layout().insertWidget(0, self.timeline_panel.seq_tabs)
         self.setDockNestingEnabled(True)
         self.setDockOptions(QMainWindow.DockOption.AllowTabbedDocks | QMainWindow.DockOption.AllowNestedDocks |
                             QMainWindow.DockOption.AnimatedDocks)
