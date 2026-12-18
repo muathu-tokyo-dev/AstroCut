@@ -1326,7 +1326,13 @@ class TimelineCanvas(QWidget):
         label = c.name
         badges = []
         if c.camera:
-            badges.append(f"MC {c.camera}")
+            from .multicam import angle_number, cameras, display_order
+            number = angle_number(self.pr, c)
+            if number:
+                tid = cameras(self.pr, c)[number - 1]
+                badges.append(f"MC {display_order(self.pr, c).index(tid) + 1}")
+            else:
+                badges.append("MC Offline")
         if len(c.takes) > 1 and c.path in c.takes:
             badges.append(f"take {c.takes.index(c.path) + 1}/{len(c.takes)}")
         if c.hold >= 0:
@@ -2532,12 +2538,15 @@ class TimelineCanvas(QWidget):
         m.addAction("Nest…", lambda: win.nest())
         if c.kind == "nest":
             if c.camera:
-                from .multicam import cameras,switch
+                from .multicam import cameras, switch, display_order, angle_number, camera_name
                 angles = m.addMenu("Multi-Camera")
-                for i in range(1,len(cameras(self.pr,c))+1):
-                    a = angles.addAction(f"Camera {i}", lambda checked=False,n=i:switch(self.s,c,n))
+                ids = cameras(self.pr, c)
+                for slot, tid in enumerate(display_order(self.pr, c), 1):
+                    i = ids.index(tid) + 1
+                    name = camera_name(self.pr, c, tid, i)
+                    a = angles.addAction(f"{slot}   {name}", lambda checked=False,n=i:switch(self.s,c,n))
                     a.setCheckable(True)
-                    a.setChecked(i==c.camera)
+                    a.setChecked(i == angle_number(self.pr, c))
             m.addAction("Un-nest", lambda: self.s.unnest(c))
         m.addAction("Make Subsequence (Shift+U)", lambda: self.s.make_subsequence())
         m.addSeparator()

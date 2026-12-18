@@ -1649,6 +1649,9 @@ class ProgramMonitor(QWidget):
         mc = m.addAction("Multi-Camera View", self.mc.toggle)
         mc.setCheckable(True)
         mc.setChecked(self.mc.isChecked())
+        from ..multicam import current
+        angle = current(self.session)
+        m.addAction("Edit Cameras…", self.cameras.edit_cameras).setEnabled(bool(angle and angle.seq_ref))
         m.addAction("Button Editor…", self.transport.edit)
 
     def toggle_compare(self):

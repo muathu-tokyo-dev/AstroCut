@@ -503,6 +503,11 @@ class Session(QObject):
                         if old not in mapping:
                             mapping[old] = new_id()
                         clip[field] = mapping[old]
+            if "camera_layout" in meta:
+                layout = meta["camera_layout"]
+                meta = {**meta, "camera_layout": {
+                    **layout, "order": [tracks[k] for k in layout["order"] if k in tracks],
+                    "names": {tracks[k]: v for k, v in layout["names"].items() if k in tracks}}}
             plans.append((meta, data))
         copies = []
         for meta, data in plans:
@@ -511,6 +516,8 @@ class Session(QObject):
             pr.seq_meta(new)["bin"] = meta.get("bin", "")
             if meta.get("multicam"):
                 pr.seq_meta(new)["multicam"]=True
+                if "camera_layout" in meta:
+                    pr.seq_meta(new)["camera_layout"] = meta["camera_layout"]
             self.closed_tabs.add(new)
             copies.append(new)
         if commit:
@@ -717,6 +724,8 @@ class Session(QObject):
         pr.clips.append(c)
         if pr.seq_meta(sid).get("multicam"):
             c.camera = 1
+            from .multicam import cameras
+            c.camera_id = next(iter(cameras(pr, c)), "")
         self._pair_nest(c)
         return c
 

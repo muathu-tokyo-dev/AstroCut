@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (103 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (104 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -74,6 +74,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p37 | Timeline từng frame ở 29.97 DF và 25 fps: Extract/Lift theo track target (sync lock kéo theo, Sync Lock off và track khóa đứng yên, A/V liên kết giữ lệch), Add Edit chỉ cắt track target, ↑/↓ dừng ở điểm cắt track target, Paste xuống track target thấp nhất (không lên track khóa), Paste Insert (Ctrl+Shift+V) đẩy track target + sync lock, Ripple Delete, Insert/Overwrite từ Source khi A1 ngắt patch; mỗi lệnh 1 undo, undo hết về đúng ban đầu; chuột: Alt+kéo nhân bản (cặp liên kết đã chọn thì nhân cả hai, bản sao liên kết riêng), Alt+click chọn một nửa, snapping bật/tắt; clip Reverse / Frame Hold / Time Remapping (key linear) giữ đúng frame nguồn sau Add Edit, Extract và trim chuột; Extract qua đuôi clip bỏ transition ở đó |
 | | p38 | Add Edit, trim và kéo dài clip, vận tốc Bezier, Position, Scale, Opacity, so pixel trước và sau lưu, Undo/Redo, điều hướng khi ghim, Delete, zoom và ảnh panel 560/820/1150 px |
 | | p39 | Đồng bộ WAV 8/16 kHz kênh 2 sau phút 3, im lặng, hai đỉnh, hủy, đổi sequence, kiểm tra offset ±1 frame và Undo/Redo. |
+| | p40 | Lưới 2/4/9 góc, offline, số theo ô, cắt, Undo/Redo, re-order nguồn, so 120 frame khi mở lại, bỏ thumbnail cũ. |
 | | p36 | Monitor: Playback / Paused Resolution riêng (dừng thì vẽ lại theo Paused, nhớ qua lần mở), chỉ báo dropped frames (đếm, vàng, tooltip, click/lần phát sau reset; Source cũng có), rulers + guides (kéo từ ruler, di chuyển, kéo ra ngoài để xóa, Lock, Clear, Undo/Redo, không có trong ảnh render), đổi resolution/proxy giữ playhead và timecode. Đo tay: `tests/manual/bench_playback.py <repo> <scratch> [giây]` (không nằm trong run_all) |
 | | p35 | Phím theo panel: Ctrl+C/V tới Project / Effect Controls / Timeline theo focus, đổi tên bin và sửa caption thì Space/Delete chỉ gõ chữ, Shift+1..7, ` phóng to, J/K/L (K giữ + chạm L/J = 1 frame, K + L/J giữ = phát chậm, thả phím hoặc mất focus thì dừng, không auto-repeat), Keyboard Shortcuts: Reassign + Undo |
 | | p34 | Bố cục Editing: nút » và tooltip cho nhóm tab chật, lăn chuột đổi panel, thay đổi workspace được giữ khi chuyển/mở lại đến khi Reset to Saved Layout (Alt+Shift+0), rút/đổi màn hình đưa panel nổi và cửa sổ về vùng nhìn thấy, 1366×768 và 1920×1080 ở 100/125/150 % (màn hình ảo offscreen `configfile`) |
