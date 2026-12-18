@@ -579,11 +579,21 @@ class SourceMonitor(QWidget):
     def shuttle_key(self, direction):
         if not self.media or not self._dur():
             return
-        self.starting.emit()
         if self.playing and self.rate * direction > 0:
-            self.rate = direction * min(8, abs(self.rate) * 2)
+            rate = direction * min(8, abs(self.rate) * 2)
         else:
-            self.rate = direction
+            rate = direction
+        self._run(rate)
+
+    def slow_play(self, rate):
+        """Play at a fraction of the speed (K + L / K + J held), without sound."""
+        if self.media and self._dur():
+            self._run(rate)
+
+    def _run(self, rate):
+        direction = 1 if rate > 0 else -1
+        self.starting.emit()
+        self.rate = rate
         if direction > 0 and self.t >= self._dur() - .001:
             self.t = max(0., self.in_pt)
         elif direction < 0 and self.t <= 0:

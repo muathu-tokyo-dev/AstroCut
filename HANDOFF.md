@@ -14,15 +14,17 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
-**P-34 Bố cục Editing và nhiều màn hình** (`p34_test`). Nhóm tab chật có », tooltip, Reset to Saved Layout (Alt+Shift+0), mở lại giữ cửa sổ, nhóm và tỷ lệ (đến khi reset), panel nổi tự về màn hình còn lại. Kiểm tra bằng màn hình ảo; chưa thử màn hình thật khác DPI.
+**P-35 Phím theo panel** (`p35_test`). Copy/Paste theo focus, J/K/L kiểu Premiere (K giữ: bước frame / phát chậm, dừng khi mất focus), Reassign phím trùng. Chưa có bảng phím riêng từng panel trong Keyboard Shortcuts.
+
+**P-34 Bố cục Editing và nhiều màn hình** (`p34_test`). Nhóm tab chật có », tooltip, Reset to Saved Layout (Alt+Shift+0), mở lại giữ cửa sổ, nhóm và tỷ lệ (đến khi reset), panel nổi tự về màn hình còn lại. Đổi workspace trong phiên vẫn dựng từ layout đã lưu (giữ hàng dưới, t1); bố cục lúc thoát chỉ khôi phục khi mở app. Chưa thử màn hình thật khác DPI.
 
 **P-33 Export Settings kiểu Premiere 2021, xuất an toàn, phụ đề theo In/Out** (`p33_test`). Hộp thoại Source/Output, Source Scaling, crop, ruler, preset, bitrate CBR/VBR 1-2 pass, Effects (LUT, overlay, Limiter, Loudness), Captions sidecar/burn-in, Queue/Export. Ghi qua file tạm, hỏi khi trùng tên, không ghi đè media nguồn. Chưa có SDR Conform, Time Tuner, Publish.
 
 **P-32 Bàn giao dự án** (`p32_test`). Batch, Retry, proxy, preview, cảnh báo font, QC, Project Manager. Scan tối đa 320 px, âm thanh đo trước mã hóa. ProRes 422 giữ một khoảng liên tục mỗi video phù hợp. Chưa có quản lý màu hay trộn đa kênh.
 
-**P-31 Multi-Camera** (`p31_test`). MC có góc độc lập theo đoạn và một nguồn audio master. Hình xem các góc thu nhỏ cập nhật bất đồng bộ. Chưa có audio follows video hay kiểm tra nhiều camera 4K thật.
+**P-31 Multi-Camera** (`p31_test`). Chưa có audio follows video, chưa thử nhiều camera 4K thật.
 
-**P-30 Workspace và Graphics** (`p30_test`). Workspace đặt tên, phím theo focus, graphic nhiều lớp, nhóm, đoạn văn và Pen. Chưa kiểm tra nhiều màn hình thật. Nhóm phẳng, chưa có keyframe riêng từng lớp.
+**P-30 Workspace và Graphics** (`p30_test`). Nhóm graphic phẳng, chưa có keyframe riêng từng lớp.
 
 **P-29 Program và Effects** (`p29_test`). Tracking mask có thể trượt khi bị che.
 
@@ -43,7 +45,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-34. Tiếp theo theo roadmap P33–P52 (`C:\Users\imhyu\Documents\Codex\2026-12-18\c-d-n-c-code-base\outputs\AstroCut-Roadmap-P33-P52.md`): P-35 phím tắt theo panel. Ưu tiên thử dock nhiều màn hình, multicam và kiểm tra gói với footage thật. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
+Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-35. Tiếp theo theo roadmap P33–P52 (`C:\Users\imhyu\Documents\Codex\2026-12-18\c-d-n-c-code-base\outputs\AstroCut-Roadmap-P33-P52.md`): P-36 monitor Source/Program. Ưu tiên thử dock nhiều màn hình, multicam và kiểm tra gói với footage thật. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
 
 **Còn mở của đợt C:** schema tham số đầy đủ (nhóm, điều kiện hiển thị, control chuyên biệt EQ/curve/LUT).
 
@@ -52,7 +54,7 @@ Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã tri
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 98 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 99 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

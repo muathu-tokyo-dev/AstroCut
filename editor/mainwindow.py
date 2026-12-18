@@ -1051,9 +1051,11 @@ class MainWindow(QMainWindow):
 
         m = mb.addMenu("&View")
         act(m, "Play / Stop", lambda: self._transport_target().toggle_play(), "Space")
-        act(m, "Shuttle Left (J)", lambda: self._transport_target().shuttle_key(-1), "J")
-        act(m, "Shuttle Stop (K)", lambda: self._transport_target().stop(), "K")
-        act(m, "Shuttle Right (L)", lambda: self._transport_target().shuttle_key(1), "L")
+        from .jkl import JKL
+        self.jkl = JKL(self)
+        for text, key in (("Shuttle Left (J)", "J"), ("Shuttle Stop (K)", "K"), ("Shuttle Right (L)", "L")):
+            # one press = one command: holding L does not keep doubling the speed (K + L held = slow play)
+            act(m, text, lambda _=False, k=key: self.jkl.press(k), key).setAutoRepeat(False)
         act(m, "Step Back 1 Frame", lambda: self._transport_target().step(-1), "Left")
         act(m, "Step Forward 1 Frame", lambda: self._transport_target().step(1), "Right")
         act(m, "Step Back 5 Frames", lambda: self._transport_target().step(-5), "Shift+Left")
@@ -2695,6 +2697,18 @@ class MainWindow(QMainWindow):
         self.play_t0 = self.s.playhead
         self.clock.restart()
         self._sync_audio_mode()
+
+    def slow_play(self, rate):
+        """Play at a fraction of the speed (K + L / K + J held), without sound."""
+        if self.trim.active:
+            return
+        self.shuttle = float(rate)
+        if self.playing:
+            self.play_t0 = self.s.playhead
+            self.clock.restart()
+            self._sync_audio_mode()
+        else:
+            self.play()
 
     def play(self):
         if not self.trim.review:

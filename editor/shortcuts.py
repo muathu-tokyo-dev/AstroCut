@@ -107,6 +107,7 @@ class ShortcutsDialog(QDialog):
         self.undo_stack: list[dict] = []
         self.quiet = False          # tests: no message boxes
         self.last_conflict = None
+        self.last_reassigned = None
         v = QVBoxLayout(self)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search commands or keys…")
@@ -216,26 +217,43 @@ class ShortcutsDialog(QDialog):
             self.assign(cid, slot, norm(self.edits[slot].keySequence()))
 
     # ------------------------------------------------ changes
-    def assign(self, cid, slot, key) -> str | None:
-        """Set a shortcut; returns the label of the command that already uses the key (nothing changes)."""
+    def assign(self, cid, slot, key, take=False) -> str | None:
+        """Set a shortcut. A key another command uses: named, and nothing changes unless ``take`` (or, asked,
+        Reassign): then that command loses it, in the same Undo step. Returns the other command's label."""
         if cid is None:
             return None
         key = norm(key)
         other = self.reg.conflict(self.map, cid, key, slot)
         self.last_conflict = other
-        if other:
-            if not self.quiet:
-                QMessageBox.warning(self, "Keyboard Shortcuts",
-                                    f"{native(key)} is already used by “{other}”.\n"
-                                    "Clear it there first, or choose another key.")
+        self.last_reassigned = None
+        if other and not take and not self.quiet:
+            box = QMessageBox(QMessageBox.Icon.Warning, "Keyboard Shortcuts",
+                              f"{native(key)} is already used by “{other}”.", parent=self)
+            box.setInformativeText(f"Reassign it to “{self.reg.items[cid][1]}”? "
+                                   f"“{other}” will have no {native(key)}.")
+            again = box.addButton("Reassign", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton(QMessageBox.StandardButton.Cancel)
+            box.exec()
+            take = box.clickedButton() is again
+        if other and not take:
             self._load_editors()
             return other
-        if self.map[cid][slot] == key:
+        if self.map[cid][slot] == key and not other:
             return None
-        self.undo_stack.append({cid: list(self.map[cid])})
+        step = {cid: list(self.map[cid])}
+        if other:
+            for oid, pair in self.map.items():
+                for s, k in enumerate(pair):
+                    if k == key and (oid != cid or s != slot):
+                        step.setdefault(oid, list(pair))
+                        self.map[oid][s] = ""
+            self.last_reassigned = other
+        self.undo_stack.append(step)
         self.map[cid][slot] = key
         self.fill()
-        return None
+        if other and hasattr(self, "note"):
+            self.note.setText(f"{native(key)} moved from “{other}”.")
+        return other
 
     def undo(self):
         if not self.undo_stack:
