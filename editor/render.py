@@ -49,7 +49,11 @@ def cv_path(path: str) -> str:
 
 
 class CvReader:
-    """Đọc ngẫu nhiên (tua nhanh) cho xem trước."""
+    """Random access (scrubbing, paused frames) for the preview. Keeps the last CACHE frames it made; a short
+    jump backward also decodes the BACK_FILL frames before the target (decoding from the keyframe passes
+    them anyway), so stepping back frame by frame does not decode from the keyframe again each time."""
+    CACHE = 24
+    BACK_FILL = 12
 
     def __init__(self, path: str, fps: float, max_w: int | None):
         self.cap, self.hw = playback.hw_capture(cv_path(path))
@@ -61,28 +65,52 @@ class CvReader:
         self.next_idx = 0
         self.last_idx = -1
         self.last = None
+        self.cache: OrderedDict[int, np.ndarray] = OrderedDict()
+
+    def _read(self):
+        ok, frame = self.cap.read()
+        if not ok:
+            return None
+        if self.max_w and frame.shape[1] > self.max_w:
+            h = int(frame.shape[0] * self.max_w / frame.shape[1])
+            frame = cv2.resize(frame, (self.max_w, h), interpolation=cv2.INTER_AREA)
+        self.cache[self.next_idx] = frame
+        self.cache.move_to_end(self.next_idx)
+        while len(self.cache) > self.CACHE:
+            self.cache.popitem(last=False)
+        self.next_idx += 1
+        return frame
 
     def frame_at(self, t: float):
         idx = max(0, int(t * self.fps + 1e-4))
         if idx == self.last_idx:
             return self.last
+        hit = self.cache.get(idx)
+        if hit is not None:
+            self.last, self.last_idx = hit, idx
+            return hit
         if idx < self.next_idx or idx > self.next_idx + int(self.fps * 2):
-            self.cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
-            self.next_idx = idx
+            start = idx
+            if idx < self.next_idx <= idx + self.fps * 2:      # a short jump back: fill the frames before it
+                start = max(0, idx - self.BACK_FILL)
+                while start < idx and start in self.cache:
+                    start += 1
+            self.cap.set(cv2.CAP_PROP_POS_FRAMES, start)
+            self.next_idx = start
+            while self.next_idx < idx:
+                if self._read() is None:
+                    break
         while self.next_idx < idx:
             if not self.cap.grab():
                 break
             self.next_idx += 1
-        ok, frame = self.cap.read()
-        if ok:
-            self.next_idx += 1
-            if self.max_w and frame.shape[1] > self.max_w:
-                h = int(frame.shape[0] * self.max_w / frame.shape[1])
-                frame = cv2.resize(frame, (self.max_w, h), interpolation=cv2.INTER_AREA)
+        frame = self._read()
+        if frame is not None:
             self.last, self.last_idx = frame, idx
         return self.last
 
     def close(self):
+        self.cache.clear()
         self.cap.release()
 
 

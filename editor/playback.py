@@ -4,8 +4,10 @@
   (D3D11VA on Windows; FFmpeg falls back to the CPU by itself when the GPU cannot decode the file), scales to
   the preview size inside FFmpeg and runs in its own thread a few frames ahead of the playhead. The UI thread
   only picks finished frames, so decoding and drawing overlap instead of adding up.
-* ``hw_capture``: an OpenCV capture with hardware decoding for scrubbing / paused frames (seeking a long-GOP
-  file on the GPU is 3–6× faster), falling back to software decoding.
+* ``hw_capture``: an OpenCV capture for scrubbing / paused frames. GPU decoding only for HEVC / AV1 / VP9
+  (seeks 2× faster there); H.264 and others decode faster on the CPU (OpenCV's D3D11 path copies every
+  frame back and its open costs ~100 ms): measured Dec 2026, 1080p H.264 paused frame 11.0 → 6.4 ms, worst
+  seek 253 → 167 ms; 4K HEVC seek 180 (CPU) vs 80 ms (GPU).
 
 Measured on an Intel Iris Xe laptop (i7-1165G7), preview size 960 px:
   1080p H.264 12.2 → 4.1 ms/frame, 1080p HEVC 10.3 → 4.3, 4K H.264 43.7 → 15.1; seeks 286 → 114 ms (1080p),
@@ -59,10 +61,24 @@ def hw_args() -> list[str]:
     return ["-hwaccel", "auto"]
 
 
+HW_SEEK_CODECS = ("hevc", "hvc1", "hev1", "av01", "av1", "vp09", "vp90")    # FOURCCs the GPU seeks faster
+
+
+def capture_codec(cap) -> str:
+    try:
+        return int(cap.get(cv2.CAP_PROP_FOURCC)).to_bytes(4, "little").decode("ascii", "replace").lower()
+    except Exception:
+        return ""
+
+
 def hw_capture(path: str):
-    """cv2.VideoCapture with hardware decoding when it works for this file, else software. Returns
-    (capture, used_hw)."""
+    """cv2.VideoCapture with hardware decoding when it works for this file and helps (HEVC / AV1 / VP9),
+    else software. Returns (capture, used_hw)."""
     if hw_enabled() and _hw_ok.get(path, True):
+        cap = cv2.VideoCapture(path)
+        if not capture_codec(cap).strip().startswith(HW_SEEK_CODECS):
+            return cap, False
+        cap.release()
         accel = cv2.VIDEO_ACCELERATION_D3D11 if os.name == "nt" else cv2.VIDEO_ACCELERATION_ANY
         try:
             cap = cv2.VideoCapture(path, cv2.CAP_FFMPEG, [cv2.CAP_PROP_HW_ACCELERATION, accel])

@@ -93,7 +93,23 @@ cap, hw = playback.hw_capture(src)
 ok, fr = cap.read()
 check(ok and fr.shape == (720, 1280, 3), f"hw_capture opens (gpu={hw})")
 cap.release()
+check(not hw and playback.capture_codec(cap) in ("", "h264", "avc1"), "H.264 scrubs on the CPU (faster here)")
 cvr.close()
+# stepping back frame by frame: frames come from the reader's cache and match a fresh decode of each frame
+cvr = CvReader(src, 30, 960)
+cvr.frame_at(4.0)
+t0 = time.perf_counter()
+steps = [cvr.frame_at(4.0 - i / 30).copy() for i in range(1, 25)]
+back_ms = (time.perf_counter() - t0) / 24 * 1000
+cvr.close()
+bad = 0
+for i in (1, 5, 11, 12, 13, 24):
+    fresh = CvReader(src, 30, 960)
+    if diff(fresh.frame_at(4.0 - i / 30), steps[i - 1]) > 0.5:
+        bad += 1
+    fresh.close()
+check(bad == 0, f"stepped-back frames are the right ones ({bad} wrong)")
+check(back_ms < 25, f"stepping back is quick ({back_ms:.1f} ms a frame)")
 
 # ---------------------------------------------------------------- Renderer streaming
 from editor.mainwindow import MainWindow

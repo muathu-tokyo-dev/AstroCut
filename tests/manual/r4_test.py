@@ -99,6 +99,15 @@ s.commit()
 s.project.clips[2].effects = [{"type": "blur", "on": True, "params": {}}]
 tl.zoom_fit()
 pump(20)
+# the thumbnail and waveform arrive from worker threads and repaint their clips: wait for them, or the checks
+# below race with them (they used to pass only because opening the GPU decoder took ~100 ms)
+import time
+from editor.panels.project_panel import wave_key
+t_end = time.monotonic() + 15
+while time.monotonic() < t_end and not (src in w.assets.thumbs and wave_key(src, 0) in w.assets.waves):
+    pump(5)
+    time.sleep(0.02)
+pump(20)
 
 rects = []
 orig_paint = tl.paintEvent
