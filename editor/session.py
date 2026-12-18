@@ -30,6 +30,8 @@ class Session(QObject):
     sequencesChanged = pyqtSignal()      # a sequence was added, renamed, removed or opened
     offlineChanged = pyqtSignal()        # a media file went missing (Media Offline) or came back
     linkedSelectionChanged = pyqtSignal(bool)
+    projectOpened = pyqtSignal()
+    binMoved = pyqtSignal(str, str)
     itemsChanged = pyqtSignal()          # a synthetic Project item was added or edited
 
     def __init__(self):
@@ -63,6 +65,8 @@ class Session(QObject):
     def reset(self, project: Project, path: str | None):
         self.project = project
         self.path = path
+        self.project_clipboard = []
+        self.projectOpened.emit()
         self.selected = []
         self.playhead = 0.0
         self._playheads = {}
@@ -206,6 +210,8 @@ class Session(QObject):
         for x in pr.subclips:
             if x.get("path") == old:
                 x["path"] = new
+        if old in pr.item_labels:
+            pr.item_labels[new] = pr.item_labels.pop(old)
         if old in pr.freeform and new not in pr.freeform:
             pr.freeform[new] = pr.freeform.pop(old)
 
@@ -406,6 +412,7 @@ class Session(QObject):
         pr.subclips = [x for x in pr.subclips if x.get("path") not in ps]
         for p in ps:
             pr.media.pop(p, None)
+            pr.item_labels.pop(p, None)
             pr.freeform.pop(p, None)
         self.selected = [i for i in self.selected if pr.clip(i)]
         self.offline -= ps
@@ -452,7 +459,7 @@ class Session(QObject):
             n += 1
         return f"{base} {n:02d}"
 
-    def duplicate_sequences(self, ids: list[str]) -> list[str]:
+    def duplicate_sequences(self, ids: list[str], commit=True) -> list[str]:
         """Copy the actual edits, sharing only project assets and references to nested sequences."""
         pr = self.project
         ids = list(dict.fromkeys(ids))
@@ -496,13 +503,14 @@ class Session(QObject):
             pr.seq_meta(new)["bin"] = meta.get("bin", "")
             self.closed_tabs.add(new)
             copies.append(new)
-        self.commit(label="Duplicate Sequence")
-        self.sequencesChanged.emit()
+        if commit:
+            self.commit(label="Duplicate Sequence")
+            self.sequencesChanged.emit()
         return copies
 
     def new_sequence(self, name: str = "", width: int | None = None, height: int | None = None,
                      fps: int | None = None, settings: dict | None = None,
-                     tracks: tuple[int, int] | None = None) -> str:
+                     tracks: tuple[int, int] | None = None, bin_name="") -> str:
         """File > New > Sequence: an empty sequence (settings of the open one unless given), opened.
         settings: the New Sequence dialog's choices (Project.settings); tracks: (video, audio) counts."""
         pr = self.project
@@ -513,6 +521,8 @@ class Session(QObject):
             pr.tracks = default_tracks(*(tracks or (2, 2)))
             pr.settings = dict(settings or {})
             pr.seq_meta(pr.seq_id)["name"] = name.strip() or self._unique_seq_name("Sequence")
+            if bin_name in pr.bins:
+                pr.seq_meta(pr.seq_id)["bin"] = bin_name
             pr.no_seq = False
             self.commit()
             self.projectReset.emit()
@@ -521,6 +531,8 @@ class Session(QObject):
         content = {"width": width or pr.width, "height": height or pr.height, "fps": fps or pr.fps,
                    "tracks": tr_dicts, "clips": [], "settings": dict(settings or {})}
         sid = pr.add_sequence(name.strip() or self._unique_seq_name("Sequence"), content)
+        if bin_name in pr.bins:
+            pr.seq_meta(sid)["bin"] = bin_name
         self.switch_sequence(sid)
         self.commit()
         return sid
@@ -541,7 +553,7 @@ class Session(QObject):
             return None
         path = m.path  # canonical
         sid = self.new_sequence(self._media_seq_name(path), m.width, m.height, max(1, round(m.fps or 30)),
-                                settings={"rate": round(float(m.fps or 30), 3)})
+                                settings={"rate": round(float(m.fps or 30), 3)}, bin_name=m.bin)
         self.place_media(path, 0.0, None)
         self.structure()
         return sid
@@ -791,6 +803,41 @@ class Session(QObject):
         return (["seq:" + m["id"] for m in pr.visible_seqs()] + list(pr.media) +
                 ["syn:" + x["id"] for x in pr.synthetics] + ["sub:" + x["id"] for x in pr.subclips])
 
+    def paste_items(self, folder):
+        """Media copies are independent Project items sharing the original source range."""
+        pr = self.project
+        keys = [k for k in getattr(self, "project_clipboard", []) if self.item_bin(k) is not None]
+        seqs = [k[4:] for k in keys if k.startswith("seq:")]
+        copies = self.duplicate_sequences(seqs, commit=False) if seqs else []
+        if len(copies) != len(seqs):
+            return []
+        result = []
+        for key in keys:
+            if key.startswith("seq:"):
+                new = "seq:" + copies.pop(0)
+            else:
+                if key in pr.media:
+                    m = pr.media[key]
+                    item = dict(path=key, name=m.display, **{"in": 0., "out": m.duration or 5.},
+                                scene=m.scene, shot=m.shot, description=m.description, log_note=m.log_note)
+                else:
+                    item = copy.deepcopy(pr.synthetic(key) if key.startswith("syn:") else pr.subclip(key))
+                item["id"] = new_id()
+                item["name"] += " Copy"
+                synthetic = key.startswith("syn:")
+                (pr.synthetics if synthetic else pr.subclips).append(item)
+                new = ("syn:" if synthetic else "sub:") + item["id"]
+            self._set_item_bin(new, folder)
+            if key in pr.item_labels:
+                pr.item_labels[new] = pr.item_labels[key]
+            result.append(new)
+        if result:
+            self.commit(label="Paste Project Items")
+            self.itemsChanged.emit()
+            if seqs:
+                self.sequencesChanged.emit()
+        return result
+
     def item_bin(self, key: str) -> str | None:
         """The bin a Project item is in ("" = root; a bin that no longer exists counts as the root)."""
         pr = self.project
@@ -867,6 +914,9 @@ class Session(QObject):
         def mv(b):
             return new + b[len(old):] if bin_within(b, old) and b else b
         pr.bins = [mv(b) for b in pr.bins]
+        for query in pr.search_bins.values():
+            query["scope"] = mv(query["scope"])
+        self.binMoved.emit(old, new)
         for k in self.item_keys():
             raw = (pr.media[k].bin if k in pr.media else
                    ((pr.seq_meta(k[4:]) if k.startswith("seq:") else pr.synthetic(k) if k.startswith("syn:")

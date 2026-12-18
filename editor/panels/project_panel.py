@@ -17,6 +17,8 @@ from PyQt6.QtWidgets import (QAbstractItemView, QButtonGroup, QHBoxLayout, QInpu
                              QStyledItemDelegate, QToolButton,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
+from PyQt6.QtWidgets import QApplication
+from .project_search import FindDialog, matches, metadata
 from .. import ffmpeg_utils as fu
 from .. import recent, seekproxy, tempfiles, theme
 from .. import synthetic as sy
@@ -25,6 +27,7 @@ from ..session import Session
 from ..timecode import source_clock
 from ..timeline import MEDIA_MIME, WAVE_RATE, fmt_tc, wave_key
 
+ROLE_LABEL = Qt.ItemDataRole.UserRole + 8
 ROLE_PATH = Qt.ItemDataRole.UserRole
 ROLE_BIN = Qt.ItemDataRole.UserRole + 1
 ROLE_TIP = Qt.ItemDataRole.UserRole + 2
@@ -150,6 +153,8 @@ class _BadgeDelegate(QStyledItemDelegate):
                 painter.setPen(QColor("#f0f0f0"))
                 painter.drawText(dr, Qt.AlignmentFlag.AlignCenter, dur)
                 painter.setFont(option.font)
+        if index.data(ROLE_LABEL):
+            painter.fillRect(thumb.x(), thumb.y(), thumb.width(), 4, QColor(index.data(ROLE_LABEL)))
         if sel:
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(QColor(theme.PLAYHEAD), 2))
@@ -502,7 +507,7 @@ class _Tree(_FileDrop, QTreeWidget):
 
     def drawRow(self, painter, option, index):
         super().drawRow(painter, option, index)
-        col = label_color(index.siblingAtColumn(1).data())
+        col = index.siblingAtColumn(0).data(ROLE_LABEL) or label_color(index.siblingAtColumn(1).data())
         if col:
             r = option.rect
             painter.fillRect(r.x(), r.y() + 2, 4, r.height() - 4, QColor(col))
@@ -762,6 +767,10 @@ class ProjectPanel(QWidget):
         self.bin_path.linkActivated.connect(lambda h: self.open_bin(unquote(h[4:]) if h.startswith("bin:") else ""))
         pl.addWidget(self.bin_path, 1)
         v.addWidget(prow)
+        self.query_id = ""
+        self.pick_order = []
+        self.last_query = None
+        session.binMoved.connect(self._moved)
         self.cur_bin = ""             # the bin open in the panel ("" = the project's root)
         self._expanded: set[str] = set()    # List View: bins opened with their arrow
         st = recent.settings()
@@ -783,6 +792,11 @@ class ProjectPanel(QWidget):
         self.search.setMaximumWidth(260)
         self.search.textChanged.connect(self.rebuild)
         tl.addWidget(self.search, 1)
+        self.search_bin_btn = QToolButton()
+        self.search_bin_btn.setIcon(theme.icon("folder_search", 18))
+        self.search_bin_btn.setToolTip("Create Search Bin from current search")
+        self.search_bin_btn.clicked.connect(lambda: self.search_bin())
+        tl.addWidget(self.search_bin_btn)
         # Browse: File Explorer's file picker at the folder media was last imported from (menu: open that
         # folder in File Explorer itself, to drag files in from there)
         self.browse = QToolButton()
@@ -936,6 +950,7 @@ class ProjectPanel(QWidget):
         self.sort_btn = tb("sort", "Sort Icons", lambda: None)
         self.sort_btn.setMenu(self._sort_menu())
         self.sort_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.find_btn = tb("search", "Find… (Ctrl+F)", lambda: self.find())
         tb("import", "Import Media (Ctrl+I)", self.importRequested.emit)
         # New Bin (Ctrl+/); drop Project items on it: a new bin holding them
         self.new_bin_btn = tb("folder_new", "New Bin (Ctrl+/)\nDrop items here to put them in a new bin",
@@ -949,7 +964,7 @@ class ProjectPanel(QWidget):
         v.addWidget(bottom)
 
         for keys, fn in (("Shift+P", lambda: self.set_poster_frame()), ("Ctrl+/", lambda: self.new_bin()),
-                         ("Ctrl+F", self.focus_search)):
+                         ("Ctrl+F", self.find), ("F3", lambda: self.find(True))):
             sc = QShortcut(QKeySequence(keys), self)
             sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             sc.activated.connect(fn)
@@ -963,14 +978,19 @@ class ProjectPanel(QWidget):
         self.sort_btn.setEnabled(self.stack.currentIndex() == VIEW_ICON)
         self._update_filter_look()
         self.tree.setIndentation(14)
-        session.mediaAdded.connect(lambda m: (self.assets.request(m), self.rebuild()))
+        session.mediaAdded.connect(self._media_added)
         session.batchDone.connect(self._on_batch_done)
         session.projectReset.connect(self._on_reset)
         session.sequencesChanged.connect(self._on_sequences)
         session.offlineChanged.connect(self.rebuild)
+        session.mediaRemoved.connect(self.rebuild)
         session.itemsChanged.connect(self._on_sequences)       # (bins too; a rename typed in place: later)
         assets.updated.connect(self._refresh_icon)
         assets.scrubReady.connect(self._on_scrub_ready)
+
+    def _media_added(self, media):
+        self.assets.request(media)
+        self.rebuild()
 
     def browse_menu(self) -> QMenu:
         m = QMenu(self)
@@ -1041,7 +1061,8 @@ class ProjectPanel(QWidget):
 
     def set_filter(self, f: str):
         self.type_filter = f if f in dict(FILTERS) else "all"
-        recent.settings().setValue("project_filter", self.type_filter)
+        if not hasattr(self, "bin_dock"):
+            recent.settings().setValue("project_filter", self.type_filter)
         self._update_filter_look()
         self.rebuild()
 
@@ -1080,17 +1101,212 @@ class ProjectPanel(QWidget):
         return kind == f
 
     # ---- bins: open in place, navigate up, move, new
-    def open_bin(self, path: str) -> bool:
+    def automate(self):
+        from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QComboBox, QCheckBox
+        paths = self.selected_paths()
+        if not paths:
+            self.s.message.emit("Select project items first.", 3000)
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Automate To Sequence")
+        layout = QFormLayout(dlg)
+        order, placement, method = QComboBox(), QComboBox(), QComboBox()
+        order.addItems(["Selection Order", "Sort Order"])
+        placement.addItems(["Sequentially", "At Unnumbered Markers"])
+        method.addItems(["Insert Edit", "Overwrite Edit"])
+        layout.addRow("Ordering:", order)
+        layout.addRow("Placement:", placement)
+        layout.addRow("Method:", method)
+        def set_markers(index):
+            if index:
+                method.setCurrentIndex(1)
+            method.setEnabled(not index)
+        placement.currentIndexChanged.connect(set_markers)
+        video, audio = QCheckBox("Ignore Video"), QCheckBox("Ignore Audio")
+        for box in (video, audio):
+            layout.addRow(box)
+        layout.addRow(QLabel(f"{len(paths)} selected items"))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        layout.addRow(buttons)
+        if dlg.exec() and not (video.isChecked() and audio.isChecked()):
+            if order.currentIndex():
+                paths = [key for key, _ in self._view_items(self.stack.currentWidget()) if key in paths]
+            else:
+                paths = [k for k in self.pick_order if k in paths] + [k for k in paths if k not in self.pick_order]
+            points = None
+            if placement.currentIndex():
+                points = sorted(m["t"] for m in self.s.project.markers if m["t"] >= self.s.playhead)
+                if not points:
+                    self.s.message.emit("No sequence markers at or after the playhead.", 3500)
+                    return
+            self.controller().insert_paths(paths, "overwrite" if method.currentIndex() else "insert",
+                                           points, not video.isChecked(), not audio.isChecked())
+
+    def unused_media(self):
+        pr = self.s.project
+        used = {sc["path"] for sc in pr.subclips}
+        for clip in pr.all_clips():
+            data = clip if isinstance(clip, dict) else vars(clip)
+            used.add(data.get("path"))
+            used.update(data.get("takes", []))
+        return [path for path in pr.media if path not in used]
+
+    def remove_unused(self):
+        from PyQt6.QtWidgets import QDialog, QDialogButtonBox
+        paths = self.unused_media()
+        if not paths:
+            self.s.message.emit("No unused media.", 3000)
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Remove Unused")
+        dlg.resize(520, 330)
+        layout = QVBoxLayout(dlg)
+        layout.addWidget(QLabel("Remove checked items from this project. Source files stay on disk."))
+        items = QListWidget()
+        for path in paths:
+            item = QListWidgetItem(path)
+            item.setCheckState(Qt.CheckState.Checked)
+            items.addItem(item)
+        layout.addWidget(items)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        layout.addWidget(buttons)
+        if dlg.exec():
+            unused = set(self.unused_media())
+            chosen = [path for i, path in enumerate(paths) if path in unused and
+                      items.item(i).checkState() == Qt.CheckState.Checked]
+            if chosen:
+                self.s.remove_media(chosen)
+                self.s.itemsChanged.emit()
+
+    def controller(self):
+        return getattr(self, "host", None) or self.window()
+
+    def _moved(self, old, new):
+        if self.cur_bin and bin_within(self.cur_bin, old):
+            self.cur_bin = new + self.cur_bin[len(old):]
+            self.sync_title()
+
+    def sync_title(self):
+        dock = getattr(self, "bin_dock", None)
+        if dock:
+            saved = self.s.project.search_bins.get(self.query_id)
+            title = "Search Bin: " + saved["name"] if saved else "Bin: " + (bin_leaf(self.cur_bin) or "Project")
+            dock._base_title = title
+            dock._label.setText(title)
+            dock.setWindowTitle(title)
+
+    def activate_bin(self, path, query_id="", mods=None):
+        mods = QApplication.keyboardModifiers() if mods is None else mods
+        win = self.controller()
+        if mods & Qt.KeyboardModifier.ControlModifier or not hasattr(win, "open_bin_panel"):
+            self.open_bin(path, query_id)
+        else:
+            win.open_bin_panel(path, query_id, bool(mods & Qt.KeyboardModifier.AltModifier))
+
+    def find(self, repeat=False):
+        if not repeat or not self.last_query:
+            query = self.last_query or dict(scope=self.cur_bin, rules=[["All Metadata", "Contains", self.search.text()]])
+            dlg = FindDialog(self, query)
+            if not dlg.exec():
+                return
+            self.last_query = dlg.values()
+        query = self.last_query
+        found = [e[0] for e in self._entries() if bin_within(e[-1], query["scope"])
+                 and matches(metadata(self, e), query)]
+        if not found:
+            self.s.message.emit("No matching items found.", 3500)
+            return
+        current = next(iter(self.selected_keys()), None)
+        index = (found.index(current) + 1) % len(found) if current in found else 0
+        self.search.clear()
+        self.set_filter("all")
+        if self.query_id:
+            self.open_bin("")
+        self.select_key(found[index])
+        self.stack.currentWidget().setFocus()
+        self.s.message.emit(f"Found {index + 1} of {len(found)} matching items.", 3500)
+
+    def search_bin(self, key=""):
+        from ..model import new_id
+        saved = self.s.project.search_bins
+        query = saved.get(key) or dict(scope=self.cur_bin, rules=[["All Metadata", "Contains", self.search.text()]])
+        dlg = FindDialog(self, query, True)
+        if dlg.exec():
+            ident = key or "find:" + new_id()
+            saved[ident] = dict(dlg.values(), id=ident)
+            self.s.commit(label="Edit Search Bin" if key else "Create Search Bin")
+            self.s.itemsChanged.emit()
+            if not key:
+                self.controller().open_bin_panel("", ident)
+
+    def label_items(self, name):
+        labels = self.s.project.item_labels
+        for key in self.selected_paths():
+            if name:
+                labels[key] = name
+            else:
+                labels.pop(key, None)
+        self.s.commit(label="Label Project Items")
+        self.s.itemsChanged.emit()
+
+    def copy_items(self):
+        self.s.project_clipboard = self.selected_paths()
+
+    def paste_items(self):
+        keys = self.s.paste_items(self.cur_bin)
+        if keys:
+            self.search.clear()
+            self.set_filter("all")
+            self.open_bin(self.cur_bin)
+            self._select_keys(keys)
+
+    def add_search_rows(self, q):
+        if self.cur_bin or self.query_id or self.type_filter != "all":
+            return 0
+        count = 0
+        for key, data in self.s.project.search_bins.items():
+            name = data["name"]
+            if q and q not in name.lower():
+                continue
+            count += 1
+            icon = theme.icon("folder_search", 48, "#e8b257")
+            tip = "Search Bin • " + data["scope"] + "\n" + "\n".join(" ".join(r) for r in data["rules"])
+            it = QTreeWidgetItem([name, "Search Bin"])
+            it.setIcon(0, icon)
+            it.setData(0, ROLE_PATH, key)
+            it.setToolTip(0, tip)
+            it.setFlags((it.flags() | Qt.ItemFlag.ItemIsEditable) & ~Qt.ItemFlag.ItemIsDragEnabled)
+            self.tree.addTopLevelItem(it)
+            for view in (self.grid, self.free):
+                card = QListWidgetItem(icon, name)
+                card.setData(ROLE_PATH, key)
+                card.setData(ROLE_NAME, name)
+                card.setData(ROLE_DUR, "Search Bin")
+                card.setToolTip(tip)
+                card.setFlags((card.flags() | Qt.ItemFlag.ItemIsEditable) & ~Qt.ItemFlag.ItemIsDragEnabled)
+                view.addItem(card)
+        return count
+
+    def open_bin(self, path: str, query_id="") -> bool:
         """Show a bin's contents in the panel (in place); "" = the project's root."""
         if path and path not in self.s.project.bins:
             return False
-        if path != self.cur_bin:
+        if path != self.cur_bin or query_id != self.query_id:
+            self.query_id = query_id
             self.cur_bin = path
+            self.sync_title()
             self.rebuild()
         return True
 
     def go_up(self):
         """Navigate Up: the bin this one is in; the bin we came out of is selected."""
+        if self.query_id:
+            self.open_bin("")
+            return
         if not self.cur_bin:
             return
         was = self.cur_bin
@@ -1102,7 +1318,9 @@ class ProjectPanel(QWidget):
         if not key:
             return
         if key.startswith("bin:"):
-            self.open_bin(key[4:])
+            self.activate_bin(key[4:])
+        elif key.startswith("find:"):
+            self.activate_bin("", key)
         else:
             self.openInSource.emit(key)
 
@@ -1124,6 +1342,7 @@ class ProjectPanel(QWidget):
         md = QMimeData()
         pr = self.s.project
         lines = []
+        keys = [k for k in keys if not k.startswith("find:")]
         for k in keys:
             lines += [_drag_line(pr, x) for x in (self._bin_items(k[4:]) if k.startswith("bin:") else [k])]
         lines = list(dict.fromkeys(x for x in lines if x))
@@ -1203,6 +1422,12 @@ class ProjectPanel(QWidget):
         comes back); a clip with no name shows its file name again."""
         text = (text or "").strip()
         pr = self.s.project
+        if key.startswith("find:"):
+            if text:
+                pr.search_bins[key]["name"] = text
+                self.s.commit(label="Rename Search Bin")
+            QTimer.singleShot(0, self.s.itemsChanged.emit)
+            return bool(text)
         if key.startswith("bin:"):
             new = self.s.rename_bin(key[4:], text)
             if new is None:
@@ -1210,8 +1435,6 @@ class ProjectPanel(QWidget):
                 return False
             if new != key[4:]:
                 self._expanded = {new + x[len(key) - 4:] if bin_within(x, key[4:]) else x for x in self._expanded}
-                if bin_within(self.cur_bin, key[4:]) and self.cur_bin:
-                    self.cur_bin = new + self.cur_bin[len(key) - 4:]
                 QTimer.singleShot(0, lambda: (self.rebuild(), self._select_keys(["bin:" + new])))
             return True
         m = pr.media.get(key)
@@ -1238,7 +1461,7 @@ class ProjectPanel(QWidget):
         else:
             return False
         self.s.commit()
-        QTimer.singleShot(0, self._refresh_names if from_tree else self.rebuild)
+        QTimer.singleShot(0, self.s.itemsChanged.emit)
         return True
 
     def _all_tree_items(self):
@@ -1252,10 +1475,10 @@ class ProjectPanel(QWidget):
     def new_item_menu(self, parent) -> QMenu:
         """Like Premiere's New Item: each one asks for its settings, then lands in the Project panel."""
         nm = QMenu("New Item", parent)
-        nm.addAction("Sequence…", lambda: self.window().new_sequence_dialog())
+        nm.addAction("Sequence…", lambda: self.controller().new_sequence_dialog(panel=self))
         nm.addSeparator()
         for t in sy.ORDER:
-            a = nm.addAction(sy.type_name(t) + "…", lambda t=t: self.window().new_synthetic(t))
+            a = nm.addAction(sy.type_name(t) + "…", lambda t=t: self.controller().new_synthetic(t, panel=self))
             a.setToolTip(sy.TIPS[t])
         nm.setToolTipsVisible(True)
         return nm
@@ -1348,7 +1571,7 @@ class ProjectPanel(QWidget):
         if m is None or m.kind != "video":
             return False
         if t is None:
-            src = getattr(self.window(), "source", None)
+            src = getattr(self.controller(), "source", None)
             sm = getattr(src, "media", None)
             t = src.t if sm is not None and sm.path == m.path else a
         m.poster = round(max(0.0, min(m.duration, t)), 3)
@@ -1539,6 +1762,15 @@ class ProjectPanel(QWidget):
         self.free.clear()
         filtering = bool(q) or self.type_filter != "all"
         entries = self._entries()
+        query = pr.search_bins.get(self.query_id)
+        if self.query_id and not query:
+            self.query_id = ""
+            if getattr(self, "bin_dock", None):
+                self.bin_dock.hide()
+        self.sync_title()
+        if query:
+            entries = [e for e in entries if bin_within(e[-1], query["scope"])
+                       and matches(metadata(self, e), query)]
         direct: dict[str, int] = {}         # items + bins directly in each bin
         rows = []
         for key, m, name, kind, dur, tip, fields, bin_ in entries:
@@ -1547,7 +1779,8 @@ class ProjectPanel(QWidget):
             if not bin_within(b, cur):
                 continue
             if filtering and not (self._type_ok(key, m) and
-                                  (not q or any(q in str(x).lower() for x in (name, m.name, *fields.values())))):
+                                  (not q or matches(metadata(self, (key, m, name, kind, dur, tip, fields, bin_)),
+                                                    {"rules": [["All Metadata", "Contains", q]]}))):
                 continue
             rows.append({"key": key, "m": m, "name": name, "kind": kind, "dur": dur, "tip": tip, "fields": fields,
                          "bin": b})
@@ -1567,6 +1800,9 @@ class ProjectPanel(QWidget):
             tile_bins = [x for x in inner if bin_parent(x) == cur]
             tile_rows = [r for r in rows if r["bin"] == cur]
 
+        if query:
+            tree_bins, tile_bins, tile_rows = [], [], rows
+
         def n_text(x):
             n = direct.get(x, 0)
             return f"{n} item" if n == 1 else f"{n} items"
@@ -1575,6 +1811,7 @@ class ProjectPanel(QWidget):
             return (f"{bin_leaf(x)}\nBin, {n_text(x)}\nDouble-click to open it; drag items onto it to move them in")
         # List View: bins (parents first), then the items under their bins
         tree_bin_items = {}
+        extra = self.add_search_rows(q)
         for x in sorted(tree_bins, key=lambda x: x.count("/")):
             it = QTreeWidgetItem([bin_leaf(x), "Bin"] + [""] * (len(COLUMNS) - 2))
             it.setIcon(0, theme.icon("folder", 18, BIN_COLOR))
@@ -1612,6 +1849,7 @@ class ProjectPanel(QWidget):
             it = QTreeWidgetItem([name, kind, dur, res, fps, fields["scene"], fields["shot"],
                                   fields["description"], fields["log_note"], mstart, mend])
             it.setData(0, ROLE_PATH, key)
+            it.setData(0, ROLE_LABEL, theme.LABELS.get(pr.item_labels.get(key)))
             icon = self._icon(m)
             it.setIcon(0, icon)
             it.setToolTip(0, tip)
@@ -1653,6 +1891,7 @@ class ProjectPanel(QWidget):
                     g.setData(ROLE_PATH, k)
                     g.setData(ROLE_NAME, t["name"])
                     g.setData(ROLE_DUR, "MEDIA OFFLINE" if t["off"] else t["dur"])
+                    g.setData(ROLE_LABEL, theme.LABELS.get(pr.item_labels.get(k)))
                     g.setData(ROLE_BADGE, self._badge(k, t["m"]))
                     g.setData(ROLE_TIP, t["tip"])
                     g.setToolTip(t["tip"])
@@ -1663,7 +1902,7 @@ class ProjectPanel(QWidget):
         self.tree.setSortingEnabled(sorting)
         self._layout_free(placed)
         self._building = False
-        self._shown = len(order)
+        self._shown = len(order) + extra
         self._update_path()
         self._restore(keep)
         self.update_count()
@@ -1674,7 +1913,10 @@ class ProjectPanel(QWidget):
         self.proj_name.setText(os.path.basename(path) if path else "Untitled.hcproj")
         self.proj_name.setToolTip(path or "Not saved yet")
         cur = self.cur_bin
-        self.up_btn.setVisible(bool(cur))
+        self.up_btn.setVisible(bool(cur or self.query_id))
+        if self.query_id:
+            self.bin_path.setText("› " + html.escape(self.s.project.search_bins[self.query_id]["name"]))
+            return
         if not cur:
             self.bin_path.setText("")
             self.bin_path.setToolTip("")
@@ -1694,7 +1936,12 @@ class ProjectPanel(QWidget):
     def update_count(self):
         """ "7 items", or "1 of 7 items selected" while something is selected (like Premiere)."""
         n = getattr(self, "_shown", 0)
-        k = len(self.selected_keys())
+        keys = self.selected_keys()
+        picked = set(keys)
+        previous = set(self.pick_order)
+        self.pick_order = [key for key in self.pick_order if key in picked]
+        self.pick_order.extend(key for key in keys if key not in previous)
+        k = len(keys)
         if k:
             self.count.setText(f"{k} of {n} item selected" if n == 1 else f"{k} of {n} items selected")
         else:
@@ -1839,7 +2086,7 @@ class ProjectPanel(QWidget):
             return
         text = it.text(col).strip()
         pr = self.s.project
-        if key.startswith(("seq:", "bin:")):
+        if key.startswith(("seq:", "bin:", "find:")):
             QTimer.singleShot(0, self.rebuild)     # sequences and bins keep no metadata; undo the edit
             return
         if key.startswith("syn:"):
@@ -1858,7 +2105,7 @@ class ProjectPanel(QWidget):
                 return
             setattr(m, META_COLS[col], text)
         self.s.commit()
-        QTimer.singleShot(0, self._refresh_names)
+        QTimer.singleShot(0, self.s.itemsChanged.emit)
 
     def _refresh_names(self):
         """Icon / Freeform labels after a rename in the List View (keeps the tree as it is)."""
@@ -1968,8 +2215,8 @@ class ProjectPanel(QWidget):
 
     def _dbl_tree(self, it, col):
         p = it.data(0, ROLE_PATH)
-        if p and p.startswith("bin:"):
-            self.open_bin(p[4:])                 # opens in place (the arrow expands it)
+        if p and p.startswith(("bin:", "find:")):
+            self.open_key(p)
         elif p and col in META_COLS and col != 0:
             self.tree.editItem(it, col)          # metadata cells: double-click edits
         elif p:
@@ -1984,7 +2231,7 @@ class ProjectPanel(QWidget):
 
     def selected_paths(self) -> list[str]:
         """Selected Project items (no bins)."""
-        return [k for k in self.selected_keys() if not k.startswith("bin:")]
+        return [k for k in self.selected_keys() if not k.startswith(("bin:", "find:"))]
 
     def selected_bins(self) -> list[str]:
         return [k[4:] for k in self.selected_keys() if k.startswith("bin:")]
@@ -2013,9 +2260,42 @@ class ProjectPanel(QWidget):
         if self.cur_bin:
             m.addAction("Navigate Up", self.go_up)
         m.addSeparator()
+        offline = [self._real(p) for p in paths if self.is_offline_key(p)]
+        if offline:       # Media Offline: the fixes come first among the item's actions
+            m.addAction("Link Media…", lambda: self.controller().link_media(offline))
+            m.addAction("Remove Missing Media…", lambda: self.controller().remove_missing(offline))
+            m.addSeparator()
+        searches = [k for k in self.selected_keys() if k.startswith("find:")]
+        m.addAction("Find…", lambda: self.find())
+        m.addAction("New Search Bin…", lambda: self.search_bin())
+        m.addAction("Remove Unused…", self.remove_unused)
+        if searches or self.query_id:
+            key = searches[0] if searches else self.query_id
+            m.addAction("Edit Search Bin…", lambda: self.search_bin(key))
+            if searches:
+                m.addAction("Open Search Bin", lambda: self.activate_bin("", key))
+                m.addAction("Rename (F2)", lambda: self.rename_item(key))
+                m.addAction("Delete Search Bin", lambda: self.remove_selected())
+                self._last_menu = m
+                if not getattr(self, "_no_exec_menu", False):
+                    m.exec(self.sender().viewport().mapToGlobal(pos))
+                return
+        if paths:
+            labels = m.addMenu("Label")
+            labels.addAction("Default", lambda: self.label_items(""))
+            for name, color in theme.LABELS.items():
+                swatch = QPixmap(12, 12)
+                swatch.fill(QColor(color))
+                labels.addAction(QIcon(swatch), name, lambda checked=False, n=name: self.label_items(n))
+            m.addAction("Copy", self.copy_items)
+            m.addAction("Automate To Sequence…", self.automate)
+        m.addAction("Paste", self.paste_items).setEnabled(bool(getattr(self.s, "project_clipboard", [])))
+        m.addSeparator()
         if bins and not paths:          # a bin: open, rename, organise, clear
             if len(bins) == 1:
                 m.addAction("Open Bin", lambda: self.open_bin(bins[0]))
+                m.addAction("Open Bin in New Tab", lambda: self.activate_bin(bins[0], mods=Qt.KeyboardModifier.NoModifier))
+                m.addAction("Open Bin in New Window", lambda: self.activate_bin(bins[0], mods=Qt.KeyboardModifier.AltModifier))
                 m.addAction("Rename (F2)", lambda: self.rename_item("bin:" + bins[0]))
             self._move_menu(m, [], bins)
             m.addSeparator()
@@ -2028,19 +2308,14 @@ class ProjectPanel(QWidget):
                 return
             m.exec(self.sender().viewport().mapToGlobal(pos))
             return
-        offline = [self._real(p) for p in paths if self.is_offline_key(p)]
-        if offline:       # Media Offline: the fixes come first among the item's actions
-            m.addAction("Link Media…", lambda: self.window().link_media(offline))
-            m.addAction("Remove Missing Media…", lambda: self.window().remove_missing(offline))
-            m.addSeparator()
         syn = pr.synthetic(paths[0]) if paths and paths[0].startswith("syn:") else None
         if paths:
             # open / edit
             if syn is not None:
                 if syn["type"] == "color":
-                    m.addAction("Edit Color…", lambda: self.window().edit_synthetic(syn["id"]))
+                    m.addAction("Edit Color…", lambda: self.controller().edit_synthetic(syn["id"]))
                 elif syn["type"] == "leader":
-                    m.addAction("Counting Leader Setup…", lambda: self.window().edit_synthetic(syn["id"]))
+                    m.addAction("Counting Leader Setup…", lambda: self.controller().edit_synthetic(syn["id"]))
             else:
                 m.addAction("Open Sequence" if paths[0].startswith("seq:") else "Open in Source Monitor",
                             lambda: self.openInSource.emit(paths[0]))
@@ -2048,11 +2323,11 @@ class ProjectPanel(QWidget):
                 ids = [k[4:] for k in paths]
                 m.addAction("Duplicate", lambda: self.duplicateRequested.emit(ids))
             if paths[0].startswith("seq:"):
-                m.addAction("Sequence Settings…", lambda: self.window().sequence_settings(paths[0][4:]))
+                m.addAction("Sequence Settings…", lambda: self.controller().sequence_settings(paths[0][4:]))
             # into the sequence
             m.addSeparator()
-            m.addAction("Insert at Playhead", lambda: self.window().insert_paths(paths, "insert"))
-            m.addAction("Overwrite at Playhead", lambda: self.window().insert_paths(paths, "overwrite"))
+            m.addAction("Insert at Playhead", lambda: self.controller().insert_paths(paths, "insert"))
+            m.addAction("Overwrite at Playhead", lambda: self.controller().insert_paths(paths, "overwrite"))
             pm0 = pr.media.get(paths[0])
             if pm0 is not None and pm0.kind == "video":
                 m.addAction("New Sequence From Clip", lambda: self.s.sequence_from_media(paths[0]))
@@ -2071,7 +2346,7 @@ class ProjectPanel(QWidget):
             if not paths[0].startswith(("seq:", "syn:")):
                 m.addAction("Create Proxies", lambda: self._proxy(paths))
             if len(paths) == 1 and self._real(paths[0]) in pr.media:
-                m.addAction("Replace Footage…", lambda: self.window().replace_footage(paths[0]))
+                m.addAction("Replace Footage…", lambda: self.controller().replace_footage(paths[0]))
         # new
         m.addSeparator()
         m.addMenu(self.new_item_menu(m))
@@ -2100,7 +2375,7 @@ class ProjectPanel(QWidget):
             m.addAction("Clear (Delete)", lambda: self.remove_selected())
             if len(paths) == 1:
                 m.addSeparator()
-                m.addAction("Properties…", lambda: self.window().show_properties(paths[0]))
+                m.addAction("Properties…", lambda: self.controller().show_properties(paths[0]))
         self._last_menu = m           # tests read the entries
         if getattr(self, "_no_exec_menu", False):
             return
@@ -2180,7 +2455,9 @@ class ProjectPanel(QWidget):
         M = Qt.KeyboardModifier
         ctrl, shift, alt = bool(mods & M.ControlModifier), bool(mods & M.ShiftModifier), bool(mods & M.AltModifier)
         act = None
-        if k in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and not (ctrl or alt):
+        if ctrl and not (shift or alt) and k in (Qt.Key.Key_C, Qt.Key.Key_V) and self.window() is not self.controller():
+            act = self.copy_items if k == Qt.Key.Key_C else self.paste_items
+        elif k in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and not (ctrl or alt):
             act = lambda: self.selected_keys() and self.remove_selected(permanent=shift)
         elif (k == Qt.Key.Key_F2 or k in (Qt.Key.Key_Return, Qt.Key.Key_Enter)) and not (ctrl or alt or shift):
             act = self._rename_selected
@@ -2215,6 +2492,13 @@ class ProjectPanel(QWidget):
         too: the Timeline then shows "(no sequences)"). A bin with something in it asks too: what nothing uses
         goes with it; sequences and media used in a sequence move up to where the bin was. Files on disk are
         never touched. Undo brings items back, except after Shift+Delete."""
+        searches = [k for k in self.selected_keys() if k.startswith("find:")]
+        if searches:
+            for key in searches:
+                self.s.project.search_bins.pop(key, None)
+            self.s.commit(label="Delete Search Bin")
+            self.s.itemsChanged.emit()
+            return
         bins = self.selected_bins()
         paths = self.selected_paths()
         if not paths and not bins:

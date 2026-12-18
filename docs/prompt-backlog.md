@@ -48,6 +48,8 @@ Mốc: commit `641ce3e` (18/12/2026). Mỗi prompt độc lập, một việc, t
 
 **P-23A Trim Mode** đã xong (`p23a_test`). Hai hình, Ripple, Rolling, trim thường, Shift+T.
 
+**P-26 Project Panel** đã xong (`p26_test`). Find, Search Bin, tab bin độc lập, Label, clipboard, Automate To Sequence, Remove Unused.
+
 **P-25 Render Preview** đã xong (`p25_test`). Cache phát video, thanh màu, Enter, In/Out, vùng chọn, tiến độ, hủy và xóa.
 
 **P-24 Sequence Settings và Timecode** đã xong (`p24_test`). Start Time, DF/NDF, Timeline và Program đồng bộ, timecode nguồn và xuất cùng rate.

@@ -8,7 +8,7 @@ Luồng chính của người dùng (Premiere-style), từ đầu đến cuối:
 |---|---|---|---|---|
 | 1 | A. Home / Project | New/Open/Recent, autosave, Save As | ✅ | Autosave + khôi phục; Project Manager đóng gói và relink (p20). |
 | 2 | B. Import / Media | Import file/thư mục, kéo thả, proxy, relink offline | ✅ | Metadata/label ✅; Replace Footage 🟢. |
-| 3 | C. Project Panel | Bin lồng nhau, List/Icon, sort/filter, rename, kéo vào bin | ✅ | Giai đoạn 5 (ui5). |
+| 3 | C. Project Panel | Bin lồng nhau, List/Icon, sort/filter, rename, kéo vào bin | ✅ | Giai đoạn 5 (ui5). Tab bin, Find, Search Bin động, Label, Copy/Paste, Automate và dọn media (p26). |
 | 4 | D. Source Monitor | Mở clip, In/Out, Insert/Overwrite, subclip | ✅ | Match Frame ✅ (F). |
 | 5 | E. Sequence | New/Nest/settings, nhiều sequence | ✅ | Duplicate Sequence ✅ (Ctrl+Shift+/). Start Time, DF/NDF, Frames, Feet + Frames (p24). Render Effects In to Out, Render In to Out, Render Selection và xóa preview (p25). |
 | 6 | F. Timeline edit | Selection/Razor/Ripple/Rolling/Slip/Slide, snap, link, track target | 🟡 | Ripple/Rolling/Slip/Slide (g1), Replace Edit (p16), Trim Mode hai khung (p23a). Dynamic Trimming và Slip/Slide bốn hình (p23b). |

@@ -617,6 +617,12 @@ def _draw_icon(name: str, size: int, color: str) -> QPixmap:
         poly([(10, 2), (7, 5.5), (13, 5.5)], fill=True)
     elif name == "folder":
         poly([(2, 5), (8, 5), (10, 7), (18, 7), (18, 16), (2, 16)])
+    elif name == "folder_search":
+        poly([(2, 5), (8, 5), (10, 7), (18, 7), (18, 12)])
+        line(2, 5, 2, 16)
+        line(2, 16, 9, 16)
+        p.drawEllipse(QRectF(10, 10, 5.5, 5.5))
+        line(15, 15, 18, 18)
     elif name == "folder_new":        # New Bin
         poly([(2, 5), (8, 5), (10, 7), (18, 7), (18, 16), (2, 16)])
         line(10, 9, 10, 14)

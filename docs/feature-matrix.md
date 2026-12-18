@@ -22,6 +22,7 @@ Cập nhật sau kiểm kê: P-01 (B1) ✅ — hover sạch, xác nhận stopwat
 | J | Tham số transition (direction, border, softness, color) | 🟡 | P2 | P-11 | P-12 (F) |
 | J | Transition video mới (Iris, Slide, Split, Band Wipe…) | ⬜ | P2 | P-11 | P-13 (F) |
 | J | Test pixel riêng dip/push/wipe/zoom | 🟢 | P1 | — | P-14 (G) |
+| C | Tab bin, Find, Search Bin, Label, Copy/Paste, Automate, Remove Unused | ✅ | P1 | ui5 | P-26 |
 | F | Video preview, thanh render, Render In to Out | ✅ | P1 | P-24 | P-25 |
 | E | Sequence Settings, Start Time, timecode DF/NDF và media | ✅ | P1 | t4 | P-24 |
 | F | Dynamic Trim, Slip/Slide bốn hình | ✅ | P1 | P-23A | P-23B |

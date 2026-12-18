@@ -46,7 +46,7 @@ Chi tiết hiệu ứng/transition/preset: [effects-system-audit.md](effects-sys
 | Relink / offline | ✅ | `relink`, `LinkMediaDialog`; o1 | — |
 | Trùng file | 🟡 | `import_files` bỏ qua đường dẫn đã có (`canon`) | Không phát hiện trùng nội dung khác đường dẫn |
 | Đổi tên, nhãn màu item | 🟡 | Đổi tên ✅ ui5; nhãn = màu theo loại cố định | Label tùy chọn cho item ⬜ |
-| Bins lồng nhau, List/Icon/Freeform, tìm/lọc | ✅ | ui5, l5, k13 | Mở bin thành panel riêng ⬜, Search Bin ⬜ |
+| Bins lồng nhau, List/Icon/Freeform, tìm/lọc | ✅ | ui5, l5, k13 | Tab bin, Find, Search Bin, Label, Automate và Remove Unused ✅ (p26) |
 | Metadata View riêng | 🟡 | List View có cột metadata | — |
 | Proxy | 🟡 | `Assets.make_proxy`, `MediaInfo.proxy`; seek proxy tự động t7 | Toggle proxy/full khi xuất ❓, quản lý proxy ⬜ |
 | Media cache | 🟡 | thumbnail/IR/seek cache (`tempfiles`, `seekproxy.prune`) | Không có UI dọn cache |

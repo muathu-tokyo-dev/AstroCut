@@ -201,6 +201,9 @@ class MainWindow(QMainWindow):
         self.docks: dict[str, QDockWidget] = {}
         s = self.s
         self.project_panel = ProjectPanel(s, self.assets)
+        self.project_panel.host = self
+        self.bin_panels = []
+        s.projectOpened.connect(self._clear_bin_panels)
         self.source = SourceMonitor(self.assets)
         self.source.starting.connect(self.stop)
         self.source.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
@@ -662,6 +665,57 @@ class MainWindow(QMainWindow):
             widget = self.timeline if dock is self.docks["timeline"] else dock.widget()
             widget.setFocus(Qt.FocusReason.ShortcutFocusReason)
 
+    def _clear_bin_panels(self):
+        for panel in self.bin_panels:
+            dock = panel.bin_dock
+            self.docks.pop(dock.objectName(), None)
+            self.removeDockWidget(dock)
+            dock.deleteLater()
+        self.bin_panels.clear()
+        self.project_panel.cur_bin = self.project_panel.query_id = ""
+        self.project_panel.last_query = None
+        self.project_panel.search.clear()
+
+    def active_project(self, fallback=True):
+        focus = QApplication.focusWidget()
+        for panel in [self.project_panel, *self.bin_panels]:
+            if focus is panel or (focus and panel.isAncestorOf(focus)):
+                return panel
+        return self.project_panel if fallback else None
+
+    def open_bin_panel(self, path, query_id="", floating=False):
+        if path and path not in self.s.project.bins:
+            return
+        for panel in self.bin_panels:
+            if panel.cur_bin == path and panel.query_id == query_id:
+                dock = panel.bin_dock
+                break
+        else:
+            panel = ProjectPanel(self.s, self.assets)
+            panel.host = self
+            self.bin_panels.append(panel)
+            dock = self._dock(f"bin_{len(self.bin_panels)}", "Bin", panel)
+            panel.bin_dock = dock
+            panel.openInSource.connect(self.open_in_source)
+            panel.duplicateRequested.connect(self.duplicate_sequences)
+            panel.importRequested.connect(lambda: self.import_dialog(panel))
+            panel.newItem.connect(self.new_item)
+            panel.set_filter("all")
+            panel.open_bin(path, query_id)
+            panel.rebuild()
+            dock.visibilityChanged.connect(lambda *_: self._titles_timer.start(0))
+        anchor = self.docks["project"]
+        if floating:
+            dock.setFloating(True)
+            dock.resize(600, 420)
+        elif dock.isFloating() or self.dockWidgetArea(dock) == Qt.DockWidgetArea.NoDockWidgetArea:
+            dock.setFloating(False)
+            self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
+            self.tabifyDockWidget(anchor, dock)
+        self.show_panel(dock.objectName())
+        panel.stack.currentWidget().setFocus()
+        return panel
+
     def show_panel(self, key):
         d = self.docks[key]
         if self._maximized_state is not None and d.isHidden():
@@ -733,6 +787,8 @@ class MainWindow(QMainWindow):
         act(m, "Paste", lambda: self._copy_paste(True), "Ctrl+V")
         act(m, "Paste Attributes", s.paste_attributes, "Ctrl+Alt+V")
         act(m, "Duplicate", lambda: self.duplicate_sequences(), "Ctrl+Shift+/")
+        act(m, "Find…", lambda: self.active_project().find())
+        act(m, "Remove Unused…", lambda: self.active_project().remove_unused())
         act(m, "Clear", lambda: self.timeline.transitions.remove() if self.timeline.transitions.current()
             else s.delete(), ["Delete", "Backspace"])
         act(m, "Ripple Delete", lambda: s.delete(ripple=True), ["Shift+Delete", "Alt+Backspace"])
@@ -770,11 +826,12 @@ class MainWindow(QMainWindow):
         act(vo, "Set to Frame Size", lambda: s.set_to_frame_size())
 
         m = mb.addMenu("&Sequence")
-        act(m, "New Sequence", lambda: s.new_sequence(), "Ctrl+N")
+        act(m, "New Sequence", lambda: s.new_sequence(bin_name=self.active_project().cur_bin), "Ctrl+N")
         act(m, "Rename Sequence…", lambda: self.timeline_panel.rename_sequence(s.project.seq_id))
         act(m, "Delete Sequence", lambda: s.delete_sequence(s.project.seq_id))
         act(m, "Sequence Settings…", lambda: self.sequence_settings(s.project.seq_id))
         act(m, "Close Sequence Tab", lambda: s.close_tab(s.project.seq_id))
+        act(m, "Automate To Sequence…", lambda: self.active_project().automate())
         m.addSeparator()
         from .panels.render_preview import render_range, delete_previews
         self.render_effects = act(m, "Render Effects In to Out", lambda: render_range(self, effects=True),
@@ -1342,7 +1399,7 @@ class MainWindow(QMainWindow):
 
     def duplicate_sequences(self, ids=None):
         """Project Duplicate keeps the current edit open and reveals the new items."""
-        panel = self.project_panel
+        panel = self.active_project()
         if ids is None:
             focus = QApplication.focusWidget()
             if focus is panel or (focus and panel.isAncestorOf(focus)):
@@ -1360,23 +1417,24 @@ class MainWindow(QMainWindow):
         if not copies:
             self.statusBar().showMessage("No sequence to duplicate.", 3000)
             return []
-        self.show_panel("project")
+        self.show_panel(panel.bin_dock.objectName() if panel in self.bin_panels else "project")
         panel.select_sequences(copies)
         name = self.s.project.seq_meta(copies[0])["name"]
         self.statusBar().showMessage(f"Created {name}" if len(copies) == 1 else
                                      f"Duplicated {len(copies)} sequences", 3500)
         return copies
 
-    def new_sequence_dialog(self):
+    def new_sequence_dialog(self, checked=False, *, panel=None):
         """File > New > Sequence…: the New Sequence dialog (Sequence Presets / Settings / Tracks), starting
         from the open sequence's settings."""
         from .panels.new_sequence import NewSequenceDialog
+        panel = panel or self.active_project()
         pr = self.s.project
         dlg = NewSequenceDialog(self, self.s._unique_seq_name("Sequence"), pr.width, pr.height, pr.rate,
                                 dict(pr.settings))
         if self._run_dialog(dlg):
             v = dlg.values()
-            return self.s.new_sequence(v["name"], v["width"], v["height"], v["fps"], v["settings"], v["tracks"])
+            return self.s.new_sequence(v["name"], v["width"], v["height"], v["fps"], v["settings"], v["tracks"], panel.cur_bin)
         return None
 
     def sequence_settings(self, sid: str | None = None):
@@ -1451,24 +1509,31 @@ class MainWindow(QMainWindow):
                             "    winget install Gyan.FFmpeg\nthen restart AstroCut.\n\n"
                             "Or copy ffmpeg.exe and ffprobe.exe into an ffmpeg\\bin folder next to main.py.")
 
-    def import_dialog(self):
+    def import_dialog(self, panel=None):
+        panel = panel or self.active_project()
         paths, _ = QFileDialog.getOpenFileNames(self, "Import Media", self.project_panel.last_folder(), MEDIA_FILTER)
         if paths:
             self.settings.setValue("media_dir", os.path.dirname(paths[0]))
-            self.s.import_files(paths, bin_name=self.project_panel.cur_bin)     # into the open bin
+            self.s.import_files(paths, bin_name=panel.cur_bin)     # into the open bin
 
     def _fit_if_first(self, was_empty):
         if was_empty:
             QTimer.singleShot(0, self.timeline.zoom_fit)
 
-    def insert_paths(self, paths, mode):
+    def insert_paths(self, paths, mode, points=None, video=True, audio=True):
         first = next((p for p in paths if not p.startswith(("seq:", "sub:", "syn:"))), None)
         if first is not None:
             self.s.conform_to_media(first, ask=self.ask_clip_mismatch)
         was_empty = not self.s.project.clips
         t = self.s.playhead
         ids = []
-        for p in paths:
+        for index, p in enumerate(paths):
+            if points is not None:
+                if index >= len(points):
+                    break
+                t = points[index]
+            if not video and p.startswith(("seq:", "syn:")):
+                continue
             sc = self.s.project.subclip(p) if p.startswith("sub:") else None
             if p.startswith("seq:"):
                 c = self.s.place_sequence(p[4:], t, None, mode)
@@ -1476,10 +1541,12 @@ class MainWindow(QMainWindow):
             elif p.startswith("syn:"):
                 made = self.s.place_synthetic(p[4:], t, None, mode)
             elif sc is not None:
-                made = self.s.place_media(sc["path"], t, None, sc["in"], sc["out"], mode=mode)
+                made = self.s.place_media(sc["path"], t, None, sc["in"], sc["out"], mode=mode, video=video, audio=audio)
             else:
-                made = self.s.place_media(p, t, None, mode=mode)
+                made = self.s.place_media(p, t, None, mode=mode, video=video, audio=audio)
             if made:
+                for clip in made:
+                    clip.color_label = self.s.project.item_labels.get(p, clip.color_label)
                 t = max(c.end for c in made)
                 ids += [c.id for c in made]
         if ids:
@@ -1660,10 +1727,11 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------------- synthetic Project items
     def new_synthetic(self, t: str, values: dict | None = None, color: str | None = None,
-                      leader: dict | None = None) -> dict | None:
+                      leader: dict | None = None, panel=None) -> dict | None:
         """File > New / Project panel > New Item: Adjustment Layer, Color Matte, Bars and Tone… The item goes
         into the Project panel (drag it into a sequence). `values` / `color` / `leader` skip the dialogs."""
         from . import synthetic as sy
+        panel = panel or self.active_project()
         from .panels.new_item import LeaderSetupDialog, SyntheticDialog, pick_color
         pr = self.s.project
         names = {x["name"] for x in pr.synthetics}
@@ -1689,9 +1757,10 @@ class MainWindow(QMainWindow):
             values["duration"] = sy.LEADER_LEN
         item = sy.make_item(t, values["name"], values["width"], values["height"], values["fps"],
                             values["duration"], color, leader)
+        item["bin"] = panel.cur_bin
         self.s.add_synthetic(item)
-        self.show_panel("project")
-        self.project_panel.select_key("syn:" + item["id"])
+        self.show_panel(panel.bin_dock.objectName() if panel in self.bin_panels else "project")
+        panel.select_key("syn:" + item["id"])
         return item
 
     def edit_synthetic(self, sid: str, color: str | None = None, leader: dict | None = None) -> bool:
@@ -2154,6 +2223,9 @@ class MainWindow(QMainWindow):
 
     # ================================================================ In/Out, marker, điều hướng
     def _copy_paste(self, paste):
+        panel = self.active_project(False)
+        if panel:
+            return panel.paste_items() if paste else panel.copy_items()
         # Edit menu and remappable shortcuts follow the focused panel.
         ec = self.effect_controls
         widget = QApplication.focusWidget()

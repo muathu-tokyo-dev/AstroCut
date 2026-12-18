@@ -14,6 +14,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
+**P-26 Project** (`p26_test`). Bin mở tab, Ctrl mở tại chỗ, Alt mở nổi. Ctrl+F, F3, Search Bin động, Label, tạo và dán vào bin, Automate To Sequence và Remove Unused có xem trước. Bản sao media là subclip chung nguồn. Chưa sao chép cả bin, lưu tab bin qua phiên hoặc tự thêm transition khi Automate.
+
 **P-25 Render Preview** (`p25_test`). Enter render đoạn đỏ. Render In to Out thêm đoạn vàng. Chỉ xanh khi có preview hợp lệ. Program dùng cache lúc phát, export luôn dựng từ nguồn. PNG tối đa 960 px cạnh dài, chưa dùng codec preview tùy chọn, chưa có Render Audio riêng hay hạn mức dung lượng tự dọn. Full 89/89 đạt, REG_SAME.
 
 **P-24 Sequence Settings & Timecode** (`p24_test`). Start Time, DF/NDF và đồng hồ Timeline/Program, Source đọc tag khi import. MP4/MOV ghi timecode khi cùng rate. Chưa chuyển toàn bộ công cụ phụ sang timecode mới, chưa hỗ trợ thước audio sample.
@@ -24,7 +26,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 **Redesign giai đoạn 1–5** (test `ui2`–`ui5`, `t1`): theme/tab/workspace, Timeline/track/transition, Source/Program Monitor, Project panel bin lồng nhau (`Project.bins`). **Góp ý 18/12 phần 1–6** (test `t1`–`t7`): Timeline, Effect Controls, Project panel, New Sequence, menu Clip, Export (encoder phần cứng thật — máy này QSV), proxy tua `seekproxy.py`, giải mã GPU chỉ cho HEVC/AV1/VP9. **Báo cáo 17/12** (test `r1`–`r5`) và mọi góp ý trước đó: xong.
 
-**Chưa làm từ các đợt trên (nêu khi báo cáo):** New Sequence: PAR, fields, color space… chỉ lưu và hiện lại; menu Clip thiếu Synchronize, Merge Clips, Audio Channels, Field Options, Make Offline; Project panel: bin chưa mở thành panel riêng, chưa có Search Bin, Find, Automate to Sequence, khóa bin, nhãn màu từng item, Copy/Paste item; sequence/New Item tạo khi đang mở bin vẫn vào root.
+**Chưa làm từ các đợt trên (nêu khi báo cáo):** New Sequence: PAR, fields, color space… chỉ lưu và hiện lại; menu Clip thiếu Synchronize, Merge Clips, Audio Channels, Field Options, Make Offline; Project panel chưa khóa bin.
 
 **Chưa thử với thiết bị thật:** kéo dock trên nhiều màn hình, chuột thật cho kéo thả bin/motion path, độ trễ phát và đồng bộ âm thanh, lần thu voice-over đầu bằng micro thật (hỏi người dùng trước; bù trễ mới chạy với bộ ghi giả).
 
@@ -37,7 +39,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đề xuất P-26 (Project Panel và bin). Chờ người dùng chọn hoặc xem các mục "còn mở" dưới đây hoặc yêu cầu mới. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
+Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Người dùng yêu cầu làm tiếp P-27 (marker nguồn, đồng bộ và Clip), P-28 (nest audio, mixer), P-29 (Program và Effects), P-30 (Workspace và Graphics), P-31 (Multicam), P-32 (bàn giao). Mỗi phần: test riêng + bộ đầy đủ + commit/push.
 
 **Còn mở của đợt C:** Preset audio; báo không tương thích bằng cách làm mờ mục trong panel (hiện báo ở thanh trạng thái); preset chưa có thư mục con; schema tham số đầy đủ (nhóm, điều kiện hiển thị, control chuyên biệt EQ/curve/LUT).
 
@@ -46,7 +48,7 @@ Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đề xu
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 89 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 90 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

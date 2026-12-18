@@ -1110,6 +1110,8 @@ class Project:
     clips: list = field(default_factory=list)
     media: dict = field(default_factory=dict)
     bins: list = field(default_factory=list)
+    search_bins: dict = field(default_factory=dict)
+    item_labels: dict = field(default_factory=dict)
     markers: list = field(default_factory=list)   # {"t":, "name":, "color":}
     in_point: float = -1.0
     out_point: float = -1.0
@@ -1487,6 +1489,7 @@ class Project:
         return {
             "app": "AstroCut", "version": 3, "active": self.seq_id, "sequences": seqs,
             "media": {k: asdict(v) for k, v in self.media.items()},
+            "search_bins": _plain(self.search_bins), "item_labels": dict(self.item_labels),
             "bins": list(self.bins), "subclips": _plain(self.subclips),
             "freeform": _plain(self.freeform), "synthetics": _plain(self.synthetics),
             **({"no_seq": True} if self.no_seq else {}),
@@ -1517,6 +1520,8 @@ class Project:
             p._unpack(d, own=not copy)
             p.seqs = [{"id": p.seq_id, "name": "Sequence 01", "bin": ""}]
         p.media = {k: build(MediaInfo, v) for k, v in d.get("media", {}).items()}
+        p.search_bins = cp(d.get("search_bins", {}))
+        p.item_labels = cp(d.get("item_labels", {}))
         p.bins = normalize_bins(d.get("bins", []))
         p.subclips = cp(d.get("subclips", []))
         p.freeform = cp(d.get("freeform", {}))
