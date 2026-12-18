@@ -85,6 +85,16 @@ Có thể chỉnh riêng các clip, track, keyframe, hiệu ứng, chuyển cả
 - Khi kéo, Linked Selection quyết định có thay cả cặp hay không. Kéo biểu tượng Video Only hoặc Audio Only trong Source để thay riêng hình hoặc tiếng. Menu áp dụng cho các clip được chọn. Giữ điểm cắt, chuyển cảnh, hiệu ứng, keyframe và vị trí clip khác. Ctrl+Z hoàn tác một lần cho cả thao tác. Warp Stabilizer cần phân tích lại khi thay nguồn.
 - Áp dụng cho media cùng loại có đủ thời lượng và luồng âm thanh. Nếu thiếu nguồn, khác loại hoặc có track đích bị khóa, toàn bộ lần thay bị từ chối. Không áp dụng cho nest hoặc đồ họa. **Replace Footage** (Ctrl+H) vẫn thay file trên toàn dự án.
 
+## Chỉnh Value và Velocity trong Effect Controls
+
+- Mũi tên trái/phải chỉ sáng và nhận click khi còn keyframe tương ứng trước/sau playhead ở chính hàng đó.
+- Mở ▸ bên cạnh đồng hồ. Kéo thanh phân cách dưới từng đồ thị để đổi chiều cao. Esc hủy thao tác kéo.
+- Kéo điểm vuông lên/xuống trong **Value** để đổi giá trị, trong **Velocity** để đổi tốc độ. Muốn đổi thời điểm, kéo marker trên hàng phía trên hai đồ thị.
+- Chọn keyframe Bézier. Kéo tay nắm tròn trong **Velocity** theo chiều dọc để chỉnh tốc độ, theo chiều ngang để chỉnh **Influence**. Ctrl-kéo để tách hai phía, Ctrl-click tay nắm để nối lại. Số bên trái hiện giá trị tại playhead hoặc tại tay nắm đang kéo.
+- Nhấp đúp điểm hoặc tay nắm Velocity để nhập số trong **Keyframe Velocity…**. Có thể nhấp đúp thang Velocity bên trái khi đang ở một keyframe hoặc đã chọn key.
+
+Tham khảo [Adjust effect speed](https://helpx.adobe.com/premiere/desktop/add-video-effects/control-effects-and-transitions-using-keyframes/adjust-effect-speed.html) và [Edit keyframes graphs](https://helpx.adobe.com/premiere/desktop/add-video-effects/control-effects-and-transitions-using-keyframes/edit-keyframes-graphs.html) của Adobe.
+
 ## Sao chép keyframe trong Effect Controls
 
 1. Chọn clip, mở Effect Controls (Shift+5). Chọn key hoặc kéo khung qua nhiều dòng thuộc tính rồi nhấn Ctrl+C.

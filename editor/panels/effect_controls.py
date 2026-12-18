@@ -18,8 +18,6 @@ from ..model import (BLEND_MODES, CURVE_MODES, INTERPOLATIONS, MASK_DEFAULT, POS
 from ..session import Session
 from ..widgets import ScrubSpin, Section
 
-GRAPH_H = 196          # height of an expanded property: value graph + velocity graph under it
-VEL_H = 80             # the velocity graph's share of it
 FX_MIME = "application/x-astrocut-fx"     # an effect section header dragged to reorder the stack
 
 
@@ -186,6 +184,85 @@ class EcRuler(QWidget):
         self._drag = False
 
 
+class GraphScale(QWidget):
+    """Scales share the property's grid row, outside the draggable curves."""
+    def __init__(self, ec, key, spacer):
+        super().__init__()
+        self.ec, self.key, self.spacer = ec, key, spacer
+        self.set_heights(*ec.graph_sizes.get(key, (100, 92)))
+        self.setToolTip("Double-click Velocity to edit a selected keyframe or one at the playhead.")
+
+    def set_heights(self, value, velocity):
+        self.value_h, self.velocity_h = value, velocity
+        height = value + velocity + 24
+        self.spacer.setFixedHeight(height)
+        self.setFixedHeight(height)
+        self.update()
+
+    def current(self):
+        c, a = self.ec.target(self.key)
+        keys = c.keyframes.get(a, [])
+        t = self.ec.s.playhead - c.start
+        hit = c.key_at(a, t)
+        if hit is None:
+            hit = next((k for k in keys if id(k) in self.ec.lanes.sel), None)
+        return c, a, keys, t, hit
+
+    def mouseDoubleClickEvent(self, event):
+        if event.position().y() > self.value_h + 8 and event.button() == Qt.MouseButton.LeftButton:
+            hit = self.current()[-1]
+            if hit is not None:
+                self.ec.lanes.velocity_dialog(self.key, hit)
+
+    def paintEvent(self, event):
+        if self.key not in self.ec.rows or not self.ec.s.primary():
+            return
+        lanes = self.ec.lanes
+        c, a, keys, t, hit = self.current()
+        spin, factor = self.ec.rows[self.key][:2]
+        lo, hi = lanes._range(c, self.key)
+        top = lanes._vel_scale(self.key)
+        unit = lanes.vel_unit(self.key)
+        value = c.value(a, c.start + t) * factor
+        side = "i" if keys and abs(t - keys[-1][0]) < 1e-6 else "o"
+        drag = lanes._drag or {}
+        influence = None
+        if drag.get("attr") == self.key and drag["mode"] in ("vel", "speed", "handle"):
+            key, side = drag["k"], drag["side"]
+            t, value = key[0], key[1] * factor
+            index = next((j for j, k in enumerate(keys) if k is key), None)
+            if index is not None:
+                influence = key_tangent(keys, index, side)[0] * 100
+        speed = keys_velocity(keys, t, side) * factor
+        p = QPainter(self)
+        f = QFont(theme.UI_FONT)
+        f.setPixelSize(11)
+        p.setFont(f)
+        w = self.width() - 5
+        for y, h, name, low, high, readout in (
+                (4, self.value_h, "Value", lo, hi, f"{value:.1f}{spin.suffix()}"),
+                (self.value_h + 16, self.velocity_h, "Velocity", -top, top, f"{speed:.1f} {unit}")):
+            p.setPen(QColor("#444444"))
+            p.drawLine(0, y - 3, self.width(), y - 3)
+            p.setPen(QColor("#a9a9a9"))
+            p.drawText(2, y + h // 2 + 4, name)
+            if name == "Velocity" and influence is not None:
+                p.drawText(2, y + h // 2 + 20, f"Influence  {influence:.1f}%")
+            for baseline, v in ((y + 10, high), (y + h - 2, low)):
+                txt = f"{v * factor:.1f}"
+                p.drawText(w - p.fontMetrics().horizontalAdvance(txt), baseline, txt)
+            p.setPen(QColor(theme.ACCENT_2))
+            p.drawText(max(58, w - p.fontMetrics().horizontalAdvance(readout)), y + h // 2 + 4, readout)
+        p.end()
+
+
+class GraphRect(QRectF):
+    """Value plot geometry, with an independently resizable velocity plot below it."""
+    def __init__(self, x, y, width, scale):
+        super().__init__(x, y, width, scale.value_h)
+        self.velocity_h = scale.velocity_h
+
+
 class KeyLanes(QWidget):
     """Shared keyframe timeline: one lane per animatable property (aligned with its row on the left).
     Click a key to select it (Shift / Ctrl add), drag on empty space for a selection box, drag keys to
@@ -196,6 +273,7 @@ class KeyLanes(QWidget):
         super().__init__()
         self.ec = ec
         self.s = ec.s
+        self.setMouseTracking(True)
         self._copied_keys = None
         self.pinned = True
         self._last_time = 0.
@@ -273,13 +351,25 @@ class KeyLanes(QWidget):
             top = sp.mapTo(self.ec.body, QPoint(0, 0)).y() - self.mapTo(self.ec.body, QPoint(0, 0)).y()
             lane = QRectF(0, top, self.width(), sp.height())
             graph = None
-            if attr in self.ec.expanded and box is not None:
-                bt = box.mapTo(self.ec.body, QPoint(0, 0)).y() - self.mapTo(self.ec.body, QPoint(0, 0)).y()
-                gtop = lane.bottom() + 4
-                graph = QRectF(LANE_PAD, gtop, self.width() - 2 * LANE_PAD,
-                               max(30.0, bt + box.height() - gtop - 4 - VEL_H))
+            if attr in self.ec.axes and box is not None:
+                graph = GraphRect(LANE_PAD, lane.bottom() + 4, self.width() - 2 * LANE_PAD,
+                                  self.ec.axes[attr])
             out.append((attr, lane, graph))
         return out
+
+    @staticmethod
+    def _tangents(keys):
+        """Visible control points in clip time and property units."""
+        for i, k in enumerate(keys):
+            mode = key_interp(k)
+            if mode not in CURVE_MODES or isinstance(k[1], list):
+                continue
+            for side, j in (("o", i + 1), ("i", i - 1)):
+                if not 0 <= j < len(keys) or (mode == "ease_in" and side == "o") or (mode == "ease_out" and side == "i"):
+                    continue
+                influence, speed = key_tangent(keys, i, side)
+                dt = (keys[j][0] - k[0]) * influence
+                yield i, side, k[0] + dt, k[1] + speed * dt
 
     def _range(self, c: Clip, attr: str):
         frozen = getattr(self, "_frozen", None)
@@ -290,8 +380,9 @@ class KeyLanes(QWidget):
         vals = [k[1] for k in keys] or [c.base_value(attr)]
         if not all(isinstance(v, (int, float)) for v in vals):
             return 0.0, 1.0               # a mask path: no value graph
-        if len(keys) > 1:                 # the whole curve (handles can overshoot the keys)
-            vals += [c.value(attr, c.start + keys[0][0] + (keys[-1][0] - keys[0][0]) * i / 60) for i in range(61)]
+        # A cubic stays inside its control polygon. Include the handles themselves,
+        # even when the curve barely overshoots or the keys are very close together.
+        vals.extend(y for _, _, _, y in self._tangents(keys))
         lo, hi = min(vals), max(vals)
         if hi - lo < 1e-6:
             pad = max(abs(hi) * 0.25, 0.1)
@@ -308,21 +399,9 @@ class KeyLanes(QWidget):
         lo, hi = self._range(c, attr)
         c, attr = self.ec.target(attr)
         keys = c.keyframes.get(attr, [])
-        out = []
-        for i, k in enumerate(keys):
-            m = key_interp(k)
-            if m not in CURVE_MODES:
-                continue
-            kp = QPointF(self.x_of(k[0]), self._gy(g, k[1], lo, hi))
-            for side, j in (("o", i + 1), ("i", i - 1)):
-                if not 0 <= j < len(keys) or (m == "ease_in" and side == "o") or (m == "ease_out" and side == "i"):
-                    continue
-                infl, speed = key_tangent(keys, i, side)
-                dt = abs(keys[j][0] - k[0]) * infl
-                sgn = 1 if side == "o" else -1
-                hp = QPointF(self.x_of(k[0] + sgn * dt), self._gy(g, k[1] + sgn * speed * dt, lo, hi))
-                out.append((k, side, hp, kp))
-        return out
+        return [(keys[i], side, QPointF(self.x_of(t), self._gy(g, y, lo, hi)),
+                 QPointF(self.x_of(keys[i][0]), self._gy(g, keys[i][1], lo, hi)))
+                for i, side, t, y in self._tangents(keys)]
 
     def key_points(self, c: Clip):
         """(attr, key, QPointF) for every keyframe glyph: in its lane and, if expanded, in its graph."""
@@ -369,7 +448,11 @@ class KeyLanes(QWidget):
             on = id(k) in self.sel
             p.setPen(QPen(QColor(255, 255, 255), 1) if on else Qt.PenStyle.NoPen)
             p.setBrush(QColor(theme.ACCENT_2) if on else QColor(205, 205, 205))
-            draw_key(p, pt.x(), pt.y(), key_interp(k))
+            if where == "lane":
+                draw_key(p, pt.x(), pt.y(), key_interp(k))
+            else:
+                p.setBrush(QColor(theme.ACCENT_2 if on else "#dedede"))
+                p.drawRect(QRectF(pt.x() - 3, pt.y() - 3, 6, 6))
         d = self._drag
         if d and d["mode"] == "marquee" and d.get("rect") is not None:
             p.setPen(QPen(QColor(theme.ACCENT_2), 1, Qt.PenStyle.DashLine))
@@ -386,7 +469,7 @@ class KeyLanes(QWidget):
     @staticmethod
     def vel_rect(g: QRectF) -> QRectF:
         """The velocity graph under a value graph (both in the expanded property's lane)."""
-        return QRectF(g.left(), g.bottom() + 6, g.width(), VEL_H - 10)
+        return QRectF(g.left(), g.bottom() + 12, g.width(), g.velocity_h)
 
     def velocities(self, attr: str, n: int):
         """[(clip time, value / second)] of a property, sampled across the shown span: the derivative of the
@@ -406,6 +489,11 @@ class KeyLanes(QWidget):
         if len(keys) < 2 or isinstance(keys[0][1], list):
             return 1.0
         vals = [abs(v) for _, v in self.velocities(attr, 60)]
+        # Short eased segments can fit between samples with zero speed at both ends.
+        step = (self.span()[1] - self.span()[0]) / 60
+        for left, right in zip(keys, keys[1:]):
+            if right[0] - left[0] < 3 * step:
+                vals.append(abs(keys_velocity(keys, (left[0] + right[0]) / 2)))
         vals += [abs(Clip.key_speed(keys, j, sd)) for j in range(len(keys)) for sd in ("i", "o")]
         top = max(vals, default=0.0)
         return top * 1.2 if top > 1e-9 else 1.0
@@ -430,18 +518,9 @@ class KeyLanes(QWidget):
         cc, a = self.ec.target(attr)
         keys = cc.keyframes.get(a, [])
         out = []
-        for i, k in enumerate(keys):
-            m = key_interp(k)
-            if m not in CURVE_MODES or isinstance(k[1], list):
-                continue
-            for side, j in (("o", i + 1), ("i", i - 1)):
-                if not 0 <= j < len(keys) or (m == "ease_in" and side == "o") or (m == "ease_out" and side == "i"):
-                    continue
-                infl = key_tangent(keys, i, side)[0]
-                y = self._vy(vr, Clip.key_speed(keys, i, side), top)
-                dt = abs(keys[j][0] - k[0]) * infl
-                sgn = 1 if side == "o" else -1
-                out.append((k, side, QPointF(self.x_of(k[0] + sgn * dt), y), QPointF(self.x_of(k[0]), y)))
+        for i, side, t, _ in self._tangents(keys):
+            y = self._vy(vr, Clip.key_speed(keys, i, side), top)
+            out.append((keys[i], side, QPointF(self.x_of(t), y), QPointF(self.x_of(keys[i][0]), y)))
         return out
 
     def _hit_vel_handle(self, c: Clip, pos: QPointF):
@@ -470,98 +549,85 @@ class KeyLanes(QWidget):
                 k[:] = v
             keys[:] = order
 
-    def _paint_graph(self, p: QPainter, c: Clip, attr: str, g: QRectF):
-        p.fillRect(g, QColor(24, 24, 24))
-        p.setPen(QColor(48, 48, 48))
-        for i in range(1, 4):
-            y = g.top() + g.height() * i / 4
-            p.drawLine(QPointF(g.left(), y), QPointF(g.right(), y))
-        lo, hi = self._range(c, attr)
-        cc, a = self.ec.target(attr)
-        f = QFont(theme.UI_FONT)
-        f.setPixelSize(9)
-        p.setFont(f)
-        p.setPen(QColor(120, 120, 120))
-        factor = self.ec.rows[attr][1]
-        p.drawText(QPointF(g.left() + 3, g.top() + 10), f"{hi * factor:.1f}")
-        p.drawText(QPointF(g.left() + 3, g.bottom() - 3), f"{lo * factor:.1f}")
-        p.save()
-        p.setClipRect(g.adjusted(-6, -6, 6, 6))
-        path = QPainterPath()
-        n = max(2, int(g.width() / 2))
-        t0, t1 = self.span()
-        for i in range(n + 1):
-            t = t0 + (t1 - t0) * i / n
-            pt = QPointF(self.x_of(t), self._gy(g, cc.value(a, cc.start + t), lo, hi))
-            path.lineTo(pt) if i else path.moveTo(pt)
+    def _plot(self, p, rect, points, zero=None):
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        p.fillRect(rect, QColor("#191919"))
+        p.setPen(QColor("#343434"))
+        p.drawLine(rect.topLeft(), rect.topRight())
+        p.drawLine(rect.bottomLeft(), rect.bottomRight())
+        if zero is not None:
+            p.setPen(QColor("#626262"))
+            p.drawLine(QPointF(rect.left(), zero), QPointF(rect.right(), zero))
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setPen(QPen(QColor(theme.ACCENT_2), 1.6))
+        path = QPainterPath(points[0])
+        for pt in points[1:]:
+            path.lineTo(pt)
+        area = QPainterPath(path)
+        baseline = rect.bottom() if zero is None else zero
+        area.lineTo(rect.right(), baseline)
+        area.lineTo(rect.left(), baseline)
+        area.closeSubpath()
+        p.fillPath(area, QColor(185, 185, 185, 50))
+        p.setPen(QPen(QColor("#d4d4d4"), 1.15))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(path)
-        for k, side, hp, kp in self._handles(c, attr, g):
-            p.setPen(QPen(QColor(200, 200, 200, 170), 1))
-            p.drawLine(kp, hp)
-            p.setBrush(QColor(240, 240, 240))
-            p.drawEllipse(hp, 3.5, 3.5)
-        p.restore()
-        self._paint_vel(p, c, attr, g, factor)
 
-    def _paint_vel(self, p: QPainter, c: Clip, attr: str, g: QRectF, factor: float):
-        """Velocity Graph: how fast the value changes (flat = constant speed, 0 at an ease, below 0 = falling),
-        with a 0 line, a scale in the property's unit per second, time ticks and handles to drag."""
-        vr = self.vel_rect(g)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        p.fillRect(vr, QColor(24, 24, 24))
-        top = self._vel_scale(attr)
-        mid = vr.center().y()
-        t0, t1 = self.span()
-        step = next((st for st in (0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 300) if st * self.pps() >= 70), 600)
-        p.setPen(QColor(44, 44, 44))
-        tick = math.ceil(t0 / step - 1e-9) * step
-        ticks = []
-        while tick <= t1 + 1e-9:
-            x = self.x_of(tick)
-            p.drawLine(QPointF(x, vr.top()), QPointF(x, vr.bottom()))
-            ticks.append((x, tick))
-            tick += step
-        p.setPen(QColor(78, 78, 78))
-        p.drawLine(QPointF(vr.left(), mid), QPointF(vr.right(), mid))
-        p.setPen(QColor(120, 120, 120))
-        unit = self.vel_unit(attr)
-        p.drawText(QPointF(vr.left() + 3, vr.top() + 10), f"+{top * factor:.1f} {unit}")
-        p.drawText(QPointF(vr.left() + 3, mid - 2), "0")
-        p.drawText(QPointF(vr.left() + 3, vr.bottom() - 3), f"-{top * factor:.1f} {unit}")
-        p.drawText(QRectF(vr.left(), vr.top(), vr.width() - 4, 12),
-                   int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop), "Velocity")
-        for x, tk in ticks:
-            if vr.left() + 70 < x < vr.right() - 30:
-                p.drawText(QPointF(x + 2, vr.bottom() - 3), f"{tk:g}s")
-        p.save()
-        p.setClipRect(vr)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        vp = QPainterPath()
-        for i, (t, v) in enumerate(self.velocities(attr, max(2, int(vr.width() / 2)))):
-            pt = QPointF(self.x_of(t), self._vy(vr, v, top))
-            vp.lineTo(pt) if i else vp.moveTo(pt)
-        p.setPen(QPen(QColor(232, 196, 46), 1.4))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawPath(vp)
+    def _draw_handles(self, p, handles):
+        for k, side, hp, kp in handles:
+            selected = id(k) in self.sel
+            color = QColor(theme.ACCENT_2 if selected else "#9caab4")
+            p.setPen(QPen(color, 1.35 if selected else 1))
+            p.drawLine(kp, hp)
+            p.setBrush(color)
+            radius = 3.2 if selected else 2.2
+            p.drawEllipse(hp, radius, radius)
+            p.drawRect(QRectF(kp.x() - 2, kp.y() - 2, 4, 4))
+
+    def _paint_graph(self, p: QPainter, c: Clip, attr: str, g: QRectF):
         cc, a = self.ec.target(attr)
         keys = cc.keyframes.get(a, [])
-        p.setPen(QPen(QColor(232, 196, 46, 150), 1, Qt.PenStyle.DotLine))
-        for j in range(1, len(keys) - 1):          # split handles: the jump in speed at the key
-            if Clip.velocity_split(keys, j):
-                x = self.x_of(keys[j][0])
-                p.drawLine(QPointF(x, self._vy(vr, Clip.key_speed(keys, j, "i"), top)),
-                           QPointF(x, self._vy(vr, Clip.key_speed(keys, j, "o"), top)))
-        for k, side, hp, kp in self._vel_handles(c, attr, g):
-            on = id(k) in self.sel
-            p.setPen(QPen(QColor(235, 235, 235, 220) if on else QColor(200, 200, 200, 150), 1))
-            p.drawLine(kp, hp)
-            p.setBrush(QColor(theme.ACCENT_2) if on else QColor(240, 240, 240))
-            p.drawEllipse(hp, 3.5, 3.5)
-        p.restore()
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        lo, hi = self._range(c, attr)
+        t0, t1 = self.span()
+        n = max(2, int(g.width() / 2))
+        pixels_per_second = self.pps()
+        times = {t0 + (t1 - t0) * i / n for i in range(n + 1)}
+        # Include key times exactly. Both sides of a speed discontinuity share one x.
+        knots = {k[0] for k in keys if t0 <= k[0] <= t1}
+        vr, top = self.vel_rect(g), self._vel_scale(attr)
+        values, speeds = [], []
+        held = {right[0]: left[1] for left, right in zip(keys, keys[1:]) if key_interp(left) == "hold"}
+        for t in sorted(times | knots):
+            x = g.left() + (t - t0) * pixels_per_second
+            if t in held:
+                values.append(QPointF(x, self._gy(g, held[t], lo, hi)))
+            values.append(QPointF(x, self._gy(g, cc.value(a, cc.start + t), lo, hi)))
+            if t in knots:
+                speeds.append(QPointF(x, self._vy(vr, keys_velocity(keys, t, "i"), top)))
+            speeds.append(QPointF(x, self._vy(vr, keys_velocity(keys, t), top)))
+        for rect, points, zero, handles in (
+                (g, values, None, self._handles(c, attr, g)),
+                (vr, speeds, vr.center().y(), self._vel_handles(c, attr, g))):
+            p.save()
+            p.setClipRect(rect.adjusted(-5, -4, 5, 4))
+            self._plot(p, rect, points, zero)
+            self._draw_handles(p, handles)
+            p.restore()
+
+    def resize_edge(self, pos):
+        for attr, lane, g in self.lanes():
+            if g is not None:
+                for index, y in enumerate((g.bottom() + 6, self.vel_rect(g).bottom() + 5)):
+                    if abs(pos.y() - y) <= 3 and g.left() <= pos.x() <= g.right():
+                        return attr, index
+        return None
+
+    def resize_graph(self, attr, index, sizes, delta):
+        new = list(sizes)
+        new[index] = max(54, min(520, sizes[index] + round(delta)))
+        self.ec.graph_sizes[attr] = tuple(new)
+        self.ec.axes[attr].set_heights(*new)
+        self.updateGeometry()
+        self.update()
 
     # ---- hit tests
     def _hit_key(self, c: Clip, pos: QPointF):
@@ -587,6 +653,13 @@ class KeyLanes(QWidget):
         if c is None or e.button() != Qt.MouseButton.LeftButton:
             return
         pos = e.position()
+        edge = self.resize_edge(pos)
+        if edge:
+            attr, index = edge
+            scale = self.ec.axes[attr]
+            self._drag = {"mode": "resize", "attr": attr, "index": index, "y": e.globalPosition().y(),
+                          "sizes": (scale.value_h, scale.velocity_h)}
+            return
         mods = e.modifiers()
         add = bool(mods & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier))
         vh = self._hit_vel_handle(c, pos)
@@ -596,7 +669,6 @@ class KeyLanes(QWidget):
             keys = cc.keyframes.get(a, [])
             i = next(j for j, kk in enumerate(keys) if kk is k)
             split = bool(mods & Qt.KeyboardModifier.ControlModifier)
-            self._frozen = {attr: self._range(c, attr)}
             self._vel_frozen = {attr: self._vel_scale(attr)}
             if id(k) not in self.sel:
                 self.sel = {id(k)}
@@ -609,6 +681,8 @@ class KeyLanes(QWidget):
         h = self._hit_handle(c, pos)
         if h is not None:
             attr, k, side, g = h
+            self.sel = {id(k)}
+            self.update()
             self._frozen = {attr: self._range(c, attr)}
             self._drag = {"mode": "handle", "attr": attr, "k": k, "side": side, "moved": False, "g": g,
                           "saved": self._snapshot([attr])}
@@ -620,6 +694,19 @@ class KeyLanes(QWidget):
                 self.sel ^= {id(k)}
             elif id(k) not in self.sel:
                 self.sel = {id(k)}
+            if where == "vel":
+                cc, a = self.ec.target(attr)
+                keys = cc.keyframes[a]
+                if len(keys) > 1 and id(k) in self.sel:
+                    i = next(j for j, key in enumerate(keys) if key is k)
+                    side = "i" if i == len(keys) - 1 else "o"
+                    self._vel_frozen = {attr: self._vel_scale(attr)}
+                    self._drag = {"mode": "speed", "attr": attr, "k": k, "i": i, "side": side,
+                                  "y": pos.y(), "moved": False, "speed": Clip.key_speed(keys, i, side),
+                                  "influence": key_tangent(keys, i, side)[0],
+                                  "joined": not Clip.velocity_split(keys, i), "saved": self._snapshot([attr])}
+                self.update()
+                return
             grabbed = [(a, kk, kk[0], kk[1]) for a, kk in self.all_keys(c) if id(kk) in self.sel]
             g = next((gr for a, ln, gr in self.lanes() if a == attr), None)
             self._frozen = {attr: self._range(c, attr)}
@@ -636,7 +723,16 @@ class KeyLanes(QWidget):
     def mouseMoveEvent(self, e):
         d = self._drag
         c = self.s.primary()
-        if d is None or c is None:
+        if d is None:
+            self.setCursor(Qt.CursorShape.SizeVerCursor if self.resize_edge(e.position())
+                           else Qt.CursorShape.ArrowCursor)
+            return
+        if c is None:
+            return
+        if d.get("attr") in self.ec.axes:
+            self.ec.axes[d["attr"]].update()
+        if d["mode"] == "resize":
+            self.resize_graph(d["attr"], d["index"], d["sizes"], e.globalPosition().y() - d["y"])
             return
         pos = e.position()
         if d["mode"] == "marquee":
@@ -646,6 +742,19 @@ class KeyLanes(QWidget):
             d["moved"] = True
             d["rect"] = r
             self.sel = set(d["base"]) | {id(k) for _, k, pt, _ in self.key_points(c) if r.contains(pt)}
+            self.update()
+            return
+        if d["mode"] == "speed":
+            delta = d["y"] - pos.y()
+            if not d["moved"] and abs(delta) < 3:
+                return
+            attr = d["attr"]
+            cc, a = self.ec.target(attr)
+            height = self.ec.axes[attr].velocity_h
+            speed = d["speed"] + delta * self._vel_scale(attr) / (height / 2 - 3)
+            Clip.set_velocity(cc.keyframes[a], d["i"], d["side"], d["influence"], speed, d["joined"])
+            d["moved"] = True
+            self.s.live(audio=a == "volume")
             self.update()
             return
         if d["mode"] == "vel":
@@ -664,7 +773,7 @@ class KeyLanes(QWidget):
             hp = pos + d["off"]
             speed = self._v_of(self.vel_rect(g), hp.y(), self._vel_scale(attr))
             seg = abs(keys[j][0] - k[0]) * self.pps()
-            infl = abs(hp.x() - self.x_of(k[0])) / max(1e-6, seg)
+            infl = (hp.x() - self.x_of(k[0])) * (1 if side == "o" else -1) / max(1e-6, seg)
             Clip.set_velocity(keys, i, side, infl, speed, d["joined"])
             d["moved"] = True
             self.s.live(audio=a == "volume")
@@ -697,6 +806,20 @@ class KeyLanes(QWidget):
             d["moved"] = True
             dt = (pos.x() - d["x0"]) / max(1e-6, self.pps())
             ga, gk, gt0, gv0 = d["grab"]
+            if d["graph"] is not None:
+                # Only the marker lane can retime a key. Preserve exact times, even off frame.
+                if pos.y() == d["y0"]:
+                    gk[1] = gv0
+                    self.s.live(audio=ga.endswith("volume"))
+                    self.update()
+                    return
+                lo, hi = self._range_fixed(d, c, ga)
+                spin, factor = self.ec.rows[ga][:2]
+                value = gv0 - (pos.y() - d["y0"]) / d["graph"].height() * (hi - lo)
+                gk[1] = min(spin.maximum(), max(spin.minimum(), value * factor)) / factor
+                self.s.live(audio=ga.endswith("volume"))
+                self.update()
+                return
             # snap the grabbed key to the playhead
             ph = self.s.playhead - c.start
             if abs((gt0 + dt - ph) * self.pps()) < 6:
@@ -708,10 +831,6 @@ class KeyLanes(QWidget):
             for attr, k, t0, v0 in d["keys"]:
                 k[0] = round(t0 + dt, 4)
                 touched.add(attr)
-            g = d["graph"]
-            if g is not None:          # dragging in the value graph also changes the value
-                lo, hi = self._range_fixed(d, c, ga)
-                gk[1] = gv0 - (pos.y() - d["y0"]) / max(1.0, g.height()) * (hi - lo)
             for attr in touched:
                 cc, a = self.ec.target(attr)
                 cc.keyframes[a].sort(key=lambda kk: kk[0])
@@ -731,14 +850,18 @@ class KeyLanes(QWidget):
         c = self.s.primary()
         if d is None or c is None:
             return
+        if d.get("attr") in self.ec.axes:
+            self.ec.axes[d["attr"]].update()
         if d["mode"] == "vel" and not d["moved"] and d["split"]:      # Ctrl + click: join the handles again
             cc, a = self.ec.target(d["attr"])
             keys = cc.keyframes.get(a, [])
             i = next((j for j, kk in enumerate(keys) if kk is d["k"]), None)
             if i is not None and Clip.join_velocity(keys, i):
                 self.s.commit()
-        elif d["mode"] in ("move", "handle", "vel") and d["moved"]:
-            if d["mode"] == "move":                   # Position keys moved: their path handles go with them
+        elif d["mode"] == "speed" and not d["moved"]:
+            self.s.set_playhead(c.start + d["k"][0])
+        elif d["mode"] in ("move", "handle", "vel", "speed") and d["moved"]:
+            if d["mode"] == "move" and d["graph"] is None:  # Position keys moved: their path handles go with them
                 c.move_spatial([(t0, k[0]) for a, k, t0, v0 in d["keys"] if a in POS_ATTRS])
             self.s.commit()
         elif d["mode"] == "move":                     # plain click on a key: jump to it
@@ -755,6 +878,10 @@ class KeyLanes(QWidget):
         vh = self._hit_vel_handle(c, e.position())
         if vh is not None:
             self.velocity_dialog(vh[0], vh[1])
+            return
+        hit = self._hit_key(c, e.position())
+        if hit and hit[2] == "vel":
+            self.velocity_dialog(hit[0], hit[1])
             return
         for attr, lane, g in self.lanes():          # double-click a lane: add a keyframe there
             cc, a = self.ec.target(attr)
@@ -838,6 +965,10 @@ class KeyLanes(QWidget):
         self._drag = None
         self._frozen = None
         self._vel_frozen = None
+        if d.get("attr") in self.ec.axes:
+            self.ec.axes[d["attr"]].update()
+        if d["mode"] == "resize":
+            self.resize_graph(d["attr"], d["index"], d["sizes"], 0)
         if d.get("saved") is not None and d.get("moved"):
             self._restore_snapshot(d["saved"])
             self.s.commit()                  # same state as the last step: nothing is added to the history
@@ -1101,6 +1232,8 @@ class EffectControls(QWidget):
         self.rows: dict[str, tuple] = {}
         self.row_boxes: dict[str, QWidget] = {}
         self.expanded: set[str] = set()
+        self.graph_sizes = {}
+        self.axes = {}
         self._building = False
         self._confirm_hook = None                # tests: callable(title, text) -> bool instead of the dialog
         self.setObjectName("EffectControls")     # scopes the Effect Controls value-field style (theme.py)
@@ -1384,6 +1517,7 @@ class EffectControls(QWidget):
         outer.addWidget(page, 1)
         self.rows = {}
         self.row_boxes = {}
+        self.axes = {}
         c = self.s.primary()
         self.lanes.setVisible(c is not None)
         self.ruler.setVisible(c is not None)
@@ -1862,9 +1996,9 @@ class EffectControls(QWidget):
         top = Qt.AlignmentFlag.AlignTop
         arrow = QToolButton()
         arrow.setObjectName("Twisty")
-        open_ = key in self.expanded
+        open_ = key in self.expanded and not isinstance(c.value(attr, self.s.playhead), list)
         arrow.setText("▾" if open_ else "▸")
-        arrow.setToolTip("Show / hide the value graph (shape the curve between keyframes)")
+        arrow.setToolTip("Show or hide Value and Velocity graphs")
         arrow.setFixedSize(16, 20)
         arrow.setStyleSheet("QToolButton { border:none; color:#b8b8b8; font-size:11px; }")
         arrow.clicked.connect(lambda: self.toggle_graph(key))
@@ -1925,13 +2059,16 @@ class EffectControls(QWidget):
         bv.addWidget(lab)
         if open_:
             spacer = QWidget()
-            spacer.setFixedHeight(GRAPH_H)
             bv.addWidget(spacer)
+            axis = self.axes[key] = GraphScale(self, key, spacer)
+            g.addWidget(axis, r, 1, 1, 4, Qt.AlignmentFlag.AlignBottom)
         g.addWidget(lead, r, 0, top)
         g.addWidget(box, r, 1, top)
         g.addWidget(sp, r, 2, top)
         g.addWidget(navw, r, 3, top)
         self.row_boxes[key] = box
+        if open_:
+            axis.raise_()
 
         def on_val(v):
             if self._building:
@@ -2105,6 +2242,8 @@ class EffectControls(QWidget):
                     sw.setChecked(bool(keys))
                     sw.blockSignals(False)
                 strip.update()
+                if attr in self.axes:
+                    self.axes[attr].update()
         if not self.lanes.pinned and self.lanes._drag is None and self.lanes._last_time != last:
             self.lanes._last_time = last
             if self.lanes.view and self.lanes.view[1] > self.lanes.extent():

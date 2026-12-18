@@ -8,9 +8,9 @@ Cập nhật sau kiểm kê: P-01 (B1) ✅ — hover sạch, xác nhận stopwat
 |---|---|---|---|---|---|
 | H | Hover không hiện ô trong Effect Controls | 🟡 (viền `#Value:hover` toàn cục) | P1 | — | P-01 (B1) |
 | H | Xác nhận khi tắt stopwatch có key | ❌ (xóa key không hỏi) | P0 | — | P-01 (B1) |
-| H | Temporal Interpolation 7 mode, hiển thị rõ | 🟡 (menu "Interpolation") | P1 | — | P-01 (B1) |
-| H | Velocity Graph chỉnh trực tiếp | 🎭 (chỉ vẽ) | P1 | B1 | P-02 (B2) |
-| H | Spatial Interpolation Position + đường đi | ⬜ | P1 | B2 | P-03 (B3) |
+| H | Temporal Interpolation 7 mode, hiển thị rõ | ✅ | P1 | — | P-01 (B1) |
+| H | Velocity Graph chỉnh trực tiếp | ✅ | P1 | B1 | P-02 (B2) |
+| H | Spatial Interpolation Position + đường đi | ✅ | P1 | B2 | P-03 (B3) |
 | H | Copy/Paste keyframe | ✅ | P2 | B1 | P-04 |
 | I | Registry effect thống nhất (id, category, params, version) | 🟡 | P1 | — | P-05 (C) |
 | I | Favorites / Recently Used / tìm theo tag | ⬜ | P2 | P-05 | P-06 (C) |

@@ -12,11 +12,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
-**Effect Controls** (`keynav_test`) mũi tên chỉ bật khi còn key theo hướng đó ở đúng hàng. Bộ đầy đủ 83/84, t7 đạt khi chạy lại, REG_SAME.
-
-**P-20** (`p20_test`) đã xong. File → Project Manager đóng gói bản sao, tự kèm sequence lồng, dùng link tương đối trong Media. Chưa có transcode hoặc trim. Bộ đầy đủ 82/83, benchmark t7 đạt khi chạy lại riêng, cả hai REG_SAME.
-
-**P-16** (`p16_test`): Match Frame và Replace With Clip. Hai phép đo r3 (asdict) và t7 (seek proxy) từng dao động theo tải hệ thống. f1 so khớp từng pixel sau tối ưu matte theo dải.
+**Effect Controls** (`keynav_test`, `graph_test`) mũi tên theo hướng, Value / Velocity có thang đo trái, kéo biên đổi chiều cao. Chỉ marker trong hàng trên đổi thời điểm. Bộ cuối 84/85, riêng r3 (asdict 1.5×) đạt khi chạy lại độc lập (2.7×). Cả hai REG_SAME.
 
 **Đợt C–F** (`61e1313`, `32a4c18`, `d732068`, `ecebac6`, `52e9d63`; test `c1`, `d1`, `d2`, `e1`, `f1`): `fx_registry.py`, Favorites/Recently Used, preset `.acpreset`; 9 hiệu ứng video + 6 hiệu ứng audio track; audio transition thật (Constant Power/Gain, Exponential; `audio_fade_plan`, adapter `transitions.py`); 6 transition video mới + tham số (`composite_offscreen`, 1080p ~0.2 s/khung trong vùng transition). Giới hạn: Corner Pin chưa có tay nắm trên Program; Levels chưa tách kênh; hiệu ứng audio mới chỉ cấp track; Noise Gate không automation (`agate` FFmpeg 9.1 bỏ qua lệnh); timeline vẫn vẽ fade audio trong clip, crossfade audio chỉ căn giữa; Zoom chưa có tâm; chưa có Basic Blur, Clock/Radial Wipe, Dip to Color.
 
@@ -44,7 +40,7 @@ Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Việc k
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 84 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 85 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới
