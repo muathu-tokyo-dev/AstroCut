@@ -8,6 +8,8 @@ Trình dựng video kiểu Premiere Pro cho người dùng cá nhân: Python 3.1
 
 ## 2. Quy tắc bắt buộc
 
+Codex và Claude Code dùng [RTK](.claude/skills/rtk/SKILL.md) xuyên suốt. Giữ nguyên log test và mã thoát.
+
 Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp mỗi phiên) — đọc ở đó, không chép lại đây. Quy trình phiên/compact/bàn giao: skill `/astrocut-workflow`. FFmpeg 9.1 (winget), `ffmpeg_utils._find` tự tìm.
 
 ## 3. Trạng thái (18/12/2026)

@@ -5,6 +5,8 @@ description: AstroCut development workflow and context management. Use when star
 
 # AstroCut workflow
 
+Use the [project RTK guide](../rtk/SKILL.md) throughout the session, including on Codex and Claude Code.
+
 Rules that must never break are in `CLAUDE.md` (always loaded); this skill adds the procedure. Load more only when needed:
 
 | Need | Read |

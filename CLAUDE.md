@@ -4,6 +4,8 @@ Premiere-style desktop video editor: Python 3.14, PyQt6, OpenCV, FFmpeg. App UI 
 
 **Session start:** read `HANDOFF.md`, then `git status` and `git log --oneline -5` (the repo wins over the docs). Load `TECHNICAL_MAP.md` / `TEST_GUIDE.md` only for the part the task needs. Workflow, context and handoff procedure: the `/astrocut-workflow` skill.
 
+Use [RTK](.claude/skills/rtk/SKILL.md) throughout the session for concise shell output. Preserve complete test results and exit codes.
+
 ## Never break
 
 - Python is `.venv\Scripts\python.exe` (or `py`); bare `python` is the Microsoft Store stub. No C/C++ compiler on this machine.
