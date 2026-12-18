@@ -920,30 +920,92 @@ def frame_bytes(arr, pix_fmt: str):
     return arr.data if arr.flags.c_contiguous else arr.tobytes()
 
 
+def bitrate_args(enc: str, mode: str, target: float, peak: float) -> list[str]:
+    """Bitrate Settings of the Export Settings dialog: "cbr", "vbr1" or "vbr2" (the passes are separate
+    commands), target / maximum in Mbps, for libx264 / libx265 and the hardware encoders."""
+    t = max(0.05, float(target))
+    m = t if mode == "cbr" else max(t, float(peak))
+    rate = ["-b:v", f"{_n(t)}M", "-maxrate", f"{_n(m)}M", "-bufsize", f"{_n(m * 2)}M"]
+    if mode == "cbr":
+        rate[-1] = f"{_n(t)}M"
+        if enc == "libx264":
+            return rate + ["-minrate", f"{_n(t)}M", "-x264-params", "nal-hrd=cbr"]
+        if enc.endswith("_nvenc"):
+            return ["-rc", "cbr"] + rate
+        if enc.endswith("_amf"):
+            return ["-rc", "cbr"] + rate
+        return rate + (["-minrate", f"{_n(t)}M"] if enc.endswith("_qsv") else [])
+    if enc.endswith("_nvenc"):
+        return ["-rc", "vbr"] + rate
+    if enc.endswith("_amf"):
+        return ["-rc", "vbr_peak"] + rate
+    return rate
+
+
 def encode_command(fmt: str, W: int, H: int, fps: float, out: str, wav: str, crf: int = 19,
-                   preset: str = "medium", hw: str = "", abitrate: int = 320, arate: int = 48000) -> list[str]:
-    if fmt in ("mp3", "wav"):
-        codec = ["-c:a", "libmp3lame", "-b:a", "320k"] if fmt == "mp3" else ["-c:a", "pcm_s16le"]
-        return [FFMPEG, "-y", "-hide_banner", "-v", "error", "-i", wav, *codec, "-ar", str(int(arate)), out]
+                   preset: str = "medium", hw: str = "", abitrate: int = 320, arate: int = 48000,
+                   opts: dict | None = None) -> list[str]:
+    """opts (Export Settings): rate (mode, target, max), pass (1 or 2, log file), profile, level, keyint,
+    channels, bits (PCM 16 / 24), prores (0 Proxy .. 4 4444), metadata, vf (video filters), video (False:
+    audio only in the video container)."""
+    o = opts or {}
+    ac = ["-ac", str(int(o["channels"]))] if o.get("channels") else []
+    meta = [x for k, v in (o.get("metadata") or {}).items() if v for x in ("-metadata", f"{k}={v}")]
+    pcm = "pcm_s24le" if int(o.get("bits", 16)) == 24 else "pcm_s16le"
+    if fmt in ("mp3", "wav") or (o.get("video") is False and fmt in ("mp4_h264", "mp4_hevc", "mov_prores")):
+        if fmt == "mp3":
+            codec = ["-c:a", "libmp3lame", "-b:a", f"{int(abitrate) if opts else 320}k"]
+        elif fmt in ("wav", "mov_prores"):
+            codec = ["-c:a", pcm]
+        else:
+            codec = ["-c:a", "aac", "-b:a", f"{int(abitrate)}k"]
+        return [FFMPEG, "-y", "-hide_banner", "-v", "error", "-i", wav, "-vn", *codec, "-ar", str(int(arate)),
+                *ac, *meta, out]
     base = [FFMPEG, "-y", "-hide_banner", "-v", "error", "-f", "rawvideo", "-pix_fmt", input_pix_fmt(fmt),
             "-s", f"{W}x{H}", "-r", rate_arg(float(fps)), "-i", "-"]
+    vf = list(o.get("vf") or [])
     if fmt == "gif":
         gw = min(W, 640)
-        return base + ["-vf", f"fps=15,scale={gw}:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse",
-                       "-an", out]
+        chain = ",".join(vf + [f"fps=15,scale={gw}:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse"])
+        return base + ["-vf", chain, "-an", *meta, out]
+    filt = ["-vf", ",".join(vf)] if vf else []
+    two = o.get("pass")
+    if two and two[0] == 1:
+        wav = ""                          # the analysis pass reads only the picture
     # wav "" = video only (Export Audio off): no audio stream at all
     base += ["-i", wav, "-map", "0:v", "-map", "1:a"] if wav else ["-map", "0:v"]
     if fmt == "mov_prores":
-        a = ["-c:a", "pcm_s16le", "-ar", str(int(arate)), "-shortest"] if wav else ["-an"]
-        return base + ["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", *a, out]
+        prof = int(o.get("prores", 3))
+        a = ["-c:a", pcm, "-ar", str(int(arate)), *ac, "-shortest"] if wav else ["-an"]
+        pix = "yuva444p10le" if prof == 4 else "yuv422p10le"
+        return base + filt + ["-c:v", "prores_ks", "-profile:v", str(prof), "-pix_fmt", pix, *a, *meta, out]
     hevc = fmt == "mp4_hevc"
-    if hw:
+    rate = o.get("rate")
+    enc = hw or ("libx265" if hevc else "libx264")
+    if rate:
+        v = ["-c:v", enc] + ([] if hw else ["-preset", preset]) + bitrate_args(enc, *rate)
+    elif hw:
         v = ["-c:v", hw, *hw_quality_args(hw, crf)]
     elif hevc:
         v = ["-c:v", "libx265", "-preset", preset, "-crf", str(crf + 4)]
     else:
         v = ["-c:v", "libx264", "-preset", preset, "-crf", str(crf)]
+    if o.get("profile"):
+        v += ["-profile:v", str(o["profile"]).lower()]
+    if o.get("level") and not hw:
+        v += ["-level:v", str(o["level"])]
+    if o.get("keyint"):
+        v += ["-g", str(int(o["keyint"]))]
+    if two:
+        n, log = two
+        if enc == "libx265":
+            v += ["-x265-params", f"pass={n}:stats={log.replace(chr(92), '/').replace(':', chr(92) + ':')}"]
+        else:
+            v += ["-pass", str(n), "-passlogfile", log]
+        if n == 1:
+            return base + filt + v + ["-pix_fmt", "yuv420p", "-an", "-f", "null", "-"]
     if hevc:
         v += ["-tag:v", "hvc1"]
-    a = ["-c:a", "aac", "-b:a", f"{int(abitrate)}k", "-ar", str(int(arate))] if wav else ["-an"]
-    return base + v + ["-pix_fmt", "yuv420p", *a, "-movflags", "+faststart"] + (["-shortest"] if wav else []) + [out]
+    a = ["-c:a", "aac", "-b:a", f"{int(abitrate)}k", "-ar", str(int(arate)), *ac] if wav else ["-an"]
+    return (base + filt + v + ["-pix_fmt", "yuv420p", *a, *meta, "-movflags", "+faststart"]
+            + (["-shortest"] if wav else []) + [out])

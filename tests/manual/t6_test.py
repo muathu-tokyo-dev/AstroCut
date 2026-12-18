@@ -126,25 +126,26 @@ check(fps_r > 60, f"export rendering is quick ({fps_r:.0f} fps at 720p)")
 # --- the dialog
 pr = project(rate=29.97)
 d = ex.ExportDialog(pr, out, "t6", None)
-check(d.fps.itemText(0) == "Match Sequence (29.97 fps)" and d.fps.findData(25.0) > 0, "Frame Rate choices")
-txt = d.summary.text()
-check("29.97 fps" in txt and "Estimated File Size: ≈" in txt and "Audio: AAC 320 kbps, 48000 Hz, Stereo" in txt
-      and "H.264" in txt, f"Summary ({txt!r})")
+check(d.fps_match.isChecked() and d.fps.findData(25.0) >= 0 and d.fps.findData(29.97) >= 0, "Frame Rate choices, matching the sequence")
+txt = d.summary_text()
+check("29.97 fps" in txt and d.est_label.text().startswith("Estimated File Size: ") and "AAC, 320 kbps, 48 kHz, Stereo" in txt
+      and d.fmt.currentText() == "H.264", f"Summary ({txt!r})")
 est = d.estimated
-d.quality.setCurrentIndex(3)
-check(d.estimated < est, "lower quality -> smaller estimate")
+d.target_val.setValue(d.target_val.value() / 2)
+check(d.estimated < est, "lower bitrate -> smaller estimate")
 check((d.hw.currentData() or "") == next((e for e in encs if e.startswith("h264_")), ""),
       "hardware encoding chosen when it works here, software otherwise")
 d.fmt.setCurrentIndex(d.fmt.findData("wav"))
-check("Video:" not in d.summary.text() and not d.fps.isEnabled(), "audio only: no video line")
+check("No video" in d.summary_text() and not d.fps.isEnabled(), "audio only: no video line")
 d.fmt.setCurrentIndex(d.fmt.findData("mp4_h264"))
+d.fps_match.setChecked(False)
 d.fps.setCurrentIndex(d.fps.findData(25.0))
 d.abitrate.setCurrentIndex(d.abitrate.findData(192))
 d.arate.setCurrentIndex(d.arate.findData(44100))
 got = []
 d.queued.connect(got.append)
 dst = os.path.join(out, "t6_export.mp4")
-d.path.setText(dst)
+d.set_output(dst)
 d.hw.setCurrentIndex(0)
 d._go()
 st = got[-1]

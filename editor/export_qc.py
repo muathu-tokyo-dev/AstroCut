@@ -22,7 +22,7 @@ def inspect_streams(st, probe):
     """Rows: check, expected, measured, status. Never infer a stream from the extension."""
     rows = []
     fmt = st["format"]
-    video = fmt in VIDEO
+    video = fmt in VIDEO and st.get("video", True) is not False
     audio = fmt in ("wav", "mp3") or (fmt != "gif" and st.get("audio", True))
     streams = [s for s in probe.get("streams", []) if not s.get("disposition", {}).get("attached_pic")]
     vs = [s for s in streams if s.get("codec_type") == "video"]
@@ -66,9 +66,12 @@ def inspect_streams(st, probe):
                          "Pass" if abs(rate-fps) < .01 else "Fail"))
     if audio and sound:
         a = sound[0]
-        compare("Audio codec", AUDIO.get(fmt, "aac"), a.get("codec_name", "Unknown"))
+        codec = AUDIO.get(fmt, "aac")
+        if codec == "pcm_s16le" and int(st.get("bits", 16)) == 24:
+            codec = "pcm_s24le"
+        compare("Audio codec", codec, a.get("codec_name", "Unknown"))
         compare("Sample rate", f"{st.get('arate', 48000)} Hz", f"{a.get('sample_rate')} Hz")
-        compare("Channels", 2, a.get("channels"))
+        compare("Channels", int(st.get("channels") or 2), a.get("channels"))
     return rows, bool(sound and audio)
 
 
@@ -80,11 +83,12 @@ def loudness_rows(log, normalized):
     if not integrated or not peak:
         raise ValueError("No EBU R128 summary. Check the FFmpeg installation.")
     level, tp = float(integrated[1]), float(peak[1])
-    target = "−14 ± 1 LUFS" if normalized else "Measured only"
+    goal = None if normalized is False or normalized is None else (-14.0 if normalized is True else float(normalized))
+    target = f"{goal:g} ± 1 LUFS".replace("-", "−") if goal is not None else "Measured only"
     weak = level <= -70
     return [
         ("Integrated loudness", target, "Below gate / too short" if weak else f"{level:.1f} LUFS",
-         "Warn" if weak or (normalized and abs(level + 14) > 1) else "Pass"),
+         "Warn" if weak or (goal is not None and abs(level - goal) > 1) else "Pass"),
         ("True peak", "Below 0 dBTP", "No signal" if tp == -math.inf else f"{tp:.1f} dBTP",
          "Warn" if tp >= 0 or tp == -math.inf else "Pass"),
     ]

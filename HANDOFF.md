@@ -14,6 +14,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
+**P-33 Export Settings kiểu Premiere 2021, xuất an toàn, phụ đề theo In/Out** (`p33_test`). Hộp thoại Source/Output, Source Scaling, crop, ruler, preset, bitrate CBR/VBR 1-2 pass, Effects (LUT, overlay, Limiter, Loudness), Captions sidecar/burn-in, Queue/Export. Ghi qua file tạm, hỏi khi trùng tên, không ghi đè media nguồn. Chưa có SDR Conform, Time Tuner, Publish.
+
 **P-32 Bàn giao dự án** (`p32_test`). Batch, Retry, proxy, preview, cảnh báo font, QC, Project Manager. Scan tối đa 320 px, âm thanh đo trước mã hóa. ProRes 422 giữ một khoảng liên tục mỗi video phù hợp. Chưa có quản lý màu hay trộn đa kênh.
 
 **P-31 Multi-Camera** (`p31_test`). MC có góc độc lập theo đoạn và một nguồn audio master. Hình xem các góc thu nhỏ cập nhật bất đồng bộ. Chưa có audio follows video hay kiểm tra nhiều camera 4K thật.
@@ -24,7 +26,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 **P-28 Nest và Audio Clip Mixer** (`p28_test`). Nest mới có audio liên kết, waveform, Mix con. Crossfade có Alignment. Clip Mixer có FX, preset, một send sau fader và một return stereo. Nest cũ dùng đường trộn cũ. Chưa hỗ trợ nhiều bus hay FX trên bus.
 
-**P-27 Clip Marker và Synchronize** (`p27_test`). M, Scene Edit Detection, Synchronize, Merge Clips, Modify và Make Offline. Waveform so 180 giây đầu trên UI thread. Merge là sequence, kênh tối đa stereo. Field dùng nội suy một trường. Chưa kiểm thử footage interlaced thật.
+**P-27 Clip Marker và Synchronize** (`p27_test`). Waveform so 180 giây đầu trên UI thread; chưa thử footage interlaced thật.
 
 **Chưa làm từ các đợt trên (nêu khi báo cáo):** New Sequence: PAR, fields, color space… chỉ lưu và hiện lại; Project panel chưa khóa bin.
 
@@ -39,7 +41,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-32. Chờ chọn việc mới. Ưu tiên thử dock nhiều màn hình, multicam và kiểm tra gói với footage thật. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
+Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-33. Tiếp theo theo roadmap P33–P52 (`C:\Users\imhyu\Documents\Codex\2026-12-18\c-d-n-c-code-base\outputs\AstroCut-Roadmap-P33-P52.md`): P-34 Editing layout và dock nhiều màn hình. Ưu tiên thử dock nhiều màn hình, multicam và kiểm tra gói với footage thật. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
 
 **Còn mở của đợt C:** schema tham số đầy đủ (nhóm, điều kiện hiển thị, control chuyên biệt EQ/curve/LUT).
 
@@ -48,7 +50,7 @@ Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã tri
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 96 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 97 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

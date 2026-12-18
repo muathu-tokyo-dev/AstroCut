@@ -300,8 +300,9 @@ class PreflightScan(QualityCheck):
                 self.progress.emit("Checking mix, loudness, peaks and silence…")
                 with tempfile.TemporaryDirectory() as folder:
                     wav=str(Path(folder)/"mix.wav")
+                    from .export import loud_target
                     cmd=fu.build_audio_mix_command(pr,wav,folder,start=a,end=b,
-                            loudnorm=-14. if self.st.get("loudnorm") else None)
+                            loudnorm=loud_target(self.st))
                     cmd[cmd.index("pcm_s16le")]="pcm_f32le"
                     self._read(cmd)
                     _,log=self._read([fu.FFMPEG,"-nostdin","-hide_banner","-nostats","-i",wav,
@@ -352,7 +353,7 @@ class PreflightDialog(QDialog):
         d=self.export
         fmt=d.fmt.currentData()
         self.worker=PreflightScan(d.pr,dict(format=fmt,range=d._range(),size=d._size(),fps=d._fps(),
-            audio=fmt in ("wav","mp3") or (fmt!="gif" and d.audio.isChecked()),loudnorm=d.loud.isChecked()))
+            audio=fmt in ("wav","mp3") or (fmt!="gif" and d.audio.isChecked()),loudnorm=d.loud_value()))
         self.worker.completed.connect(self.show_rows)
         self.worker.progress.connect(self.info.setText)
         self.scan.setText("Cancel Scan")

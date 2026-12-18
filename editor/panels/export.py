@@ -6,46 +6,92 @@ import os
 import subprocess
 import time
 
+import numpy as np
 from PyQt6.QtCore import QThread, Qt, QUrl, pyqtSignal
-from PyQt6.QtGui import QColor, QDesktopServices, QPixmap
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
-                             QApplication, QHeaderView, QTreeWidget, QTreeWidgetItem,
-                             QLineEdit, QProgressBar, QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget)
+from PyQt6.QtGui import QColor, QDesktopServices, QImage
+from PyQt6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QApplication, QHeaderView, QTreeWidget,
+                             QTreeWidgetItem, QProgressBar, QPushButton, QScrollArea, QToolButton, QVBoxLayout,
+                             QWidget)
 
+from .. import export_settings as es
 from .. import ffmpeg_utils as fu
-from .. import tempfiles, theme
+from .. import tempfiles
 from ..export_qc import QualityCheck
 from ..model import Project, make_srt
-from ..render import Renderer
+from ..render import Renderer, image_view
 from ..timecode import exact_rate
 
-def _rate_text(r: float) -> str:
-    return f"{r:.3f}".rstrip("0").rstrip(".") if abs(r - round(r)) > 1e-6 else f"{r:g}"
+
+def loud_target(st: dict):
+    """Loudness Normalization target in LUFS, or None. True (older settings) means −14 LUFS."""
+    v = st.get("loudnorm")
+    if v is True:
+        return -14.0
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v)
+    return None
 
 
-def _aspect(w: int, h: int) -> str:
-    a, b = w, h
-    while b:
-        a, b = b, a % b
-    return f"{w // a}:{h // a}" if a and w // a < 100 else f"{w / max(1, h):.2f}:1"
+def _qimage(arr: np.ndarray) -> QImage:
+    """A QImage holding its own copy of a BGRA array."""
+    h, w = arr.shape[:2]
+    img = QImage(w, h, QImage.Format.Format_RGB32)
+    image_view(img)[:] = arr
+    return img
 
 
-def _size_text(n: int) -> str:
-    if n >= 1 << 30:
-        return f"≈ {n / (1 << 30):.2f} GB"
-    if n >= 1 << 20:
-        return f"≈ {n / (1 << 20):.0f} MB"
-    return f"≈ {max(1, n // 1024)} KB"
+class FramePlan:
+    """How one output picture is made from the sequence (shared by export and the dialog's preview)."""
 
+    def __init__(self, pr: Project, st: dict, W: int, H: int):
+        self.pr, self.W, self.H = pr, W, H
+        self.crop = tuple(st.get("crop") or (0, 0, 0, 0))
+        self.mode = st.get("scaling", "fit")
+        if self.mode == "match":
+            self.mode = "fit"
+        self.alpha_only = bool(st.get("alpha_only"))
+        self.keep_alpha = st.get("format") == "mov_prores" and int(st.get("prores", 3)) == 4
+        self.transparent = self.alpha_only or self.keep_alpha
+        mrq = bool(st.get("mrq"))
+        self.direct = es.direct(pr.width, pr.height, self.crop, W, H, self.mode) and not (
+            mrq and (W < pr.width or H < pr.height))
+        self.rw, self.rh, _ = es.render_size(pr.width, pr.height, self.crop, W, H, self.mode, mrq)
+        fx = st.get("effects") or {}
+        self.fx = fx
+        self.lut = (fx.get("lut") or {}) if (fx.get("lut") or {}).get("on") else None
+        self.overlays = any((fx.get(k) or {}).get("on") for k in ("image", "name", "timecode"))
+        self.ctx = {"seq_name": pr.seq_name, "out_name": os.path.basename(st.get("out", "")), "clock": pr.clock,
+                    "start": st.get("range", (0.0, 0.0))[0]}
+        self.plain = self.direct and not (self.lut or self.overlays or self.transparent)
 
-PRESETS = [
-    ("Match Sequence", None),
-    ("YouTube 1080p HD (1920×1080)", (1920, 1080)),
-    ("YouTube 2160p 4K (3840×2160)", (3840, 2160)),
-    ("YouTube 720p HD (1280×720)", (1280, 720)),
-    ("Vertical – Shorts / TikTok (1080×1920)", (1080, 1920)),
-    ("Square – Instagram (1080×1080)", (1080, 1080)),
-]
+    def picture(self, rend: Renderer, t: float) -> np.ndarray:
+        """The output picture at sequence time t (BGRA, W×H). The plain case returns the renderer's canvas."""
+        pr, W, H = self.pr, self.W, self.H
+        if self.direct:
+            img, arr = rend.render(pr, t, W, H, transparent=self.transparent)
+        else:
+            img, arr = rend.render(pr, t, self.rw, self.rh, transparent=self.transparent)
+        if self.transparent:
+            arr = image_view(img.convertToFormat(QImage.Format.Format_ARGB32)).copy()
+        if self.plain:
+            self._keep = img      # arr views this image's pixels: it must outlive the call
+            return arr
+        out = arr.copy() if self.direct else es.compose(arr, pr.width, pr.height, self.crop, W, H, self.mode)
+        if self.alpha_only:
+            out[:, :, :3] = out[:, :, 3:4]
+            out[:, :, 3] = 255
+        elif self.lut:
+            es.apply_lut(out, self.lut.get("path", ""), self.lut.get("intensity", 100) / 100)
+        if self.overlays:
+            # QPainter draws into an image that owns its pixels, then they are copied back
+            img = QImage(W, H, QImage.Format.Format_ARGB32 if self.keep_alpha else QImage.Format.Format_RGB32)
+            view = image_view(img)
+            view[:] = out
+            es.draw_effects(img, self.fx, self.ctx, t)
+            out = np.array(view)
+            if not self.keep_alpha:
+                out[:, :, 3] = 255
+        return out
 
 
 class ExportJob(QThread):
@@ -61,55 +107,126 @@ class ExportJob(QThread):
     def cancel(self):
         self.cancelled = True
 
+    def _opts(self, st: dict, video: bool) -> dict:
+        o = {"video": video, "metadata": st.get("metadata") or {}}
+        for k in ("rate", "profile", "level", "keyint", "channels", "bits", "prores"):
+            if st.get(k) not in (None, "", 0):
+                o[k] = st[k]
+        if st.get("comments"):
+            o["metadata"] = dict(o["metadata"], comment=st["comments"])
+        return o
+
     def run(self):
         st = self.st
         pr = Project.from_dict(self.pd)
         work = tempfiles.make("export")
-        out = st["out"]
+        final = st["out"]
         fmt = st["format"]
         a, b = st["range"]
+        tmp = es.temp_output(final)
+        tmp_srt = ""
+        legacy = "captions" not in st          # Batch / older settings: captions drawn, .srt when asked
+        captions = st.get("captions") or ("sidecar" if st.get("srt") else "none")
         try:
-            audio = fmt in ("mp3", "wav") or (fmt != "gif" and st.get("audio", True))
+            video = fmt in es.VIDEO_FORMATS and st.get("video", True) is not False
+            audio = fmt in es.AUDIO_ONLY or (fmt != "gif" and st.get("audio", True))
+            if not video and not audio:
+                raise RuntimeError("Nothing to export: turn on Export Video or Export Audio.")
             wav = os.path.join(work, "mix.wav") if audio else ""
             if audio:
                 self.progress.emit(0.0, "Mixing audio…")
-                r = fu.run(fu.build_audio_mix_command(pr, wav, work, start=a, end=b,
-                                                      loudnorm=-14.0 if st.get("loudnorm") else None))
+                r = fu.run(fu.build_audio_mix_command(pr, wav, work, start=a, end=b, loudnorm=loud_target(st)))
                 if r.returncode != 0:
                     raise RuntimeError("Audio mix error:\n" + r.stderr.decode("utf-8", "ignore")[-800:])
-            if fmt in ("mp3", "wav"):
+                if self.cancelled:
+                    raise InterruptedError()
+            opts = self._opts(st, video)
+            if not video:
                 self.progress.emit(0.5, "Encoding audio…")
-                r = fu.run(fu.encode_command(fmt, 0, 0, pr.fps, out, wav, arate=st.get("arate", 48000)))
+                r = fu.run(fu.encode_command(fmt, 0, 0, pr.fps, tmp, wav, abitrate=st.get("abitrate", 320),
+                                             arate=st.get("arate", 48000), opts=opts if "captions" in st else None))
                 if r.returncode != 0:
                     raise RuntimeError(r.stderr.decode("utf-8", "ignore")[-800:])
-                self.done.emit(True, out)
-                return
-            W, H = st["size"]
-            fps = exact_rate(float(st.get("fps") or pr.rate))        # Frame Rate: the sequence's (exact) or another one
-            n = max(1, int(math.ceil((b - a) * fps - 1e-6)))
-            cmd = fu.encode_command(fmt, W, H, fps, out, wav, crf=st["crf"], preset=st["preset"], hw=st["hw"] or "",
-                                    abitrate=st.get("abitrate", 320), arate=st.get("arate", 48000))
-            if (fmt in ("mp4_h264", "mp4_hevc", "mov_prores") and fps == pr.clock.fps
-                    and (pr.clock.start or pr.clock.drop or a > 0)):
-                cmd[-1:-1] = ["-timecode", pr.clock.label(pr.clock.start + pr.clock.frame(a))]
-            err_path = os.path.join(work, "encoder_log.txt")
+            else:
+                if not legacy and captions != "burn":
+                    es.hide_captions(pr)
+                self._encode(pr, st, fmt, a, b, wav, tmp, work, opts)
+            if captions in ("sidecar",) or (legacy and st.get("srt")):
+                items = es.caption_cues(pr if legacy else Project.from_dict(self.pd), a, b)
+                if items:
+                    tmp_srt = es.temp_output(es.sidecar_path(final))
+                    with open(tmp_srt, "w", encoding="utf-8") as f:
+                        f.write(make_srt(items))
+            if self.cancelled:
+                raise InterruptedError()
+            pairs = [(tmp, final)] + ([(tmp_srt, es.sidecar_path(final))] if tmp_srt else [])
+            dests = es.finalize(pairs, bool(st.get("replace")), srt=bool(tmp_srt))
+            self.done.emit(True, dests[0])
+        except InterruptedError:
+            self.done.emit(False, "Cancelled")
+        except BrokenPipeError:
+            self.done.emit(False, "FFmpeg stopped unexpectedly (check the encoder / disk).")
+        except Exception as ex:
+            self.done.emit(False, str(ex))
+        finally:
+            es.discard(tmp, tmp_srt)          # never the destination: it is only touched by finalize
+            tempfiles.remove(work)
+
+    def _encode(self, pr, st, fmt, a, b, wav, tmp, work, opts):
+        W, H = st["size"]
+        fps = exact_rate(float(st.get("fps") or pr.rate))  # Frame Rate: the sequence's (exact) or another one
+        seq_fps = pr.clock.fps
+        interp = st.get("interp", "sampling")
+        optical = interp == "optical" and abs(fps - seq_fps) > 1e-6 and fmt != "gif"
+        in_fps = seq_fps if optical else fps
+        vf = []
+        if optical:
+            vf.append(f"minterpolate=fps={fu.rate_arg(fps)}:mi_mode=mci")
+        lim = (st.get("effects") or {}).get("limiter") or {}
+        if lim.get("on"):
+            vf.append(es.limiter_filter(lim))
+        if vf:
+            opts["vf"] = vf
+        times = list(es.seq_frame_times(a, b, in_fps, seq_fps, "sampling" if optical else interp))
+        n = len(times)
+        plan = FramePlan(pr, st, W, H)
+        rate = st.get("rate")
+        passes = [1, 2] if rate and rate[0] == "vbr2" and fmt in es.BITRATE_FORMATS else [0]
+        log = os.path.join(work, "pass")
+        pix = fu.input_pix_fmt(fmt)
+        for k, p in enumerate(passes):
+            o = dict(opts, **({"pass": (p, log)} if p else {}))
+            cmd = fu.encode_command(fmt, W, H, in_fps, tmp, wav, crf=st.get("crf", 19), preset=st.get("preset", "medium"),
+                                    hw=st.get("hw") or "", abitrate=st.get("abitrate", 320),
+                                    arate=st.get("arate", 48000), opts=o)
+            if p != 1 and fmt in ("mp4_h264", "mp4_hevc", "mov_prores"):
+                tc = st.get("start_tc") or ""
+                if not tc and fps == pr.clock.fps and (pr.clock.start or pr.clock.drop or a > 0):
+                    tc = pr.clock.label(pr.clock.start + pr.clock.frame(a))
+                if tc:
+                    cmd[-1:-1] = ["-timecode", tc]
+            err_path = os.path.join(work, f"encoder_log{k}.txt")
             errf = open(err_path, "wb")     # a file, not a pipe: an encoder that prints a lot can never block
-            pix = fu.input_pix_fmt(fmt)
             # a pipe holding a few frames: the encoder works while the next frame is drawn
-            proc = fu.popen_in(cmd, max(16 << 20, W * H * 4 * 3), stderr=errf, stdout=subprocess.DEVNULL)
+            proc = fu.popen_in(cmd, max(16 << 20, W * H * 4 * 3), stderr=errf, stdout=subprocess.DEVNULL,
+                               cwd=work)
             rend = Renderer(export=True)
             t_start = time.time()
+            label = f"Pass {k + 1} of {len(passes)} • " if len(passes) > 1 else ""
             try:
-                for i in range(n):
+                for i, (t0, t1, w) in enumerate(times):
                     if self.cancelled:
                         raise InterruptedError()
-                    t = a + i / fps
-                    _, arr = rend.render(pr, t, W, H)
+                    arr = plan.picture(rend, t0)
+                    if w > 1e-3:
+                        first = np.array(arr)
+                        arr = es.frame_blend(first, plan.picture(rend, t1), w)
                     proc.stdin.write(fu.frame_bytes(arr, pix))
                     if i % 5 == 0:
                         el = time.time() - t_start
                         eta = el / (i + 1) * (n - i - 1)
-                        self.progress.emit((i + 1) / n, f"Frame {i + 1}/{n} • about {int(eta // 60)}:{int(eta % 60):02d}")
+                        self.progress.emit((k + (i + 1) / n) / len(passes),
+                                           f"{label}Frame {i + 1}/{n} • about {int(eta // 60)}:{int(eta % 60):02d}")
                 proc.stdin.close()
                 code = proc.wait()
             finally:
@@ -126,280 +243,6 @@ class ExportJob(QThread):
                 with open(err_path, "rb") as f:
                     err = f.read().decode("utf-8", "ignore")
                 raise RuntimeError("FFmpeg error:\n" + err[-1000:])
-            if st.get("srt"):
-                caps = sorted((c for c in pr.clips if pr.track(c.track_id) and pr.track(c.track_id).kind == "caption"),
-                              key=lambda c: c.start)
-                items = [(max(0.0, c.start - a), c.end - a, c.text) for c in caps if c.end > a and c.start < b]
-                if items:
-                    with open(os.path.splitext(out)[0] + ".srt", "w", encoding="utf-8") as f:
-                        f.write(make_srt(items))
-            self.done.emit(True, out)
-        except InterruptedError:
-            try:
-                os.remove(out)
-            except OSError:
-                pass
-            self.done.emit(False, "Cancelled")
-        except BrokenPipeError:
-            self.done.emit(False, "FFmpeg stopped unexpectedly (check the encoder / disk).")
-        except Exception as ex:
-            self.done.emit(False, str(ex))
-        finally:
-            tempfiles.remove(work)
-
-
-class ExportDialog(QDialog):
-    queued = pyqtSignal(dict)
-
-    def __init__(self, project: Project, default_dir: str, base: str, preview: QPixmap | None, parent=None):
-        super().__init__(parent)
-        self.pr = project
-        self.setWindowTitle("Export Settings")
-        self.setMinimumWidth(900)
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(16, 14, 16, 14)
-        outer.setSpacing(12)
-        h = QHBoxLayout()
-        h.setSpacing(18)
-        outer.addLayout(h, 1)
-
-        # ---- left: output preview + summary
-        prev_col = QVBoxLayout()
-        prev_col.setSpacing(8)
-        h.addLayout(prev_col, 5)
-        tab = QLabel("Output")
-        tab.setObjectName("PanelTitleLabel")
-        prev_col.addWidget(tab, 0, Qt.AlignmentFlag.AlignLeft)
-        prev = QLabel()
-        prev.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        prev.setStyleSheet("background:#111111; border-radius:4px;")
-        prev.setMinimumSize(380, 214)
-        if preview is not None:
-            prev.setPixmap(preview.scaled(420, 420, Qt.AspectRatioMode.KeepAspectRatio,
-                                          Qt.TransformationMode.SmoothTransformation))
-        prev_col.addWidget(prev)
-        sum_title = QLabel("Summary")
-        sum_title.setObjectName("SectionTitle")
-        prev_col.addSpacing(4)
-        prev_col.addWidget(sum_title)
-        self.summary = QLabel("")
-        self.summary.setObjectName("Dim")
-        self.summary.setWordWrap(True)
-        prev_col.addWidget(self.summary)
-        self.qc = QCheckBox("Check output after export")
-        self.qc.setChecked(True)
-        self.qc.setToolTip("Verify duration and streams, then measure loudness and true peak. "
-                           "View the report in Export Queue. The file is never modified.")
-        prev_col.addWidget(self.qc)
-        prev_col.addStretch(1)
-
-        # ---- right: settings
-        left = QVBoxLayout()
-        left.setSpacing(8)
-        h.addLayout(left, 6)
-        head = QLabel("Export Settings")
-        head.setObjectName("SectionTitle")
-        left.addWidget(head)
-        f = QFormLayout()
-        f.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        f.setHorizontalSpacing(12)
-        f.setVerticalSpacing(8)
-        left.addLayout(f)
-        self.fmt = QComboBox()
-        for k, (name, ext) in fu.FORMATS.items():
-            self.fmt.addItem(name, k)
-        f.addRow("Format", self.fmt)
-        self.preset = QComboBox()
-        for name, size in PRESETS:
-            self.preset.addItem(name, size)
-        f.addRow("Preset", self.preset)
-        row = QHBoxLayout()
-        self.path = QLineEdit(os.path.join(default_dir, base + ".mp4"))
-        b = QToolButton()
-        b.setIcon(theme.icon("folder", 18, "#c0c0c0"))
-        b.setToolTip("Choose where to save")
-        b.setFixedSize(30, 28)
-        b.clicked.connect(self._browse)
-        row.addWidget(self.path)
-        row.addWidget(b)
-        f.addRow("Output Name", row)
-        self.range = QComboBox()
-        self.range.addItem("Entire Sequence", "all")
-        if project.in_point >= 0 or project.out_point >= 0:
-            self.range.addItem("Sequence In/Out", "io")
-            self.range.setCurrentIndex(1)
-        f.addRow("Source Range", self.range)
-        self.quality = QComboBox()
-        for name, crf in (("Maximum", 16), ("High – recommended for YouTube", 19), ("Medium", 23), ("Low", 28)):
-            self.quality.addItem(name, crf)
-        self.quality.setCurrentIndex(1)
-        f.addRow("Quality", self.quality)
-        self.speed = QComboBox()
-        for name, pr_ in (("Fast", "veryfast"), ("Balanced", "medium"), ("Slow – best compression", "slow")):
-            self.speed.addItem(name, pr_)
-        self.speed.setCurrentIndex(1)
-        f.addRow("Encoding Speed", self.speed)
-        self.fps = QComboBox()
-        self.fps.addItem(f"Match Sequence ({_rate_text(project.rate)} fps)", 0.0)
-        for r in (23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0):
-            self.fps.addItem(f"{_rate_text(r)} fps", r)
-        f.addRow("Frame Rate", self.fps)
-        self.hw = QComboBox()
-        self.hw.addItem("Software Encoding (CPU)", "")
-        for enc in fu.available_encoders():      # only the ones that really work here
-            if enc.startswith("h264_"):
-                self.hw.addItem({"nvenc": "NVIDIA NVENC", "qsv": "Intel Quick Sync", "amf": "AMD AMF"}[enc.split("_")[1]]
-                                + " (GPU)", enc)
-        if self.hw.count() > 1:     # like Premiere: hardware encoding when the computer has it (about 2× faster)
-            self.hw.setCurrentIndex(1)
-        f.addRow("Hardware Encoding", self.hw)
-        self.abitrate = QComboBox()
-        for k in (128, 192, 256, 320):
-            self.abitrate.addItem(f"AAC {k} kbps", k)
-        self.abitrate.setCurrentIndex(3)
-        f.addRow("Audio Bitrate", self.abitrate)
-        self.arate = QComboBox()
-        for k in (48000, 44100):
-            self.arate.addItem(f"{k} Hz", k)
-        sr = int(project.settings.get("sample_rate", 48000))
-        self.arate.setCurrentIndex(max(0, self.arate.findData(sr)))
-        f.addRow("Sample Rate", self.arate)
-        self.audio = QCheckBox("Export Audio (off: video only, no sound track)")
-        self.audio.setChecked(True)
-        f.addRow("", self.audio)
-        self.loud = QCheckBox("Normalize loudness to −14 LUFS (YouTube standard)")
-        f.addRow("", self.loud)
-        self.srt = QCheckBox("Export a sidecar .srt file (from the caption track)")
-        self.srt.setChecked(True)
-        f.addRow("", self.srt)
-        left.addStretch(1)
-
-        line = QWidget()
-        line.setFixedHeight(1)
-        line.setStyleSheet("background:#343434;")
-        outer.addWidget(line)
-        btns = QHBoxLayout()
-        btns.addStretch(1)
-        cancel = QPushButton("Cancel")
-        cancel.setMinimumWidth(90)
-        cancel.clicked.connect(self.reject)
-        from .delivery import preflight
-        self.warnings = preflight(project)
-        check = QPushButton(f"Preflight  ·  {len(self.warnings)} warning(s)" if self.warnings else "Preflight  ·  Ready")
-        check.setToolTip("\n".join(self.warnings))
-        check.clicked.connect(self.report)
-        btns.addWidget(check)
-        go = QPushButton("Export")
-        go.setObjectName("Primary")
-        go.setMinimumWidth(110)
-        go.setDefault(True)
-        go.clicked.connect(self._go)
-        btns.addWidget(cancel)
-        btns.addWidget(go)
-        outer.addLayout(btns)
-        for w in (self.fmt, self.preset, self.range, self.hw, self.quality, self.fps, self.abitrate, self.arate,
-                  self.speed):
-            w.currentIndexChanged.connect(self._update)
-        self.audio.toggled.connect(self._update)
-        self._update()
-
-    def _size(self):
-        size = self.preset.currentData()
-        W, H = size if size else (self.pr.width, self.pr.height)
-        return W // 2 * 2, H // 2 * 2
-
-    def _range(self):
-        d = self.pr.duration()
-        if self.range.currentData() == "io":
-            a = max(0.0, self.pr.in_point)
-            b = self.pr.out_point if self.pr.out_point > a else d
-            return a, min(b, d) if d > a else b
-        return 0.0, d
-
-    def _update(self):
-        fmt = self.fmt.currentData()
-        ext = fu.FORMATS[fmt][1]
-        p = os.path.splitext(self.path.text())[0] + ext
-        self.path.setText(p)
-        video = fmt not in ("mp3", "wav")
-        for w in (self.preset, self.quality, self.speed, self.fps):
-            w.setEnabled(video)
-        self.hw.setEnabled(fmt in ("mp4_h264", "mp4_hevc"))
-        self.speed.setEnabled(video and not (self.hw.isEnabled() and self.hw.currentData()))
-        self.audio.setEnabled(fmt in ("mp4_h264", "mp4_hevc", "mov_prores"))
-        sound = fmt in ("mp3", "wav") or (self.audio.isEnabled() and self.audio.isChecked())
-        self.abitrate.setEnabled(fmt in ("mp4_h264", "mp4_hevc") and sound)
-        self.arate.setEnabled(sound)
-        self.loud.setEnabled(sound)
-        a, b = self._range()
-        W, H = self._size()
-        fps = self._fps()
-        dur = max(0.0, b - a)
-        hw = self.hw.currentData() if self.hw.isEnabled() else ""
-        codec = {"mp4_h264": "H.264", "mp4_hevc": "H.265 (HEVC)", "mov_prores": "Apple ProRes 422 HQ",
-                 "gif": "GIF"}.get(fmt, "")
-        enc = (" — " + self.hw.currentText().replace(" (GPU)", "") + " hardware") if hw else (
-            " — software" if fmt in ("mp4_h264", "mp4_hevc") else "")
-        audio = {"mp3": "MP3 320 kbps", "wav": "Uncompressed PCM 16 bit", "mov_prores": "Uncompressed PCM 16 bit",
-                 "gif": "none"}.get(fmt, f"AAC {self.abitrate.currentData()} kbps")
-        size = fu.estimate_size(fmt, W, H, fps, dur, self.quality.currentData(),
-                                self.abitrate.currentData() if sound else 0)
-        lines = [f"Output: {os.path.basename(p)}"]
-        if video:
-            lines.append(f"Video: {W}×{H} ({_aspect(W, H)}), {_rate_text(fps)} fps, Progressive, {codec}{enc}"
-                         + (f", quality {self.quality.currentText().split(' –')[0]}" if fmt != "gif" else ""))
-        if not sound:
-            audio = "none"
-        lines.append(f"Audio: {audio}" + ("" if audio == "none" else f", {self.arate.currentData()} Hz, Stereo"))
-        lines.append(f"Source: {self.range.currentText()}, start {self.pr.clock.show(a)}, duration {self.pr.clock.show(dur, duration=True)}")
-        lines.append(f"Estimated File Size: {_size_text(size)}" + (" (depends on the picture)"
-                                                                  if fmt in ("mp4_h264", "mp4_hevc", "gif") else ""))
-        lines.append("You can keep editing while exporting.")
-        self.summary.setText("\n".join(lines))
-        self.estimated = size
-
-    def _fps(self) -> float:
-        return float(self.fps.currentData() or self.pr.rate)
-
-    def _browse(self):
-        fmt = self.fmt.currentData()
-        ext = fu.FORMATS[fmt][1]
-        p, _ = QFileDialog.getSaveFileName(self, "Save As", self.path.text(), f"*{ext}")
-        if p:
-            if not p.lower().endswith(ext):
-                p += ext
-            self.path.setText(p)
-
-    def report(self):
-        from .delivery import PreflightDialog
-        report=PreflightDialog(self)
-        report.exec()
-        report.deleteLater()
-
-    def _go(self):
-        from PyQt6.QtWidgets import QMessageBox
-        issues=[x for x in self.warnings if not x.startswith("Media Offline")]
-        if issues and QMessageBox.question(self,"Preflight","\n".join(issues[:10])+"\n\nExport anyway?") != QMessageBox.StandardButton.Yes:
-            return
-        out = self.path.text().strip()
-        if not out:
-            return
-        os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
-        fmt = self.fmt.currentData()
-        hw = self.hw.currentData() if fmt in ("mp4_h264", "mp4_hevc") else ""
-        if hw and fmt == "mp4_hevc":
-            hw = hw.replace("h264", "hevc")
-        elif hw and fmt == "mp4_h264":
-            hw = hw.replace("hevc", "h264")
-        a, b = self._range()
-        if b - a <= 0:
-            return
-        self.queued.emit({"out": out, "format": fmt, "size": self._size(), "crf": self.quality.currentData(),
-                          "preset": self.speed.currentData(), "hw": hw, "range": (a, b),
-                          "loudnorm": self.loud.isChecked(), "srt": self.srt.isChecked(), "fps": self._fps(),
-                          "qc": self.qc.isChecked(), "abitrate": self.abitrate.currentData(), "arate": self.arate.currentData(),
-                          "audio": fmt in ("mp3", "wav") or (self.audio.isEnabled() and self.audio.isChecked())})
-        self.accept()
 
 
 QC_COLORS = {"Pass": "#70cf97", "Warn": "#ffc361", "Fail": "#ff8585"}
@@ -536,6 +379,7 @@ class QCControls(QWidget):
 class ExportQueue(QScrollArea):
     """Hàng đợi xuất (giống Adobe Media Encoder): chạy nền, xem tiến độ, hủy."""
     status = pyqtSignal(str)
+    exported = pyqtSignal(dict)       # a finished output (settings["out"] = the file really written)
 
     def __init__(self):
         super().__init__()
@@ -559,11 +403,14 @@ class ExportQueue(QScrollArea):
     def retry(self, job):
         from .delivery import unique_output
         settings=dict(job.st)
+        settings.pop("replace", None)      # a retry never replaces a file, not even one the user allowed before
         used = {os.path.abspath(j.st["out"]).casefold() for j in self.jobs if j is not job}
         settings["out"]=unique_output(settings["out"],used)
         self.add(Project.from_dict(job.pd),settings)
 
-    def add(self, project: Project, settings: dict):
+    def add(self, project: Project, settings: dict, finished_out: str = ""):
+        """Queue an export. finished_out: an export already written (the dialog's Export button): the row
+        only shows it and runs Quality Check."""
         self.empty.hide()
         row = QWidget()
         row.setObjectName("QueueRow")
@@ -599,9 +446,19 @@ class ExportQueue(QScrollArea):
         def finished(ok, msg):
             cancel.setEnabled(False)
             if ok:
+                if os.path.abspath(msg) != os.path.abspath(settings["out"]):
+                    info_note = f" (saved as {os.path.basename(msg)}: the name was taken)"
+                else:
+                    info_note = ""
+                settings["out"] = msg
+                job.st["out"] = msg
+                name.setText(f"<b>{os.path.basename(msg)}</b>")
+                qc.path = os.path.abspath(msg)
+                qc.settings["out"] = qc.path
                 bar.setValue(1000)
-                info.setText("✔ Done")
+                info.setText("✔ Done" + info_note)
                 qc.show()
+                self.exported.emit(dict(settings))
                 if settings.get("qc", True) and not job.cancelled:
                     qc.start(automatic=True)
                 self.status.emit(f"Export complete: {os.path.basename(msg)}")
@@ -626,6 +483,9 @@ class ExportQueue(QScrollArea):
         job.done.connect(finished)
         cancel.clicked.connect(stop)
         self.jobs.append(job)
+        if finished_out:
+            finished(True, finished_out)
+            return
         self.enqueue(job)
 
     def enqueue(self, job, first=False):
@@ -656,3 +516,6 @@ class ExportQueue(QScrollArea):
         if self.active:
             self.active.cancel()
             self.active.wait(3000)
+
+
+from .export_dialog import EncodingDialog, ExportDialog  # noqa: E402  (the dialog imports this module lazily)

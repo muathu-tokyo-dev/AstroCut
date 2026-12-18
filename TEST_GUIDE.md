@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (96 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (97 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -71,6 +71,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | graph | Đổi chiều cao từng graph, Esc, chỉnh giá trị và tốc độ không đổi thời gian, số đọc, retime, tay nắm dốc, tốc độ âm, Hold và panel hẹp |
 | | p23a | Trim Mode, hai frame nguồn, Shift+T, Ripple/Rolling, Ctrl, kéo, Esc, linked A/V, Sync Lock, undo/redo, lưu mở |
 | | p32 | Preflight, missing fonts, proxy detach, batch and retry, ProRes handles and relink |
+| | p33 | Export Settings kiểu Premiere 2021 (Source/Output, Source Scaling, crop, ruler, preset, bitrate, Summary, Effects), lệnh VBR/CBR/2-pass, ProRes, PCM 24, audio-only, phụ đề cắt theo [In,Out), sidecar/burn-in, ghi qua file tạm (Cancel/lỗi encoder/lỗi .srt/file xuất hiện giữa chừng), xung đột tên, Retry, Export ngay + Import into project |
 | | p31 | Multi-camera source, live cut, switch, continuous master, undo and export |
 | | p30 | Custom workspaces, detached dock recovery, graphics layers, group, paragraph, Pen |
 | | p29 | Program handles, mask, tracking, Levels, wipe and preview/export parity |

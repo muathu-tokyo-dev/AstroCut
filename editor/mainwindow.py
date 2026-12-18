@@ -26,7 +26,7 @@ from .model import (DEFAULT_STILL, MASK_DEFAULT, MIN_CLIP, TIMED_KINDS, TRANSITI
 from .panels.audio_panels import AudioMeter, AudioMixer, EssentialSound
 from .panels.color_fx import EffectsPanel, LumetriPanel, ScopesPanel
 from .panels.effect_controls import EffectControls
-from .panels.export import ExportDialog, ExportQueue
+from .panels.export import EncodingDialog, ExportDialog, ExportJob, ExportQueue
 from .panels.monitors import ProgramMonitor, SourceMonitor
 from .panels.monitor_controls import range_duration
 from .panels.project_panel import Assets, ProjectPanel
@@ -1165,6 +1165,7 @@ class MainWindow(QMainWindow):
         self.captions.transcribe.connect(lambda: self.transcribe("captions"))
         self.text_panel.transcribe.connect(lambda: self.transcribe("text"))
         self.queue.status.connect(lambda m: self.statusBar().showMessage(m, 8000))
+        self.queue.exported.connect(self._exported)
         for d in self.docks.values():
             for signal in (d.visibilityChanged, d.dockLocationChanged, d.topLevelChanged):
                 signal.connect(lambda _: self._titles_timer.start(0))
@@ -3053,9 +3054,32 @@ class MainWindow(QMainWindow):
         base = os.path.splitext(os.path.basename(self.s.path))[0] if self.s.path else "video"
         folder = self.settings.value("export_dir", os.path.join(os.path.expanduser("~"), "Videos"))
         pm = QPixmap.fromImage(self.program.view.image) if self.program.view.image is not None else None
-        d = ExportDialog(self.s.project, folder, base, pm, self)
+        d = ExportDialog(self.s.project, folder, base, pm, self, playhead=self.s.playhead, settings=self.settings,
+                         reserved=self.queue.reserved())
         d.queued.connect(self._queue_export)
+        d.export_now.connect(self._export_now)
         d.exec()
+        d.deleteLater()
+
+    def _export_now(self, settings):
+        """The Export button: encode now in a modal "Encoding" window (Premiere), then list the file in the
+        Export Queue panel (Quality Check, Open Folder)."""
+        self.settings.setValue("export_dir", os.path.dirname(settings["out"]))
+        project = self.s.project
+        job = ExportJob(project.to_dict(), settings)
+        ok, msg = EncodingDialog(job, project.seq_name, self).run()
+        if ok:
+            self.queue.add(project, settings, finished_out=msg)
+            self.statusBar().showMessage(f"Export complete: {os.path.basename(msg)}", 6000)
+        elif msg == "Cancelled":
+            self.statusBar().showMessage("Export cancelled", 5000)
+        else:
+            QMessageBox.warning(self, "Export Media", msg[:1500])
+
+    def _exported(self, settings):
+        """Import into project (Export Settings option) once the file exists."""
+        if settings.get("import") and os.path.isfile(settings["out"]):
+            self.s.import_files([settings["out"]])
 
     def _queue_export(self, settings):
         self.settings.setValue("export_dir", os.path.dirname(settings["out"]))

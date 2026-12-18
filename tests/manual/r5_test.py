@@ -75,7 +75,8 @@ orig_encode = fu.encode_command
 results = []
 for fail in (False, True):
     dst = os.path.join(work, f"chatty_{int(fail)}.mp4")
-    fu.encode_command = lambda *a, **k: [sys.executable, chatty, dst, "1" if fail else "0"]
+    # the 5th argument is where the export writes (a temporary file next to dst since P-33)
+    fu.encode_command = lambda *a, **k: [sys.executable, chatty, a[4], "1" if fail else "0"]
     job = export_mod.ExportJob(p.to_dict(), {"out": dst, "format": "mp4_h264", "range": (0.0, 3.0),
                                              "size": (640, 360), "crf": 23, "preset": "fast", "hw": False})
     res = []
