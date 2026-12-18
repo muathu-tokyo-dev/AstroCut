@@ -909,16 +909,17 @@ class Session(QObject):
         edited = set(edited)
         return {t.id for t in pr.tracks if not t.locked and (t.id in edited or t.sync_lock)}
 
-    def ripple_insert_space(self, t: float, dur: float, track_ids=None):
+    def ripple_insert_space(self, t: float, dur: float, track_ids=None, *, ignore=()):
         """Đẩy clip từ thời điểm t về sau một khoảng dur (chèn) trên track được sửa và track bật sync lock."""
         moving = self.ripple_tracks(track_ids)
+        links = {}
         for c in list(self.project.clips):
-            if c.track_id not in moving:
+            if c.id in ignore or c.track_id not in moving:
                 continue
             if c.start >= t - 1e-6:
                 c.start += dur
             elif c.end > t + 1e-6:
-                right = self._split_clip(c, t)
+                right = self._split_clip(c, t, links)
                 right.start += dur
 
     # ------------------------------------------------ cắt / xóa

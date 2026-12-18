@@ -978,6 +978,12 @@ class EffectControls(QWidget):
             aud = c if c.kind == "audio" else self._linked_audio(c)
             self._aclip = aud.id if aud is not None and aud is not c else None
         if c is None:
+            editor = getattr(getattr(self.ctl, "timeline", None), "transitions", None)
+            if editor and (target := editor.current()):
+                self.head.setText(editor.title(target, editor.selected[1]))
+                editor.controls(v)
+                self._building = False
+                return
             self.head.setText("")
             lab = QLabel("(no clip selected)\n\nSelect a clip in the timeline to edit\nmotion, opacity, volume and keyframes.")
             lab.setObjectName("Dim")
@@ -1079,7 +1085,7 @@ class EffectControls(QWidget):
                     k = cb.currentData()
                     for cc in self.s.selected_clips():
                         if cc.kind != "audio":
-                            setattr(cc, attr, {"type": k, "dur": sp.value()} if k else None)
+                            setattr(cc, attr, dict(getattr(cc, attr) or {}, type=k, dur=sp.value()) if k else None)
                     self.s.live()
                 cb.currentIndexChanged.connect(on)
                 sp.valueChanged.connect(on)

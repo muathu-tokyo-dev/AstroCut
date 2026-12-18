@@ -364,6 +364,114 @@ adj = w.new_item("adjust")
 check(adj.kind == "adjust" and not adj.lumetri and not adj.effects,
       f"new Adjustment Layer is empty (no color change) ({adj.lumetri})")
 
+# --- 12. Direct transition edits on the timeline. Keep both clips anchored.
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QInputDialog
+from editor.model import Project
+from editor.render import transition_mods, visible_span
+from editor.transition_editor import CutDiagram
+from unittest.mock import patch
+
+s.new_sequence()
+s.import_files([sample])
+first = s.place_media(sample, 0, None, 1, 4)
+second = s.place_media(sample, 3, None, 2, 5)
+a_id, b_id = [next(x.id for x in group if x.kind == "video") for group in (first, second)]
+aud_id = next(x.id for x in second if x.kind == "audio")
+vA, vB = pr().clip(a_id), pr().clip(b_id)
+vB.trans_in = {"type": "cross", "dur": 1.0}
+pr().clip(aud_id).audio_fade_in = 1.0
+s.structure()
+s.set_tool("select")
+cv.pps, cv.offset = 90, 0
+pump()
+ed = cv.transitions
+def block(cid):
+    c = pr().clip(cid)
+    ty, h = next((y, h) for tr, y, h in cv.rows() if tr.id == c.track_id)
+    return ed.block(c, "in", ty, h)
+def gesture(cid, edge, dx, release=True):
+    r = block(cid)
+    x = {"left": r.left()+1, "body": r.center().x(), "right": r.right()-1}[edge]
+    y = r.center().y()
+    drag(cv, [(x, y), (x + dx, y)], release=release)
+
+check(visible_span(pr(), vA)[1] == 3.5 and visible_span(pr(), vB)[0] == 2.5,
+      "old projects centre dissolves")
+r = block(b_id)
+click(cv, r.left()+10, r.center().y())
+check(ed.current() is vB and not s.selected and w.effect_controls.head.text() == "Cross Dissolve",
+      "click outgoing half selects incoming transition, not clips")
+view = next(x for x in w.effect_controls.findChildren(CutDiagram) if x.isVisible())
+QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=view.rect().center())
+check(abs(s.playhead-3) <= 1/pr().fps, "A/B diagram seeks to edit point")
+gesture(b_id, "body", 45)
+check(visible_span(pr(), vB)[0] == 3 and visible_span(pr(), vA)[1] == 4
+      and abs(transition_mods(pr(), vB, 3.25)[1].opacity - 0.25) < 1e-5,
+      "Start at Cut changes actual render timing")
+gesture(b_id, "left", -45)
+check(abs(vB.trans_in["dur"] - 1.5) < 1e-6 and visible_span(pr(), vA)[1] == 4, "resize left keeps end")
+gesture(b_id, "right", -45)
+check(vB.trans_in["dur"] == 1 and visible_span(pr(), vB)[0] == 2.5, "resize right keeps start")
+gesture(b_id, "body", -45)
+check(visible_span(pr(), vA)[1] == 3 and visible_span(pr(), vB)[0] == 2, "End at Cut")
+check((vA.start, vA.end, vB.start, vB.end) == (0, 3, 3, 6), "clip boundaries unchanged")
+file = os.path.join(out, "aligned.hcproj")
+pr().save(file)
+saved = Project.load(file)
+check(visible_span(saved, saved.clip(b_id))[0] == 2, "custom timing survives save/load")
+gesture(b_id, "body", 24, release=False)
+QTest.keyClick(cv, Qt.Key.Key_Escape)
+check(visible_span(pr(), vB)[0] == 2, "Escape cancels transition drag")
+with patch.object(QInputDialog, "getInt", return_value=(12, True)):
+    r = block(b_id)
+    mouse(cv, QEvent.Type.MouseButtonDblClick, r.center().x(), r.center().y())
+check(abs(vB.trans_in["dur"] * pr().fps - 12) < 0.001, "double-click enters exact frame count")
+QTest.keyClick(cv, Qt.Key.Key_Delete)
+pump()
+check(pr().clip(b_id) and not pr().clip(b_id).trans_in and pr().clip(a_id), "Delete removes transition alone")
+s.undo()
+pump()
+check(abs(pr().clip(b_id).trans_in["dur"] * pr().fps - 12) < 0.001, "Undo restores transition")
+gesture(aud_id, "right", -45)
+check(pr().clip(aud_id).audio_fade_in == 0.5, "audio block edits actual fade")
+ty, h = row("V1")
+button = next(r for k, r, _ in cv._header_buttons(pr().track(pr().clip(b_id).track_id), ty, h) if k == "lock")
+click(cv, button.center().x(), button.center().y(), Qt.KeyboardModifier.ShiftModifier)
+check(all(t.locked for t in pr().tracks_of("video")) and not any(t.locked for t in pr().tracks_of("audio"))
+      and not ed.hit(block(b_id).center()), "Shift+lock protects all video transitions only")
+
+
+# Move a linked A/V pair into another clip, leaving the old position empty.
+s.new_sequence()
+s.import_files([sample])
+left = s.place_media(sample, 0, None, 0, 4)
+right = s.place_media(sample, 6, None, 0, 2)
+s.structure()
+s.select([])
+cv.pps, cv.offset = 60, 0
+pump()
+ty, h = row("V1")
+x, y = cv.x_of(7), ty+10
+click(cv, x, y)
+check(set(s.selected) == {c.id for c in right}, "click selects a linked pair")
+click(cv, x, y, Qt.KeyboardModifier.ShiftModifier)
+check(not s.selected, "Shift-click removes the pair from selection")
+click(cv, x, y, Qt.KeyboardModifier.AltModifier)
+check(len(s.selected) == 1 and s.primary().kind == "video", "Alt-click isolates video")
+s.select([])
+drag(cv, [(x,y),(cv.x_of(3),y)], release=False)
+QTest.keyClick(cv, Qt.Key.Key_Escape)
+check(all(c.start == 6 for c in right), "Escape restores both clips")
+drag(cv, [(x,y),(cv.x_of(3),y)], Qt.KeyboardModifier.ControlModifier)
+ends = [c for c in pr().clips if abs(c.start-4)<1e-6]
+check(len(ends) == 2 and ends[0].link_id and ends[0].link_id == ends[1].link_id
+      and all(c.start == 2 for c in right) and all(c.duration == 2 for c in left),
+      "Ctrl-drag inserts the pair and keeps split media linked")
+s.undo()
+pump()
+check(len(pr().clips) == 4 and all(pr().clip(c.id).start == 6 for c in right), "one undo restores the insert")
+
 s.dirty = False
 w.close()
 print("FAILS:", len(fails))

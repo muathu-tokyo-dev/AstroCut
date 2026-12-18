@@ -234,6 +234,11 @@ def ease(u: float, out_mode: str, in_mode: str) -> float:
         return 1 - (1 - u) * (1 - u)
     return u
 
+def transition_lead(data):
+    """Seconds before the edit point. Existing projects centre the transition."""
+    return data["dur"] * max(0.0, min(1.0, data.get("before", 0.5)))
+
+
 TRANSITIONS = {
     "cross": "Cross Dissolve",
     "dip_black": "Dip to Black",
@@ -1045,19 +1050,20 @@ class Project:
         return lambda clip: (pick(ends, clip.start, "end", clip), pick(starts, clip.end, "start", clip))
 
     def transition_short(self, c: Clip) -> bool:
-        """A transition centred on a cut uses media past both clips' edit points. Without it the frames at
+        """A transition across a cut uses media past both clips' edit points. Without it the frames at
         the end of the file are repeated during the transition (Premiere: "Insufficient media")."""
         if c.kind == "audio" or not c.trans_in:
             return False
         prev, _ = self.neighbors(c)
         if prev is None:
             return False
-        half = float(c.trans_in["dur"]) / 2
-        if c.kind == "video" and c.in_point < half * c.speed - 1e-3:
+        lead = transition_lead(c.trans_in)
+        tail = c.trans_in["dur"] - lead
+        if c.kind == "video" and c.in_point < lead * c.speed - 1e-3:
             return True
         m = self.media.get(prev.path) if prev.kind == "video" else None
         return bool(m is not None and m.duration > 0
-                    and prev.in_point + (prev.duration + half) * prev.speed > m.duration + 1e-3)
+                    and prev.in_point + (prev.duration + tail) * prev.speed > m.duration + 1e-3)
 
     def neighbors(self, clip: Clip):
         """(clip liền trước, clip liền sau) cùng track, chạm sát nhau."""

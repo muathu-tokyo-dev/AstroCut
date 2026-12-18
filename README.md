@@ -59,6 +59,14 @@ Kéo tiêu đề để ghép panel hoặc tách thành cửa sổ riêng. Viền
 | Alt + nhấp | Chọn riêng phần hình hoặc phần tiếng của clip đã liên kết |
 | Ctrl + thả file | Chèn file (đẩy các clip phía sau ra) thay vì ghi đè |
 
+## Chỉnh trực tiếp trên Timeline
+
+- Dùng Selection (V) để kéo clip. Kéo bình thường ghi đè vùng đích. Giữ Ctrl khi thả để chèn và đẩy phần sau trên các track đích cùng những track bật Sync Lock. Vị trí cũ để trống. Esc khi kéo hủy thao tác.
+- Shift+click thêm hoặc bỏ clip khỏi nhóm chọn. Alt+click chọn riêng phần hình hoặc tiếng. Giữ Shift khi bấm nút khóa, đồng bộ, chọn track đích, ẩn hình, mute hoặc solo để áp dụng cùng trạng thái cho các track cùng loại.
+- Alt+cuộn trên đầu track để chỉnh chiều cao. Giữ thêm Shift để chỉnh cả nhóm cùng loại. Có thể giữ Shift khi kéo đường chia chiều cao.
+- Đặt transition hình ở điểm cắt giữa hai clip liền nhau. Bấm khối transition để mở thông số trong Effect Controls. Kéo hai mép để thay đổi thời lượng, kéo phần giữa để đổi vị trí so với điểm cắt. Nhấp đúp để nhập số khung hình. Nhấp phải để chọn Start at Cut, Center at Cut hoặc End at Cut. Nhấn Delete để xóa riêng transition. Sọc đỏ báo thiếu hình nguồn và phải lặp khung hình.
+- Bấm hoặc kéo trên sơ đồ A/B để xem trước. Transition ở một đầu clip và fade âm thanh bám vào mép clip. Chỉnh Fade In và Fade Out độc lập. Muốn trim clip ngay bên dưới transition, hãy kéo mép ở hàng tên clip.
+
 ## Xuất
 
 Các định dạng hỗ trợ: MP4 H.264, MP4 H.265/HEVC, MOV ProRes 422 HQ, GIF, MP3, WAV.

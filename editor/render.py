@@ -19,7 +19,7 @@ from PyQt6.QtGui import QColor, QImage, QPainter, QPolygonF, QTransform
 from . import ffmpeg_utils as fu
 from . import graphics, playback, synthetic
 from .color import apply_lumetri, is_identity
-from .model import Clip, Project, media_missing
+from .model import Clip, Project, media_missing, transition_lead
 
 PREVIEW_DECODE_W = 960
 _CM = QPainter.CompositionMode
@@ -420,14 +420,13 @@ class Mods:
 
 
 def visible_span(project: Project, c: Clip, nb=None) -> tuple[float, float]:
-    """When a clip is on screen: a transition centred on a cut shows it half the transition earlier
-    (or later) than its edit point."""
+    """Extend each shot by its share of a two-sided transition."""
     prev, nxt = nb if nb is not None else project.neighbors(c)
     vs, ve = c.start, c.end
     if c.kind != "audio" and c.trans_in and prev is not None:
-        vs = c.start - c.trans_in["dur"] / 2
+        vs = c.start - transition_lead(c.trans_in)
     if nxt is not None and nxt.trans_in:
-        ve = c.end + nxt.trans_in["dur"] / 2
+        ve = c.end + (nxt.trans_in["dur"] - transition_lead(nxt.trans_in))
     return vs, ve
 
 
@@ -436,13 +435,9 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
     nb: (prev, next) already found (Project.neighbor_finder), else looked up."""
     prev, nxt = nb if nb is not None else project.neighbors(c)
     m = Mods()
-    vis_start, vis_end = c.start, c.end
+    vis_start, vis_end = visible_span(project, c, (prev, nxt))
     tin = c.trans_in if c.kind != "audio" else None
     nin = nxt.trans_in if (nxt is not None and nxt.trans_in) else None
-    if tin and prev is not None:
-        vis_start = c.start - tin["dur"] / 2
-    if nin:
-        vis_end = c.end + nin["dur"] / 2
     if not (vis_start <= t < vis_end):
         return False, m
 
@@ -485,12 +480,12 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
 
     if tin:
         d = max(1e-3, tin["dur"])
-        w0 = c.start - d / 2 if prev is not None else c.start
+        w0 = vis_start
         if w0 <= t < w0 + d:
             apply(tin["type"], (t - w0) / d, "in", prev is not None)
     if nin:
         d = max(1e-3, nin["dur"])
-        w0 = c.end - d / 2
+        w0 = c.end - transition_lead(nin)
         if w0 <= t < w0 + d:
             apply(nin["type"], (t - w0) / d, "out", True)
     elif c.trans_out:

@@ -717,7 +717,8 @@ class MainWindow(QMainWindow):
         act(m, "Cut", s.cut_selection, "Ctrl+X")
         act(m, "Paste", s.paste, "Ctrl+V")
         act(m, "Paste Attributes", s.paste_attributes, "Ctrl+Alt+V")
-        act(m, "Clear", lambda: s.delete(), ["Delete", "Backspace"])
+        act(m, "Clear", lambda: self.timeline.transitions.remove() if self.timeline.transitions.current()
+            else s.delete(), ["Delete", "Backspace"])
         act(m, "Ripple Delete", lambda: s.delete(ripple=True), ["Shift+Delete", "Alt+Backspace"])
         act(m, "Select All", lambda: s.select([c.id for c in s.project.clips], linked=False), "Ctrl+A")
         act(m, "Deselect All", lambda: s.select([]), "Ctrl+Shift+A")
@@ -1307,6 +1308,8 @@ class MainWindow(QMainWindow):
         d = self.docks.get("effect_controls")
         if d is not None and not d.isHidden():
             d.raise_()
+            if self.timeline.hasFocus():
+                self.chrome.activate(self.docks["timeline"])
 
     def subclip_range(self) -> tuple | None:
         """What Make Subclip uses: the Source Monitor's In/Out (unless the timeline has focus),

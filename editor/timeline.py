@@ -7,13 +7,14 @@ import math
 
 import numpy as np
 from PyQt6.QtCore import QEvent, QPointF, QRect, QTimer, QRectF, QSize, Qt, QUrl, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QCursor, QDesktopServices, QFont, QKeySequence, QPainter, QPainterPath, QPen, QPolygonF, QShortcut
+from PyQt6.QtGui import QAction, QBrush, QColor, QCursor, QDesktopServices, QFont, QKeySequence, QPainter, QPainterPath, QPen, QPolygonF, QShortcut
 from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QScrollArea,
                              QSizePolicy, QSlider, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
 from . import theme
 from .model import MIN_CLIP, TIMED_KINDS, TRANSITIONS, Clip, Track, clone
 from .session import Session
+from .transition_editor import TransitionEditor
 
 HEADER_W = 244
 RULER_H = 52        # time ruler band (sticky): numbers + ticks on top, markers / In-Out / render bar under them;
@@ -335,6 +336,8 @@ class TimelineCanvas(QWidget):
         self._auto_sel = None      # (track id, {key indices}) of the selected automation points
         self._drop_hint = None
         self._hover_edge = None
+        self.transitions = TransitionEditor(self)
+        self._hover_button = None
         self._mix_edit = None       # QLineEdit while the Mix value is typed in
         self.view_h = 0             # height of the scroll area's viewport (TimelinePanel sets it)
         self._temp_track = None     # track shown while a clip is dragged past the last one (kept on drop)
@@ -809,6 +812,23 @@ class TimelineCanvas(QWidget):
         return True
 
     def keyPressEvent(self, e):
+        if e.key() == Qt.Key.Key_Escape and (self._drag or {}).get("orig"):
+            self._restore(self._drag)
+            self._drag = None
+            self.drop_temp_track()
+            self.s.changed.emit()
+            return
+        if e.key() == Qt.Key.Key_Escape and self.transitions.selected:
+            if (self._drag or {}).get("mode") == "transition":
+                self.transitions.finish(self._drag, cancel=True)
+                self._drag = None
+            else:
+                self.transitions.select(None)
+            return
+        if self.transitions.current() and e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            if self._drag is None:
+                self.transitions.remove()
+            return
         if self._auto_sel and e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             if self.delete_auto_selection():
                 return
@@ -973,8 +993,13 @@ class TimelineCanvas(QWidget):
                 if self.x_of(c.end) + ext < ex0 or self.x_of(c.start) - ext > ex1:
                     continue
                 self._paint_clip(p, c, tr, ty, h, c.id in sel)
+            for c in cl:
+                if c.trans_in or c.trans_out or c.audio_fade_in or c.audio_fade_out:
+                    self.transitions.paint(p, c, ty, h)
             if tr.locked:
-                p.fillRect(QRectF(HEADER_W, ty, W - HEADER_W, h), QColor(0, 0, 0, 90))
+                band = QRectF(HEADER_W, ty, W - HEADER_W, h)
+                p.fillRect(band, QColor(0, 0, 0, 90))
+                p.fillRect(band, QBrush(QColor(255, 255, 255, 50), Qt.BrushStyle.BDiagPattern))
             if self.s.auto_view.get(tr.id):
                 self._paint_auto(p, tr, ty, h, W)
         if self.gap_sel is not None:            # the clicked gap (Delete closes it)
@@ -1019,6 +1044,31 @@ class TimelineCanvas(QWidget):
         self._paint_ruler(p)
         p.restore()
         d = self._drag
+        if d and d.get("moved") and "orig" in d and "clip" in d:
+            c = self.pr.clip(d["clip"])
+            old = d["orig"].get(d["clip"])
+            if c and old:
+                edge = c.end if d.get("edge") == "r" else c.start
+                delta = edge - (old.end if d.get("edge") == "r" else old.start)
+                if d["mode"] == "slip":
+                    delta = c.in_point - old.in_point
+                label = ("-" if delta < 0 else "+") + fmt_tc(abs(delta), pr.fps)
+                if d["mode"] != "move":
+                    label += "    Duration  " + fmt_tc(c.duration, pr.fps)
+                elif d.get("insert"):
+                    label += "    Insert"
+                elif d.get("overwrite"):
+                    label += "    Overwrite"
+                p.save()
+                x = self.x_of(edge)
+                p.setPen(QPen(QColor("#e8e8e8"), 1, Qt.PenStyle.DashLine))
+                if HEADER_W <= x <= W:
+                    p.drawLine(QPointF(x, vy + RULER_H), QPointF(x, H))
+                width = p.fontMetrics().horizontalAdvance(label) + 16
+                tag = QRectF(max(HEADER_W, min(W - width, x + 6)), vy + RULER_H + 3, width, 22)
+                p.fillRect(tag, QColor("#151515"))
+                p.drawText(tag, Qt.AlignmentFlag.AlignCenter, label)
+                p.restore()
         if d is not None and d.get("mode") == "marquee" and d.get("moved"):
             mr = self.marquee_rect(d)
             p.fillRect(mr, QColor(120, 160, 255, 40))
@@ -1069,9 +1119,8 @@ class TimelineCanvas(QWidget):
         minor = step / 5 if step >= 1 else step / 2
         t = math.floor(self.offset / minor) * minor
         end_t = self.t_of(W)
-        f = QFont(theme.UI_FONT)
-        f.setPixelSize(10)
-        f.setBold(True)
+        f = QFont("Consolas")
+        f.setPixelSize(11)
         p.setFont(f)
         while t <= end_t:
             x = int(self.x_of(t)) + 0.5
@@ -1080,7 +1129,7 @@ class TimelineCanvas(QWidget):
             p.drawLine(QPointF(x, RULER_ROW - (10 if major else 5)), QPointF(x, RULER_ROW - 1))
             if major:
                 p.setPen(QColor(150, 150, 150))
-                p.drawText(QPointF(x + 4, 13), fmt_tc(t, pr.fps))
+                p.drawText(QPointF(x + 6, 13), fmt_tc(t, pr.fps))
             t += minor
         p.setFont(self.font())
         # marker
@@ -1139,9 +1188,10 @@ class TimelineCanvas(QWidget):
     def _paint_headers(self, p: QPainter):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         small = QFont(theme.UI_FONT)
-        small.setPixelSize(11)
+        small.setPixelSize(12)
         for tr, ty, h in self.rows():
-            p.fillRect(QRectF(0, ty, HEADER_W, h), QColor(theme.TRACK_HEAD))
+            p.fillRect(QRectF(0, ty, HEADER_W, h), QColor("#303030" if tr.targeted else theme.TRACK_HEAD))
+            p.fillRect(QRectF(0, ty, 33, h-1), QColor("#232323"))
             p.fillRect(QRectF(0, ty + h - 1, HEADER_W, 1), QColor(24, 24, 24))
             p.fillRect(QRectF(HEADER_W - 1, ty, 1, h), QColor(18, 18, 18))
             code, long_name = self._track_label(tr)
@@ -1158,7 +1208,7 @@ class TimelineCanvas(QWidget):
                 fm = p.fontMetrics()
                 p.save()
                 p.setClipRect(cell)
-                p.setPen(QColor(150, 150, 150))
+                p.setPen(QColor(theme.TEXT if tr.targeted else theme.TEXT_DIM))
                 txt = long_name
                 if fm.horizontalAdvance(txt) > cell.width() and cell.width() >= fm.horizontalAdvance("V…"):
                     txt = fm.elidedText(txt, Qt.TextElideMode.ElideRight, int(cell.width()))
@@ -1166,11 +1216,13 @@ class TimelineCanvas(QWidget):
                            Qt.AlignmentFlag.AlignVCenter, txt)
                 p.restore()
             for key, rect, on in btns:
+                if self._hover_button == (tr.id, key):
+                    p.fillRect(rect.adjusted(-2, -2, 2, 2), QColor("#555555"))
                 if key == "patch":
                     # Source indicator: lit only on the track the Source monitor is patched to
                     if on:
                         p.setPen(Qt.PenStyle.NoPen)
-                        p.setBrush(QColor(41, 108, 186))
+                        p.setBrush(QColor("#397fc0"))
                         p.drawRoundedRect(rect, 3, 3)
                         p.setPen(QColor(255, 255, 255))
                         p.drawText(rect, Qt.AlignmentFlag.AlignCenter, "V1" if tr.kind == "video" else "A1")
@@ -1182,7 +1234,7 @@ class TimelineCanvas(QWidget):
                     if tr.kind == "caption":
                         base = QColor(theme.CLIP_COLORS["caption"]).darker(115)
                     else:
-                        base = QColor(41, 108, 186)
+                        base = QColor("#397fc0")
                     p.setPen(Qt.PenStyle.NoPen if on else QPen(QColor(70, 70, 70), 1))
                     p.setBrush(base if on else QColor(44, 44, 44))
                     p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
@@ -1250,15 +1302,20 @@ class TimelineCanvas(QWidget):
         d = self._drag
         if d and d.get("invalid") and c.id in d.get("ids", ()):
             col = QColor(190, 60, 60)
+        if not offline and not c.color_label and not (d and d.get("invalid") and c.id in d.get("ids", ())):
+            if c.kind == "video":
+                col = QColor("#899ace")
+            elif c.kind == "audio":
+                col = QColor("#71b89a")
         if ((tr.hidden or tr.muted) and tr.kind != "caption") or not c.enabled:
             col = col.darker(180)
         if selected:
             col = col.lighter(118)
         is_audio = c.kind == "audio"
-        body = col.darker(150 if is_audio else 128)
+        body = col.darker(110 if is_audio else 112)
         name_h = min(16.0, r.height() / 2) if tr.kind != "caption" else r.height()
         shape = QPainterPath()
-        shape.addRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
+        shape.addRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setClipPath(shape)
@@ -1301,7 +1358,7 @@ class TimelineCanvas(QWidget):
             if wave is not None and len(wave):
                 self._paint_wave(p, c, wave, QRectF(r.x(), r.y() + name_h, r.width(), r.height() - name_h - 1))
         # chữ trong clip phụ đề / đồ họa
-        dark_text = col.lightness() > 150
+        dark_text = col.lightness() > 135
         text_col = QColor(18, 18, 18) if dark_text else QColor(244, 244, 244)
         p.setPen(text_col)
         label = c.name
@@ -1352,15 +1409,6 @@ class TimelineCanvas(QWidget):
             for side, hr in handles.items():
                 p.fillRect(hr, QColor(245, 245, 245, 235) if self.fade_len(c, side) > 0 else QColor(215, 215, 215, 190))
                 p.drawRect(hr)
-            if c.kind != "audio":               # the fade ramp of a video clip (audio draws its own below)
-                p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-                p.setPen(QPen(QColor(255, 255, 255, 150), 1))
-                fi, fo = self.fade_len(c, "in"), self.fade_len(c, "out")
-                if fi > 0:
-                    p.drawLine(QPointF(r.left(), r.bottom()), QPointF(r.left() + fi * self.pps, r.top() + name_h))
-                if fo > 0:
-                    p.drawLine(QPointF(r.right() - fo * self.pps, r.top() + name_h), QPointF(r.right(), r.bottom()))
-                p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         p.setFont(self.font())
         # keyframe
         if c.keyframes and r.height() > 24:
@@ -1374,51 +1422,12 @@ class TimelineCanvas(QWidget):
                     p.drawPolygon(QPolygonF([QPointF(x, yk - 3.5), QPointF(x + 3.5, yk), QPointF(x, yk + 3.5),
                                              QPointF(x - 3.5, yk)]))
             p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        # fade âm thanh
-        if c.kind == "audio" and (c.audio_fade_in > 0 or c.audio_fade_out > 0):
-            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            p.setPen(QPen(QColor(255, 255, 255, 180), 1))
-            if c.audio_fade_in > 0:
-                p.drawLine(QPointF(r.left(), r.bottom()), QPointF(r.left() + c.audio_fade_in * self.pps, r.top() + name_h))
-            if c.audio_fade_out > 0:
-                p.drawLine(QPointF(r.right() - c.audio_fade_out * self.pps, r.top() + name_h), QPointF(r.right(), r.bottom()))
-            p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         p.restore()
-        # chuyển cảnh
-        for tr_d, at_start in ((c.trans_in, True), (c.trans_out, False)):
-            if not tr_d:
-                continue
-            wpx = tr_d["dur"] * self.pps
-            prev, nxt = self.pr.neighbors(c)
-            if at_start:
-                x = r.left() - (wpx / 2 if prev is not None else 0)
-            else:
-                x = r.right() - wpx
-            tr_rect = QRectF(x, r.y() + name_h, wpx, r.height() - name_h)
-            p.fillRect(tr_rect, QColor(60, 60, 60, 230))
-            if at_start and self.pr.transition_short(c):     # repeated frames: red stripes, like Premiere
-                p.save()
-                p.setClipRect(tr_rect)
-                p.setPen(QPen(QColor(220, 70, 60, 200), 2))
-                xx = tr_rect.left() - tr_rect.height()
-                while xx < tr_rect.right():
-                    p.drawLine(QPointF(xx, tr_rect.bottom()), QPointF(xx + tr_rect.height(), tr_rect.top()))
-                    xx += 7
-                p.restore()
-            p.setPen(QColor(140, 140, 140))
-            p.drawRect(tr_rect)
-            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            p.drawLine(tr_rect.bottomLeft(), tr_rect.topRight())
-            p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-            if wpx > 50:
-                p.setPen(QColor(220, 220, 220))
-                p.drawText(tr_rect.adjusted(3, 0, -2, 0), Qt.AlignmentFlag.AlignVCenter,
-                           TRANSITIONS.get(tr_d["type"], "").split(" (")[0])
         # viền
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(QColor(255, 255, 255), 1.4) if selected else QPen(QColor(0, 0, 0, 150), 1))
-        p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
+        p.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         he = self._hover_edge
         if he is not None and he[0] == c.id and self._drag is None:     # trim handle under the mouse: a bracket
@@ -1535,7 +1544,7 @@ class TimelineCanvas(QWidget):
             path.lineTo(x, mid + a)
         path.closeSubpath()
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(120, 230, 140, 215) if c.kind == "audio" else QColor(150, 205, 255, 210))
+        p.setBrush(QColor(14, 53, 43, 230) if not c.color_label else QColor(229, 255, 240, 215))
         p.drawPath(path)
 
     # ------------------------------------------------ hút cạnh
@@ -1586,6 +1595,11 @@ class TimelineCanvas(QWidget):
             win.stop()                       # clicking while playing pauses (on the ruler: and jumps there)
         if self.gap_sel is not None:
             self.set_gap(None)
+        if not on_ruler and tool == "select" and (hit := self.transitions.hit(pos)):
+            self.transitions.press(hit, pos)
+            return
+        if not on_ruler:
+            self.transitions.select(None)
         if on_ruler:
             self._drag = {"mode": "playhead"}
             self.s.set_playhead(self._snap(self.t_of(pos.x())) if e.modifiers() & Qt.KeyboardModifier.ShiftModifier
@@ -1605,7 +1619,7 @@ class TimelineCanvas(QWidget):
             if edge_tr is not None:
                 self._drag = {"mode": "track_h", "tr": edge_tr.id, "y0": pos.y(), "h0": track_h(edge_tr)}
                 return
-            self._header_click(pos)
+            self._header_click(pos, e.modifiers())
             return
         if tool in ("select", "pen") and (self._mix_press(pos, e.modifiers()) or self._auto_press(pos, e.modifiers())):
             return
@@ -1648,10 +1662,19 @@ class TimelineCanvas(QWidget):
             return
         edge = self._edge_at(c, r, pos)
         was_selected = c.id in self.s.selected and len(self.s.selected) > len(self.pr.linked(c))
-        if c.id not in self.s.selected or shift:
+        if tool == "select" and shift and c.id in self.s.selected:
+            remove = {c.id}
+            if not alt:
+                if self.s.linked_selection:
+                    remove.update(x.id for x in self.pr.linked(c))
+                if c.group_id:
+                    remove.update(x.id for x in self.pr.clips if x.group_id == c.group_id)
+            self.s.select([i for i in self.s.selected if i not in remove], linked=False, grouped=False)
+            return
+        if c.id not in self.s.selected or shift or alt:
             self.s.select([c.id], add=shift, linked=self.s.linked_selection and not alt, grouped=not alt)
         snap_all = {x.id: clone(x) for x in self.pr.clips}
-        group = self.s.selected_clips()
+        group = [clip for clip in self.s.selected_clips() if not self.s.track_locked(clip.track_id)]
         d = {"x0": pos.x(), "y0": pos.y(), "clip": c.id, "orig": snap_all, "moved": False,
              "ids": [x.id for x in group], "edge": edge}
         if tool in SELECT_LIKE:
@@ -1680,7 +1703,7 @@ class TimelineCanvas(QWidget):
             # các clip liên kết có cùng cạnh sẽ cắt theo
             et = c.start if edge == "l" else c.end
             d["ids"] = [x.id for x in (self.pr.linked(c) if self.s.linked_selection and not alt else [c])
-                        if abs((x.start if edge == "l" else x.end) - et) < 1e-3]
+                        if not self.s.track_locked(x.track_id) and abs((x.start if edge == "l" else x.end) - et) < 1e-3]
         self._drag = d
 
     def track_select_forward_ids(self, t, track_id=None):
@@ -1708,11 +1731,15 @@ class TimelineCanvas(QWidget):
 
     def event(self, e):
         if e.type() == QEvent.Type.ShortcutOverride and e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and (
-                self._auto_sel or (self.gap_sel is not None and not self.s.selected)):
+                self.transitions.current() or self._auto_sel or (self.gap_sel is not None and not self.s.selected)):
             e.accept()               # Delete removes the selected automation points / gap, not the clips
             return True
         if e.type() == QEvent.Type.ToolTip:
             pos = QPointF(e.pos())
+            if hit := self.transitions.hit(pos):
+                cid, side = hit[0]
+                QToolTip.showText(e.globalPos(), self.transitions.describe(self.pr.clip(cid), side), self)
+                return True
             if pos.x() < HEADER_W and self.in_mix_row(pos):
                 on = self.mix_value_rect().adjusted(-6, -4, 6, 4).contains(pos)
                 QToolTip.showText(e.globalPos(), "Mix volume (dB) — drag to change, click to type, Alt+click resets, "
@@ -1726,7 +1753,10 @@ class TimelineCanvas(QWidget):
             if tr is not None:
                 for key, rect, on in self._header_buttons(tr, ty, h):
                     if rect.contains(pos):
-                        QToolTip.showText(e.globalPos(), self.HEADER_TIPS[key].format(kind=tr.kind), self)
+                        tip = self.HEADER_TIPS[key].format(kind=tr.kind)
+                        if key not in ("patch", "vo"):
+                            tip += f"   •   Shift+click for all {tr.kind} tracks"
+                        QToolTip.showText(e.globalPos(), tip, self)
                         return True
             mk = self.marker_at(pos)
             if mk is not None:
@@ -1746,12 +1776,19 @@ class TimelineCanvas(QWidget):
         self.s.commit()
         self.update()
 
-    def _header_click(self, pos):
+    def _header_click(self, pos, mods=Qt.KeyboardModifier.NoModifier):
         tr, ty, h = self.track_at(pos.y())
         if tr is None:
             return
         for key, rect, on in self._header_buttons(tr, ty, h):
             if rect.contains(pos):
+                attrs = {"target": "targeted", "sync": "sync_lock", "lock": "locked",
+                         "eye": "hidden", "mute": "muted", "solo": "solo"}
+                if key in attrs and mods & Qt.KeyboardModifier.ShiftModifier:
+                    for row in self.pr.tracks_of(tr.kind):
+                        setattr(row, attrs[key], on if key == "eye" else not on)
+                    self.s.commit()
+                    return
                 if key == "vo":
                     vo = getattr(self.window(), "voice", None)
                     if vo is not None:
@@ -1782,6 +1819,9 @@ class TimelineCanvas(QWidget):
         if d is None:
             self._update_cursor(pos)
             return
+        if d["mode"] == "transition":
+            self.transitions.move(d, e)
+            return
         if d["mode"] == "mix_vol":
             from .model import MIX_MIN_DB
             delta = (pos.x() - d["x0"]) - (pos.y() - d["y0"])     # right / up = louder
@@ -1804,6 +1844,9 @@ class TimelineCanvas(QWidget):
             tr = self.pr.track(d["tr"])
             if tr is not None:
                 tr.height = int(max(TRACK_H_MIN, min(TRACK_H_MAX, d["h0"] + pos.y() - d["y0"])))
+                if e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                    for other in self.pr.tracks_of(tr.kind):
+                        other.height = tr.height
                 d["moved"] = True
                 self.update_height()
             return
@@ -1841,8 +1884,13 @@ class TimelineCanvas(QWidget):
         d["moved"] = True
         self._restore(d)
         dt = (pos.x() - d["x0"]) / self.pps
+        if d["mode"] in ("move", "trim", "rolling", "ripple"):
+            dt = round(dt * self.pr.fps) / self.pr.fps
+        if d["mode"] == "move":
+            d["insert"] = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
         getattr(self, "_do_" + d["mode"])(d, dt, pos)
-        self.s.live(audio=True)
+        # A long drag is a single history entry on release, even after a pause.
+        self.s.changed.emit()
 
     def _restore(self, d):
         """Khôi phục trạng thái gốc trước khi áp dụng độ lệch mới (tránh sai số cộng dồn)."""
@@ -1878,14 +1926,17 @@ class TimelineCanvas(QWidget):
                 and tr_now.kind == src_tr.kind and not tr_now.locked):
             kind_tracks = [t for t in pr.tracks if t.kind == src_tr.kind]
             dv = kind_tracks.index(tr_now) - kind_tracks.index(src_tr)
+        d["invalid"] = bool(tr_now and tr_now.locked and src_tr and tr_now.kind == src_tr.kind)
         for c in group:
             c.start = d["orig"][c.id].start + delta
             if dv and kind_tracks:
                 ct = pr.track(c.track_id)
                 if ct in kind_tracks:
                     ni = kind_tracks.index(ct) + dv
-                    if 0 <= ni < len(kind_tracks) and kind_tracks[ni].accepts(c.kind):
+                    if 0 <= ni < len(kind_tracks) and kind_tracks[ni].accepts(c.kind) and not kind_tracks[ni].locked:
                         c.track_id = kind_tracks[ni].id
+                    else:
+                        d["invalid"] = True
         ids = set(d["ids"])
         # dropped over other clips: they are overwritten on release (like Premiere), not refused
         d["overwrite"] = any(not pr.is_free(c.track_id, c.start, c.duration, ids) for c in group)
@@ -2055,6 +2106,9 @@ class TimelineCanvas(QWidget):
         self.setCursor(Qt.CursorShape.ArrowCursor)
         if self._temp_track and not (d or {}).get("invalid"):     # (invalid: dropped after the clips go back)
             self.drop_temp_track(keep=any(c.track_id == self._temp_track for c in self.pr.clips))
+        if d and d["mode"] == "transition":
+            self.transitions.finish(d)
+            return
         if not d or d["mode"] in ("pan", "playhead"):
             return
         if d["mode"] == "marquee":
@@ -2098,9 +2152,19 @@ class TimelineCanvas(QWidget):
         if d.get("invalid"):
             self._restore(d)
             self.drop_temp_track()
-            self.s.message.emit("Clips cannot overlap.", 2500)
+            self.s.message.emit("Cannot move clips to locked or unavailable tracks.", 2500)
             self.s.changed.emit()
             return
+        if d["mode"] == "move" and e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            ids = set(d["ids"])
+            clips = [c for c in self.pr.clips if c.id in ids]
+            if clips and any(c.start != d["orig"][c.id].start or c.track_id != d["orig"][c.id].track_id
+                             for c in clips):
+                start = min(c.start for c in clips)
+                self.s.ripple_insert_space(start, max(c.end for c in clips) - start,
+                                           {c.track_id for c in clips}, ignore=ids)
+                self.s.structure()
+                return
         if d.get("mode") == "move" and d.get("overwrite"):
             ids = set(d["ids"])
             for c in [self.pr.clip(i) for i in d["ids"]]:
@@ -2143,6 +2207,11 @@ class TimelineCanvas(QWidget):
             self._drag = None
             self.edit_marker(mk)
             return
+        if self.s.tool == "select" and (hit := self.transitions.hit(pos)):
+            self._drag = None
+            self.transitions.select(hit[0])
+            self.transitions.duration()
+            return
         c, r, tr = self.clip_at(e.position())
         if c is not None:
             self.clipDoubleClicked.emit(c.id)
@@ -2155,10 +2224,30 @@ class TimelineCanvas(QWidget):
             self.update()
 
     def leaveEvent(self, e):
+        if self._hover_button or self.transitions.hover:
+            self._hover_button = self.transitions.hover = None
+            self.update()
         self._set_hover_edge(None)
         super().leaveEvent(e)
 
     def _update_cursor(self, pos):
+        button = None
+        if pos.x() < HEADER_W and pos.y() >= self.ruler_y() + RULER_H:
+            tr, ty, h = self.track_at(pos.y())
+            if tr:
+                button = next(((tr.id, k) for k, r, _ in self._header_buttons(tr, ty, h) if r.contains(pos)), None)
+        if button != self._hover_button:
+            self._hover_button = button
+            self.update(0, 0, HEADER_W, self.height())
+        hit = self.transitions.hit(pos) if self.s.tool == "select" else None
+        if self.transitions.hover != (hit and hit[0]):
+            self.transitions.hover = hit and hit[0]
+            self.update()
+        if hit or button:
+            self._set_hover_edge(None)
+            self.setCursor(Qt.CursorShape.PointingHandCursor if button else
+                           Qt.CursorShape.SizeAllCursor if hit[1] == "body" else Qt.CursorShape.SizeHorCursor)
+            return
         if self._track_edge(pos) is None and self.clip_at(pos)[0] is None:
             self._set_hover_edge(None)
         if self._track_edge(pos) is not None:
@@ -2196,6 +2285,16 @@ class TimelineCanvas(QWidget):
 
     def wheelEvent(self, e):
         dy = e.angleDelta().y()
+        if dy and e.position().x() < HEADER_W and e.modifiers() & Qt.KeyboardModifier.AltModifier:
+            tr, _, _ = self.track_at(e.position().y())
+            if tr:
+                rows = self.pr.tracks_of(tr.kind) if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else [tr]
+                for row in rows:
+                    row.height = max(TRACK_H_MIN, min(TRACK_H_MAX, track_h(row) + (8 if dy > 0 else -8)))
+                self.update_height()
+                self.s.commit()
+                e.accept()
+                return
         if e.position().x() < HEADER_W and self.in_mix_row(e.position()):
             from .model import MIX_MIN_DB
             if dy:
@@ -2263,6 +2362,11 @@ class TimelineCanvas(QWidget):
         if self.pr.no_seq:
             return
         pos = QPointF(e.pos())
+        if hit := self.transitions.hit(pos):
+            self.transitions.select(hit[0])
+            self._last_menu = self.transitions.menu()
+            self._last_menu.exec(e.globalPos())
+            return
         mk = self.marker_at(pos)
         if mk is not None:
             self.marker_menu(mk).exec(e.globalPos())
@@ -2813,7 +2917,7 @@ class TimelinePanel(QWidget):
         tools.setObjectName("ToolsColumn")
         tools.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         tools.setStyleSheet(f"#ToolsColumn {{ background:{theme.PANEL}; }}"
-                            "QToolButton:checked { background:#303030; }")
+                            "QToolButton:checked { background:#343434; border:1px solid #111; border-radius:1px; }")
         self.tools_grid = QGridLayout(tools)
         self.tools_grid.setContentsMargins(3, 8, 3, 6)
         self.tools_grid.setSpacing(3)
