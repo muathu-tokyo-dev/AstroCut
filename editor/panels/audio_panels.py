@@ -624,10 +624,11 @@ class AudioMixer(QWidget):
         on = e.get("on", True)
         b.setStyleSheet("QToolButton{text-align:left;padding:1px 4px;background:%s;color:%s;border-radius:3px;}"
                         % (("#3a4a5a", "#e6e6e6") if on else ("#333", "#777")))
-        b.setToolTip(f"{d[0]}: {d[1]} {e.get('v', d[2]):g}{d[5]}" + ("" if on else " (bypassed)"))
+        b.setToolTip(f"{d[0]}: {sound.fx_summary(e)}" + ("" if on else " (bypassed)"))
         b.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         m = QMenu(b)
-        m.addAction(f"{d[1]}: {e.get('v', d[2]):g}{d[5]}…", lambda: self._edit_fx(tid, e["id"]))
+        m.addAction((f"{d[1]}: {e.get('v', d[2]):g}{d[5]}…" if e["type"] not in sound.TRACK_FX_PARAMS
+                     else "Edit Settings…"), lambda: self._edit_fx(tid, e["id"]))
         m.addAction("Bypass" if on else "Turn On", lambda: self.toggle_fx(tid, e["id"]))
         m.addAction("Move Up", lambda: self.move_fx(tid, e["id"], -1))
         m.addAction("Move Down", lambda: self.move_fx(tid, e["id"], 1))
@@ -658,14 +659,65 @@ class AudioMixer(QWidget):
         e["v"] = max(d[3], min(d[4], float(v)))
         self._fx_changed()
 
-    def _edit_fx(self, tid, fid):
+    def set_fx_param(self, tid, fid, key, v, commit=True):
+        """One of the effect's other parameters (sound.TRACK_FX_PARAMS)."""
+        tr, e = self._fx(tid, fid)
+        spec = next((q for q in sound.TRACK_FX_PARAMS.get(e["type"], []) if q[0] == key), None) if e else None
+        if spec is None:
+            return
+        e.setdefault("x", {})[key] = max(spec[3], min(spec[4], float(v)))
+        if commit:
+            self._fx_changed()
+
+    def fx_dialog(self, tid, fid):
+        """The settings dialog of a track effect (not shown): its main parameter and the others. OK applies
+        them as one undo step."""
+        from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout
         tr, e = self._fx(tid, fid)
         if e is None:
-            return
+            return None
         d = sound.TRACK_FX[e["type"]]
-        v, ok = QInputDialog.getDouble(self, d[0], f"{d[1]} ({d[5].strip()}):", e.get("v", d[2]), d[3], d[4], 1)
-        if ok:
-            self.set_fx_value(tid, fid, v)
+        dlg = QDialog(self)
+        dlg.setWindowTitle(d[0])
+        form = QFormLayout(dlg)
+        spins = {}
+
+        def spin(val, lo, hi, suf, dec):
+            sp = QDoubleSpinBox()
+            sp.setDecimals(dec)
+            sp.setRange(lo, hi)
+            sp.setSuffix(suf)
+            sp.setValue(val)
+            sp.setMinimumWidth(110)
+            return sp
+        spins["v"] = spin(float(e.get("v", d[2])), d[3], d[4], d[5], 1)
+        form.addRow(d[1] + " (automatable)" if e["type"] in sound.FX_COMMANDS else d[1], spins["v"])
+        x = sound.fx_params(e)
+        for key, lab, _df, lo, hi, suf, dec in sound.TRACK_FX_PARAMS.get(e["type"], []):
+            spins[key] = spin(x[key], lo, hi, suf, dec)
+            form.addRow(lab, spins[key])
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        form.addRow(bb)
+        bb.rejected.connect(dlg.reject)
+
+        def ok():
+            tr_, e_ = self._fx(tid, fid)
+            if e_ is not None:
+                e_["v"] = max(d[3], min(d[4], spins["v"].value()))
+                for key in spins:
+                    if key != "v":
+                        self.set_fx_param(tid, fid, key, spins[key].value(), commit=False)
+                self._fx_changed()
+            dlg.accept()
+        bb.accepted.connect(ok)
+        dlg.spins = spins
+        dlg.apply = ok
+        return dlg
+
+    def _edit_fx(self, tid, fid):
+        dlg = self.fx_dialog(tid, fid)
+        if dlg is not None:
+            dlg.exec()
 
     def toggle_fx(self, tid, fid):
         tr, e = self._fx(tid, fid)

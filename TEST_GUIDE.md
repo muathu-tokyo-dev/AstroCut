@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (73 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (74 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -59,6 +59,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | k1 / k2 / k7 | Keyframe mask + tay nắm; Ultra Key + 8 hiệu ứng, preset, eyedropper, kéo thứ tự; Pen Bezier |
 | | k8 / k10 / k11 | Transform, Warp Stabilizer, Track Forward; xoay mask + Track Backward; mask riêng của hiệu ứng |
 | Âm thanh | l3 / l4 | Essential Sound (DeHum/DeEss/Reverb, đo FFT); Audio Track Mixer (rack, automation) |
+| | d2 | 6 hiệu ứng track mới đo trong bản trộn thật: Parametric EQ (+12 dB tại 1 kHz, dải xa ±1 dB, cắt −12 dB), Noise Gate (giảm > 30 dB dưới ngưỡng, tone qua ±1 dB, Reduction), Delay (echo +300/+600 ms, mức Mix/Feedback), Chorus (dao động mức, Mix 0 = khô), Distortion (hài bậc 3, trần = Output), Stereo Width (0 % mono, 200 % side +6 dB, 100 % y nguyên); automation Drive/Width/EQ gain; stem live mix; lưu/mở; Mixer: hộp thoại nhiều tham số = 1 undo, tooltip, menu + Effect, làn automation |
 | | k3 / k9 / k12 / k15 | Reduce Rumble/Reverb, Dynamics, chọn stream; live mix (stem, fader khi phát); convolution reverb + EQ preset; automation tham số hiệu ứng track |
 | | n1 / n2 | Bản xuất theo đường cong keyframe âm lượng (sai số < 0,01); bus track (limiter, pan nối tiếp, ducking) |
 | | o4 | Hàng Mix (dB, kéo/gõ/Alt/bánh xe/menu, undo, mỗi sequence riêng, lưu); fader Master; live mix + bản xuất đúng −6 dB; nút S trên đồng hồ âm thanh; nút thư mục Project một nút |

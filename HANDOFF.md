@@ -12,11 +12,13 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
-Mỗi phần dưới đây đã xong, có test và đã commit; chi tiết ở commit / README / TECHNICAL_MAP. Sau phần mới nhất, bộ 73 script đạt (FAILED SCRIPTS: 0, REG_SAME).
+Mỗi phần dưới đây đã xong, có test và đã commit; chi tiết ở commit / README / TECHNICAL_MAP. Sau phần mới nhất, bộ 74 script đạt (FAILED SCRIPTS: 0, REG_SAME).
 
-**Đợt D1 — 9 hiệu ứng video mới** (test `d1`): Horizontal/Vertical Flip, Corner Pin (góc theo % layer), Directional Blur, Radial Blur (Spin/Zoom; Low + Amount ≥ 15 chạy ở nửa độ phân giải), Unsharp Mask, Levels (thư mục mới Adjust; một đường cong cho cả RGB), Color Key, Luma Key (Threshold + Cutoff = dải mềm, Key Out tối/sáng). Tất cả trong `effects.PROCESS` (preview = export), keyframe được mọi tham số số; layer đục hoàn toàn đi đường 8 bit nhanh (1080p: Levels 122→17 ms, Color Key 166→34, Luma 121→33, Unsharp 123→28; khớp đường float ±1). Giới hạn: Corner Pin chưa có tay nắm trên Program; Levels chưa tách kênh R/G/B; Radial Blur High ở 1080p ~0.4 s/khung.
+**Đợt D2 — 6 hiệu ứng audio track** (test `d2`, Audio Track Mixer › + Effect): Parametric EQ (1 band; xếp nhiều slot), Noise Gate, Delay / Echo, Chorus, Distortion, Stereo Width; tham số phụ ở `effect["x"]`, Edit Settings… = 1 undo. Automation: EQ Gain, Drive, Width (Noise Gate không — `agate` FFmpeg 9.1 bỏ qua lệnh). Giới hạn: chỉ cấp track, chưa có đồ thị EQ.
 
-**Đợt C — registry + Effects Browser + preset** (test `c1`, k2 cập nhật): `editor/fx_registry.py` mô tả mọi mục của Effects panel (id = khóa cũ `vfx:`/`trans:`/`afade`/`audio:`/`lumetri:`/`preset:` nên dự án không đổi; loại, thư mục, mô tả, từ khóa, version, `accepts`); `effects.EFFECT_ALIASES` + `migrate` (đổi tên type khi mở dự án/preset cũ; type lạ được giữ, không vẽ). Panel: Favorites, Recently Used (10 mục, settings `fx_favorites`/`fx_recent`), tìm theo tên/từ khóa/thư mục/loại, tooltip loại + mô tả, giữ thư mục mở/đóng qua rebuild và tìm kiếm. Áp lên nhiều clip = 1 undo, báo số clip bỏ qua. Preset: version, Save trùng tên hỏi rồi cập nhật tại chỗ, đổi tên, xóa (hỏi), export/import `.acpreset` (trùng tên → " (2)", file sai bị từ chối), effect lạ bỏ qua khi áp + báo, key quá cuối clip gộp thành một key ở cuối.
+**Đợt D1 — 9 hiệu ứng video** (test `d1`): Horizontal/Vertical Flip, Corner Pin, Directional/Radial Blur, Unsharp Mask, Levels, Color Key, Luma Key; layer đục đi đường 8 bit (nhanh 4–7×). Giới hạn: Corner Pin chưa có tay nắm trên Program; Levels chưa tách kênh; Radial Blur High ~0.4 s/khung 1080p.
+
+**Đợt C — registry + Effects panel + preset** (test `c1`): `fx_registry.py` (id = khóa cũ, dự án không đổi), alias type (`effects.EFFECT_ALIASES`), Favorites, Recently Used, tìm theo từ khóa, áp nhiều clip = 1 undo; preset cập nhật/đổi tên/xóa/export-import `.acpreset`.
 
 **Đợt A–B3** (`c285b58`…`36d1b1a`, test `t2`): 7 tài liệu kiểm kê trong `docs/`; EC không hiện khung khi rê, xác nhận khi tắt stopwatch, Temporal Interpolation; Velocity Graph kéo trực tiếp; Spatial Interpolation cho Position (`Clip.spatial`, rỗng = như cũ). Giới hạn B3: Velocity Graph của Position vẫn theo trục X/Y; chưa có Auto Bezier/Continuous riêng cho spatial; thao tác chuột mới thử bằng Qt offscreen.
 
@@ -35,7 +37,7 @@ Mỗi phần dưới đây đã xong, có test và đã commit; chi tiết ở c
 
 ## 5. Việc tiếp theo
 
-Hàng đợi theo `docs/implementation-roadmap.md` / `docs/prompt-backlog.md`: **D2** hiệu ứng audio mới (P-09: Delay/Echo, Distortion, Chorus, Stereo Width, Noise Gate, Parametric EQ qua FFmpeg trong `build_audio_mix_command` + live mix, test số đo) → **E** audio transition thật — ưu tiên P0: "Constant Power" hiện là `afade` tuyến tính một phía (đo 0.25/0.5/0.75; đúng phải 0.383/0.707/0.924) + mô hình transition (P-10, P-11) → **F** transition video mới + tham số (P-12, P-13) → **G** test tích hợp/hiệu năng (P-14…P-22). Mỗi đợt: test riêng + bộ đầy đủ + commit/push.
+Hàng đợi theo `docs/implementation-roadmap.md` / `docs/prompt-backlog.md`: **E** audio transition thật — ưu tiên P0: "Constant Power" hiện là `afade` tuyến tính một phía (đo 0.25/0.5/0.75; đúng phải 0.383/0.707/0.924) + mô hình transition (P-10, P-11) → **F** transition video mới + tham số (P-12, P-13) → **G** test tích hợp/hiệu năng (P-14…P-22). Mỗi đợt: test riêng + bộ đầy đủ + commit/push.
 
 **Còn mở của đợt C:** Copy/Paste keyframe trong EC (P-04); preset audio; báo không tương thích bằng cách làm mờ mục trong panel (hiện báo ở thanh trạng thái); preset chưa có thư mục con; schema tham số đầy đủ (nhóm, điều kiện hiển thị, control chuyên biệt EQ/curve/LUT).
 
@@ -44,7 +46,7 @@ Hàng đợi theo `docs/implementation-roadmap.md` / `docs/prompt-backlog.md`: *
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 73 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 74 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

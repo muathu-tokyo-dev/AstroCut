@@ -214,18 +214,83 @@ def clip_filters(c) -> list[str]:
 
 
 # ------------------------------------------------------------------ Audio Track Mixer: track effects + automation
-# type -> (label, parameter, default, min, max, suffix, FFmpeg filter for a value)
+def _delay_filter(ms: float, x: dict) -> str:
+    """Feedback delay as taps of aecho: echo n comes n × Delay after the sound at Mix × Feedback^(n-1)."""
+    fb, mix = x["feedback"] / 100, x["mix"] / 100
+    if mix <= 0:
+        return "anull"
+    delays, decays, amp = [], [], mix
+    for i in range(1, 9):
+        delays.append(_n(ms * i))
+        decays.append(_n(amp))
+        amp *= fb
+        if amp < 0.005:
+            break
+    return f"aecho=1:1:{'|'.join(delays)}:{'|'.join(decays)}"
+
+
+def _chorus_filter(depth: float, x: dict) -> str:
+    """Two voices around 20 / 32 ms, swept by up to 3 ms × Depth at Rate (second voice a little faster)."""
+    dec = x["mix"] / 100 * 0.7
+    if dec <= 0 or depth <= 0:
+        return "anull"
+    dep, rate = max(0.01, depth / 100 * 3), x["rate"]
+    return (f"chorus=1:{_n(1 / (1 + dec))}:20|32:{_n(dec)}|{_n(dec * 0.8)}:{_n(rate)}|{_n(rate * 1.37)}:"
+            f"{_n(dep)}|{_n(dep * 1.2)}")
+
+
+# type -> (label, parameter, default, min, max, suffix, FFmpeg filter for (value, other parameters))
 TRACK_FX = {
-    "lowcut": ("Low Cut", "Frequency", 100.0, 20.0, 2000.0, " Hz", lambda v: f"highpass=f={_n(v)}"),
-    "highcut": ("High Cut", "Frequency", 8000.0, 500.0, 20000.0, " Hz", lambda v: f"lowpass=f={_n(v)}"),
-    "bass": ("Bass", "Gain", 6.0, -20.0, 20.0, " dB", lambda v: f"bass=g={_n(v)}"),
-    "treble": ("Treble", "Gain", 4.0, -20.0, 20.0, " dB", lambda v: f"treble=g={_n(v)}"),
+    "lowcut": ("Low Cut", "Frequency", 100.0, 20.0, 2000.0, " Hz", lambda v, x: f"highpass=f={_n(v)}"),
+    "highcut": ("High Cut", "Frequency", 8000.0, 500.0, 20000.0, " Hz", lambda v, x: f"lowpass=f={_n(v)}"),
+    "bass": ("Bass", "Gain", 6.0, -20.0, 20.0, " dB", lambda v, x: f"bass=g={_n(v)}"),
+    "treble": ("Treble", "Gain", 4.0, -20.0, 20.0, " dB", lambda v, x: f"treble=g={_n(v)}"),
     "compressor": ("Compressor", "Threshold", -18.0, -60.0, 0.0, " dB",
-                   lambda v: f"acompressor=threshold={_n(10 ** (v / 20))}:ratio=4:attack=10:release=150"),
+                   lambda v, x: f"acompressor=threshold={_n(10 ** (v / 20))}:ratio=4:attack=10:release=150"),
     "limiter": ("Hard Limiter", "Ceiling", -1.0, -24.0, 0.0, " dB",
-                lambda v: f"alimiter=limit={_n(10 ** (v / 20))}:level=0"),
-    "reverb": ("Reverb", "Amount", 30.0, 0.0, 100.0, " %", lambda v: reverb_filter(v / 100, "room")),
+                lambda v, x: f"alimiter=limit={_n(10 ** (v / 20))}:level=0"),
+    "reverb": ("Reverb", "Amount", 30.0, 0.0, 100.0, " %", lambda v, x: reverb_filter(v / 100, "room")),
+    "param_eq": ("Parametric EQ", "Gain", 6.0, -20.0, 20.0, " dB",
+                 lambda v, x: f"equalizer=f={_n(x['freq'])}:t=q:w={_n(x['q'])}:g={_n(v)}"),
+    "noise_gate": ("Noise Gate", "Threshold", -40.0, -80.0, 0.0, " dB",
+                   lambda v, x: f"agate=threshold={_n(10 ** (v / 20))}:range={_n(10 ** (x['reduction'] / 20))}:"
+                                f"attack={_n(x['attack'])}:release={_n(x['release'])}:ratio=20:knee=1"),
+    "delay": ("Delay / Echo", "Delay", 300.0, 1.0, 2000.0, " ms", _delay_filter),
+    "chorus": ("Chorus", "Depth", 50.0, 0.0, 100.0, " %", _chorus_filter),
+    "distortion": ("Distortion", "Drive", 12.0, 0.0, 40.0, " dB",
+                   lambda v, x: f"volume={_n(10 ** (v / 20))},asoftclip=type=tanh,volume={_n(10 ** (x['output'] / 20))}"),
+    "stereo_width": ("Stereo Width", "Width", 150.0, 0.0, 300.0, " %", lambda v, x: f"extrastereo=m={_n(v / 100)}:c=0"),
 }
+# the other parameters of a track effect (not automated): type -> [(key, label, default, min, max, suffix, decimals)]
+TRACK_FX_PARAMS = {
+    "param_eq": [("freq", "Frequency", 1000.0, 20.0, 20000.0, " Hz", 0), ("q", "Q", 1.0, 0.1, 10.0, "", 2)],
+    "noise_gate": [("reduction", "Reduction", -60.0, -90.0, 0.0, " dB", 1),
+                   ("attack", "Attack", 5.0, 0.01, 200.0, " ms", 2), ("release", "Release", 100.0, 1.0, 3000.0, " ms", 0)],
+    "delay": [("feedback", "Feedback", 40.0, 0.0, 90.0, " %", 0), ("mix", "Mix", 35.0, 0.0, 100.0, " %", 0)],
+    "chorus": [("rate", "Rate", 1.5, 0.1, 5.0, " Hz", 2), ("mix", "Mix", 50.0, 0.0, 100.0, " %", 0)],
+    "distortion": [("output", "Output", -6.0, -40.0, 12.0, " dB", 1)],
+}
+
+
+def fx_params(e: dict) -> dict:
+    """The effect's other parameters, defaults filled in and clamped."""
+    have = e.get("x") or {}
+    out = {}
+    for key, _lab, default, lo, hi, *_ in TRACK_FX_PARAMS.get(e.get("type"), []):
+        try:
+            out[key] = max(lo, min(hi, float(have.get(key, default))))
+        except (TypeError, ValueError):
+            out[key] = default
+    return out
+
+
+def fx_summary(e: dict) -> str:
+    """"Delay 300 ms, Feedback 40 %, Mix 35 %" for menus and tooltips."""
+    d = TRACK_FX[e["type"]]
+    parts = [f"{d[1]} {float(e.get('v', d[2])):g}{d[5]}"]
+    x = fx_params(e)
+    parts += [f"{lab} {x[key]:g}{suf}" for key, lab, _d, _lo, _hi, suf, _dec in TRACK_FX_PARAMS.get(e["type"], [])]
+    return ", ".join(parts)
 TRACK_FX_SLOTS = 5
 AUTO_MODES = {"off": "Off", "read": "Read", "write": "Write", "touch": "Touch", "latch": "Latch"}
 
@@ -242,6 +307,10 @@ FX_COMMANDS = {
     "treble": ("treble", "gain", lambda v: v),
     "compressor": ("acompressor", "threshold", lambda v: 10 ** (v / 20)),
     "limiter": ("alimiter", "limit", lambda v: max(0.0625, 10 ** (v / 20))),
+    "param_eq": ("equalizer", "g", lambda v: v),
+    # not "noise_gate": FFmpeg 9.1's agate takes the threshold command but keeps the old threshold
+    "distortion": ("volume", "volume", lambda v: 10 ** (v / 20)),      # the drive (input gain)
+    "stereo_width": ("extrastereo", "m", lambda v: v / 100),
 }
 FX_LOG = {"lowcut", "highcut"}      # frequency parameters: drawn on a log scale
 AUTO_STEP = 0.05                    # s: ramps between automation points are sent as steps this far apart
@@ -273,7 +342,7 @@ def track_filters(tr, tag: str = "") -> list[str]:
         if not d or not e.get("on", True):
             continue
         clamp = lambda v: max(d[3], min(d[4], float(v)))
-        f = d[6](clamp(e.get("v", d[2])))
+        f = d[6](clamp(e.get("v", d[2])), fx_params(e))
         keys = track_auto(tr, fx_auto_key(e))
         cmd = FX_COMMANDS.get(e["type"])
         if keys and cmd:
