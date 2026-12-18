@@ -1357,7 +1357,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e):
         self.voice.stop()
         if self.queue.busy():
-            r = QMessageBox.question(self, "AstroCut", "An export is in progress. Cancel it and quit?")
+            r = QMessageBox.question(self, "AstroCut", "The export queue is busy. Cancel pending exports and quality checks and quit?")
             if r != QMessageBox.StandardButton.Yes:
                 e.ignore()
                 return

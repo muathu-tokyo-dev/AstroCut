@@ -159,7 +159,7 @@ Xem [effects-system-audit.md](effects-system-audit.md). Tóm tắt: 17 effect vi
 |---|---|---|---|
 | Cảnh báo media offline khi xuất | ✅ | o1 | — |
 | Thiếu handles transition | ✅ | `transition_short`, t2 | — |
-| Black frames / gap / overlap / clip tắt / clipping / im lặng / cấu hình xuất | ⬜ | — | Module QC chưa có (P2) |
+| Black frames / gap / overlap / clip tắt / clipping / im lặng / cấu hình xuất | ⬜ | — | Chưa có QC trước xuất (P2) |
 
 ## N. Export
 
@@ -168,8 +168,9 @@ Xem [effects-system-audit.md](effects-system-audit.md). Tóm tắt: 17 effect vi
 | Xuất sequence, khoảng In/Out | ✅ | `ExportPanel.range`; t6, e2e | — |
 | Codec H.264/HEVC/ProRes/GIF, GPU encoder | ✅ | `available_encoders`, `encode_command`; t6 | — |
 | Resolution, fps, bitrate, audio settings, ước lượng cỡ | ✅ | t6 | — |
-| Queue, tiến độ, hủy | ✅ | `ExportQueue`, `cancel_all`; t6 ❓ hủy | Retry ⬜, log lỗi ✅ `encoder_log.txt` |
-| Audio only / video only | ❓ | — | kiểm lại |
+| Queue, tiến độ, hủy | ✅ | `ExportQueue`, `cancel_all`; t6, g2, p19 | Retry ⬜, log lỗi ✅ `encoder_log.txt` |
+| Audio only / video only | ✅ | g2, p19 | — |
+| QC sau export | ✅ | p19, ffprobe, EBU R128 | Không phân tích hình từng khung |
 | Xuất từng clip, batch nhiều sequence | ⬜ | — | P2 |
 | Loudness normalize | ✅ | `loudnorm` tùy chọn | — |
 | Color space đầu ra | ⬜ | — | P3 |
@@ -187,9 +188,9 @@ Xem [effects-system-audit.md](effects-system-audit.md). Tóm tắt: 17 effect vi
 3. ❌ **Ô số Effect Controls hiện viền khi rê** (`theme.py` `#Value:hover`). P1, B1.
 4. 🟡 **Velocity Graph chỉ hiển thị**; **không có Spatial Interpolation**. P1, B2/B3.
 5. 🟡 Transition hình chỉ có type/dur/before — không tham số riêng; 5/6 loại chưa so pixel riêng. P1, F.
-6. ⬜ QC, Packaging. P1–P2.
+6. ⬜ QC trước xuất, Packaging. P1–P2.
 7. 🟡 Thời gian là `float` giây trong model (không phải frame nguyên) — rủi ro tích lũy làm tròn; hiện bù bằng `round(…, 4)` và snap theo khung. Theo dõi, không đổi định dạng (xem architecture-map).
 
 ## Chưa rõ (cần probe)
 
-Pan keyframe cấp clip; Append edit; ngữ nghĩa Ripple/Rolling/Slip/Slide có test riêng hay không; xuất audio-only/video-only; hủy export giữa chừng; SRT round-trip có test riêng; Scopes.
+Pan keyframe cấp clip; Append edit; ngữ nghĩa Ripple/Rolling/Slip/Slide có test riêng hay không; SRT round-trip có test riêng; Scopes.

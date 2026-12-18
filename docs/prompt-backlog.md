@@ -38,7 +38,7 @@ Mốc: commit `641ce3e` (18/12/2026). Mỗi prompt độc lập, một việc, t
 
 **P-18 (G) Export** audio-only/video-only và hủy job có test.
 
-**P-19 QC sau export** (ffprobe: thời lượng, stream, loudness).
+**P-19 QC sau export** (đã xong, `p19_test`, ffprobe + EBU R128).
 
 **P-20 Project packaging** (Collect Files + relink).
 

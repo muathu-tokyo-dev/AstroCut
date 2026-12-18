@@ -7,12 +7,14 @@ import subprocess
 import time
 
 from PyQt6.QtCore import QThread, Qt, QUrl, pyqtSignal
-from PyQt6.QtGui import QDesktopServices, QPixmap
+from PyQt6.QtGui import QColor, QDesktopServices, QPixmap
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
+                             QApplication, QHeaderView, QTreeWidget, QTreeWidgetItem,
                              QLineEdit, QProgressBar, QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
 from .. import ffmpeg_utils as fu
 from .. import tempfiles, theme
+from ..export_qc import QualityCheck
 from ..model import Project, make_srt
 from ..render import Renderer
 from ..timeline import fmt_tc
@@ -181,6 +183,11 @@ class ExportDialog(QDialog):
         self.summary.setObjectName("Dim")
         self.summary.setWordWrap(True)
         prev_col.addWidget(self.summary)
+        self.qc = QCheckBox("Check output after export")
+        self.qc.setChecked(True)
+        self.qc.setToolTip("Verify duration and streams, then measure loudness and true peak. "
+                           "View the report in Export Queue. The file is never modified.")
+        prev_col.addWidget(self.qc)
         prev_col.addStretch(1)
 
         # ---- right: settings
@@ -371,9 +378,140 @@ class ExportDialog(QDialog):
         self.queued.emit({"out": out, "format": fmt, "size": self._size(), "crf": self.quality.currentData(),
                           "preset": self.speed.currentData(), "hw": hw, "range": (a, b),
                           "loudnorm": self.loud.isChecked(), "srt": self.srt.isChecked(), "fps": self._fps(),
-                          "abitrate": self.abitrate.currentData(), "arate": self.arate.currentData(),
+                          "qc": self.qc.isChecked(), "abitrate": self.abitrate.currentData(), "arate": self.arate.currentData(),
                           "audio": fmt in ("mp3", "wav") or (self.audio.isEnabled() and self.audio.isChecked())})
         self.accept()
+
+
+QC_COLORS = {"Pass": "#70cf97", "Warn": "#ffc361", "Fail": "#ff8585"}
+QC_LABELS = {"Pass": "QC Passed", "Warn": "QC Warning", "Fail": "QC Failed"}
+
+
+class QCReport(QDialog):
+    def __init__(self, path, rows, result, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Export Quality Report")
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.resize(720, 470)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        heading = QLabel(QC_LABELS[result])
+        heading.setStyleSheet(f"color:{QC_COLORS[result]};font-size:16px;font-weight:bold")
+        layout.addWidget(heading)
+        label = QLabel(path)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        table = QTreeWidget()
+        columns = ["Check", "Expected", "Measured", "Result"]
+        table.setHeaderLabels(columns)
+        table.setRootIsDecorated(False)
+        table.setAlternatingRowColors(True)
+        header = table.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        report = [QC_LABELS[result], path, "\t".join(columns)]
+        for row in rows:
+            item = QTreeWidgetItem(table, row)
+            item.setForeground(3, QColor(QC_COLORS[row[3]]))
+            item.setToolTip(2, row[2])
+            report.append("\t".join(row))
+        layout.addWidget(table)
+        if result == "Fail":
+            details = QLabel("\n".join(r[2] for r in rows if r[0] in ("File inspection", "Audio analysis")))
+            details.setTextFormat(Qt.TextFormat.PlainText)
+            details.setWordWrap(True)
+            if details.text():
+                layout.addWidget(details)
+        actions = QHBoxLayout()
+        layout.addLayout(actions)
+        copy = QPushButton("Copy Report")
+        copy.clicked.connect(lambda: QApplication.clipboard().setText("\n".join(report)))
+        actions.addWidget(copy)
+        actions.addStretch()
+        for name, target in [("Open File", path), ("Open Folder", os.path.dirname(path))]:
+            button = QPushButton(name)
+            button.setEnabled(os.path.exists(target))
+            button.clicked.connect(lambda _, p=target: QDesktopServices.openUrl(QUrl.fromLocalFile(p)))
+            actions.addWidget(button)
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        close.setDefault(True)
+        actions.addWidget(close)
+
+
+class QCControls(QWidget):
+    """Per-output actions. The queue serializes analysis with the next encode."""
+    def __init__(self, queue, settings):
+        super().__init__()
+        self.queue = queue
+        self.settings = settings.copy()
+        self.path = os.path.abspath(settings["out"])
+        self.settings["out"] = self.path
+        self.worker = self.dialog = None
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.report = QPushButton()
+        self.report.setToolTip("View Export Quality Report")
+        self.report.clicked.connect(self.show_report)
+        self.report.hide()
+        layout.addWidget(self.report)
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note, 1)
+        self.run_button = QPushButton("Run QC")
+        self.run_button.clicked.connect(self.toggle)
+        layout.addWidget(self.run_button)
+        folder = QPushButton("Open Folder")
+        folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(self.path))))
+        layout.addWidget(folder)
+
+    def toggle(self):
+        if self.worker:
+            self.worker.cancel()
+            if self.worker in self.queue.pending:
+                self.queue.pending.remove(self.worker)
+                self.complete([])
+            return
+        self.start()
+
+    def start(self, automatic=False):
+        if self.dialog:
+            self.dialog.close()
+            self.dialog = None
+        self.report.hide()
+        self.note.setText("QC queued")
+        self.run_button.setText("Stop QC")
+        self.worker = QualityCheck(self.settings)
+        self.worker.progress.connect(self.note.setText)
+        self.worker.completed.connect(self.complete)
+        self.queue.enqueue(self.worker, automatic)
+
+    def complete(self, rows):
+        self.rows = rows
+        self.worker = None
+        self.note.setText("" if rows else "QC cancelled")
+        self.run_button.setText("Recheck" if rows else "Run QC")
+        if rows:
+            self.result = max((r[3] for r in rows), key=("Pass", "Warn", "Fail").index)
+            label = QC_LABELS[self.result]
+            self.report.setText(label)
+            self.report.setStyleSheet(f"color:{QC_COLORS[self.result]}")
+            self.report.show()
+            self.queue.status.emit(f"{label}: {os.path.basename(self.path)}")
+
+    def show_report(self):
+        if not self.dialog:
+            self.dialog = QCReport(self.path, self.rows, self.result, self.queue)
+            self.dialog.finished.connect(self.clear_dialog)
+        self.dialog.show()
+        self.dialog.raise_()
+        self.dialog.activateWindow()
+
+    def clear_dialog(self):
+        self.dialog = None
 
 
 class ExportQueue(QScrollArea):
@@ -393,7 +531,8 @@ class ExportQueue(QScrollArea):
         self.v.addStretch(1)
         self.setWidget(self.body)
         self.jobs: list[ExportJob] = []
-        self.pending: list[tuple] = []
+        self.pending = []
+        self.active = None
 
     def add(self, project: Project, settings: dict):
         self.empty.hide()
@@ -418,10 +557,9 @@ class ExportQueue(QScrollArea):
         info.setObjectName("Dim")
         info.setWordWrap(True)
         rl.addWidget(info)
-        openb = QPushButton("Open Folder")
-        openb.hide()
-        openb.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(settings["out"]))))
-        rl.addWidget(openb)
+        qc = QCControls(self, settings)
+        qc.hide()
+        rl.addWidget(qc)
         self.v.insertWidget(self.v.count() - 1, row)
         job = ExportJob(project.to_dict(), settings)
         job.progress.connect(lambda f, t: (bar.setValue(int(f * 1000)), info.setText(t)))
@@ -431,31 +569,52 @@ class ExportQueue(QScrollArea):
             if ok:
                 bar.setValue(1000)
                 info.setText("✔ Done")
-                openb.show()
+                qc.show()
+                if settings.get("qc", True) and not job.cancelled:
+                    qc.start(automatic=True)
                 self.status.emit(f"Export complete: {os.path.basename(msg)}")
             else:
                 info.setText("✖ " + msg)
-                self.status.emit("Export failed: " + msg.splitlines()[0] if msg else "")
-            self._next()
-        job.done.connect(finished)
-        cancel.clicked.connect(job.cancel)
-        self.jobs.append(job)
-        self.pending.append(job)
-        if not any(j.isRunning() for j in self.jobs):
-            self._next()
+                self.status.emit("Export cancelled" if job.cancelled else
+                                 "Export failed: " + msg.splitlines()[0] if msg else "")
 
-    def _next(self):
-        while self.pending:
-            job = self.pending.pop(0)
-            if not job.cancelled:
-                job.start()
-                return
+        def stop():
+            job.cancel()
+            if job in self.pending:
+                self.pending.remove(job)
+                info.setText("Cancelled")
+                cancel.setEnabled(False)
+
+        job.done.connect(finished)
+        cancel.clicked.connect(stop)
+        self.jobs.append(job)
+        self.enqueue(job)
+
+    def enqueue(self, job, first=False):
+        job.finished.connect(self._advance)
+        if first:
+            self.pending.insert(0, job)
+        else:
+            self.pending.append(job)
+        if self.active is None:
+            self._advance()
+
+    def _advance(self):
+        self.active = self.pending.pop(0) if self.pending else None
+        if self.active:
+            self.active.start()
 
     def busy(self) -> bool:
-        return any(j.isRunning() for j in self.jobs)
+        return self.active is not None
 
     def cancel_all(self):
-        for j in self.jobs:
-            j.cancel()
-        for j in self.jobs:
-            j.wait(3000)
+        for job in self.pending:
+            job.cancel()
+            if isinstance(job, QualityCheck):
+                job.completed.emit([])
+            else:
+                job.done.emit(False, "Cancelled")
+        self.pending.clear()
+        if self.active:
+            self.active.cancel()
+            self.active.wait(3000)

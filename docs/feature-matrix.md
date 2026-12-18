@@ -25,8 +25,8 @@ Cập nhật sau kiểm kê: P-01 (B1) ✅ — hover sạch, xác nhận stopwat
 | F | Test ngữ nghĩa Ripple/Rolling/Slip/Slide | ❓ | P1 | — | P-15 (G) |
 | F | Replace Edit, Match Frame | ✅ | P2 | — | P-16 |
 | E | Duplicate Sequence | ✅ | P2 | — | P-17 |
-| N | Export audio-only / video-only, hủy job có test | ❓ | P1 | — | P-18 (G) |
-| N | QC sau export (thời lượng, stream, loudness) | ⬜ | P3 | P-18 | P-19 |
+| N | Export audio-only / video-only, hủy job có test | ✅ | P1 | — | P-18 (G) |
+| N | QC sau export (thời lượng, stream, loudness) | ✅ | P3 | P-18 | P-19 |
 | A | Project packaging (Collect Files) | ⬜ | P3 | — | P-20 |
 | M | SRT round-trip test | ❓ | P2 | — | P-21 (G) |
 | G | Hiệu năng EC rebuild / History với dự án lớn | ❓ | P2 | — | P-22 (G) |

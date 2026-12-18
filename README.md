@@ -110,6 +110,14 @@ Các định dạng hỗ trợ: MP4 H.264, MP4 H.265/HEVC, MOV ProRes 422 HQ, GI
 
 Ngoài ra, menu **Tệp → Sao chép chương YouTube** tạo danh sách mốc thời gian từ các marker, sẵn để dán vào phần mô tả video.
 
+### Kiểm tra file sau khi xuất
+
+Trong **Ctrl+M**, tùy chọn **Check output after export** bật sẵn. AstroCut kiểm tra file trước khi chạy job tiếp theo. Bạn vẫn có thể dựng trong lúc chờ. Để bỏ qua bước này, tắt tùy chọn hoặc bấm **Stop QC** trong hàng đợi. Có thể bấm **Run QC** sau đó.
+
+Trong **Export Queue**, bấm **QC Passed**, **QC Warning** hoặc **QC Failed** để xem thông số yêu cầu và kết quả đo. Báo cáo đối chiếu thời lượng, số luồng hình/tiếng, codec, kích thước, tốc độ khung hình (trừ GIF), tần số lấy mẫu và số kênh. Với file có tiếng, AstroCut đọc toàn bộ âm thanh, cảnh báo khi tín hiệu quá yếu hoặc quá ngắn để đo, true peak đạt 0 dBTP trở lên hoặc âm lượng lệch quá 1 LUFS so với −14 LUFS khi bật chuẩn hóa.
+
+**Copy Report** sao chép bảng. **Recheck** kiểm tra lại file hiện có tại đường dẫn xuất. QC không sửa hoặc xóa file. Báo cáo chỉ giữ trong phiên hiện tại và không phát hiện lỗi hình ảnh từng khung.
+
 ## Ghi chú
 
 - Phần xem trước và phần xuất dùng chung một bộ dựng hình, nên video xuất ra giống hệt những gì bạn thấy trong Program.

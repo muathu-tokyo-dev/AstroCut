@@ -19,7 +19,7 @@ Luồng chính của người dùng (Premiere-style), từ đầu đến cuối:
 | 11 | K. Color (Lumetri) | Basic/Creative/Curves/Wheels/HSL/Vignette, LUT, scopes | 🟡 | Scopes ❓. |
 | 12 | L. Audio | Clip gain/volume, Essential Sound, Track FX, Mixer, automation, ghi âm | ✅ | Clip Mixer ⬜; audio effect còn ít (D). |
 | 13 | M. Captions / Graphics | Text, caption track, SRT in/out | 🟡 | SRT round-trip ❓. |
-| 14 | N. Export | Preset, In/Out range, queue, loudnorm | 🟡 | Audio-only/video-only ❓; hủy job ❓; QC ⬜. |
+| 14 | N. Export | Preset, In/Out range, queue, loudnorm | ✅ | Audio-only/video-only, hủy job (g2), QC sau export (p19). |
 | 15 | O. Workspace / settings | Workspace layout, keyboard, preferences | ✅ | — |
 
 ## Điểm gãy ưu tiên trên luồng
