@@ -162,6 +162,39 @@ _, ra = ref.render(s.project, 8.0, w.last_frame.shape[1], w.last_frame.shape[0])
 check(diff(w.last_frame, ra) < 0.5, f"…from the original (diff {diff(w.last_frame, ra):.2f})")
 ref.clear()
 
+# --- the Source monitor: asks for the proxy of the clip it shows, scrubs with it, stops on the original
+src_mon = w.source
+src_mon.load(ml)
+check(src_mon._proxy_timer.isActive() and src_mon.scrub_reader is None, "Source: the proxy is asked for a bit later")
+src_mon._want_proxy()
+pump(5)
+time.sleep(0.4)
+src_mon.seek(1.0)
+check(not src_mon.scrubbing, "Source: a single seek shows the original")
+src_mon.seek(6.0)
+src_mon.seek(2.5)
+check(src_mon.scrubbing and src_mon.scrub_reader is not None and src_mon.view.image.width() == 960
+      and src_mon.reader.frame_at(2.5).shape[1] == 1280,
+      f"Source: seeks in quick succession use the proxy (960 px frame shown: {src_mon.view.image.width()})")
+src_mon.seek(2.5 + 1 / 30)
+check(not src_mon.scrubbing, "Source: a one-frame step uses the original")
+src_mon.seek(7.0)
+check(src_mon.scrubbing, "Source: scrubbing again")
+time.sleep(0.35)
+pump(20)
+ro = R.CvReader(long_, 30, 1280)
+fo = ro.frame_at(7.0).copy()
+ro.close()
+img = src_mon.view.image.convertToFormat(src_mon.view.image.Format.Format_RGB888)
+ptr = img.constBits()
+ptr.setsize(img.sizeInBytes())
+shown = np.frombuffer(ptr, np.uint8).reshape(img.height(), img.bytesPerLine())[:, :img.width() * 3]
+shown = shown.reshape(img.height(), img.width(), 3)[:, :, ::-1]
+d_src = diff(shown, fo) if shown.shape == fo.shape else 99
+check(not src_mon.scrubbing and d_src < 1.0, f"Source: when it stops, the original frame (diff {d_src:.2f})")
+src_mon.load(ms_)
+check(src_mon.scrub_reader is None, "Source: loading another clip drops the old proxy reader")
+
 # switch
 os.environ["ASTROCUT_SEEK_PROXY"] = "0"
 w.assets.request_seek_proxy(fu.probe(hevc))

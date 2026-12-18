@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import os
+import time
 
 from PyQt6.QtCore import QEvent, QElapsedTimer, QMimeData, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QDrag, QImage, QPainter, QPen, QPixmap, QPolygonF
@@ -13,6 +14,9 @@ from PyQt6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMenu, QSizePolicy,
 from .. import theme
 from ..model import MediaInfo
 from ..render import CvReader, PipeReader, np_to_qimage
+
+SCRUB_SETTLE_MS = 200       # Source monitor: no new frame asked for this long = scrubbing stopped (see seekproxy.py)
+SEEK_PROXY_DELAY_MS = 3000  # a clip open this long gets its seek proxy (not at once: making it locks the file)
 from ..timeline import MEDIA_MIME, WAVE_RATE, fmt_tc, peak_columns, wave_display
 
 
@@ -317,6 +321,17 @@ class SourceMonitor(QWidget):
         self.assets = assets
         self.media: MediaInfo | None = None
         self.reader = None
+        self.scrub_reader = None        # the seek proxy's reader (seekproxy.py): used while scrubbing
+        self.scrubbing = False
+        self._shown_at, self._shown_t = 0.0, -1.0
+        self._settle = QTimer(self)     # scrubbing stopped: the frame again from the original
+        self._settle.setSingleShot(True)
+        self._settle.setInterval(SCRUB_SETTLE_MS)
+        self._settle.timeout.connect(self._show)
+        self._proxy_timer = QTimer(self)
+        self._proxy_timer.setSingleShot(True)
+        self._proxy_timer.setInterval(SEEK_PROXY_DELAY_MS)
+        self._proxy_timer.timeout.connect(self._want_proxy)
         self.still = None
         self.t = 0.0
         self.in_pt = -1.0
@@ -399,7 +414,10 @@ class SourceMonitor(QWidget):
         self.stop()
         if self.reader:
             self.reader.close()
-        self.reader, self.still = None, None
+        if self.scrub_reader:
+            self.scrub_reader.close()
+        self.reader, self.scrub_reader, self.still = None, None, None
+        self._settle.stop()
         self.media = m
         self.in_pt, self.out_pt = in_pt, out_pt
         self.name.setText(m.name)
@@ -414,6 +432,7 @@ class SourceMonitor(QWidget):
                 self.reader = CvReader(m.path, m.fps, 1280)
             except Exception:
                 self.reader = PipeReader(m.path, m.width, m.height, m.fps, 1280)
+            self._proxy_timer.start()
         elif m.kind == "image":
             img = QImage(m.path)
             self.view.image = img if not img.isNull() else None
@@ -451,9 +470,35 @@ class SourceMonitor(QWidget):
             self.player.setPosition(int(self.t * 1000))
         self._show()
 
+    def _want_proxy(self):
+        if self.assets is not None and self.media is not None and self.media.kind == "video":
+            self.assets.request_seek_proxy(self.media)
+
+    def _proxy_reader(self):
+        if self.scrub_reader is None and self.assets is not None and self.media is not None:
+            p = self.assets.seek_proxies.get(self.media.path)
+            if p and os.path.exists(p):
+                try:
+                    self.scrub_reader = CvReader(p, self.media.fps, 1280)
+                except Exception:
+                    return None
+        return self.scrub_reader
+
     def _show(self):
         if self.reader is not None:
-            f = self.reader.frame_at(self.t)
+            # frames asked in quick succession while paused (dragging the playhead) = scrubbing: from the seek
+            # proxy when there is one; once it stops (_settle) the frame comes from the original again
+            now = time.monotonic()
+            fps = self.media.fps if self.media and self.media.fps else 30.0
+            scrub = (not self.playing and now - self._shown_at < SCRUB_SETTLE_MS / 1000 + 0.05
+                     and abs(self.t - self._shown_t) * fps > 1.5)
+            self._shown_at, self._shown_t = now, self.t
+            r = self.reader
+            if scrub:
+                r = self._proxy_reader() or self.reader
+                self._settle.start()
+            self.scrubbing = r is not self.reader
+            f = r.frame_at(self.t)
             if f is not None:
                 self.view.image = np_to_qimage(f.copy())
         self.tc.setText(fmt_tc(self.t, int(round(self.media.fps)) if self.media else 30))
