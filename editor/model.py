@@ -1763,9 +1763,13 @@ class History:
 # ------------------------------------------------------------------ phụ đề .srt
 def parse_srt(text: str) -> list[tuple[float, float, str]]:
     def ts(s: str) -> float:
-        h, m, rest = s.strip().replace(".", ",").split(":")
-        sec, ms = rest.split(",")
-        return int(h) * 3600 + int(m) * 60 + int(sec) + int(ms) / 1000
+        parts = s.strip().replace(".", ",").split(":")
+        if len(parts) == 2:                 # mm:ss,mmm (hours left out)
+            parts.insert(0, "0")
+        h, m, rest = parts
+        sec, ms = rest.split(",") if "," in rest else (rest, "0")
+        # the digits after the comma are a fraction: ",5" is half a second, not 5 ms
+        return int(h) * 3600 + int(m) * 60 + int(sec) + float("0." + (ms.strip() or "0"))
 
     out = []
     for b in re.split(r"\r?\n\s*\r?\n", text.strip().lstrip("﻿")):
@@ -1791,4 +1795,19 @@ def srt_time(t: float) -> str:
 
 
 def make_srt(items: list[tuple[float, float, str]]) -> str:
-    return "\n".join(f"{i}\n{srt_time(a)} --> {srt_time(b)}\n{txt}\n" for i, (a, b, txt) in enumerate(items, 1))
+    def body(txt: str) -> str:      # a blank line would end the cue: keep only the non-empty lines
+        return "\n".join(l for l in txt.replace("\r\n", "\n").split("\n") if l.strip())
+    return "\n".join(f"{i}\n{srt_time(a)} --> {srt_time(b)}\n{body(txt)}\n" for i, (a, b, txt) in enumerate(items, 1))
+
+
+def decode_srt(raw: bytes) -> str:
+    """Text of a caption file: UTF-8 (with or without BOM), UTF-16 only with its BOM (without one, any
+    even-length 8-bit file would decode into garbage), then Vietnamese Windows-1258, then Latin-1."""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16")
+    for enc in ("utf-8-sig", "cp1258"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("latin-1")

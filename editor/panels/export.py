@@ -67,8 +67,9 @@ class ExportJob(QThread):
         fmt = st["format"]
         a, b = st["range"]
         try:
-            wav = os.path.join(work, "mix.wav")
-            if fmt != "gif":
+            audio = fmt in ("mp3", "wav") or (fmt != "gif" and st.get("audio", True))
+            wav = os.path.join(work, "mix.wav") if audio else ""
+            if audio:
                 self.progress.emit(0.0, "Mixing audio…")
                 r = fu.run(fu.build_audio_mix_command(pr, wav, work, start=a, end=b,
                                                       loudnorm=-14.0 if st.get("loudnorm") else None))
@@ -111,6 +112,10 @@ class ExportJob(QThread):
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
+                try:
+                    proc.stdin.close()      # cancelled / failed: drop the buffered frames (the encoder is gone)
+                except OSError:
+                    pass
                 errf.close()
             if code != 0:
                 with open(err_path, "rb") as f:
@@ -249,6 +254,9 @@ class ExportDialog(QDialog):
         sr = int(project.settings.get("sample_rate", 48000))
         self.arate.setCurrentIndex(max(0, self.arate.findData(sr)))
         f.addRow("Sample Rate", self.arate)
+        self.audio = QCheckBox("Export Audio (off: video only, no sound track)")
+        self.audio.setChecked(True)
+        f.addRow("", self.audio)
         self.loud = QCheckBox("Normalize loudness to −14 LUFS (YouTube standard)")
         f.addRow("", self.loud)
         self.srt = QCheckBox("Export a sidecar .srt file (from the caption track)")
@@ -276,6 +284,7 @@ class ExportDialog(QDialog):
         for w in (self.fmt, self.preset, self.range, self.hw, self.quality, self.fps, self.abitrate, self.arate,
                   self.speed):
             w.currentIndexChanged.connect(self._update)
+        self.audio.toggled.connect(self._update)
         self._update()
 
     def _size(self):
@@ -301,7 +310,11 @@ class ExportDialog(QDialog):
             w.setEnabled(video)
         self.hw.setEnabled(fmt in ("mp4_h264", "mp4_hevc"))
         self.speed.setEnabled(video and not (self.hw.isEnabled() and self.hw.currentData()))
-        self.abitrate.setEnabled(fmt in ("mp4_h264", "mp4_hevc"))
+        self.audio.setEnabled(fmt in ("mp4_h264", "mp4_hevc", "mov_prores"))
+        sound = fmt in ("mp3", "wav") or (self.audio.isEnabled() and self.audio.isChecked())
+        self.abitrate.setEnabled(fmt in ("mp4_h264", "mp4_hevc") and sound)
+        self.arate.setEnabled(sound)
+        self.loud.setEnabled(sound)
         a, b = self._range()
         W, H = self._size()
         fps = self._fps()
@@ -313,12 +326,15 @@ class ExportDialog(QDialog):
             " — software" if fmt in ("mp4_h264", "mp4_hevc") else "")
         audio = {"mp3": "MP3 320 kbps", "wav": "Uncompressed PCM 16 bit", "mov_prores": "Uncompressed PCM 16 bit",
                  "gif": "none"}.get(fmt, f"AAC {self.abitrate.currentData()} kbps")
-        size = fu.estimate_size(fmt, W, H, fps, dur, self.quality.currentData(), self.abitrate.currentData())
+        size = fu.estimate_size(fmt, W, H, fps, dur, self.quality.currentData(),
+                                self.abitrate.currentData() if sound else 0)
         lines = [f"Output: {os.path.basename(p)}"]
         if video:
             lines.append(f"Video: {W}×{H} ({_aspect(W, H)}), {_rate_text(fps)} fps, Progressive, {codec}{enc}"
                          + (f", quality {self.quality.currentText().split(' –')[0]}" if fmt != "gif" else ""))
-        lines.append(f"Audio: {audio}" + ("" if fmt == "gif" else f", {self.arate.currentData()} Hz, Stereo"))
+        if not sound:
+            audio = "none"
+        lines.append(f"Audio: {audio}" + ("" if audio == "none" else f", {self.arate.currentData()} Hz, Stereo"))
         lines.append(f"Source: {self.range.currentText()}, duration {fmt_tc(dur, self.pr.fps)}")
         lines.append(f"Estimated File Size: {_size_text(size)}" + (" (depends on the picture)"
                                                                   if fmt in ("mp4_h264", "mp4_hevc", "gif") else ""))
@@ -355,7 +371,8 @@ class ExportDialog(QDialog):
         self.queued.emit({"out": out, "format": fmt, "size": self._size(), "crf": self.quality.currentData(),
                           "preset": self.speed.currentData(), "hw": hw, "range": (a, b),
                           "loudnorm": self.loud.isChecked(), "srt": self.srt.isChecked(), "fps": self._fps(),
-                          "abitrate": self.abitrate.currentData(), "arate": self.arate.currentData()})
+                          "abitrate": self.abitrate.currentData(), "arate": self.arate.currentData(),
+                          "audio": fmt in ("mp3", "wav") or (self.audio.isEnabled() and self.audio.isChecked())})
         self.accept()
 
 

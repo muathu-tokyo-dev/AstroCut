@@ -1884,7 +1884,7 @@ class TimelineCanvas(QWidget):
         d["moved"] = True
         self._restore(d)
         dt = (pos.x() - d["x0"]) / self.pps
-        if d["mode"] in ("move", "trim", "rolling", "ripple"):
+        if d["mode"] in ("move", "trim", "rolling", "ripple", "slip", "slide"):
             dt = round(dt * self.pr.fps) / self.pr.fps
         if d["mode"] == "move":
             d["insert"] = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)

@@ -848,7 +848,7 @@ def estimate_size(fmt: str, W: int, H: int, fps: float, dur: float, crf: int = 1
         gw = min(W, 640)
         return int(gw * gw * H / max(1, W) * 15 * dur * 0.15 / 8)
     if fmt == "mov_prores":
-        return int(W * H * fps * dur * 3.5 / 8 + 48000 * 2 * 2 * dur)
+        return int(W * H * fps * dur * 3.5 / 8 + (48000 * 2 * 2 * dur if abitrate else 0))
     bpp = _BPP.get(crf) or 0.12
     if fmt == "mp4_hevc":
         bpp *= 0.6
@@ -881,10 +881,11 @@ def encode_command(fmt: str, W: int, H: int, fps: float, out: str, wav: str, crf
         gw = min(W, 640)
         return base + ["-vf", f"fps=15,scale={gw}:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse",
                        "-an", out]
-    base += ["-i", wav, "-map", "0:v", "-map", "1:a"]
+    # wav "" = video only (Export Audio off): no audio stream at all
+    base += ["-i", wav, "-map", "0:v", "-map", "1:a"] if wav else ["-map", "0:v"]
     if fmt == "mov_prores":
-        return base + ["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le",
-                       "-ar", str(int(arate)), "-shortest", out]
+        a = ["-c:a", "pcm_s16le", "-ar", str(int(arate)), "-shortest"] if wav else ["-an"]
+        return base + ["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", *a, out]
     hevc = fmt == "mp4_hevc"
     if hw:
         v = ["-c:v", hw, *hw_quality_args(hw, crf)]
@@ -894,5 +895,5 @@ def encode_command(fmt: str, W: int, H: int, fps: float, out: str, wav: str, crf
         v = ["-c:v", "libx264", "-preset", preset, "-crf", str(crf)]
     if hevc:
         v += ["-tag:v", "hvc1"]
-    return base + v + ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", f"{int(abitrate)}k", "-ar", str(int(arate)),
-                       "-movflags", "+faststart", "-shortest", out]
+    a = ["-c:a", "aac", "-b:a", f"{int(abitrate)}k", "-ar", str(int(arate))] if wav else ["-an"]
+    return base + v + ["-pix_fmt", "yuv420p", *a, "-movflags", "+faststart"] + (["-shortest"] if wav else []) + [out]

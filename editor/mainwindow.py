@@ -22,7 +22,7 @@ from .panel_chrome import PanelChrome
 from .color import PRESETS
 from .effects import EFFECT_DEFS, new_effect
 from .model import (DEFAULT_STILL, MASK_DEFAULT, MIN_CLIP, TIMED_KINDS, TRANSITIONS, Clip, Project, Track, make_srt,
-                    new_id, parse_srt)
+                    decode_srt, new_id, parse_srt)
 from .panels.audio_panels import AudioMeter, AudioMixer, EssentialSound
 from .panels.color_fx import EffectsPanel, LumetriPanel, ScopesPanel
 from .panels.effect_controls import EffectControls
@@ -2406,20 +2406,14 @@ class MainWindow(QMainWindow):
         self.request_render()
 
     # ================================================================ phụ đề
-    def import_srt(self):
-        p, _ = QFileDialog.getOpenFileName(self, "Choose Caption File", self.settings.value("media_dir", ""),
-                                           "Captions (*.srt)")
+    def import_srt(self, p: str = ""):
+        if not p:
+            p, _ = QFileDialog.getOpenFileName(self, "Choose Caption File", self.settings.value("media_dir", ""),
+                                               "Captions (*.srt)")
         if not p:
             return
-        raw = open(p, "rb").read()
-        text = ""
-        for enc in ("utf-8-sig", "utf-16", "cp1258", "latin-1"):
-            try:
-                text = raw.decode(enc)
-                break
-            except UnicodeDecodeError:
-                continue
-        subs = parse_srt(text)
+        with open(p, "rb") as f:
+            subs = parse_srt(decode_srt(f.read()))
         if not subs:
             QMessageBox.warning(self, "Captions", "Could not read the caption file.")
             return
@@ -2442,13 +2436,14 @@ class MainWindow(QMainWindow):
         self.captions.reload()
         self.statusBar().showMessage(f"Added {n} captions to track {tr.name}", 5000)
 
-    def export_srt(self):
+    def export_srt(self, p: str = ""):
         caps = self.captions.captions()
         if not caps:
             QMessageBox.information(self, "Captions", "There are no captions on the caption track.")
             return
-        base = os.path.splitext(self.s.path)[0] if self.s.path else os.path.expanduser("~/phude")
-        p, _ = QFileDialog.getSaveFileName(self, "Export Captions", base + ".srt", "Captions (*.srt)")
+        if not p:
+            base = os.path.splitext(self.s.path)[0] if self.s.path else os.path.expanduser("~/phude")
+            p, _ = QFileDialog.getSaveFileName(self, "Export Captions", base + ".srt", "Captions (*.srt)")
         if p:
             with open(p, "w", encoding="utf-8") as f:
                 f.write(make_srt([(c.start, c.end, c.text) for c in caps]))

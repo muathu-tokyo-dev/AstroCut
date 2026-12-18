@@ -402,6 +402,18 @@ def image_view(img: QImage) -> np.ndarray:
     return a[:, : img.width()]
 
 
+def _dipped(fill: str, mods) -> QColor:
+    """A color matte under Dip to Black / White: its own color mixed toward the dip color (its alpha kept),
+    exactly what the overlay over an opaque layer gives, without covering what shows through a see-through fill."""
+    col = QColor(fill)
+    k = min(1.0, mods.overlay)
+    if k <= 0.001:
+        return col
+    o = mods.overlay_color
+    return QColor(round(col.red() + (o.red() - col.red()) * k), round(col.green() + (o.green() - col.green()) * k),
+                  round(col.blue() + (o.blue() - col.blue()) * k), col.alpha())
+
+
 def _smooth(p):
     p = max(0.0, min(1.0, p))
     return p * p * (3 - 2 * p)
@@ -1129,7 +1141,7 @@ class Renderer:
         if c.kind == "color" and plain and not c.mask and not effects.active(c):     # fast path: a plain fill
             p.save()
             p.setOpacity(opacity)
-            p.fillRect(QRectF(mods.dx * W, 0, W, H), QColor(c.fill))
+            p.fillRect(QRectF(mods.dx * W, 0, W, H), _dipped(c.fill, mods))
             p.restore()
             self.boxes[c.id] = QPolygonF(QRectF(0, 0, W, H))
             return
@@ -1157,7 +1169,7 @@ class Renderer:
             fit = self._fit(project, c, img, W, H)
         elif c.kind == "color":          # masked / with effects: a full-frame layer through the normal path
             img = QImage(W, H, QImage.Format.Format_ARGB32_Premultiplied)
-            img.fill(QColor(c.fill))
+            img.fill(_dipped(c.fill, mods))
             fit = 1.0
         elif c.kind == "nest":
             sub = self._nest(project, c)
