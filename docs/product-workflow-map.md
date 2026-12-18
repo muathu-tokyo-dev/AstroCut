@@ -6,7 +6,7 @@ Luồng chính của người dùng (Premiere-style), từ đầu đến cuối:
 
 | Bước | Module | Người dùng làm | Trạng thái | Ghi chú |
 |---|---|---|---|---|
-| 1 | A. Home / Project | New/Open/Recent, autosave, Save As | ✅ | Autosave + khôi phục; không có packaging (⬜). |
+| 1 | A. Home / Project | New/Open/Recent, autosave, Save As | ✅ | Autosave + khôi phục; Project Manager đóng gói và relink (p20). |
 | 2 | B. Import / Media | Import file/thư mục, kéo thả, proxy, relink offline | ✅ | Metadata/label ✅; Replace Footage 🟢. |
 | 3 | C. Project Panel | Bin lồng nhau, List/Icon, sort/filter, rename, kéo vào bin | ✅ | Giai đoạn 5 (ui5). |
 | 4 | D. Source Monitor | Mở clip, In/Out, Insert/Overwrite, subclip | ✅ | Match Frame ✅ (F). |

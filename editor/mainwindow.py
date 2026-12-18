@@ -707,6 +707,7 @@ class MainWindow(QMainWindow):
         act(m, "Export Captions (.srt)…", self.export_srt)
         act(m, "Copy YouTube Chapters (from Markers)", self.youtube_chapters)
         m.addSeparator()
+        act(m, "Project Manager…", self.project_manager)
         act(m, "Project Settings…", self.project_settings)  # = Sequence Settings of the open sequence
         m.addSeparator()
         act(m, "Exit", self.close, "Ctrl+Q")
@@ -1232,6 +1233,12 @@ class MainWindow(QMainWindow):
         self.s.reset(Project(), None)
         self.hide()
         self.backToStart.emit()
+
+    def project_manager(self):
+        from .panels.project_manager import ProjectManager
+        dialog = ProjectManager(self.s.project, self.s.path, self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def save_project(self, save_as=False) -> bool:
         path = self.s.path

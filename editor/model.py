@@ -1140,6 +1140,7 @@ class Project:
     # the last sequence was deleted: the open sequence (always there, empty) is hidden until a new one is
     # made, media is dropped into the Timeline or a clip lands in it
     no_seq: bool = False
+    collected: bool = False
 
     # ------------------------------------------------ sequences
     def _metas(self) -> list:
@@ -1468,6 +1469,7 @@ class Project:
             "bins": list(self.bins), "subclips": _plain(self.subclips),
             "freeform": _plain(self.freeform), "synthetics": _plain(self.synthetics),
             **({"no_seq": True} if self.no_seq else {}),
+            **({"collected": True} if self.collected else {}),
         }
 
     @classmethod
@@ -1499,6 +1501,7 @@ class Project:
         p.freeform = cp(d.get("freeform", {}))
         p.synthetics = cp(d.get("synthetics", []))
         p.no_seq = bool(d.get("no_seq", False))
+        p.collected = bool(d.get("collected", False))
         if d.get("version", 1) < 2 and not d.get("sequences"):
             p._migrate_v1(d)
         p._migrate_nests()
@@ -1566,13 +1569,21 @@ class Project:
     def save(self, path: str) -> None:
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self.to_dict(), f, ensure_ascii=False, indent=1)
+            data = self.to_dict()
+            if self.collected:
+                from .packaging import portable_paths
+                portable_paths(data, path, loading=False)
+            json.dump(data, f, ensure_ascii=False, indent=1)
         os.replace(tmp, path)
 
     @classmethod
     def load(cls, path: str) -> "Project":
         with open(path, "r", encoding="utf-8") as f:
-            return cls.from_dict(json.load(f))
+            data = json.load(f)
+        if data.get("collected"):
+            from .packaging import portable_paths
+            portable_paths(data, path, loading=True)
+        return cls.from_dict(data)
 
 
 MARKER_COLORS = {"Green": "#5ec75e", "Red": "#e05252", "Purple": "#b061d8", "Orange": "#ef9a3c",

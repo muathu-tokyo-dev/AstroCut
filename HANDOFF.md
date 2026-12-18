@@ -12,7 +12,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
-**P-19** (`p19_test`): QC sau export trong Export Queue. Bật mặc định, xem kết quả từng file, Recheck hoặc Stop QC. Không sửa file. Bộ đầy đủ 81/82, riêng benchmark r3 (1.3×) đạt khi chạy lại độc lập, cả hai REG_SAME.
+**P-20** (`p20_test`) đã xong. File → Project Manager đóng gói bản sao, tự kèm sequence lồng, dùng link tương đối trong Media. Chưa có transcode hoặc trim. Bộ đầy đủ 82/83, benchmark t7 đạt khi chạy lại riêng, cả hai REG_SAME.
 
 **P-16** (`p16_test`): Match Frame và Replace With Clip. Hai phép đo r3 (asdict) và t7 (seek proxy) từng dao động theo tải hệ thống. f1 so khớp từng pixel sau tối ưu matte theo dải.
 
@@ -33,7 +33,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Việc kế tiếp chờ người dùng chọn: các mục backlog chưa làm (P-20 trong `docs/prompt-backlog.md`) hoặc các mục "còn mở" dưới đây. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
+Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Việc kế tiếp chờ người dùng chọn: các mục "còn mở" dưới đây hoặc yêu cầu mới. Mỗi phần: test riêng + bộ đầy đủ + commit/push.
 
 **Còn mở của đợt C:** Preset audio; báo không tương thích bằng cách làm mờ mục trong panel (hiện báo ở thanh trạng thái); preset chưa có thư mục con; schema tham số đầy đủ (nhóm, điều kiện hiển thị, control chuyên biệt EQ/curve/LUT).
 
@@ -42,7 +42,7 @@ Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Việc k
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 82 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 83 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

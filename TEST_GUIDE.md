@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (82 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (83 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -64,6 +64,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | g1 | Tích hợp/hiệu năng: pixel Dip to Black/White, Push, Wipe, Zoom (mặc định) ở 0/25/50/75/100 % và ngoài vùng; Ripple (cạnh phải ±, cạnh trái tới đầu media, đẩy clip track khác), Rolling (giới hạn media B / độ dài tối thiểu), Slip (giới hạn đầu/cuối media), Slide (giới hạn in của C, kéo qua lại, khớp khung) — kéo chuột thật, mỗi lần 1 undo; SRT parse/make/decode (UTF-8/16/cp1258/Latin-1), import/export qua MainWindow; đo commit, undo+redo, EC rebuild trên dự án 1500 clip (dòng `INFO`) |
 | | p17 | Duplicate Sequence qua phím tắt và menu Project, sequence đang mở/đóng, bin con, List/Icon/Freeform, nhiều bản sao, liên kết, automation, undo/redo, lưu/mở |
 | | p19 | Export Queue QC tự động/thủ công, report, hủy, stream, duration, LUFS, true peak, lỗi file |
+| | p20 | Project Manager, lọc sequence và media, nested, proxy, LUT, take, trùng tên, hủy, di chuyển gói và lưu lại |
 | | p16 | Match Frame theo track đích, speed/remap/reverse/hold, Replace With Clip từ Source/Bin, khớp playhead, Alt+thả, clip liên kết, track khóa, thiếu nguồn, undo và render |
 | | p04 | Copy/Paste keyframe trong Effect Controls, linked audio, FX trùng loại, spatial, Pin To Clip, track khóa, undo/redo, focus Timeline |
 | | g2 | Xuất: MP4 có tiếng, MP4/ProRes chỉ hình (không có luồng audio, không mix, vẫn ghi .srt), GIF, MP3/WAV chỉ tiếng (ffprobe), hủy giữa chừng (Cancelled, không còn file dở, xuất lại được); hộp Export Audio trong dialog (tóm tắt, settings, tắt với WAV/MP3/GIF); dòng lệnh `encode_command` |

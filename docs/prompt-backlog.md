@@ -40,7 +40,7 @@ Mốc: commit `641ce3e` (18/12/2026). Mỗi prompt độc lập, một việc, t
 
 **P-19 QC sau export** (đã xong, `p19_test`, ffprobe + EBU R128).
 
-**P-20 Project packaging** (Collect Files + relink).
+**P-20 Project packaging** (đã xong, `p20_test`, Collect Files + relink).
 
 **P-21 (G) SRT round-trip test.**
 

@@ -59,6 +59,16 @@ Kéo tiêu đề để ghép panel hoặc tách thành cửa sổ riêng. Viền
 | Alt + nhấp | Chọn riêng phần hình hoặc phần tiếng của clip đã liên kết |
 | Ctrl + thả file | Chèn file (đẩy các clip phía sau ra) thay vì ghi đè |
 
+## Đóng gói để chuyển máy
+
+1. Chọn **File → Project Manager…**. Đánh dấu sequence muốn giữ. Shift-click vào ô chọn để bật hoặc tắt tất cả. AstroCut tự kèm sequence lồng, kể cả khi bạn bỏ dấu chọn của chúng.
+2. **Collect Files and Copy to New Location** sao chép nguyên file. **Exclude Unused Clips** chỉ giữ nguồn dùng trong các sequence đã chọn và các subclip trỏ tới nguồn đó. Bỏ chọn nếu muốn giữ cả media chưa dựng. Bật **Include Proxies** để mang theo proxy.
+3. Chọn **Browse…** và **Calculate** để so sánh dung lượng media với chỗ trống. Nếu thiếu file, khôi phục nguồn hoặc dùng **File → Link Media…** rồi mở lại Project Manager.
+4. Bấm **OK**. AstroCut sao chép trạng thái hiện tại, gồm cả chỉnh sửa chưa lưu. **Cancel** dừng sao chép và dọn dữ liệu tạm. Khi xong, chọn **Open Folder**.
+5. Chuyển nguyên thư mục **Copied_…** gồm file `.hcproj` và thư mục **Media**. Mở file trong gói để dựng tiếp. Bản gốc vẫn mở trên máy cũ. Nếu thêm file ngoài gói, hãy đóng gói lại trước lần chuyển tiếp theo.
+
+File trùng tên được thêm số để giữ đủ nội dung. Không cắt ngắn hoặc chuyển mã nguồn. Dung lượng ước tính chỉ tính file media.
+
 ## Duplicate Sequence
 
 Chọn một hoặc nhiều sequence trong Project, nhấn **Ctrl+Shift+/** hoặc chọn **Duplicate** trong menu chuột phải hay Edit. Trong Timeline, phím tắt nhân bản sequence đang mở. Chuột phải lên một tab → **Duplicate Sequence** để nhân bản đúng tab đó.
