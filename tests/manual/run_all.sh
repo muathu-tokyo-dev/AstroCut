@@ -16,7 +16,7 @@ if [ ! -f "$SCR/sample.mp4" ]; then
     || { echo "cannot make sample.mp4"; exit 2; }
 fi
 ALL="e2e interact home_test h1_test h2_test h3_test h4_test m1_test m2_test m3_test m4_test m5_test m6_test
-     l1_test l2_test l3_test l4_test l5_test p2_test p3_test p4_test ui2_test ui3_test ui4_test ui5_test s1_test s2_test k1_test k2_test k3_test k4_test k5_test k6_test k7_test k8_test u1_test k9_test k10_test k11_test k12_test k13_test k14_test k15_test o1_test o2_test o3_test o4_test o5_test q1_test q2_test q3_test q4_test r1_test r2_test r3_test r4_test r5_test n1_test n2_test n3_test n4_test n5_test n6_test n7_test t1_test t2_test t3_test t4_test t5_test t6_test t7_test c1_test d1_test d2_test e1_test f1_test g1_test g2_test p04_test p16_test p17_test p19_test p20_test keynav_test graph_test p23a_test p23b_test p24_test p25_test p26_test p27_test p28_test p29_test p30_test p31_test p32_test p33_test p34_test p35_test"
+     l1_test l2_test l3_test l4_test l5_test p2_test p3_test p4_test ui2_test ui3_test ui4_test ui5_test s1_test s2_test k1_test k2_test k3_test k4_test k5_test k6_test k7_test k8_test u1_test k9_test k10_test k11_test k12_test k13_test k14_test k15_test o1_test o2_test o3_test o4_test o5_test q1_test q2_test q3_test q4_test r1_test r2_test r3_test r4_test r5_test n1_test n2_test n3_test n4_test n5_test n6_test n7_test t1_test t2_test t3_test t4_test t5_test t6_test t7_test c1_test d1_test d2_test e1_test f1_test g1_test g2_test p04_test p16_test p17_test p19_test p20_test keynav_test graph_test p23a_test p23b_test p24_test p25_test p26_test p27_test p28_test p29_test p30_test p31_test p32_test p33_test p34_test p35_test p36_test"
 LIST="${*:-$ALL}"
 reg query 'HKCU\Software\AstroCut' /s > "$SCR/reg_before.txt" 2>&1
 bad=0

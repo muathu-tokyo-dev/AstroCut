@@ -1211,6 +1211,7 @@ class MainWindow(QMainWindow):
         self.program.view.shapeDrawn.connect(self._shape_drawn)
         self.program.view.maskDrawn.connect(self._mask_drawn)
         self.program.quality.currentIndexChanged.connect(lambda _: self.request_render())
+        self.program.paused_quality.currentIndexChanged.connect(lambda _: self.request_render())
         self.program.zoom.currentIndexChanged.connect(lambda _: self.request_render())
         self.program.proxy.toggled.connect(self._toggle_proxy)
         self.source.loaded.connect(lambda _: self.update_panel_titles())
@@ -2589,16 +2590,16 @@ class MainWindow(QMainWindow):
     # ================================================================ xem / phát
     def _render_size(self, playing: bool) -> tuple[int, int]:
         pr = self.s.project
-        sc = min(1.0, (960 if playing else 1280) / max(pr.width, pr.height)) * self.program.scale()
+        sc = min(1.0, (960 if playing else 1280) / max(pr.width, pr.height)) * self.program.scale(playing)
         return max(2, int(pr.width * sc) // 2 * 2), max(2, int(pr.height * sc) // 2 * 2)
 
     def render_program(self):
         pr = self.s.project
-        sc = min(1.0, 960 / max(pr.width, pr.height)) * self.program.scale() if self.playing else \
-            min(1.0, 1280 / max(pr.width, pr.height)) * self.program.scale()
+        sc = min(1.0, 960 / max(pr.width, pr.height)) * self.program.scale(True) if self.playing else \
+            min(1.0, 1280 / max(pr.width, pr.height)) * self.program.scale(False)
         if self.program.view.zoom and not self.playing:
             # zoomed in: render close to 1:1 so 100%+ shows real detail
-            sc = min(1.0, self.program.view.zoom) * self.program.scale()
+            sc = min(1.0, self.program.view.zoom) * self.program.scale(False)
         fs = getattr(self, "fullscreen", None)
         if fs is not None and fs.isVisible() and not self.playing:   # full screen: as sharp as the screen
             sc = max(sc, min(1.0, fs.width() / max(1, pr.width), fs.height() / max(1, pr.height)))
@@ -2886,6 +2887,7 @@ class MainWindow(QMainWindow):
         self.playing = True
         self.play_t0 = self.s.playhead
         self.clock.start()
+        self.program.dropped.reset()       # the dropped frame indicator starts again with each playback
         self.program.set_playing(True)
         self._use_audio = with_audio
         if with_audio and not pending:
@@ -2940,6 +2942,10 @@ class MainWindow(QMainWindow):
         if tl.x_of(t) > tl.width() - 40:
             tl.offset = t - 0.05 * tl.visible_seconds()
             self.timeline_panel.sync_scroll()
+        if abs(self.shuttle) == 1.0:           # real time: frames skipped between two ticks were dropped
+            self.program.dropped.frame(int(t * pr.clock.fps + 1e-6), 1 if self.shuttle > 0 else -1)
+        else:
+            self.program.dropped.last = None
         self.s.set_playhead(t)
         self.render_program()
 

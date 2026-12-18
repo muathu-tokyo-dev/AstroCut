@@ -12,7 +12,9 @@ from PyQt6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMenu, QSizePolicy,
                              QStyle)
 
 from .. import theme
-from .monitor_controls import Scrubber, Timecode, Transport, range_duration
+from .monitor_controls import DroppedFrames, Scrubber, Timecode, Transport, range_duration
+from .guides import AddGuideDialog, Guides
+from ..recent import settings
 from ..model import MediaInfo
 from ..render import CvReader, PipeReader, np_to_qimage
 
@@ -86,6 +88,8 @@ def _settings(monitor):
     monitor.settings_menu.aboutToShow.connect(monitor._fill_settings)
     monitor.wrench.setMenu(monitor.settings_menu)
 
+
+RESOLUTIONS = ["Full", "1/2", "1/4", "1/8"]
 
 ZOOM_LEVELS = [("Fit", 0.0), ("10%", 0.1), ("25%", 0.25), ("50%", 0.5), ("75%", 0.75),
                ("100%", 1.0), ("150%", 1.5), ("200%", 2.0), ("400%", 4.0)]
@@ -376,7 +380,8 @@ class SourceMonitor(QWidget):
         self.stream.hide()
         self.stream.currentIndexChanged.connect(self.set_stream)
         _settings(self)
-        v.addLayout(_info_row(self.tc, self.zoom, self.stream, None, self.drag_v, self.drag_a, None,
+        self.dropped = DroppedFrames("source")
+        v.addLayout(_info_row(self.tc, self.dropped, self.zoom, self.stream, None, self.drag_v, self.drag_a, None,
                               self.wrench, self.dur))
         self.source_mode = None
         self.tc.formatChanged.connect(self._source_format)
@@ -410,6 +415,9 @@ class SourceMonitor(QWidget):
         a = m.addAction("Safe Margins", self.btn_safe.click)
         a.setCheckable(True)
         a.setChecked(self.btn_safe.isChecked())
+        a = m.addAction("Show Dropped Frame Indicator", lambda: self.dropped.set_enabled(not self.dropped.enabled()))
+        a.setCheckable(True)
+        a.setChecked(self.dropped.enabled())
         m.addAction("Zoom to Fit", lambda: self.zoom.setCurrentIndex(0))
         m.addAction("Clear In and Out", lambda: self.set_marks(-1., -1.))
         m.addAction("Button Editor…", self.transport.edit)
@@ -594,6 +602,7 @@ class SourceMonitor(QWidget):
         direction = 1 if rate > 0 else -1
         self.starting.emit()
         self.rate = rate
+        self.dropped.reset()
         if direction > 0 and self.t >= self._dur() - .001:
             self.t = max(0., self.in_pt)
         elif direction < 0 and self.t <= 0:
@@ -627,6 +636,8 @@ class SourceMonitor(QWidget):
             self.stop()
         else:
             self.t = t
+            if abs(self.rate) == 1:          # real time: frames skipped between ticks were dropped
+                self.dropped.frame(int(self.t * self.scrub.fps + 1e-6), 1 if self.rate > 0 else -1)
         self._show()
 
 
@@ -691,6 +702,7 @@ class ProgramView(FrameView):
     def __init__(self, monitor):
         super().__init__()
         self.monitor = monitor
+        self.guides = Guides(self)          # rulers and guides (drawn over the picture, never rendered)
         self.box: QPolygonF | None = None   # theo toạ độ ảnh dựng
         self.pivot: QPointF | None = None   # anchor point of the selected clip (render coords)
         self.render_size = (1, 1)
@@ -1034,6 +1046,7 @@ class ProgramView(FrameView):
         self._paint_path(p, r)
         self._paint_tools(p, r)
         self._paint_overlay(p, r)
+        self.guides.paint(p, r)
         p.end()
 
     # ---- motion path (Spatial Interpolation of Position)
@@ -1239,6 +1252,8 @@ class ProgramView(FrameView):
         mon = self.monitor
         r = self.target_rect()
         pos = e.position()
+        if self.pick_cb is None and self.guides.press(e, r):
+            return
         if self.pick_cb is not None:
             cb, self.pick_cb = self.pick_cb, None
             self.unsetCursor()
@@ -1293,6 +1308,8 @@ class ProgramView(FrameView):
                       "a0": math.degrees(math.atan2(pos.y() - ctr.y(), pos.x() - ctr.x())), "r": r}
 
     def mouseMoveEvent(self, e):
+        if self.guides.move(e, self.target_rect()):
+            return
         d = self._drag
         pos = e.position()
         if d and d["mode"] == "fx":
@@ -1417,6 +1434,8 @@ class ProgramView(FrameView):
         self.transformEdited.emit()
 
     def mouseReleaseEvent(self, e):
+        if self.guides.release(e, self.target_rect()):
+            return
         if self._shape_drag is not None:
             d, self._shape_drag = self._shape_drag, None
             r = d["r"]
@@ -1476,9 +1495,19 @@ class ProgramMonitor(QWidget):
         self.scrub = Scrubber()
         self.tc = Timecode(self.scrub)
         self.quality = QComboBox()
-        self.quality.addItems(["Full", "1/2", "1/4"])
-        self.quality.setToolTip("Playback resolution (lower for smoother playback)")
+        self.quality.addItems(RESOLUTIONS)
+        self.quality.setToolTip("Select Playback Resolution (lower for smoother playback)")
         self.quality.setFixedWidth(74)
+        # Paused Resolution (wrench menu): what a still frame is drawn at, apart from playback (like Premiere)
+        self.paused_quality = QComboBox(self)
+        self.paused_quality.addItems(RESOLUTIONS)
+        self.paused_quality.hide()
+        st = settings()
+        self.quality.setCurrentIndex(min(len(RESOLUTIONS) - 1, st.value("program/playbackRes", 0, type=int)))
+        self.paused_quality.setCurrentIndex(min(len(RESOLUTIONS) - 1, st.value("program/pausedRes", 0, type=int)))
+        self.quality.currentIndexChanged.connect(lambda i: settings().setValue("program/playbackRes", i))
+        self.paused_quality.currentIndexChanged.connect(lambda i: settings().setValue("program/pausedRes", i))
+        self.dropped = DroppedFrames("program")
         self.proxy = QToolButton()
         self.proxy.setObjectName("Toggle")
         self.proxy.setText("Proxy")
@@ -1489,7 +1518,8 @@ class ProgramMonitor(QWidget):
         self.zoom = _zoom_combo(self.view)
         # Settings (wrench), like Premiere's monitor settings menu
         _settings(self)
-        v.addLayout(_info_row(self.tc, self.zoom, None, self.quality, self.wrench, self.mc, self.proxy, self.dur))
+        v.addLayout(_info_row(self.tc, self.dropped, self.zoom, None, self.quality, self.wrench, self.mc, self.proxy,
+                              self.dur))
         # Comparison View bar (shown while comparing)
         self.ref_t = 0.0
         self.compare_bar = QWidget()
@@ -1575,11 +1605,23 @@ class ProgramMonitor(QWidget):
         """The wrench menu: playback resolution and the monitor's view options."""
         m = self.settings_menu
         m.clear()
-        res = m.addMenu("Playback Resolution")
-        for i in range(self.quality.count()):
-            a = res.addAction(self.quality.itemText(i), lambda i=i: self.quality.setCurrentIndex(i))
+        for title, combo in (("Playback Resolution", self.quality), ("Paused Resolution", self.paused_quality)):
+            res = m.addMenu(title)
+            for i in range(combo.count()):
+                a = res.addAction(combo.itemText(i), lambda i=i, c=combo: c.setCurrentIndex(i))
+                a.setCheckable(True)
+                a.setChecked(i == combo.currentIndex())
+        m.addSeparator()
+        a = m.addAction("Show Dropped Frame Indicator", lambda: self.dropped.set_enabled(not self.dropped.enabled()))
+        a.setCheckable(True)
+        a.setChecked(self.dropped.enabled())
+        g = self.view.guides
+        for text, key in (("Show Rulers", "show_rulers"), ("Show Guides", "show_guides"), ("Lock Guides", "locked")):
+            a = m.addAction(text, lambda k=key: g.set_option(k, not getattr(g, k)))
             a.setCheckable(True)
-            a.setChecked(i == self.quality.currentIndex())
+            a.setChecked(getattr(g, key))
+        m.addAction("Add Guide…", self.add_guide)
+        m.addAction("Clear Guides", g.clear).setEnabled(bool(g.items()))
         m.addSeparator()
         for text, btn, fn in (("Safe Margins", self.btn_safe, self._toggle_safe),
                               ("Comparison View", self.btn_compare, self.toggle_compare),
@@ -1652,5 +1694,17 @@ class ProgramMonitor(QWidget):
     def set_playing(self, on: bool):
         self.btn_play.setIcon(theme.icon("pause" if on else "play", 22, "#d0d0d0"))
 
-    def scale(self) -> float:
-        return {0: 1.0, 1: 0.5, 2: 0.25}[self.quality.currentIndex()]
+    def scale(self, playing: bool = True) -> float:
+        """Playback Resolution while playing, Paused Resolution when stopped."""
+        combo = self.quality if playing else self.paused_quality
+        return 1.0 / (2 ** combo.currentIndex())
+
+    def add_guide(self, values=None):
+        """Add Guide… (``values`` = (orientation, position px) skips the dialog)."""
+        pr = self.session.project
+        if values is None:
+            dlg = AddGuideDialog(pr.width, pr.height, self)
+            if not dlg.exec():
+                return
+            values = dlg.value()
+        self.view.guides.add(*values)

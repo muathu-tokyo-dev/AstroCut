@@ -327,3 +327,54 @@ class Transport(QWidget):
             settings().setValue(self.key, ",".join(self.order))
             self.arrange()
         dlg.deleteLater()
+
+
+class DroppedFrames(QToolButton):
+    """Premiere's dropped frame indicator: a small light under the monitor, green while playback keeps up, yellow
+    once frames were skipped; the tooltip gives the count. It starts again with each playback (or a click)."""
+
+    def __init__(self, key: str, parent=None):
+        super().__init__(parent)
+        self.key = key
+        self.setObjectName("DroppedFrames")
+        self.setFixedSize(16, 16)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAutoRaise(True)
+        self.count = 0
+        self.last = None
+        self.clicked.connect(self.reset)
+        self.setVisible(settings().value(f"{key}/droppedIndicator", False, type=bool))
+        self._show()
+
+    def set_enabled(self, on: bool):
+        settings().setValue(f"{self.key}/droppedIndicator", bool(on))
+        self.setVisible(bool(on))
+
+    def enabled(self) -> bool:
+        return settings().value(f"{self.key}/droppedIndicator", False, type=bool)
+
+    def reset(self):
+        self.count = 0
+        self.last = None
+        self._show()
+
+    def frame(self, index: int, direction: int = 1):
+        """A playback tick showing frame ``index``: frames jumped over since the last tick are dropped ones."""
+        if self.last is not None:
+            gap = (index - self.last) * (1 if direction >= 0 else -1) - 1
+            if gap > 0:
+                self.count += gap
+                self._show()
+        self.last = index
+
+    def _show(self):
+        self.setToolTip(f"Dropped Frames: {self.count} · click to reset")
+        self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(QColor(20, 20, 20))
+        p.setBrush(QColor(235, 190, 40) if self.count else QColor(70, 190, 90))
+        p.drawEllipse(QRectF(3, 3, 10, 10))
+        p.end()
