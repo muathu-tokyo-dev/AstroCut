@@ -40,6 +40,14 @@ class Transition:
             return TRANSITIONS.get(self.type, self.type)
         return AUDIO_TRANSITIONS.get(self.type, "Fade (linear)")
 
+    @property
+    def settings(self) -> dict:
+        """Video: every parameter with its default filled in."""
+        if self.kind != "video":
+            return {}
+        from .model import transition_params
+        return transition_params({"type": self.type, "params": self.params})
+
 
 def _align(before: float) -> str:
     if abs(before - 0.5) < 1e-6:
@@ -62,14 +70,15 @@ def list_transitions(project) -> list[Transition]:
                     lead = transition_lead(c.trans_in)
                     out.append(Transition(f"v:{c.id}:in", "video", c.trans_in.get("type", "cross"), c.track_id,
                                           prev.id, c.id, c.start - lead, c.start - lead + d,
-                                          _align(c.trans_in.get("before", 0.5))))
+                                          _align(c.trans_in.get("before", 0.5)), dict(c.trans_in.get("params") or {})))
                 else:
                     out.append(Transition(f"v:{c.id}:in", "video", c.trans_in.get("type", "cross"), c.track_id,
-                                          None, c.id, c.start, c.start + d, "start"))
+                                          None, c.id, c.start, c.start + d, "start",
+                                          dict(c.trans_in.get("params") or {})))
             if c.trans_out and not (nxt is not None and nxt.trans_in):
                 d = float(c.trans_out.get("dur", 0.0))
                 out.append(Transition(f"v:{c.id}:out", "video", c.trans_out.get("type", "cross"), c.track_id,
-                                      c.id, None, c.end - d, c.end, "end"))
+                                      c.id, None, c.end - d, c.end, "end", dict(c.trans_out.get("params") or {})))
             continue
         aprev = prev if prev is not None and prev.kind == "audio" else None
         anxt = nxt if nxt is not None and nxt.kind == "audio" else None
@@ -98,7 +107,7 @@ def get(project, tid: str) -> Transition | None:
 
 
 def update(project, tid: str, type: str | None = None, duration: float | None = None,
-           align: str | None = None) -> bool:
+           align: str | None = None, params: dict | None = None) -> bool:
     """Write a change back into the clip fields. A crossfade changes both clips. Returns False when the id
     or a value is unknown. (The caller commits the history step.)"""
     kind, cid, side = (tid.split(":") + ["", "", ""])[:3]
@@ -118,6 +127,12 @@ def update(project, tid: str, type: str | None = None, duration: float | None = 
             if align not in ("center", "start", "end"):
                 return False
             data["before"] = {"center": 0.5, "start": 0.0, "end": 1.0}[align]
+        if params is not None:
+            from .model import TRANSITION_PARAMS
+            known = {q["key"] for q in TRANSITION_PARAMS.get(data.get("type"), [])}
+            if not set(params) <= known:
+                return False
+            data["params"] = dict(data.get("params") or {}, **params)
         setattr(c, "trans_in" if side == "in" else "trans_out", data)
         return True
     if kind == "a":

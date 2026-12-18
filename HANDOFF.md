@@ -12,15 +12,13 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (18/12/2026)
 
-Mỗi phần dưới đây đã xong, có test và đã commit; chi tiết ở commit / README / TECHNICAL_MAP. Sau phần mới nhất, bộ 75 script đạt (FAILED SCRIPTS: 0, REG_SAME).
+Mỗi phần dưới đây đã xong, có test và đã commit; chi tiết ở commit / README / TECHNICAL_MAP. Sau phần mới nhất, bộ 76 script đạt (FAILED SCRIPTS: 0, REG_SAME).
+
+**Đợt F — transition video mới + tham số** (test `f1`): Film Dissolve (trộn trong ánh sáng tuyến tính, gamma 2.2), Iris Round, Iris Box, Slide, Split (hai nửa trượt ra), Band Wipe; tham số trong `trans_in/out["params"]` (Direction, Edge Softness, Border Width/Color, Center, Reverse, Bands, Orientation; thiếu = mặc định = hình cũ), chỉnh trong EC khi chọn transition (đổi loại, mỗi thay đổi 1 undo). Layer có mặt nạ/Film Dissolve được vẽ riêng rồi ghép bằng numpy (`render.composite_offscreen`): 1080p ~0.2 s/khung trong vùng transition. Giới hạn: Zoom chưa có tâm; chưa có Basic Blur, Clock/Radial Wipe, Dip to Color.
 
 **Đợt E — audio transition thật + mô hình transition** (test `e1`): Constant Power (0.383/0.707/0.924), Constant Gain, Exponential Fade (tuyến tính theo dB). Trường `audio_fade_in_type/out_type` (`""` = fade cũ: dự án cũ y nguyên); fade có kiểu hai phía điểm cắt = crossfade giữa điểm cắt dùng media thừa (`audio_fade_plan`); adapter `editor/transitions.py`. Giới hạn: timeline vẫn vẽ fade trong clip; crossfade audio chỉ căn giữa.
 
-**Đợt D2 — 6 hiệu ứng audio track** (test `d2`, Audio Track Mixer › + Effect): Parametric EQ (1 band; xếp nhiều slot), Noise Gate, Delay / Echo, Chorus, Distortion, Stereo Width; tham số phụ ở `effect["x"]`, Edit Settings… = 1 undo. Automation: EQ Gain, Drive, Width (Noise Gate không — `agate` FFmpeg 9.1 bỏ qua lệnh). Giới hạn: chỉ cấp track, chưa có đồ thị EQ.
-
-**Đợt D1 — 9 hiệu ứng video** (test `d1`): Horizontal/Vertical Flip, Corner Pin, Directional/Radial Blur, Unsharp Mask, Levels, Color Key, Luma Key; layer đục đi đường 8 bit (nhanh 4–7×). Giới hạn: Corner Pin chưa có tay nắm trên Program; Levels chưa tách kênh; Radial Blur High ~0.4 s/khung 1080p.
-
-**Đợt C — registry + Effects panel + preset** (test `c1`): `fx_registry.py` (id = khóa cũ, dự án không đổi), alias type (`effects.EFFECT_ALIASES`), Favorites, Recently Used, tìm theo từ khóa, áp nhiều clip = 1 undo; preset cập nhật/đổi tên/xóa/export-import `.acpreset`.
+**Đợt C–D** (`61e1313`, `32a4c18`, `d732068`; test `c1`, `d1`, `d2`): `fx_registry.py`, Favorites/Recently Used, preset đổi tên/import-export `.acpreset`; 9 hiệu ứng video mới (Flip, Corner Pin, Directional/Radial Blur, Unsharp Mask, Levels, Color/Luma Key); 6 hiệu ứng audio track (Parametric EQ, Noise Gate, Delay, Chorus, Distortion, Stereo Width; tham số phụ `effect["x"]`). Giới hạn: Corner Pin chưa có tay nắm trên Program; Levels chưa tách kênh; hiệu ứng audio mới chỉ cấp track; Noise Gate không automation (`agate` FFmpeg 9.1 bỏ qua lệnh).
 
 **Đợt A–B3** (`c285b58`…`36d1b1a`, test `t2`): tài liệu kiểm kê `docs/`; EC (hover, xác nhận stopwatch, Temporal Interpolation), Velocity Graph kéo trực tiếp, Spatial Interpolation Position (`Clip.spatial`). Giới hạn: Velocity Graph Position theo trục X/Y; chưa có Auto Bezier spatial.
 
@@ -39,7 +37,7 @@ Mỗi phần dưới đây đã xong, có test và đã commit; chi tiết ở c
 
 ## 5. Việc tiếp theo
 
-Hàng đợi theo `docs/implementation-roadmap.md` / `docs/prompt-backlog.md`: **F** transition video mới + tham số (P-12, P-13) → **G** test tích hợp/hiệu năng (P-14…P-22). Mỗi đợt: test riêng + bộ đầy đủ + commit/push.
+Hàng đợi theo `docs/implementation-roadmap.md` / `docs/prompt-backlog.md`: **G** test tích hợp/hiệu năng (P-14…P-22). Mỗi đợt: test riêng + bộ đầy đủ + commit/push.
 
 **Còn mở của đợt C:** Copy/Paste keyframe trong EC (P-04); preset audio; báo không tương thích bằng cách làm mờ mục trong panel (hiện báo ở thanh trạng thái); preset chưa có thư mục con; schema tham số đầy đủ (nhóm, điều kiện hiển thị, control chuyên biệt EQ/curve/LUT).
 
@@ -48,7 +46,7 @@ Hàng đợi theo `docs/implementation-roadmap.md` / `docs/prompt-backlog.md`: *
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 75 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 76 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

@@ -3,7 +3,7 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QPen, QPainter
 from PyQt6.QtWidgets import QComboBox, QFormLayout, QInputDialog, QLabel, QMenu, QPushButton, QToolTip, QWidget
 
-from .model import TRANSITIONS, transition_lead
+from .model import TRANSITION_PARAMS, TRANSITIONS, transition_lead, transition_params
 
 ALIGN = {"Start at Cut": 0.0, "Center at Cut": 0.5, "End at Cut": 1.0}
 
@@ -266,6 +266,85 @@ class TransitionEditor:
             self.s.commit()
             self.s.selectionChanged.emit()
 
+    def set_type(self, kind):
+        """Change the selected video transition's type (its parameters that the new type has are kept)."""
+        c = self.current()
+        if not c or c.kind == "audio" or kind not in TRANSITIONS or self.s.track_locked(c.track_id):
+            return False
+        attr = self.attr(c)
+        old = getattr(c, attr)
+        if old.get("type") == kind:
+            return False
+        setattr(c, attr, dict(old, type=kind))
+        self.s.commit()
+        self.s.selectionChanged.emit()
+        return True
+
+    def set_param(self, key, value):
+        """One parameter of the selected video transition (TRANSITION_PARAMS), one undo step."""
+        c = self.current()
+        if not c or c.kind == "audio" or self.s.track_locked(c.track_id):
+            return False
+        attr = self.attr(c)
+        old = getattr(c, attr)
+        spec = next((q for q in TRANSITION_PARAMS.get(old.get("type"), []) if q["key"] == key), None)
+        if spec is None:
+            return False
+        if spec["kind"] == "num":
+            value = max(spec["lo"], min(spec["hi"], float(value)))
+        params = dict(old.get("params") or {}, **{key: value})
+        if params == (old.get("params") or {}):
+            return False
+        setattr(c, attr, dict(old, params=params))
+        self.s.commit()
+        self.cv.update()
+        return True
+
+    def _param_rows(self, form, c, side):
+        from PyQt6.QtWidgets import QCheckBox, QDoubleSpinBox
+        data = getattr(c, self.attr(c))
+        kind = QComboBox()
+        kind.setObjectName("TransitionType")
+        for k, n in TRANSITIONS.items():
+            kind.addItem(n, k)
+        kind.setCurrentIndex(max(0, kind.findData(data.get("type"))))
+        kind.activated.connect(lambda i: self.set_type(kind.itemData(i)))
+        form.addRow("Transition", kind)
+        prm = transition_params(data)
+        for q in TRANSITION_PARAMS.get(data.get("type"), []):
+            key = q["key"]
+            if q["kind"] == "choice":
+                w = QComboBox()
+                for v_, n_ in q["choices"]:
+                    w.addItem(n_, v_)
+                w.setCurrentIndex(max(0, w.findData(prm[key])))
+                w.activated.connect(lambda i, w=w, key=key: self.set_param(key, w.itemData(i)))
+            elif q["kind"] == "num":
+                w = QDoubleSpinBox()
+                w.setRange(q["lo"], q["hi"])
+                w.setDecimals(0 if q["hi"] - q["lo"] >= 20 and key == "bands" else 1)
+                w.setSuffix(q.get("suffix", ""))
+                w.setValue(prm[key])
+                w.setKeyboardTracking(False)
+                w.valueChanged.connect(lambda v_, key=key: self.set_param(key, v_))
+            elif q["kind"] == "bool":
+                w = QCheckBox()
+                w.setChecked(prm[key])
+                w.toggled.connect(lambda on, key=key: self.set_param(key, bool(on)))
+            else:                                    # color
+                w = QPushButton(prm[key])
+                w.setStyleSheet(f"background:{prm[key]}; color:#000;")
+
+                def pick(_=False, key=key, cur=prm[key]):
+                    from PyQt6.QtWidgets import QColorDialog
+                    col = QColorDialog.getColor(QColor(cur), None, "Border Color")
+                    if col.isValid():
+                        self.set_param(key, col.name())
+                        self.s.selectionChanged.emit()
+                w.clicked.connect(pick)
+            w.setObjectName(f"TransitionParam_{key}")
+            form.addRow(q["label"], w)
+
     def move(self, drag, event):
         c = self.current()
         if not c:
@@ -368,6 +447,8 @@ class TransitionEditor:
             form.addRow("Alignment", combo)
         else:
             form.addRow("Alignment", QLabel("Clip Start" if side == "in" else "Clip End"))
+        if c.kind != "audio":
+            self._param_rows(form, c, side)
         layout.addLayout(form)
         layout.addWidget(CutDiagram(self))
         if side == "in" and self.cv.pr.transition_short(c):

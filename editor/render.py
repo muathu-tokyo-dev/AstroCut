@@ -19,7 +19,7 @@ from PyQt6.QtGui import QColor, QImage, QPainter, QPolygonF, QTransform
 from . import ffmpeg_utils as fu
 from . import graphics, playback, synthetic
 from .color import apply_lumetri, is_identity
-from .model import Clip, Project, media_missing, transition_lead
+from .model import Clip, Project, media_missing, transition_lead, transition_params
 
 PREVIEW_DECODE_W = 960
 _CM = QPainter.CompositionMode
@@ -408,15 +408,152 @@ def _smooth(p):
 
 
 class Mods:
-    __slots__ = ("opacity", "overlay", "overlay_color", "dx", "scale", "wipe")
+    __slots__ = ("opacity", "overlay", "overlay_color", "dx", "dy", "scale", "wipe", "matte", "pieces", "film")
 
     def __init__(self):
         self.opacity = 1.0
         self.overlay = 0.0
         self.overlay_color = QColor(0, 0, 0)
         self.dx = 0.0
+        self.dy = 0.0      # fractions of the frame
         self.scale = 1.0
         self.wipe = None   # (from, to) theo tỉ lệ chiều ngang
+        self.matte = None  # callable(W, H, k) -> (alpha HxW float, border HxW float | None, border BGR): drawn offscreen
+        self.pieces = None # [(QRectF in frame px, dx px, dy px)]: the layer drawn once per piece, moved and clipped
+        self.film = None   # Film Dissolve: the layer's weight, blended with what is below in linear light
+
+    @property
+    def offscreen(self) -> bool:
+        return self.matte is not None or self.film is not None
+
+    @property
+    def moved(self) -> bool:
+        return (abs(self.dx) > 1e-9 or abs(self.dy) > 1e-9 or self.wipe is not None or self.pieces is not None
+                or self.offscreen or abs(self.scale - 1) > 1e-9)
+
+    def drawn_part(self) -> "Mods":
+        """The same mods without the offscreen ones (the layer drawn into its own image first)."""
+        m = Mods()
+        for k in ("opacity", "overlay", "overlay_color", "dx", "dy", "scale", "wipe", "pieces"):
+            setattr(m, k, getattr(self, k))
+        return m
+
+
+_DIRS = {"left": (-1.0, 0.0), "right": (1.0, 0.0), "top": (0.0, -1.0), "bottom": (0.0, 1.0)}
+
+
+def _grid(W, H):
+    return (np.arange(W, dtype=np.float32) + 0.5)[None, :], (np.arange(H, dtype=np.float32) + 0.5)[:, None]
+
+
+def _sdf_matte(sdf, prm):
+    """A matte from a signed distance (pixels, < 0 = the incoming layer shows): Edge Softness feathers it (100 %
+    = a tenth of the frame width), Border Width draws a band of Border Color centred on the edge."""
+    def make(W, H, k):
+        d = sdf(W, H)
+        soft = max(1.0, prm.get("softness", 0.0) / 100 * 0.1 * W)
+        alpha = np.clip(0.5 - d / soft, 0.0, 1.0).astype(np.float32)
+        bw = prm.get("border_width", 0.0) * k
+        border = None
+        if bw > 0.01:
+            border = np.clip(bw / 2 + 0.5 - np.abs(d), 0.0, 1.0).astype(np.float32)
+        col = QColor(prm.get("border_color", "#ffffff"))
+        return alpha, border, (col.blue(), col.green(), col.red())
+    return make
+
+
+def _wipe_sdf(direction, s):
+    """Revealed from `direction` (left = the edge moves left to right) up to s of the frame."""
+    def sdf(W, H):
+        xs, ys = _grid(W, H)
+        if direction == "left":
+            return np.broadcast_to(xs - s * W, (H, W))
+        if direction == "right":
+            return np.broadcast_to((W - xs) - s * W, (H, W))
+        if direction == "top":
+            return np.broadcast_to(ys - s * H, (H, W))
+        return np.broadcast_to((H - ys) - s * H, (H, W))
+    return sdf
+
+
+def _band_sdf(n, direction, s):
+    """n bands, alternate bands wiping from opposite sides."""
+    n = max(2, int(round(n)))
+    def sdf(W, H):
+        xs, ys = _grid(W, H)
+        if direction == "top":           # vertical bands wiping down / up
+            band = np.minimum((xs / W * n).astype(np.int32), n - 1)
+            fwd, bwd = ys - s * H, (H - ys) - s * H
+        else:                            # horizontal bands wiping right / left
+            band = np.minimum((ys / H * n).astype(np.int32), n - 1)
+            fwd, bwd = xs - s * W, (W - xs) - s * W
+        return np.where(band % 2 == 0, fwd, bwd) * np.ones((H, W), np.float32)
+    return sdf
+
+
+def _iris_sdf(shape, prm, s):
+    """Grows from the center (Reverse: the outgoing layer shrinks to the center instead)."""
+    def sdf(W, H):
+        xs, ys = _grid(W, H)
+        cx, cy = prm["center_x"] / 100 * W, prm["center_y"] / 100 * H
+        ax, ay = max(cx, W - cx), max(cy, H - cy)          # reach of the farthest corner
+        if shape == "round":
+            reach = math.hypot(ax, ay) + 1.0
+            dist = np.sqrt((xs - cx) ** 2 + (ys - cy) ** 2)
+            inside = dist - s * reach if not prm["reverse"] else (1 - s) * reach - dist
+        else:
+            fx, fy = (ax + 1.0) / max(1.0, max(ax, ay) + 1.0), (ay + 1.0) / max(1.0, max(ax, ay) + 1.0)
+            reach = max(ax, ay) + 1.0
+            dist = np.maximum(np.abs(xs - cx) / fx, np.abs(ys - cy) / fy)
+            inside = dist - s * reach if not prm["reverse"] else (1 - s) * reach - dist
+        return inside
+    return sdf
+
+
+def _split_sdf(orientation, s):
+    """The incoming layer in the gap the two halves of the outgoing one leave."""
+    def sdf(W, H):
+        xs, ys = _grid(W, H)
+        if orientation == "horizontal":
+            return np.abs(ys - H / 2) - s * H / 2 + np.zeros((H, W), np.float32)
+        return np.abs(xs - W / 2) - s * W / 2 + np.zeros((H, W), np.float32)
+    return sdf
+
+
+def _split_pieces(orientation, s, W, H):
+    if orientation == "horizontal":
+        return [(QRectF(0, 0, W, H / 2), 0.0, -s * H / 2), (QRectF(0, H / 2, W, H / 2), 0.0, s * H / 2)]
+    return [(QRectF(0, 0, W / 2, H), -s * W / 2, 0.0), (QRectF(W / 2, 0, W / 2, H), s * W / 2, 0.0)]
+
+
+_LIN = ((np.arange(256, dtype=np.float32) / 255.0) ** 2.2).astype(np.float32)          # sRGB-ish -> linear
+_GAM = np.clip(((np.arange(4096, dtype=np.float32) / 4095.0) ** (1 / 2.2)) * 255 + 0.5, 0, 255).astype(np.uint8)
+
+
+def composite_offscreen(arr: np.ndarray, layer: np.ndarray, mods: "Mods", W: int, H: int, k: float) -> None:
+    """Put a layer drawn into its own image onto the canvas (both premultiplied BGRA uint8, in place):
+    through the transition's matte (+ border), or as a Film Dissolve blended in linear light."""
+    la = layer.astype(np.float32) / 255.0
+    base = arr.astype(np.float32) / 255.0
+    if mods.film is not None:
+        w = la[..., 3:4] * float(mods.film)
+        straight = np.clip(la[..., :3] / np.maximum(la[..., 3:4], 1e-6), 0, 1)
+        lin_l = _LIN[(straight * 255 + 0.5).astype(np.uint8)]
+        lin_b = _LIN[arr[..., :3]]
+        mixed = lin_b * (1 - w) + lin_l * w
+        out = np.empty_like(arr)
+        out[..., :3] = _GAM[np.clip(mixed * 4095 + 0.5, 0, 4095).astype(np.int32)]
+        out[..., 3] = np.clip((base[..., 3] * (1 - w[..., 0]) + w[..., 0]) * 255 + 0.5, 0, 255).astype(np.uint8)
+        arr[:] = out
+        return
+    alpha, border, col = mods.matte(W, H, k)
+    a = alpha[..., None]
+    out = la * a + base * (1 - la[..., 3:4] * a)
+    if border is not None:
+        b = border[..., None]
+        c = np.array([col[0] / 255, col[1] / 255, col[2] / 255, 1.0], np.float32)
+        out = c * b + out * (1 - b)
+    arr[:] = np.clip(out * 255 + 0.5, 0, 255).astype(np.uint8)
 
 
 def visible_span(project: Project, c: Clip, nb=None) -> tuple[float, float]:
@@ -441,12 +578,44 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
     if not (vis_start <= t < vis_end):
         return False, m
 
-    def apply(kind, p, role, paired):
+    def apply(kind, p, role, paired, data):
+        prm = transition_params(data)
+        s = _smooth(p)
         if kind == "cross":
             if role == "in":
                 m.opacity *= p
             elif not paired:
                 m.opacity *= 1 - p
+        elif kind == "film_dissolve":
+            if role == "in":
+                m.film = p if m.film is None else m.film * p
+            elif not paired:
+                m.opacity *= 1 - p
+        elif kind in ("iris_round", "iris_box", "band_wipe") or (kind == "wipe" and (
+                prm["direction"] != "left" or prm["softness"] > 0 or prm["border_width"] > 0)):
+            if kind == "wipe":
+                sdf = _wipe_sdf(prm["direction"], s)
+            elif kind == "band_wipe":
+                sdf = _band_sdf(prm["bands"], prm["direction"], s)
+            else:
+                sdf = _iris_sdf("round" if kind == "iris_round" else "box", prm, s)
+            if role == "in":
+                m.matte = _sdf_matte(sdf, prm)
+            elif not paired:                  # at a clip end: the clip leaves through the shape
+                m.matte = _sdf_matte(lambda W, H, f=sdf: -f(W, H), prm)
+        elif kind == "split":
+            if role == "in":
+                m.matte = _sdf_matte(_split_sdf(prm["orientation"], s), prm)
+            else:
+                m.pieces = ("split", prm["orientation"], s)
+        elif kind == "slide":
+            vx, vy = _DIRS.get(prm["direction"], (1.0, 0.0))
+            if role == "in":
+                m.dx += vx * (1 - s)
+                m.dy += vy * (1 - s)
+            elif not paired:
+                m.dx -= vx * s
+                m.dy -= vy * s
         elif kind in ("dip_black", "dip_white"):
             m.overlay_color = QColor(0, 0, 0) if kind == "dip_black" else QColor(255, 255, 255)
             if paired:
@@ -463,7 +632,10 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
             else:
                 m.overlay = max(m.overlay, 1 - p if role == "in" else p)
         elif kind == "push":
-            m.dx += (1 - _smooth(p)) if role == "in" else -_smooth(p)
+            vx, vy = _DIRS.get(prm["direction"], (1.0, 0.0))
+            f = (1 - s) if role == "in" else -s
+            m.dx += vx * f
+            m.dy += vy * f
         elif kind == "wipe":
             if role == "in":
                 m.wipe = (0.0, _smooth(p))
@@ -482,17 +654,17 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
         d = max(1e-3, tin["dur"])
         w0 = vis_start
         if w0 <= t < w0 + d:
-            apply(tin["type"], (t - w0) / d, "in", prev is not None)
+            apply(tin["type"], (t - w0) / d, "in", prev is not None, tin)
     if nin:
         d = max(1e-3, nin["dur"])
         w0 = c.end - transition_lead(nin)
         if w0 <= t < w0 + d:
-            apply(nin["type"], (t - w0) / d, "out", True)
+            apply(nin["type"], (t - w0) / d, "out", True, nin)
     elif c.trans_out:
         d = max(1e-3, c.trans_out["dur"])
         w0 = c.end - d
         if w0 <= t < c.end:
-            apply(c.trans_out["type"], (t - w0) / d, "out", False)
+            apply(c.trans_out["type"], (t - w0) / d, "out", False, c.trans_out)
     return True, m
 
 
@@ -814,6 +986,20 @@ class Renderer:
                     continue
                 if opacity <= 0.001:
                     continue
+                if mods.offscreen:                   # matte / Film Dissolve: draw alone, then composite
+                    p.end()
+                    lay = QImage(W, H, QImage.Format.Format_ARGB32_Premultiplied)
+                    lay.fill(Qt.GlobalColor.transparent)
+                    q = QPainter(lay)
+                    q.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                    q.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                    self._draw_clip(q, project, c, t, tk, W, H, opacity, mods.drawn_part())
+                    q.end()
+                    composite_offscreen(arr, image_view(lay), mods, W, H, W / max(1, project.width))
+                    p.begin(canvas)
+                    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                    continue
                 self._draw_clip(p, project, c, t, tk, W, H, opacity, mods)
         finally:
             self._frame_readers = saved
@@ -867,8 +1053,7 @@ class Renderer:
 
     def _covers(self, project: Project, c: Clip, mods, t: float) -> bool:
         """Does this layer fill the whole frame with opaque pixels (so the layers under it cannot show)?"""
-        if (mods.opacity < 0.999 or mods.overlay > 0.001 or mods.wipe is not None or abs(mods.dx) > 1e-9
-                or abs(mods.scale - 1) > 1e-9):
+        if mods.opacity < 0.999 or mods.overlay > 0.001 or mods.moved:
             return False
         if c.kind not in ("video", "color", "bars", "leader") or c.mask or c.blend != "normal" or effects.active(c):
             return False
@@ -939,7 +1124,8 @@ class Renderer:
                    opacity: float, mods: Mods):
         plain = (not c.keyframes and c.blend == "normal" and abs(c.scale - 1) < 1e-9 and abs(c.rotation) < 1e-9
                  and abs(c.pos_x - 0.5) < 1e-9 and abs(c.pos_y - 0.5) < 1e-9 and abs(c.anchor_x - 0.5) < 1e-9
-                 and abs(c.anchor_y - 0.5) < 1e-9 and mods.wipe is None and abs(mods.scale - 1) < 1e-9)
+                 and abs(c.anchor_y - 0.5) < 1e-9 and mods.wipe is None and abs(mods.scale - 1) < 1e-9
+                 and abs(mods.dy) < 1e-9 and mods.pieces is None)
         if c.kind == "color" and plain and not c.mask and not effects.active(c):     # fast path: a plain fill
             p.save()
             p.setOpacity(opacity)
@@ -948,7 +1134,7 @@ class Renderer:
             self.boxes[c.id] = QPolygonF(QRectF(0, 0, W, H))
             return
         if c.kind in ("video", "image") and media_missing(c.path):
-            draw_offline(p, QRectF(mods.dx * W, 0, W, H), c.name, opacity)    # Media Offline (also exported)
+            draw_offline(p, QRectF(mods.dx * W, mods.dy * H, W, H), c.name, opacity)    # Media Offline (also exported)
             self.boxes[c.id] = QPolygonF(QRectF(0, 0, W, H))
             return
         if c.kind == "video":
@@ -1013,11 +1199,24 @@ class Renderer:
         s = c.value("scale", tk) * mods.scale
         w, h = (img.width() - 2 * pad) * fit, (img.height() - 2 * pad) * fit
         pf = pad * fit
+        pieces = [(None, 0.0, 0.0)]
+        if mods.pieces is not None:                  # Split: the layer in two halves moving apart
+            pieces = _split_pieces(mods.pieces[1], mods.pieces[2], W, H)
+        for clip_r, pdx, pdy in pieces:
+            p.save()
+            if clip_r is not None:
+                p.translate(pdx, pdy)
+                p.setClipRect(clip_r)
+            self._paint_layer(p, c, img, tk, W, H, w, h, pf, s, opacity, mods)
+            p.restore()
+
+    def _paint_layer(self, p, c, img, tk, W, H, w, h, pf, s, opacity, mods):
         p.save()
         if mods.wipe is not None:
             a, b = mods.wipe
-            p.setClipRect(QRectF(a * W, 0, (b - a) * W, H))
-        p.translate(c.value("pos_x", tk) * W + mods.dx * W, c.value("pos_y", tk) * H)
+            p.setClipRect(QRectF(a * W, 0, (b - a) * W, H),
+                          Qt.ClipOperation.IntersectClip if p.hasClipping() else Qt.ClipOperation.ReplaceClip)
+        p.translate(c.value("pos_x", tk) * W + mods.dx * W, c.value("pos_y", tk) * H + mods.dy * H)
         rot = c.value("rotation", tk)
         if abs(rot) > 1e-6:
             p.rotate(rot)

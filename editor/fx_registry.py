@@ -48,6 +48,16 @@ INFO = {
     "trans:push": ("The incoming clip pushes the outgoing one off the frame.", ("slide", "move")),
     "trans:wipe": ("A straight edge wipes the incoming clip over the outgoing one.", ("reveal", "edge")),
     "trans:zoom": ("Zooms into the outgoing clip and out of the incoming one.", ("scale", "zoom")),
+    "trans:film_dissolve": ("A dissolve blended in linear light, like film: brighter, more natural mids.",
+                            ("dissolve", "fade", "linear", "gamma", "blend")),
+    "trans:iris_round": ("The incoming clip opens in a growing circle (Reverse: the outgoing one closes).",
+                         ("circle", "iris", "round", "reveal", "shape")),
+    "trans:iris_box": ("The incoming clip opens in a growing rectangle from the center.",
+                       ("box", "rectangle", "iris", "reveal", "shape")),
+    "trans:slide": ("The incoming clip slides in over the outgoing one.", ("move", "slide", "cover")),
+    "trans:split": ("The outgoing clip splits in two halves that slide apart to show the incoming one.",
+                    ("barn door", "split", "open", "doors")),
+    "trans:band_wipe": ("Bands wipe in from alternate sides.", ("bands", "stripes", "wipe", "venetian")),
 }
 COLOR_DESC = "Lumetri Color look: replaces the clip's Lumetri settings."
 

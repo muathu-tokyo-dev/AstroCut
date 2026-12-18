@@ -304,7 +304,60 @@ TRANSITIONS = {
     "push": "Push",
     "wipe": "Wipe",
     "zoom": "Zoom",
+    "film_dissolve": "Film Dissolve",
+    "iris_round": "Iris Round",
+    "iris_box": "Iris Box",
+    "slide": "Slide",
+    "split": "Split",
+    "band_wipe": "Band Wipe",
 }
+
+# Parameters of a video transition, stored in trans_in / trans_out["params"] (missing = default; the defaults
+# draw what the transition drew before it had parameters). kinds: choice | num | bool | color
+_FROM = [("left", "From Left"), ("right", "From Right"), ("top", "From Top"), ("bottom", "From Bottom")]
+_EDGE = [{"key": "softness", "label": "Edge Softness", "kind": "num", "default": 0.0, "lo": 0.0, "hi": 100.0,
+          "suffix": " %"},
+         {"key": "border_width", "label": "Border Width", "kind": "num", "default": 0.0, "lo": 0.0, "hi": 100.0,
+          "suffix": " px"},
+         {"key": "border_color", "label": "Border Color", "kind": "color", "default": "#ffffff"}]
+_CENTER = [{"key": "center_x", "label": "Center X", "kind": "num", "default": 50.0, "lo": 0.0, "hi": 100.0,
+            "suffix": " %"},
+           {"key": "center_y", "label": "Center Y", "kind": "num", "default": 50.0, "lo": 0.0, "hi": 100.0,
+            "suffix": " %"}]
+_REVERSE = {"key": "reverse", "label": "Reverse", "kind": "bool", "default": False}
+TRANSITION_PARAMS = {
+    "push": [{"key": "direction", "label": "Direction", "kind": "choice", "default": "right", "choices": _FROM}],
+    "slide": [{"key": "direction", "label": "Direction", "kind": "choice", "default": "right", "choices": _FROM}],
+    "wipe": [{"key": "direction", "label": "Direction", "kind": "choice", "default": "left", "choices": _FROM}]
+            + _EDGE,
+    "band_wipe": [{"key": "bands", "label": "Bands", "kind": "num", "default": 7.0, "lo": 2.0, "hi": 40.0,
+                   "suffix": ""},
+                  {"key": "direction", "label": "Direction", "kind": "choice", "default": "left",
+                   "choices": [("left", "Horizontal"), ("top", "Vertical")]}] + _EDGE,
+    "iris_round": _CENTER + _EDGE + [_REVERSE],
+    "iris_box": _CENTER + _EDGE + [_REVERSE],
+    "split": [{"key": "orientation", "label": "Orientation", "kind": "choice", "default": "vertical",
+               "choices": [("vertical", "Vertical"), ("horizontal", "Horizontal")]}] + _EDGE[1:],
+}
+
+
+def transition_params(data) -> dict:
+    """The transition's parameters with defaults filled in (numbers clamped)."""
+    have = (data or {}).get("params") or {}
+    out = {}
+    for q in TRANSITION_PARAMS.get((data or {}).get("type"), []):
+        v = have.get(q["key"], q["default"])
+        if q["kind"] == "num":
+            try:
+                v = max(q["lo"], min(q["hi"], float(v)))
+            except (TypeError, ValueError):
+                v = q["default"]
+        elif q["kind"] == "choice" and v not in [c[0] for c in q["choices"]]:
+            v = q["default"]
+        elif q["kind"] == "bool":
+            v = bool(v)
+        out[q["key"]] = v
+    return out
 
 AUDIO_ROLES = {"": "Unassigned", "dialogue": "Dialogue", "music": "Music", "sfx": "SFX",
                "ambience": "Ambience"}
