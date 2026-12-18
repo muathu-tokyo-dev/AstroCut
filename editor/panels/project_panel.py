@@ -723,6 +723,7 @@ class _MetaDelegate(QStyledItemDelegate):
 
 class ProjectPanel(QWidget):
     openInSource = pyqtSignal(str)
+    duplicateRequested = pyqtSignal(list)
     importRequested = pyqtSignal()
     newItem = pyqtSignal(str)
 
@@ -1257,6 +1258,21 @@ class ProjectPanel(QWidget):
             a.setToolTip(sy.TIPS[t])
         nm.setToolTipsVisible(True)
         return nm
+
+    def select_sequences(self, ids):
+        keys = ["seq:" + sid for sid in ids]
+        view = self.stack.currentWidget()
+        visible = {k for k, _ in self._view_items(view)}
+        if not set(keys).issubset(visible):
+            if self.type_filter != "all" and self.type_filter != "sequence":
+                self.set_filter("all")
+            if self.search.text():
+                self.search.clear()
+        if len(keys) == 1:
+            self.select_key(keys[0])
+        else:
+            self._select_keys(keys)
+        view.setFocus()
 
     def select_key(self, key: str):
         """Select (and scroll to) a Project item in the current view; its bin is opened (Icon / Freeform
@@ -2024,6 +2040,9 @@ class ProjectPanel(QWidget):
             else:
                 m.addAction("Open Sequence" if paths[0].startswith("seq:") else "Open in Source Monitor",
                             lambda: self.openInSource.emit(paths[0]))
+            if not bins and all(k.startswith("seq:") for k in paths):
+                ids = [k[4:] for k in paths]
+                m.addAction("Duplicate", lambda: self.duplicateRequested.emit(ids))
             if paths[0].startswith("seq:"):
                 m.addAction("Sequence Settings…", lambda: self.window().sequence_settings(paths[0][4:]))
             # into the sequence

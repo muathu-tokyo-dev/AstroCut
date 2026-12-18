@@ -59,6 +59,14 @@ Kéo tiêu đề để ghép panel hoặc tách thành cửa sổ riêng. Viền
 | Alt + nhấp | Chọn riêng phần hình hoặc phần tiếng của clip đã liên kết |
 | Ctrl + thả file | Chèn file (đẩy các clip phía sau ra) thay vì ghi đè |
 
+## Duplicate Sequence
+
+Chọn một hoặc nhiều sequence trong Project, nhấn **Ctrl+Shift+/** hoặc chọn **Duplicate** trong menu chuột phải hay Edit. Trong Timeline, phím tắt nhân bản sequence đang mở. Chuột phải lên một tab → **Duplicate Sequence** để nhân bản đúng tab đó.
+
+Bản sao nằm cùng bin và có tên dạng `Rough Cut Copy 01`, `Rough Cut Copy 02`. Project chọn bản sao mới. Nhấn F2 để đổi tên hoặc nhấp đúp để mở. Timeline đang dựng và vị trí playhead vẫn giữ nguyên đến khi bạn mở bản khác. Ctrl+Z hoàn tác cả lượt nhân bản.
+
+Có thể chỉnh riêng các clip, track, keyframe, hiệu ứng, chuyển cảnh, marker và âm thanh. Các bản vẫn dùng chung file media và tham chiếu đến cùng sequence lồng. Nếu sửa bên trong sequence lồng, mọi nơi dùng nó sẽ thấy thay đổi.
+
 ## Match Frame và Replace Edit
 
 - Đặt playhead trên clip rồi nhấn **F** (Sequence → Match Frame). Source mở đúng frame gốc, kể cả khi đổi tốc độ, phát ngược hoặc giữ hình. Vị trí trên Timeline không đổi. AstroCut ưu tiên track hình đích cao nhất có clip media đang bật, sau đó mới tới track tiếng đích. Ngay điểm cắt, clip bên phải được dùng. Muốn chỉ rõ clip, bấm chuột phải lên clip dưới playhead rồi chọn Match Frame.

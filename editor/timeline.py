@@ -2919,6 +2919,8 @@ class ZoomScrollBar(QWidget):
 class TimelinePanel(QWidget):
     """Panel Timeline: thanh công cụ dọc (Tools) + timeline + đồng hồ âm thanh."""
 
+    duplicateRequested = pyqtSignal(list)
+
     def set_tools_width(self, w: int):
         """Width of the Tools column; the group buttons flow into as many columns as fit."""
         w = max(TOOLS_W[0], min(TOOLS_W[1], int(w)))
@@ -3174,6 +3176,7 @@ class TimelinePanel(QWidget):
         m = QMenu(self)
         m.addAction("New Sequence", lambda: self.s.new_sequence())
         if sid:
+            m.addAction("Duplicate Sequence", lambda: self.duplicateRequested.emit([sid]))
             m.addAction("Rename…", lambda: self.rename_sequence(sid))
             m.addAction("Sequence Settings…", lambda: self.window().sequence_settings(sid))
             m.addAction("Close", lambda: self.s.close_tab(sid))

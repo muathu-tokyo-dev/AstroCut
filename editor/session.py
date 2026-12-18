@@ -79,13 +79,15 @@ class Session(QObject):
         self.playheadChanged.emit(0.0)
         self.sequencesChanged.emit()
 
-    def commit(self):
+    def commit(self, *, label: str = ""):
         """Ghi lịch sử sau một thao tác hoàn chỉnh."""
         self._hist_timer.stop()
         if self.project.no_seq and self.project.clips:     # a clip landed in the hidden sequence: show it
             self.project.no_seq = False
             QTimer.singleShot(0, self.sequencesChanged.emit)
         if self.history.push(self.project):
+            if label:
+                self.history.labels[self.history.index] = label
             self.dirty = True
             self.audio_version += 1
         self.changed.emit()
@@ -144,6 +146,7 @@ class Session(QObject):
         proj.media = keep | proj.media
         proj.switch(self.project.seq_id)      # undo keeps the sequence that is open (if it still exists)
         self.project = proj
+        self.closed_tabs.discard(proj.seq_id)  # undo can remove the active duplicate
         self.selected = [s for s in self.selected if proj.clip(s)]
         self.dirty = True
         self.audio_version += 1
@@ -448,6 +451,54 @@ class Session(QObject):
         while f"{base} {n:02d}" in names:
             n += 1
         return f"{base} {n:02d}"
+
+    def duplicate_sequences(self, ids: list[str]) -> list[str]:
+        """Copy the actual edits, sharing only project assets and references to nested sequences."""
+        pr = self.project
+        ids = list(dict.fromkeys(ids))
+        if not ids or pr.no_seq or not set(ids).issubset(pr.sequence_ids()):
+            return []
+        if self._hist_timer.isActive():
+            self.commit()
+        plans = []
+        for sid in ids:
+            meta = pr.seq_meta(sid)
+            # seq_data packs the live sequence into new containers; inactive ones are borrowed.
+            data = pr.seq_data(sid)
+            if sid != pr.seq_id:
+                data = copy.deepcopy(data)
+            if data is None:
+                return []
+            tracks = {tr["id"]: new_id() for tr in data.get("tracks", [])}
+            for tr in data.get("tracks", []):
+                tr["id"] = tracks[tr["id"]]
+            for patch in ("patch_video", "patch_audio"):
+                if data.get(patch) in tracks:
+                    data[patch] = tracks[data[patch]]
+            # Local effect IDs must still match fx keyframes and mixer automation.
+            groups, links = {}, {}
+            for clip in data.get("clips", []):
+                if clip.get("track_id") not in tracks:
+                    return []
+                clip["id"] = new_id()
+                clip["track_id"] = tracks[clip["track_id"]]
+                for field, mapping in (("group_id", groups), ("link_id", links)):
+                    old = clip.get(field)
+                    if old:
+                        if old not in mapping:
+                            mapping[old] = new_id()
+                        clip[field] = mapping[old]
+            plans.append((meta, data))
+        copies = []
+        for meta, data in plans:
+            name = self._unique_seq_name(meta["name"] + " Copy")
+            new = pr.add_sequence(name, data)
+            pr.seq_meta(new)["bin"] = meta.get("bin", "")
+            self.closed_tabs.add(new)
+            copies.append(new)
+        self.commit(label="Duplicate Sequence")
+        self.sequencesChanged.emit()
+        return copies
 
     def new_sequence(self, name: str = "", width: int | None = None, height: int | None = None,
                      fps: int | None = None, settings: dict | None = None,

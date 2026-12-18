@@ -60,7 +60,7 @@ Chi tiết hiệu ứng/transition/preset: [effects-system-audit.md](effects-sys
 | Nhiều sequence, chuyển, tab, đóng/mở | ✅ | `Project.seqs/packed`, `switch_sequence`; s1, s2 | — |
 | New Sequence + presets, Sequence Settings | ✅ | `new_sequence.py`; t4 | PAR, fields, color space, sample rate chỉ lưu, không tác dụng |
 | Rename / Delete / From Clip / Nest | ✅ | n4, t3, l2, s2 | — |
-| Duplicate Sequence | ⬜ | không có symbol | P1 |
+| Duplicate Sequence | ✅ | Session.duplicate_sequences, p17_test | P1 |
 | Start timecode | ⬜ | — | P2 |
 | fps lẻ (29.97) | 🟡 | timeline làm tròn khung (30), `settings["rate"]` dùng khi xuất (t6) | Không drop-frame timecode |
 | Sample rate / channel layout | 🟡 | mix cố định `fu.SR` stereo | — |
@@ -187,7 +187,7 @@ Xem [effects-system-audit.md](effects-system-audit.md). Tóm tắt: 17 effect vi
 3. ❌ **Ô số Effect Controls hiện viền khi rê** (`theme.py` `#Value:hover`). P1, B1.
 4. 🟡 **Velocity Graph chỉ hiển thị**; **không có Spatial Interpolation**. P1, B2/B3.
 5. 🟡 Transition hình chỉ có type/dur/before — không tham số riêng; 5/6 loại chưa so pixel riêng. P1, F.
-6. ⬜ Duplicate Sequence, QC, Packaging. P1–P2.
+6. ⬜ QC, Packaging. P1–P2.
 7. 🟡 Thời gian là `float` giây trong model (không phải frame nguyên) — rủi ro tích lũy làm tròn; hiện bù bằng `round(…, 4)` và snap theo khung. Theo dõi, không đổi định dạng (xem architecture-map).
 
 ## Chưa rõ (cần probe)

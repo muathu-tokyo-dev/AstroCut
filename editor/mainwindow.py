@@ -719,6 +719,7 @@ class MainWindow(QMainWindow):
         act(m, "Cut", s.cut_selection, "Ctrl+X")
         act(m, "Paste", lambda: self._copy_paste(True), "Ctrl+V")
         act(m, "Paste Attributes", s.paste_attributes, "Ctrl+Alt+V")
+        act(m, "Duplicate", lambda: self.duplicate_sequences(), "Ctrl+Shift+/")
         act(m, "Clear", lambda: self.timeline.transitions.remove() if self.timeline.transitions.current()
             else s.delete(), ["Delete", "Backspace"])
         act(m, "Ripple Delete", lambda: s.delete(ripple=True), ["Shift+Delete", "Alt+Backspace"])
@@ -931,6 +932,8 @@ class MainWindow(QMainWindow):
         self.assets.updated.connect(lambda _: self.timeline.update())
         self.assets.proxyDone.connect(self._on_proxy)
         self.project_panel.openInSource.connect(self.open_in_source)
+        self.project_panel.duplicateRequested.connect(self.duplicate_sequences)
+        self.timeline_panel.duplicateRequested.connect(self.duplicate_sequences)
         self.project_panel.importRequested.connect(self.import_dialog)
         self.project_panel.newItem.connect(self.new_item)
         self.source.insertRequested.connect(self._source_insert)
@@ -1273,6 +1276,33 @@ class MainWindow(QMainWindow):
             hook(dlg)
             return dlg.result() == QDialog.DialogCode.Accepted
         return bool(dlg.exec())
+
+    def duplicate_sequences(self, ids=None):
+        """Project Duplicate keeps the current edit open and reveals the new items."""
+        panel = self.project_panel
+        if ids is None:
+            focus = QApplication.focusWidget()
+            if focus is panel or (focus and panel.isAncestorOf(focus)):
+                keys = panel.selected_keys()
+                if not keys or any(not k.startswith("seq:") for k in keys):
+                    self.statusBar().showMessage("Select one or more sequences in the Project panel.", 4000)
+                    return []
+                ids = [k[4:] for k in keys]
+            elif focus and self.docks["timeline"].isAncestorOf(focus):
+                ids = [self.s.project.seq_id]
+            else:
+                self.statusBar().showMessage("Select a sequence in Project or activate the Timeline.", 4000)
+                return []
+        copies = self.s.duplicate_sequences(ids)
+        if not copies:
+            self.statusBar().showMessage("No sequence to duplicate.", 3000)
+            return []
+        self.show_panel("project")
+        panel.select_sequences(copies)
+        name = self.s.project.seq_meta(copies[0])["name"]
+        self.statusBar().showMessage(f"Created {name}" if len(copies) == 1 else
+                                     f"Duplicated {len(copies)} sequences", 3500)
+        return copies
 
     def new_sequence_dialog(self):
         """File > New > Sequence…: the New Sequence dialog (Sequence Presets / Settings / Tracks), starting
