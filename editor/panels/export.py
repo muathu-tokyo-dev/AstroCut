@@ -14,6 +14,9 @@ from PyQt6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QApplication, QHeader
                              QWidget)
 
 from .. import export_settings as es
+from .. import queue_store as store
+from copy import deepcopy
+from PyQt6.QtWidgets import QMessageBox
 from .. import ffmpeg_utils as fu
 from .. import tempfiles
 from ..export_qc import QualityCheck
@@ -371,15 +374,25 @@ class QCControls(QWidget):
         self.report.hide()
         self.note.setText("QC queued")
         self.run_button.setText("Stop QC")
+        self.job.state = "Checking"
+        self.job.report_rows = []
+        self.job.stamp = store.version(self.path)
+        self.queue.persist()
         self.worker = QualityCheck(self.settings)
         self.worker.progress.connect(self.note.setText)
         self.worker.completed.connect(self.complete)
         self.queue.enqueue(self.worker, automatic)
 
     def complete(self, rows):
+        valid = self.job.stamp == store.version(self.path)
+        if not valid:
+            rows = []
+        self.job.state = "Done"
+        self.job.report_rows = rows
+        self.queue.persist()
         self.rows = rows
         self.worker = None
-        self.note.setText("" if rows else "QC cancelled")
+        self.note.setText("Output changed or missing" if not valid else "" if rows else "QC cancelled")
         self.run_button.setText("Recheck" if rows else "Run QC")
         if rows:
             self.result = max((r[3] for r in rows), key=("Pass", "Warn", "Fail").index)
@@ -390,6 +403,10 @@ class QCControls(QWidget):
             self.queue.status.emit(f"{label}: {os.path.basename(self.path)}")
 
     def show_report(self):
+        if store.version(self.path) != self.job.stamp:
+            self.report.hide()
+            self.note.setText("Output changed. Run QC again.")
+            return
         if not self.dialog:
             self.dialog = QCReport(self.path, self.rows, self.result, self.queue)
             self.dialog.finished.connect(self.clear_dialog)
@@ -406,7 +423,7 @@ class ExportQueue(QScrollArea):
     status = pyqtSignal(str)
     exported = pyqtSignal(dict)       # a finished output (settings["out"] = the file really written)
 
-    def __init__(self):
+    def __init__(self, path=None):
         super().__init__()
         self.setWidgetResizable(True)
         self.body = QWidget()
@@ -421,21 +438,87 @@ class ExportQueue(QScrollArea):
         self.jobs: list[ExportJob] = []
         self.pending = []
         self.active = None
+        self.path = path
+        self.pause = QPushButton("Pause Queue")
+        self.pause.setCheckable(True)
+        self.pause.setToolTip("Finish the current task, then hold pending jobs.")
+        self.pause.toggled.connect(self._pause)
+        self.v.insertWidget(0,self.pause)
+        self.loading = True
+        if path:
+            try:
+                for project,st,entry in store.load(path):
+                    self.add(project,st,restored=entry)
+            except Exception:
+                self.path = None
+                warning = QLabel("Saved queue is unreadable. Original preserved. New jobs are session only.")
+                warning.setWordWrap(True)
+                self.v.insertWidget(0,warning)
+        self.loading = False
 
-    def reserved(self):
-        return {os.path.abspath(j.st["out"]).casefold() for j in self.jobs if hasattr(j,"st")}
+    def persist(self):
+        if self.path and not self.loading:
+            try:
+                store.save(self.path,self.jobs)
+            except (OSError,TypeError,ValueError):
+                self.status.emit("Could not save the export queue.")
+
+    def reserved(self, exclude=None):
+        paths = set()
+        for j in self.jobs:
+            if j is exclude:
+                continue
+            paths.add(os.path.abspath(j.st["out"]).casefold())
+            if store.sidecar(j.st):
+                paths.add(os.path.abspath(es.sidecar_path(j.st["out"])).casefold())
+        return paths
 
     def retry(self, job):
-        from .delivery import unique_output
-        settings=dict(job.st)
-        settings.pop("replace", None)      # a retry never replaces a file, not even one the user allowed before
-        used = {os.path.abspath(j.st["out"]).casefold() for j in self.jobs if j is not job}
-        settings["out"]=unique_output(settings["out"],used)
+        settings=deepcopy(job.st)
+        settings.pop("replace",None)
+        settings["out"]=es.next_free(settings["out"],store.sidecar(settings),self.reserved(job))
         self.add(Project.from_dict(job.pd),settings)
 
-    def add(self, project: Project, settings: dict, finished_out: str = ""):
+    def move(self,job,delta):
+        if job not in self.pending:
+            return
+        waiting=[j for j in self.pending if isinstance(j,ExportJob)]
+        index=waiting.index(job)+delta
+        if not 0<=index<len(waiting):
+            return
+        other=waiting[index]
+        for items in (self.pending,self.jobs):
+            a,b=items.index(job),items.index(other)
+            items[a],items[b]=other,job
+        for j in self.jobs:
+            self.v.removeWidget(j.row)
+            self.v.insertWidget(self.v.count()-1,j.row)
+        self.persist()
+
+    def review(self,job):
+        try:
+            project=Project.from_dict(job.pd)
+            issues,out=store.review(project,job.st,self.reserved(job))
+        except Exception:
+            job.info.setText("Invalid project or export settings.")
+            return
+        if issues:
+            job.info.setText("\n".join(issues))
+            return
+        if QMessageBox.question(self,"Review Export",
+                f"Restart from the beginning? Existing files will be kept.\n{project.seq_name}\n{out}") != QMessageBox.StandardButton.Yes:
+            return
+        settings=deepcopy(job.st)
+        settings["out"]=out
+        settings.pop("replace",None)
+        job.retire("Requeued",save=False)
+        self.add(project,settings)
+
+    def add(self, project: Project, settings: dict, finished_out: str = "", *, restored=None):
         """Queue an export. finished_out: an export already written (the dialog's Export button): the row
         only shows it and runs Quality Check."""
+        settings=deepcopy(settings)
+        settings["out"]=os.path.abspath(settings["out"])
         self.empty.hide()
         row = QWidget()
         row.setObjectName("QueueRow")
@@ -465,11 +548,45 @@ class ExportQueue(QScrollArea):
         qc.hide()
         rl.addWidget(qc)
         self.v.insertWidget(self.v.count() - 1, row)
-        job = ExportJob(project.to_dict(), settings)
+        job = ExportJob(deepcopy(project.to_dict()), settings)
+        job.state = "Waiting"
+        job.stamp = None
+        job.report_rows = []
+        job.row,job.info,job.qc = row,info,qc
+        qc.job = job
+        tools = QWidget()
+        actions = QHBoxLayout(tools)
+        actions.setContentsMargins(0,0,0,0)
+        rl.addWidget(tools)
+        job.tools = tools
+
+        def retire(state,save=True):
+            if job in self.pending:
+                self.pending.remove(job)
+            job.state = state
+            info.setText(state)
+            tools.hide()
+            cancel.setEnabled(False)
+            if save:
+                self.persist()
+
+        job.retire = retire
+        buttons = [("Skip",lambda:retire("Skipped"))]
+        if restored:
+            buttons.insert(0,("Review and Restart",lambda:self.review(job)))
+        else:
+            buttons.extend([("Duplicate",lambda:self.retry(job)),("Move Up",lambda:self.move(job,-1)),
+                            ("Move Down",lambda:self.move(job,1))])
+        for title,action in buttons:
+            button=QPushButton(title)
+            button.clicked.connect(action)
+            actions.addWidget(button)
         job.progress.connect(lambda f, t: (bar.setValue(int(f * 1000)), info.setText(t)))
 
         def finished(ok, msg):
+            tools.hide()
             cancel.setEnabled(False)
+            job.state = "Done" if ok else "Cancelled" if job.cancelled else "Failed"
             if ok:
                 if os.path.abspath(msg) != os.path.abspath(settings["out"]):
                     info_note = f" (saved as {os.path.basename(msg)}: the name was taken)"
@@ -483,6 +600,7 @@ class ExportQueue(QScrollArea):
                 bar.setValue(1000)
                 info.setText("✔ Done" + info_note + (" · " + job.preview_report if job.preview_report else ""))
                 qc.show()
+                job.stamp=store.version(msg)
                 self.exported.emit(dict(settings))
                 if settings.get("qc", True) and not job.cancelled:
                     qc.start(automatic=True)
@@ -493,11 +611,12 @@ class ExportQueue(QScrollArea):
                 self.status.emit("Export cancelled" if job.cancelled else
                                  "Export failed: " + msg.splitlines()[0] if msg else "")
 
+            self.persist()
+
         def stop():
             job.cancel()
             if job in self.pending:
-                self.pending.remove(job)
-                info.setText("Cancelled")
+                retire("Cancelled")
                 retry.show()
                 cancel.setEnabled(False)
 
@@ -508,10 +627,27 @@ class ExportQueue(QScrollArea):
         job.done.connect(finished)
         cancel.clicked.connect(stop)
         self.jobs.append(job)
+        if restored:
+            cancel.setEnabled(False)
+            job.state=restored["state"]
+            tools.setVisible(job.state in ("Waiting","Interrupted","Failed"))
+            info.setText(job.state)
+            if job.state=="Done":
+                job.stamp=restored.get("stamp")
+                bar.setValue(1000)
+                if job.stamp and store.version(qc.path)==job.stamp:
+                    qc.show()
+                    if restored.get("report"):
+                        qc.complete(restored["report"])
+                else:
+                    info.setText("Done · Output changed or missing")
+            return
         if finished_out:
             finished(True, finished_out)
             return
         self.enqueue(job)
+        if self.active is not job:
+            self.persist()
 
     def enqueue(self, job, first=False):
         job.finished.connect(self._advance)
@@ -522,9 +658,18 @@ class ExportQueue(QScrollArea):
         if self.active is None:
             self._advance()
 
+    def _pause(self,paused):
+        self.pause.setText("Resume Queue" if paused else "Pause Queue")
+        if not paused and self.active is None:
+            self._advance()
+
     def _advance(self):
-        self.active = self.pending.pop(0) if self.pending else None
+        self.active = self.pending.pop(0) if self.pending and not self.pause.isChecked() else None
         if self.active:
+            if isinstance(self.active,ExportJob):
+                self.active.state="Encoding"
+                self.active.tools.hide()
+                self.persist()
             self.active.start()
 
     def busy(self) -> bool:

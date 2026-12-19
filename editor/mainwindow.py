@@ -254,7 +254,8 @@ class MainWindow(QMainWindow):
         self.markers_panel = MarkersPanel(s, self)
         self.history_panel = HistoryPanel(s)
         self.info_panel = InfoPanel(s)
-        self.queue = ExportQueue()
+        from .queue_store import location
+        self.queue = ExportQueue(location())
         for key, title, w in (
             ("project", "Project", self.project_panel), ("source", "Source", self.source),
             ("program", "Program", self.program), ("timeline", "Timeline", self.timeline_panel),
