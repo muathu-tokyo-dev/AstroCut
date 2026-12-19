@@ -69,8 +69,8 @@ assert v.graphic_layers[1]["style"]["shape"]=="ellipse"
 box.list.item(0).setSelected(True)
 box.group()
 assert v.graphic_layers[1]["group"]==v.graphic_layers[2]["group"]
-box.list.item(0).setCheckState(Qt.CheckState.Unchecked)
-assert all(i["hidden"] for i in v.graphic_layers[1:])
+box.list.groups[v.graphic_layers[1]["group"]].setCheckState(0,Qt.CheckState.Unchecked)
+assert all(graphics.inherited(v,i,"hidden") for i in v.graphic_layers[1:])
 box.add("path")
 w._mask_drawn(v.id,[[.2,.2],[.6,.8],[.3,.6]])
 assert not v.mask and v.graphic_layers[-1]["style"]["shape"]=="path"

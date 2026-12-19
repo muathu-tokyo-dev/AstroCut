@@ -3,10 +3,11 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QComboBox, QCheckBox
 from copy import deepcopy
 from PyQt6.QtGui import QColor, QFont
-from PyQt6.QtWidgets import (QWidget,QListWidget,QListWidgetItem,QToolButton,QMenu,
+from PyQt6.QtWidgets import (QWidget,QTreeWidget,QTreeWidgetItem,QInputDialog,QToolButton,QMenu,
     QHBoxLayout,QVBoxLayout,QDoubleSpinBox,QFormLayout,QPlainTextEdit,QFontComboBox,
     QPushButton,QColorDialog,QDialog,QDialogButtonBox,QLabel)
 from ..model import new_id
+from ..graphics import ancestors, inherited
 
 
 def append_layer(c,kind,points=None):
@@ -17,6 +18,37 @@ def append_layer(c,kind,points=None):
     if points:
         style.update(shape_points=points,shape_w=1.,shape_h=1.)
     c.graphic_layers.append(dict(kind="text" if text else "shape",style=style,id=new_id()))
+
+
+class LayerTree(QTreeWidget):
+    """Leaf row numbers refer to paint order, independent of expansion."""
+    def __init__(self,stack):
+        super().__init__(stack)
+        self.stack=stack
+        self.setHeaderHidden(True)
+        self.setDragDropMode(self.DragDropMode.InternalMove)
+        self.setSelectionMode(self.SelectionMode.ExtendedSelection)
+        self.setToolTip("Drag onto a folder to move inside. Alt-drag in Program to move a single layer.")
+        self.setExpandsOnDoubleClick(False)
+        self.leaves={}
+        self.groups={}
+
+    def item(self,row):
+        return self.leaves[row]
+
+    def setCurrentRow(self,row):
+        self.setCurrentItem(self.item(row))
+
+    def currentRow(self):
+        return getattr(self.currentItem(),"row_id",-1)
+
+    def dropEvent(self,event):
+        target=self.itemAt(event.position().toPoint())
+        if self.stack.drop(self.currentItem(),target):
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+        else:
+            event.ignore()
 
 
 class LayerStack(QWidget):
@@ -57,22 +89,31 @@ class LayerStack(QWidget):
         action("Duplicate", "Duplicate Layer", self.duplicate)
         action("Lock", "Lock or unlock selected layers", self.lock)
         row.addStretch()
-        self.list=QListWidget()
-        self.list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
-        self.list.setFixedHeight(106)
-        self.list.itemDoubleClicked.connect(lambda _:self.edit())
+        action("Rename","Rename selected layer or group",self.rename)
+        self.list=LayerTree(self)
+        self.list.setFixedHeight(154)
+        self.list.itemDoubleClicked.connect(lambda node,_:self.rename() if node.gid else self.edit())
         self.list.itemChanged.connect(self.toggle)
         v.addWidget(self.list)
-        self.list.currentRowChanged.connect(self.select)
+        self.list.currentItemChanged.connect(lambda *_:self.select(self.list.currentRow()))
         self.s.graphicSelected.connect(self.sync)
         self.refresh()
 
     def select(self, row):
+        if row<0 and self.list.currentItem() and self.list.currentItem().gid:
+            self.s.select_graphic(self.c.id,self.list.currentItem().gid)
         if 0 <= row < len(self.c.graphic_layers):
             self.s.select_graphic(self.c.id, self.c.graphic_layers[-1-row]["id"])
 
     def sync(self, cid, lid):
         if cid != self.c.id:
+            return
+        if lid in self.list.groups:
+            node=self.list.groups[lid]
+            if self.list.currentItem() is not node:
+                self.list.blockSignals(True)
+                self.list.setCurrentItem(node)
+                self.list.blockSignals(False)
             return
         for row, layer in enumerate(reversed(self.c.graphic_layers)):
             if layer["id"] == lid and self.list.currentRow() != row:
@@ -81,8 +122,19 @@ class LayerStack(QWidget):
                 self.list.blockSignals(False)
 
     def lock(self):
+        node=self.list.currentItem()
+        if node and node.gid and not self.s.track_locked(self.c.track_id):
+            if any(self.c.graphic_groups.get(g,{}).get("locked") for g in node.chain):
+                return
+            data=self.c.graphic_groups.setdefault(node.gid,{})
+            data["locked"]=not data.get("locked")
+            self.s.commit()
+            self.refresh(group=node.gid)
+            return
         ids = self.indices()
         if not ids or self.s.track_locked(self.c.track_id):
+            return
+        if any(self.c.graphic_groups.get(g,{}).get("locked") for i in ids for g in ancestors(self.c.graphic_layers[i])):
             return
         locked = not self.c.graphic_layers[ids[0]].get("locked")
         for i in ids:
@@ -111,32 +163,92 @@ class LayerStack(QWidget):
             for attr, keys in list(self.c.keyframes.items()):
                 if attr.startswith(f"layer:{old}:"):
                     self.c.keyframes[attr.replace(old, item["id"], 1)] = deepcopy(keys)
+        for old,new in groups.items():
+            if old in self.c.graphic_groups:
+                self.c.graphic_groups[new]=deepcopy(self.c.graphic_groups[old])
         self.s.commit()
         self.refresh()
 
     def blocked(self, ids):
-        return self.s.track_locked(self.c.track_id) or any(self.c.graphic_layers[i].get("locked") for i in ids)
+        return self.s.track_locked(self.c.track_id) or any(inherited(self.c,self.c.graphic_layers[i],"locked") for i in ids)
 
-    def refresh(self,index=None):
-        self.list.blockSignals(True)
-        self.list.clear()
-        layers = self.c.graphic_layers
-        for item in reversed(layers):
-            style = item.get("style",{})
-            name = ("Base · "+self.c.name if item.get("base") else
-                    style.get("text",style.get("shape","Layer")).split("\n")[0])
-            node=QListWidgetItem(("Locked  " if item.get("locked") else "") +
-                                 ("▣  " * (1 + len(item.get("parents", []))) if item.get("group") else "") + name)
-            node.setCheckState(Qt.CheckState.Unchecked if item.get("hidden") else Qt.CheckState.Checked)
-            self.list.addItem(node)
-        self.list.setVisible(bool(layers))
+    def rename(self,name=None):
+        node=self.list.currentItem()
+        if not node or self.blocked(node.ids):
+            return
+        if name is None:
+            name,ok=QInputDialog.getText(self,"Rename","Name",text=node.text(0))
+            if not ok:
+                return
+        if name.strip():
+            data=self.c.graphic_groups.setdefault(node.gid,{}) if node.gid else self.c.graphic_layers[node.ids[0]]
+            data["name"]=name.strip()
+            self.s.commit()
+            self.refresh(node.ids[0],node.gid)
+
+    def drop(self,node,target):
+        if not node or node is target or self.blocked(node.ids):
+            return False
+        dest=target.chain + ([target.gid] if target.gid else []) if target else []
+        if (node.gid and node.gid in dest) or any(self.c.graphic_groups.get(g,{}).get("locked") for g in dest):
+            return False
+        layers=self.c.graphic_layers
+        chosen=set(node.ids)
+        rest=[x for i,x in enumerate(layers) if i not in chosen]
+        moved=[x for i,x in enumerate(layers) if i in chosen]
+        anchor=max(target.ids) if target else len(layers)
+        at=sum(i not in chosen for i in range(anchor+1))
+        for item in moved:
+            path=ancestors(item)
+            chain=dest+(path[path.index(node.gid):] if node.gid else [])
+            item["group"]=chain[0] if chain else None
+            item["parents"]=list(reversed(chain[1:]))
+        layers[:]=rest[:at]+moved+rest[at:]
+        self.s.commit()
+        self.refresh(at,node.gid)
+        return True
+
+    def refresh(self,index=None,group=None):
+        tree=self.list
+        folded={g for g,n in tree.groups.items() if not n.isExpanded()}
+        tree.blockSignals(True)
+        tree.clear()
+        tree.leaves.clear()
+        tree.groups.clear()
+        layers=self.c.graphic_layers
+        def make(parent,name,data,gid,path):
+            node=QTreeWidgetItem(parent, [("Locked  " if data.get("locked") else "")+name])
+            node.gid,node.chain,node.ids=gid,path,[]
+            node.setCheckState(0,Qt.CheckState.Unchecked if data.get("hidden") else Qt.CheckState.Checked)
+            return node
+        for row,item in enumerate(reversed(layers)):
+            i=len(layers)-1-row
+            path=ancestors(item)
+            parent=tree
+            for depth,gid in enumerate(path):
+                if gid not in tree.groups:
+                    data=self.c.graphic_groups.get(gid,{})
+                    tree.groups[gid]=make(parent,data.get("name","Group"),data,gid,path[:depth])
+                    tree.groups[gid].setExpanded(gid not in folded)
+                parent=tree.groups[gid]
+                parent.ids.append(i)
+            style=item.get("style",{})
+            name="Base · "+self.c.name if item.get("base") else style.get("text",style.get("shape","Layer")).split("\n")[0]
+            node=make(parent,item.get("name",name),item,None,path)
+            node.row_id=row
+            node.ids.append(i)
+            tree.leaves[row]=node
+        tree.setVisible(bool(layers))
         self.back.setVisible(bool(layers))
         self.scopeChanged.emit(bool(layers))
         if layers:
-            self.list.setCurrentRow(0 if index is None else len(layers)-1-index)
-        self.list.blockSignals(False)
+            if group in tree.groups:
+                tree.setCurrentItem(tree.groups[group])
+            else:
+                tree.setCurrentRow(0 if index is None else len(layers)-1-index)
+        tree.blockSignals(False)
         if layers:
-            self.select(self.list.currentRow())
+            self.select(tree.currentRow())
 
     def add(self,kind):
         if self.s.track_locked(self.c.track_id):
@@ -154,40 +266,43 @@ class LayerStack(QWidget):
             self.edit()
 
     def indices(self):
-        layers=self.c.graphic_layers
-        ids={len(layers)-1-k.row() for k in self.list.selectedIndexes()}
-        groups={layers[i].get("group") for i in ids}-{None}
-        return sorted(ids|{i for i,x in enumerate(layers) if x.get("group") in groups})
+        return sorted({i for node in self.list.selectedItems() for i in node.ids})
 
-    def toggle(self,node):
-        layers=self.c.graphic_layers
-        item=layers[-1-self.list.row(node)]
-        if self.s.track_locked(self.c.track_id):
-            self.refresh()
-            return
-        for x in layers:
-            if x is item or (item.get("group") and x.get("group")==item["group"]):
-                x["hidden"]=node.checkState()==Qt.CheckState.Unchecked
-        self.s.commit()
-        self.refresh(layers.index(item))
+    def toggle(self,node,*_):
+        if not self.s.track_locked(self.c.track_id):
+            data=self.c.graphic_groups.setdefault(node.gid,{}) if node.gid else self.c.graphic_layers[node.ids[0]]
+            data["hidden"]=node.checkState(0)==Qt.CheckState.Unchecked
+            self.s.commit()
+        self.refresh(node.ids[0],node.gid)
 
     def group(self):
         ids=self.indices()
         if len(ids)<2 or self.blocked(ids):
             return
         layers=self.c.graphic_layers
-        group=None if layers[ids[0]].get("group") and len({layers[i].get("group") for i in ids})==1 else new_id()
-        nested = any(layers[j].get("group") for j in ids)
+        selected=self.list.selectedItems()
+        gid=selected[0].gid if len(selected)==1 else None
+        if gid:
+            for i in ids:
+                path=ancestors(layers[i])
+                path.remove(gid)
+                layers[i]["group"]=path[0] if path else None
+                layers[i]["parents"]=list(reversed(path[1:]))
+            self.c.graphic_groups.pop(gid,None)
+            self.s.commit()
+            self.refresh(ids[0])
+            return
+        group=new_id()
+        # Never split an existing folder ID across two branches.
+        selected_groups={node.gid for node in selected if node.gid}
         for i in ids:
-            layer = layers[i]
-            if group:
-                if nested:
-                    layer.setdefault("parents", []).append(layer.get("group"))
-                layer["group"] = group
-            else:
-                layer["group"] = layer["parents"].pop() if layer.get("parents") else None
+            item=layers[i]
+            path=ancestors(item)
+            start=next((j for j,g in enumerate(path) if g in selected_groups),len(path))
+            item["parents"]=list(reversed(path[start:]))
+            item["group"]=group
         self.s.commit()
-        self.refresh(ids[0])
+        self.refresh(ids[0],group)
 
     def move(self,d):
         ids=self.indices()
@@ -197,7 +312,7 @@ class LayerStack(QWidget):
         for i in (reversed(ids) if d>0 else ids):
             layers[i],layers[i+d]=layers[i+d],layers[i]
         self.s.commit()
-        self.refresh(ids[0]+d)
+        self.refresh(ids[0]+d,self.list.currentItem().gid)
 
     def remove(self):
         ids=self.indices()

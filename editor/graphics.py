@@ -28,7 +28,7 @@ def base_style(clip):
 
 
 def _key(clip, H):
-    return json.dumps([clip.kind, H, clip.graphic_layers, base_style(clip)], ensure_ascii=False)
+    return json.dumps([clip.kind, H, clip.graphic_layers, clip.graphic_groups, base_style(clip)], ensure_ascii=False)
 
 
 def qimage_to_np(img: QImage) -> np.ndarray:
@@ -44,10 +44,18 @@ def np_to_qimage_premul(arr: np.ndarray) -> QImage:
     return q.copy()
 
 
+def ancestors(item):
+    return [gid for gid in [item.get("group"), *reversed(item.get("parents", []))] if gid]
+
+
+def inherited(clip,item,flag):
+    return item.get(flag) or any(clip.graphic_groups.get(gid,{}).get(flag) for gid in ancestors(item))
+
+
 def parts(clip, W, H, t):
     """Yield each visible bitmap and the same local transform for paint and hit testing."""
     for item in clip.graphic_layers:
-        if item.get("hidden"):
+        if inherited(clip,item,"hidden"):
             continue
         def value(field):
             return clip.value(f"layer:{item['id']}:{field}", t)

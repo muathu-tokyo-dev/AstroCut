@@ -992,7 +992,7 @@ class ProgramView(FrameView):
                 from ..graphics import parts
                 W, H = s.project.width, s.project.height
                 for item, image, transform, _ in parts(c, W, H, s.playhead):
-                    if item["id"] == s.active_graphic[1]:
+                    if item["id"] == s.active_graphic[1] or s.active_graphic[1] in (item.get("group"), *item.get("parents",[])):
                         rect = QRectF(image.rect())
                         corners = (rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft())
                         p.save()
@@ -1001,7 +1001,6 @@ class ProgramView(FrameView):
                         p.drawPolygon(QPolygonF([self.from_layer(q.x()/W, q.y()/H, pts)
                                                  for q in map(transform.map, corners)]))
                         p.restore()
-                        break
             tgt = self.mask_target(c)
             if tgt is not None:
                 m = tgt[0]
@@ -1328,11 +1327,13 @@ class ProgramView(FrameView):
                 q = inv.map(QPointF(u*W, v*H)).toPoint()
                 if not ok or not image.rect().contains(q) or not image.pixelColor(q).alpha():
                     continue
-                s.select_graphic(c.id, item["id"])
+                from ..graphics import inherited
+                direct = bool(e.modifiers() & Qt.KeyboardModifier.AltModifier)
+                s.select_graphic(c.id,item["id"] if direct else item.get("group") or item["id"])
                 self.update()
                 group = [x for x in c.graphic_layers if x is item or
-                         (item.get("group") and x.get("group") == item["group"])]
-                if any(x.get("locked") for x in group):
+                         (not direct and item.get("group") and x.get("group") == item["group"])]
+                if any(inherited(c,x,"locked") for x in group):
                     return
                 original = {}
                 for member in group:

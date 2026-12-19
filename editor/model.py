@@ -649,6 +649,7 @@ class Clip:
     eq: str = ""               # EQ preset (sound.EQ_PRESETS), "" = none
     # chữ
     graphic_layers: list = field(default_factory=list)
+    graphic_groups: dict = field(default_factory=dict)
     caption_overrides: list = field(default_factory=list)
     paragraph_width: float = 0.
     shape_points: list = field(default_factory=list)
