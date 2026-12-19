@@ -864,6 +864,8 @@ class ExportDialog(QDialog):
         self.channels = QComboBox()
         self.channels.addItem("Mono", 1)
         self.channels.addItem("Stereo", 2)
+        if "surround" in self.pr.settings:
+            self.channels.addItem("5.1", 6)
         self.channels.setCurrentIndex(1)
         s.form.addRow("Channels:", self.channels)
         self.bits = QComboBox()
@@ -1533,7 +1535,7 @@ class ExportDialog(QDialog):
         else:
             out.append("No video")
         if sound:
-            ch = "Mono" if st["channels"] == 1 else "Stereo"
+            ch = {1: "Mono", 6: "5.1"}.get(st["channels"], "Stereo")
             khz = f"{st['arate'] / 1000:g} kHz"
             if fmt in es.BITRATE_FORMATS:
                 out.append(f"AAC, {st['abitrate']} kbps, {khz}, {ch}")
@@ -1677,6 +1679,9 @@ class ExportDialog(QDialog):
                 != QMessageBox.StandardButton.Yes:
             return None
         st = self.collect()
+        if st.get("channels") == 6 and st["format"] == "mp3":
+            QMessageBox.warning(self, "Export", "MP3 supports mono or stereo only.")
+            return None
         if not st["out"].strip():
             return None
         a, b = st["range"]

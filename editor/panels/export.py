@@ -134,8 +134,10 @@ class ExportJob(QThread):
                 raise RuntimeError("Nothing to export: turn on Export Video or Export Audio.")
             wav = os.path.join(work, "mix.wav") if audio else ""
             if audio:
+                if st.get("channels") == 6 and fmt == "mp3":
+                    raise ValueError("MP3 supports mono or stereo only.")
                 self.progress.emit(0.0, "Mixing audio…")
-                r = fu.run(fu.build_audio_mix_command(pr, wav, work, start=a, end=b, loudnorm=loud_target(st)))
+                r = fu.run(fu.build_audio_mix_command(pr, wav, work, start=a, end=b, loudnorm=loud_target(st), channels=st.get("channels", 2)))
                 if r.returncode != 0:
                     raise RuntimeError("Audio mix error:\n" + r.stderr.decode("utf-8", "ignore")[-800:])
                 if self.cancelled:

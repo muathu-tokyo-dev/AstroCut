@@ -54,6 +54,8 @@ def _clip_sig(c, project) -> dict:
 
 
 def supported(project: Project) -> bool:
+    if "surround" in project.settings:
+        return False
     clips = [c for c in project.clips if c.kind == "audio" and c.enabled and not c.muted]
     ducked = any(c.role == "music" and c.duck for c in clips)
     return not (ducked and any(c.role == "dialogue" for c in clips))

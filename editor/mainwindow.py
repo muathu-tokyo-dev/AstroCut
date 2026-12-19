@@ -993,6 +993,8 @@ class MainWindow(QMainWindow):
         act(m, "New Sequence", lambda: s.new_sequence(bin_name=self.active_project().cur_bin), "Ctrl+N")
         act(m, "Rename Sequence…", lambda: self.timeline_panel.rename_sequence(s.project.seq_id))
         act(m, "Delete Sequence", lambda: s.delete_sequence(s.project.seq_id))
+        from .surround import routing
+        act(m, "5.1 Routing…", lambda: routing(self))
         act(m, "Sequence Settings…", lambda: self.sequence_settings(s.project.seq_id))
         act(m, "Close Sequence Tab", lambda: s.close_tab(s.project.seq_id))
         act(m, "Automate To Sequence…", lambda: self.active_project().automate())

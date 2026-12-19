@@ -139,6 +139,17 @@ class QualityCheck(QThread):
             rows, audio = inspect_streams(self.st, json.loads(out))
             if audio:
                 stage = "Audio analysis"
+                if self.st.get("channels") == 6:
+                    from .surround import LABELS
+                    _, peaks = self._read([fu.FFMPEG, "-hide_banner", "-nostats", "-xerror", "-i", path,
+                                           "-map", "0:a:0", "-af", "astats=measure_overall=none",
+                                           "-f", "null", "-"])
+                    levels = re.findall(r"Peak level dB: (-?[\d.]+|-inf)", peaks)
+                    if len(levels) != 6:
+                        raise ValueError("Expected six channel peaks.")
+                    for speaker, value in zip(LABELS, levels):
+                        rows.append((speaker, "Sample peak below 0 dBFS", f"{float(value):.2f} dBFS",
+                                     "Warn" if float(value) >= 0 else "Pass"))
                 self.progress.emit("Measuring loudness…")
                 _, log = self._read([fu.FFMPEG, "-hide_banner", "-nostats", "-xerror", "-i", path,
                                      "-map", "0:a:0", "-af", "ebur128=peak=true:framelog=verbose",

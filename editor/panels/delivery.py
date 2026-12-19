@@ -293,8 +293,9 @@ class PreflightScan(QualityCheck):
                     wav=str(Path(folder)/"mix.wav")
                     from .export import loud_target
                     cmd=fu.build_audio_mix_command(pr,wav,folder,start=a,end=b,
-                            loudnorm=loud_target(self.st))
-                    cmd[cmd.index("pcm_s16le")]="pcm_f32le"
+                            loudnorm=loud_target(self.st), channels=self.st.get("channels", 2))
+                    if "pcm_s16le" in cmd:
+                        cmd[cmd.index("pcm_s16le")]="pcm_f32le"
                     self._read(cmd)
                     _,log=self._read([fu.FFMPEG,"-nostdin","-hide_banner","-nostats","-i",wav,
                         "-af","silencedetect=n=-60dB:d=1,ebur128=peak=true:framelog=verbose","-f","null","-"])

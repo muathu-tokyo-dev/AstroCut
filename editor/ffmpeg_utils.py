@@ -606,10 +606,15 @@ def _lanes(g: _Graph, items: list, base: str) -> list[str]:
 
 def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start: float = 0.0,
                             end: float | None = None, loudnorm: float | None = None,
-                            monitor_solo=None, sources: str = "auto") -> list[str]:
+                            monitor_solo=None, sources: str = "auto", channels=2) -> list[str]:
     """The FFmpeg command that renders the sequence's sound to a WAV. sources: "inputs" (one -i per file),
     "movie" (files opened inside the filter script) or "auto" (inputs unless the command line gets too
     long for Windows)."""
+    if "surround" in project.settings:
+        from .surround import mix
+        return mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, sources, channels)
+    if channels == 6:
+        raise ValueError("Enable Sequence > 5.1 Routing first.")
     if sources != "auto":
         return _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, sources == "movie")
     cmd = _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, False)
@@ -633,6 +638,11 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
         return "duck" if c.role == "music" and c.duck else "other"
 
     clips = audible_clips(project)
+    pans = {}
+    if hasattr(project, "_pair"):
+        from .surround import selection
+        pans = selection(project, clips)
+        clips = [c for c in clips if id(c) in pans]
     # Render each child once through its own master bus before applying the parent's trim and rack.
     nested = {}
     resolved = []
@@ -653,7 +663,9 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
                     nested[key] = wav
             if not nested[key]:
                 continue
+            route = pans.get(id(c))
             c = copy.copy(c)
+            pans[id(c)] = route
             c.path = nested[key]
         resolved.append(c)
     clips = resolved
@@ -695,6 +707,8 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
             src = g.source((c.id, s_in, s_len), c.path, s_in, s_len, int(c.stream))
             ch = []
         ch += ["asetpts=PTS-STARTPTS"] + (["areverse"] if getattr(c, "reverse", False) else [])
+        if pans.get(id(c)):
+            ch.append(pans[id(c)])
         if abs(c.speed - 1) < 1e-6 or getattr(c, "keep_pitch", True):
             ch += [*atempo_chain(c.speed), "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"]
         else:       # Maintain Audio Pitch off: played faster / slower like tape (pitch follows the speed)
@@ -706,7 +720,7 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
                 ch.extend(atempo_chain(media.fps / media.native_fps))
             pan = {"Mono": "0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1", "Left Only": "c0|c1=c0",
                    "Right Only": "c1|c1=c1", "Swap Left/Right": "c1|c1=c0"}.get(media.channels_mode)
-            if pan:
+            if pan and not pans.get(id(c)):
                 ch.append("pan=stereo|c0=" + pan)
         if c.audio_fx:
             ch.extend(sound.track_filters(Track("audio", "", effects=c.audio_fx)))
@@ -826,6 +840,8 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
     _mix(g, finals + ["[bed]"], "mixed")
     g.filters.append(f"[mixed]{tail}[aout]")
 
+    if hasattr(project, "_pair"):
+        return g.filters
     # a name of its own per command (id() of a freed graph comes back: one command overwrote another's script)
     script = os.path.join(work_dir, f"audio_graph_{os.getpid()}_{next(_script_no)}.txt")
     with open(script, "w", encoding="utf-8") as f:
