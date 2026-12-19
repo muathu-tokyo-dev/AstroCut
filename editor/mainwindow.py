@@ -985,6 +985,8 @@ class MainWindow(QMainWindow):
         act(m, "Create Multi-Camera Source Sequence…", lambda: clip_tools.sync_dialog(self,self.active_project(),True))
         for option in ("Audio Channels", "Interpret Footage", "Field Options", "Make Offline"):
             act(m, option + "…", lambda checked=False, opt=option: clip_tools.modify(self, opt))
+        from .track_matte import configure as configure_matte
+        act(m, "Track Matte Key…", lambda: configure_matte(self))
         act(m, "Scene Edit Detection…", self.scene_detection_dialog)
         vo = m.addMenu("Video Options")
         act(vo, "Frame Hold Options…", self.frame_hold_dialog)

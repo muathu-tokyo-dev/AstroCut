@@ -2647,6 +2647,9 @@ class TimelineCanvas(QWidget):
             self.s.commit()
 
     def _delete_track(self, tr):
+        if any(c.track_matte.get("track")==tr.id for c in self.pr.clips):
+            self.s.message.emit("Track Matte Key uses this track. Remove the key first.",6000)
+            return
         self.pr.tracks.remove(tr)
         self.s.structure()
 

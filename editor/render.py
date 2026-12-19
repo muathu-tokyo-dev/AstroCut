@@ -1010,6 +1010,9 @@ class Renderer:
         self.boxes = {}
         if not self._depth:
             self._out = (W, H)
+        from . import track_matte
+        matte_ids = track_matte.sources(project)
+        matte_layers = {tid:[] for tid in matte_ids}
         layers = []
         for tr in project.visual_tracks_bottom_up():
             if tr.hidden:
@@ -1020,13 +1023,14 @@ class Renderer:
                     continue
                 visible, mods = transition_mods(project, c, t, find(c))
                 if visible:
-                    layers.append((c, mods))
+                    matte_layers.get(tr.id,layers).append((c, mods))
         # a full-frame opaque layer hides everything under it: those layers are not decoded or drawn
         for i in range(len(layers) - 1, 0, -1):
             if self._covers(project, layers[i][0], layers[i][1], t):
                 layers = layers[i:]
                 break
-        frame_readers = self._prefetch(project, layers, t)
+        frame_readers = self._prefetch(project, layers + [pair for group in matte_layers.values() for pair in group], t)
+        mattes = {}
         saved = self._frame_readers
         self._frame_readers = frame_readers
         self.stats = {"layers": len(layers), "decoded": len(frame_readers)}
@@ -1070,15 +1074,37 @@ class Renderer:
                     continue
                 if opacity <= 0.001:
                     continue
+                if c.track_matte:
+                    tid=c.track_matte.get("track")
+                    if not track_matte.valid(project,c,tid):
+                        continue
+                    if tid not in mattes:
+                        matte=QImage(W,H,QImage.Format.Format_ARGB32_Premultiplied)
+                        matte.fill(Qt.GlobalColor.transparent)
+                        for src,changes in matte_layers[tid]:
+                            st=min(max(t,src.start),src.end-1e-4)
+                            strength=max(0.,min(1.,src.value("opacity",st)))*changes.opacity
+                            plane=self._isolated(project,src,t,st,W,H,strength,changes)
+                            if changes.offscreen:
+                                composite_offscreen(image_view(matte),image_view(plane),changes,W,H,W/max(1,project.width))
+                            else:
+                                brush=QPainter(matte)
+                                brush.drawImage(0,0,plane)
+                                brush.end()
+                            self.boxes.pop(src.id,None)
+                        mattes[tid]=matte
+                    lay=self._isolated(project,c,t,tk,W,H,opacity,mods)
+                    track_matte.apply(image_view(lay),image_view(mattes[tid]),c.track_matte)
+                    if not mods.offscreen:
+                        p.save()
+                        p.setCompositionMode(BLEND_QT.get(c.blend,_CM.CompositionMode_SourceOver))
+                        p.drawImage(0,0,lay)
+                        p.restore()
+                        continue
                 if mods.offscreen:                   # matte / Film Dissolve: draw alone, then composite
                     p.end()
-                    lay = QImage(W, H, QImage.Format.Format_ARGB32_Premultiplied)
-                    lay.fill(Qt.GlobalColor.transparent)
-                    q = QPainter(lay)
-                    q.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-                    q.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-                    self._draw_clip(q, project, c, t, tk, W, H, opacity, mods.drawn_part())
-                    q.end()
+                    if not c.track_matte:
+                        lay=self._isolated(project,c,t,tk,W,H,opacity,mods)
                     composite_offscreen(arr, image_view(lay), mods, W, H, W / max(1, project.width))
                     p.begin(canvas)
                     p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -1089,6 +1115,18 @@ class Renderer:
             self._frame_readers = saved
         p.end()
         return canvas, arr
+
+    def _isolated(self,project,c,t,tk,W,H,opacity,mods):
+        lay=QImage(W,H,QImage.Format.Format_ARGB32_Premultiplied)
+        lay.fill(Qt.GlobalColor.transparent)
+        q=QPainter(lay)
+        try:
+            q.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform,True)
+            q.setRenderHint(QPainter.RenderHint.Antialiasing,True)
+            self._draw_clip(q,project,c,t,tk,W,H,opacity,mods.drawn_part())
+        finally:
+            q.end()
+        return lay
 
     def _shown_width(self, project: Project, c: Clip, w: int, h: int) -> int | None:
         """Export: the widest the clip's picture is drawn in the output (largest Scale, keyframes too), so its
@@ -1137,7 +1175,7 @@ class Renderer:
 
     def _covers(self, project: Project, c: Clip, mods, t: float) -> bool:
         """Does this layer fill the whole frame with opaque pixels (so the layers under it cannot show)?"""
-        if mods.opacity < 0.999 or mods.overlay > 0.001 or mods.moved:
+        if c.track_matte or mods.opacity < 0.999 or mods.overlay > 0.001 or mods.moved:
             return False
         if c.kind not in ("video", "color", "bars", "leader") or c.mask or c.blend != "normal" or effects.active(c):
             return False

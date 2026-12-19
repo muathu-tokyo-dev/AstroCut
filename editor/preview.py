@@ -59,6 +59,9 @@ def clip_key(pr, c, files, seen):
     if c.kind == "nest" and c.seq_ref not in seen:
         sub = pr.nest_project(c)
         if sub:
+            from .track_matte import sources
+            if ids:=sources(sub):
+                state["matte_ids"]=sorted(ids)
             state["child"] = (sub.width, sub.height, sub.rate, sub.settings, [
                 (asdict(x), clip_key(sub, x, files, seen | {c.seq_ref}))
                 for tr in sub.visual_tracks_bottom_up() if not tr.hidden
@@ -91,6 +94,10 @@ def spans(pr, files=None):
     base = (pr.width, pr.height, pr.clock.fps, size(pr),
             {k: v for k, v in pr.settings.items() if k.startswith(("preview_", "max_"))
              or k in ("linear_color", "color_space", "fields", "par", "sdr709")})
+    from .track_matte import sources
+    matte_ids=sources(pr)
+    if matte_ids:
+        base += (sorted(matte_ids),)
     for tr in pr.visual_tracks_bottom_up():
         if tr.hidden:
             continue

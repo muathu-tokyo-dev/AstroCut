@@ -1671,7 +1671,7 @@ class Session(QObject):
         """Drop a track again if nothing is on it (the temporary track shown while dragging past the last one)."""
         pr = self.project
         tr = pr.track(track_id)
-        if tr is None or any(c.track_id == track_id for c in pr.clips):
+        if tr is None or any(c.track_id == track_id or c.track_matte.get("track")==track_id for c in pr.clips):
             return False
         pr.tracks.remove(tr)
         if tr.kind == "video":

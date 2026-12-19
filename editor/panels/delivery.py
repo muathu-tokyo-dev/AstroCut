@@ -23,6 +23,10 @@ def preflight(pr):
         for c in p.clips:
             if not c.enabled:
                 continue
+            if c.track_matte:
+                from ..track_matte import valid
+                if not valid(p,c,c.track_matte.get("track")):
+                    bad.add("Missing or invalid track matte · "+c.name)
             if c.seq_ref and c.seq_ref not in seen:
                 sub=p.nest_project(c)
                 if sub is None:
