@@ -260,6 +260,7 @@ class QCReport(QDialog):
         heading = QLabel(QC_LABELS[result])
         heading.setStyleSheet(f"color:{QC_COLORS[result]};font-size:16px;font-weight:bold")
         layout.addWidget(heading)
+        layout.addWidget(QLabel("Measured from the encoded file • Preflight estimates are separate"))
         label = QLabel(path)
         label.setTextFormat(Qt.TextFormat.PlainText)
         label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)

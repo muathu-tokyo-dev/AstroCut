@@ -25,6 +25,9 @@ def sources(data):
         if clip.get("path") and not clip["path"].startswith("syn:"):
             yield clip["path"]
         yield from clip.get("takes", [])
+        for fx in clip.get("effects", []):
+            if fx.get("type") == "curve_lut" and fx.get("params", {}).get("lut"):
+                yield fx["params"]["lut"]
         lut = clip.get("lumetri", {}).get("lut")
         if lut:
             yield lut
@@ -49,6 +52,9 @@ def remap(data, mapping):
             clip["path"] = path(clip["path"])
         if clip.get("takes"):
             clip["takes"] = [path(x) for x in clip["takes"]]
+        for fx in clip.get("effects", []):
+            if fx.get("type") == "curve_lut" and fx.get("params", {}).get("lut"):
+                fx["params"]["lut"] = path(fx["params"]["lut"])
         color = clip.get("lumetri", {})
         if color.get("lut"):
             color["lut"] = path(color["lut"])
@@ -108,7 +114,7 @@ def plan(snapshot, selected, exclude=True, proxies=False, cancelled=None):
         if cancelled and cancelled():
             raise InterruptedError()
         p = Path(source)
-        if not p.is_file():
+        if not p.is_file() or data["media"].get(source, {}).get("offline"):
             missing.append(source)
             continue
         name = p.name
@@ -120,7 +126,7 @@ def plan(snapshot, selected, exclude=True, proxies=False, cancelled=None):
         files[source] = ("Media/" + name, p.stat().st_size)
     if missing:
         raise ValueError(f"{len(missing)} offline file(s). Restore them or use File > Link Media before collecting.\n"
-                         + "\n".join(missing[:4]))
+                         + "\n".join(missing))
     remap(data, {src: dest for src, (dest, _) in files.items()})
     data["collected"] = True
     return data, files
@@ -193,12 +199,134 @@ def transcode_source(data, source, target, relative, handles, cancelled):
         m[key]=getattr(result,key)
 
 
+def fonts(data):
+    names = set()
+    for seq in data["sequences"]:
+        for track in seq.get("tracks", []):
+            names.add(track.get("caption_style", {}).get("font_family"))
+    for c in clips(data):
+        if c["kind"] == "text":
+            names.add(c.get("font_family", "Arial"))
+        for layer in c.get("graphic_layers", []):
+            names.add(layer.get("style", {}).get("font_family"))
+    return sorted(filter(None, names))
+
+
+def source_plan(data, files, handles):
+    """Compute disjoint source spans only when a clip maps directly to source time."""
+    import math
+    nested = {c.get("seq_ref") for c in clips(data) if c.get("seq_ref")}
+    protected = {c.get("path") for seq in data["sequences"]
+                 if seq["id"] in nested or seq.get("multicam") for c in seq.get("clips", [])}
+    proxies = {m.get("proxy") for m in data["media"].values()}
+    rows = []
+    for path, (rel, size) in files.items():
+        m = data["media"].get(rel, {})
+        refs = [c for c in clips(data) if c.get("path") == rel]
+        fps = m.get("fps") or 30.
+        dur = m.get("duration", 0)
+        reason = ""
+        if rel in proxies:
+            reason = "Proxy"
+        elif not m:
+            reason = "Dependency / LUT"
+        elif handles is None:
+            reason = "Copy original"
+        elif not refs or m.get("kind") != "video" or dur <= 0 or m.get("width", 0) % 2:
+            reason = "Unused or unsupported format"
+        elif m.get("proxy") or m.get("native_fps") or m.get("vcodec") in ("prores","qtrle","png","vp9"):
+            reason = "Proxy, interpreted rate or protected codec"
+        elif rel in protected:
+            reason = "Nested sequence or multicamera"
+        elif (m.get("markers") or m.get("poster", -1) >= 0 or
+              any(s["path"] == rel for s in data["subclips"]) or
+              any(rel in c.get("takes", []) for c in clips(data))):
+            reason = "Source markers, poster, subclips or takes"
+        elif any(c.get("speed", 1) != 1 or c.get("reverse") or c.get("hold",-1) >= 0 or
+                 c.get("remap",1) != 1 or c.get("keyframes",{}).get("remap") or
+                 any(c.get(k) for k in ("trans_in","trans_out","audio_fade_in","audio_fade_out","effects"))
+                 for c in refs):
+            reason = "Retime, transition or effect"
+        spans = sorted((c["in_point"], c["in_point"] + c["duration"] * c.get("speed", 1)) for c in refs)
+        ranges = []
+        estimate = size
+        if not reason:
+            for a, b in spans:
+                if a < 0 or b > dur + .001 or b <= a:
+                    reason, ranges = "Outside source duration", []
+                    break
+                start = max(0., (math.floor(a*fps) - handles)/fps)
+                end = min(dur, (math.ceil(b*fps) + handles)/fps)
+                if ranges and start <= ranges[-1][1] + .5:
+                    ranges[-1][1] = max(ranges[-1][1], end)
+                else:
+                    ranges.append([start, end])
+            if ranges:
+                # Approximate ProRes 422 at 147 Mb/s for 1080p30, plus PCM audio.
+                rate = 147e6/8 * m["width"]*m["height"]/(1920*1080)*fps/30
+                estimate = round(sum(b-a for a,b in ranges) *
+                                 (rate + 3*m.get("sample_rate",0)*m.get("channels",0)))
+        rows.append(dict(file=rel, used=spans, ranges=ranges, handles=handles if ranges else 0,
+                         action=reason or "ProRes 422", estimated_bytes=estimate, outputs=[]))
+    return rows
+
+
+def split_ranges(data, row, names):
+    rel = row["file"]
+    refs = [c for c in clips(data) if c.get("path") == rel]
+    for i, (start, end) in enumerate(row["ranges"]):
+        key = rel
+        if i:
+            key = f"{rel}.part{i}"
+            while key.casefold() in names:
+                key += "_"
+            names.add(key.casefold())
+            data["media"][key] = dict(copy.deepcopy(data["media"][rel]), path=key)
+            if rel in data["item_labels"]:
+                data["item_labels"][key] = data["item_labels"][rel]
+            for c in refs:
+                if start <= c["in_point"] < end:
+                    c["path"] = key
+        yield key
+
+
+def digest(path, cancelled):
+    import hashlib
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(4 << 20):
+            if cancelled():
+                raise InterruptedError()
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verify(project, installed=None, cancelled=lambda: False):
+    """Verify a moved package without reading paths outside its directory."""
+    root = Path(project).resolve().parent
+    report = json.loads((root/"manifest.json").read_text(encoding="utf8"))
+    data = json.loads(Path(project).read_text(encoding="utf8"))
+    errors = []
+    for rel in sorted(set(sources(data)) | set(report["files"])):
+        path = (root / rel).resolve()
+        if not path.is_relative_to(root/"Media") or not rel.startswith("Media/"):
+            errors.append("External path: " + rel)
+        elif not path.is_file():
+            errors.append("Missing: " + rel)
+        elif rel not in report["files"] or digest(path, cancelled) != report["files"][rel]["sha256"]:
+            errors.append("Changed or unlisted: " + rel)
+    if installed is not None:
+        errors.extend("Missing font: " + name for name in fonts(data) if name not in installed)
+    return errors
+
+
 def collect(data, files, destination, title, cancelled, progress, handles=None):
     parent = Path(destination)
     if not parent.is_dir():
         raise ValueError("Choose an existing destination folder.")
+    rows = source_plan(data, files, handles)
     total = sum(size for _, size in files.values())
-    if shutil.disk_usage(parent).free < total:
+    if shutil.disk_usage(parent).free < sum(r["estimated_bytes"] for r in rows):
         raise ValueError("Not enough free disk space.")
     stage = Path(tempfile.mkdtemp(prefix=".astrocut-", dir=parent))
     done = 0
@@ -207,29 +335,33 @@ def collect(data, files, destination, title, cancelled, progress, handles=None):
         data=copy.deepcopy(data)
         names={dest.casefold() for dest,_ in files.values()}
         mapping={}
-        for source, (relative, size) in files.items():
+        for row, (source, (relative, size)) in zip(rows, files.items(), strict=True):
             if cancelled():
                 raise InterruptedError()
             target = stage / relative
-            item=data["media"].get(relative)
-            if (handles is not None and item and item.get("kind")=="video" and not item.get("native_fps")
-                    and not item.get("proxy") and item.get("duration",0)>0
-                    and item.get("width",0)%2==0 and item.get("vcodec") not in ("prores","qtrle","png","vp9")):
-                dest=f"Media/{target.stem}_trim.mov"
-                i=1
-                while dest.casefold() in names:
-                    i+=1
-                    dest=f"Media/{target.stem}_trim_{i}.mov"
-                names.add(dest.casefold())
-                progress(done,total,"Transcoding "+target.name)
+            if row["ranges"]:
                 stamp = os.stat(source)
-                transcode_source(data,source,stage/dest,relative,max(0,handles),cancelled)
-                if stamp.st_mtime_ns!=os.stat(source).st_mtime_ns or stamp.st_size!=size:
-                    raise ValueError("Source changed while transcoding: "+source)
-                mapping[relative]=dest
-                done+=size
-                progress(done,total,dest)
+                # Partition references before changing any source-relative In points.
+                pieces = list(split_ranges(data, row, names))
+                for key in pieces:
+                    if cancelled():
+                        raise InterruptedError()
+                    dest = f"Media/{target.stem}_trim.mov"
+                    i = 1
+                    while dest.casefold() in names:
+                        i += 1
+                        dest = f"Media/{target.stem}_trim_{i}.mov"
+                    names.add(dest.casefold())
+                    progress(done, total, "Transcoding " + target.name)
+                    transcode_source(data, source, stage/dest, key, max(0, handles), cancelled)
+                    mapping[key] = dest
+                    row["outputs"].append(dest)
+                if stamp.st_mtime_ns != os.stat(source).st_mtime_ns or stamp.st_size != size:
+                    raise ValueError("Source changed while transcoding: " + source)
+                done += size
+                progress(done, total, dest)
                 continue
+            row["outputs"].append(relative)
             with open(source, "rb") as src, target.open("xb") as dst:
                 before = os.fstat(src.fileno())
                 while chunk := src.read(4 << 20):
@@ -244,6 +376,17 @@ def collect(data, files, destination, title, cancelled, progress, handles=None):
         remap(data,mapping)
         project = stage / (title + ".hcproj")
         project.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf8")
+        if cancelled():
+            raise InterruptedError()
+        progress(done, total, "Verifying media")
+        records = {}
+        for rel in set(sources(data)):
+            path = (stage/rel).resolve()
+            if not path.is_relative_to((stage/"Media").resolve()) or not path.is_file():
+                raise ValueError("Missing package dependency: " + rel)
+            records[rel] = dict(bytes=path.stat().st_size, sha256=digest(path, cancelled))
+        manifest = dict(version=1, sources=rows, files=records, fonts=fonts(data))
+        (stage/"manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf8")
         if cancelled():
             raise InterruptedError()
         folder = parent / ("Copied_" + title)

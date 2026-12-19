@@ -3,12 +3,12 @@ from pathlib import Path
 import shutil
 
 from PyQt6.QtCore import Qt, QThread, QUrl, pyqtSignal
-from PyQt6.QtGui import QDesktopServices
+from PyQt6.QtGui import QDesktopServices, QFontDatabase
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QGridLayout, QGroupBox,
                              QHBoxLayout, QLabel, QLineEdit, QProgressBar, QPushButton, QRadioButton, QSpinBox,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
-from ..packaging import collect, plan
+from ..packaging import collect, plan, source_plan, verify, fonts
 
 
 def amount(size):
@@ -29,6 +29,10 @@ class Collector(QThread):
         self.output = self.error = None
         self.summary = ""
         self.percent = -1
+        self.rows = []
+        self.issues = []
+        self.verify_path = None
+        self.installed = set(QFontDatabase.families())
 
     def update_progress(self, done, total, name):
         percent = int(100 * done / max(1, total))
@@ -38,14 +42,23 @@ class Collector(QThread):
 
     def run(self):
         try:
+            if self.verify_path:
+                self.issues = verify(self.verify_path, self.installed, self.isInterruptionRequested)
+                self.summary = (f"{len(self.issues)} package issues" if self.issues else
+                                "Verified package paths, media checksums and required font families.")
+                return
             data, files = plan(*self.args, cancelled=self.isInterruptionRequested)
+            self.files = files
+            self.rows = source_plan(data, files, self.handles)
+            self.issues = ["Missing font: " + f for f in fonts(data) if f not in self.installed]
             size = sum(n for _, n in files.values())
             sequences = len(data["sequences"])
             self.summary = (f"{sequences} sequence{'s' if sequences != 1 else ''}   •   "
                             f"{len(files)} file{'s' if len(files) != 1 else ''}   •   "
                             f"{amount(size)} of source media")
             if self.handles is not None:
-                self.summary += "   •   ProRes output size may be larger"
+                estimate = sum(row["estimated_bytes"] for row in self.rows)
+                self.summary += f"   •   Estimated output {amount(estimate)} (ProRes may vary)"
             if self.folder and Path(self.folder).is_dir():
                 self.summary += f"   •   {amount(shutil.disk_usage(self.folder).free)} available"
             if not self.calculate:
@@ -61,7 +74,7 @@ class ProjectManager(QDialog):
     def __init__(self, project, path, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Project Manager")
-        self.resize(680, 555)
+        self.resize(865, 720)
         self.snapshot = project.to_dict()
         self.title = Path(path).stem if path else "Untitled"
         self.worker = self.output = None
@@ -145,6 +158,13 @@ class ProjectManager(QDialog):
         self.calculate = QPushButton("Calculate")
         self.calculate.clicked.connect(lambda: self.start(True))
         row.addWidget(self.calculate)
+        self.details = QTreeWidget()
+        self.details.setHeaderLabels(["Source", "Used (seconds)", "Handles", "Action / keep reason", "Estimate"])
+        self.details.setRootIsDecorated(False)
+        self.details.setAlternatingRowColors(True)
+        self.details.setMinimumHeight(94)
+        self.details.hide()
+        layout.addWidget(self.details, 1)
         self.progress = QProgressBar()
         self.progress.hide()
         layout.addWidget(self.progress)
@@ -154,6 +174,10 @@ class ProjectManager(QDialog):
         layout.addWidget(self.note)
         buttons = QHBoxLayout()
         layout.addLayout(buttons)
+        self.verify = QPushButton("Verify Package…")
+        self.verify.clicked.connect(self.verify_package)
+        self.verify.setAutoDefault(False)
+        buttons.addWidget(self.verify)
         buttons.addStretch()
         self.ok = QPushButton("OK")
         self.ok.setDefault(True)
@@ -166,6 +190,7 @@ class ProjectManager(QDialog):
         for button in (browse, self.calculate, self.cancel):
             button.setAutoDefault(False)
         self.tree.itemChanged.connect(self.changed)
+        self.handles.valueChanged.connect(self.reset_summary)
         self.folder.textChanged.connect(self.reset_summary)
         self.exclude.toggled.connect(self.reset_summary)
         self.proxies.toggled.connect(self.reset_summary)
@@ -187,6 +212,8 @@ class ProjectManager(QDialog):
                 if i.checkState(0) == Qt.CheckState.Checked]
 
     def reset_summary(self):
+        self.details.clear()
+        self.details.hide()
         self.summary.setText("Calculate the space required for the selected media.")
         self.note.clear()
         self.ok.setEnabled(bool(self.selected() and self.folder.text().strip()))
@@ -203,17 +230,25 @@ class ProjectManager(QDialog):
         else:
             self.start(False)
 
-    def start(self, calculate):
+    def verify_package(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Verify Package", self.folder.text(),
+                                               "Collected Project (*.hcproj)")
+        if path:
+            self.start(True, path)
+
+    def start(self, calculate, verify_path=None):
         if self.worker:
             return
         self.worker = Collector(self.snapshot, self.selected(), self.exclude.isChecked(),
                                 self.proxies.isChecked() and not self.transcode.isChecked(),
                                 self.folder.text().strip(), self.title, calculate,
                                 self.handles.value() if self.transcode.isChecked() else None)
+        self.worker.verify_path = verify_path
+        self.verify.setDisabled(True)
         for group in self.groups:
             group.setDisabled(True)
         self.ok.setEnabled(False)
-        self.note.setText("Checking source files…")
+        self.note.setText("Verifying package…" if verify_path else "Checking source files…")
         self.progress.setRange(0, 0)
         self.progress.show()
         self.worker.progress.connect(self.update_progress)
@@ -221,24 +256,40 @@ class ProjectManager(QDialog):
         self.worker.start()
 
     def update_progress(self, percent, name):
-        self.note.setText("Copying " + name)
+        self.note.setText(name)
         self.progress.setRange(0, 100)
         self.progress.setValue(percent)
 
     def finished_collecting(self):
         worker, self.worker = self.worker, None
         self.progress.hide()
-        self.output = worker.output
+        self.verify.setEnabled(True)
+        if not worker.verify_path:
+            self.output = worker.output
         self.cancel.setEnabled(True)
         self.reset_summary()
         self.ok.setDefault(True)
+        for row in worker.rows:
+            spans = ", ".join(f"{a:.3f}–{b:.3f}" for a,b in row["used"])
+            item = QTreeWidgetItem(self.details, [row["file"], spans or "—", str(row["handles"]),
+                                                 row["action"], amount(row["estimated_bytes"])])
+            item.setToolTip(1, spans)
+            item.setToolTip(0, next((src for src,(rel,_) in worker.files.items()
+                                     if rel == row["file"]), row["file"]))
+        for issue in worker.issues:
+            QTreeWidgetItem(self.details, [issue])
+        if self.details.topLevelItemCount():
+            self.details.show()
+            for index, width in enumerate((200, 160, 68, 220)):
+                self.details.setColumnWidth(index, width)
         if worker.summary:
             self.summary.setText(worker.summary)
         if self.output:
-            self.note.setText(f"Project collected and relinked.\n{self.output}")
+            self.note.setText(worker.error or f"Project collected and relinked.\n{self.output}")
             self.ok.setText("Open Folder")
             self.ok.setEnabled(True)
             self.cancel.setText("Close")
+            self.calculate.setDisabled(True)
         else:
             for group in self.groups:
                 group.setEnabled(True)
