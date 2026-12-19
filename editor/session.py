@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import os
+from uuid import uuid4
 import re
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -47,6 +48,7 @@ class Session(QObject):
         self.path: str | None = None
         self.dirty = False
         self.history = History()
+        self.recovery_id = uuid4().hex
         self.selected: list[str] = []
         self.playhead = 0.0
         self.tool = "select"
@@ -73,6 +75,7 @@ class Session(QObject):
         self.project = project
         self.path = path
         self.project_clipboard = []
+        self.recovery_id = uuid4().hex
         self.projectOpened.emit()
         self.selected = []
         self.playhead = 0.0

@@ -156,8 +156,9 @@ class MainWindow(QMainWindow):
         self._ws_ready = True
         self.s.reset(Project(), None)
         self.autosave = QTimer(self)
-        self.autosave.setInterval(180000)
-        self.autosave.timeout.connect(self._autosave)
+        self._writer = None
+        self.autosave.setInterval(max(1, min(1440, self.settings.value("auto_interval", 3, type=int))) * 60000)
+        self.autosave.timeout.connect(lambda: self._autosave(background=True))
         self.autosave.start()
         # Media Offline: files deleted or moved while the project is open are noticed within ~2 s
         self.offline_timer = QTimer(self)
@@ -911,6 +912,9 @@ class MainWindow(QMainWindow):
         self.recent_menu._dynamic = True        # rebuilt on use: not in Keyboard Shortcuts
         self._fill_recent()
         act(m, "Save", self.save_project, "Ctrl+S")
+        from . import recovery
+        act(m, "Auto Save Settings…", lambda: recovery.preferences(self))
+        act(m, "Recover Project…", lambda: recovery.recover(self))
         act(m, "Save As…", lambda: self.save_project(True), "Ctrl+Shift+S")
         act(m, "Back to Start Screen", self.back_to_start, "Ctrl+Shift+W")
         m.addSeparator()
@@ -1329,10 +1333,10 @@ class MainWindow(QMainWindow):
         """Open a project. load_from: read the contents from another file (autosave recovery)."""
         if confirm and not self._confirm_discard():
             return False
-        if not path:
+        if not path and not load_from:
             path, _ = QFileDialog.getOpenFileName(self, "Open Project", self.settings.value("last_dir", ""),
                                                   PROJECT_FILTER)
-        if not path:
+        if not path and not load_from:
             return False
         try:
             pr = Project.load(load_from or path)
@@ -1340,9 +1344,10 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Error", f"Could not open project:\n{ex}")
             return False
         self.stop()
-        self.settings.setValue("last_dir", os.path.dirname(path))
         self.s.reset(pr, path)
-        self._add_recent(path)
+        if path:
+            self.settings.setValue("last_dir", os.path.dirname(path))
+            self._add_recent(path)
         if load_from:
             self.s.dirty = True
             self._update_title()
@@ -1594,19 +1599,37 @@ class MainWindow(QMainWindow):
         self.settings.setValue("last_dir", os.path.dirname(path))
         self._add_recent(path, thumb=True)
         try:
-            os.remove(recent.autosave_path(path))   # the saved project is now the newest copy
+            from .recovery import clear_latest
+            self._wait_autosave()
+            clear_latest(path)
         except OSError:
             pass
         self._update_title()
         self.statusBar().showMessage(f"Saved {path}", 4000)
         return True
 
-    def _autosave(self):
-        if self.s.dirty and self.s.path:
-            try:
-                self.s.project.save(recent.autosave_path(self.s.path))
-            except Exception:
-                pass
+    def _wait_autosave(self):
+        if self._writer:
+            self._writer.wait()
+
+    def _autosave(self, background=False):
+        from .recovery import Writer
+        if not self.s.dirty or (self._writer and self._writer.isRunning()):
+            return
+        try:
+            job = Writer(self.s, self.settings.value("auto_versions", 20, type=int))
+            self._writer = job
+            def report():
+                if job.error:
+                    self.statusBar().showMessage("Auto Save failed: " + job.error, 15000)
+            if background:
+                job.finished.connect(report)
+                job.start()
+            else:
+                job.run()
+                report()
+        except Exception as exc:
+            self.statusBar().showMessage("Auto Save failed: " + str(exc), 15000)
 
     def project_settings(self):
         self.sequence_settings(self.s.project.seq_id)
@@ -1713,6 +1736,8 @@ class MainWindow(QMainWindow):
             self.queue.cancel_all()
         if self._confirm_discard():
             self.stop()
+            self.autosave.stop()
+            self._wait_autosave()
             self.player.setSource(QUrl())
             self.live.release()
             self.source.player.setSource(QUrl())
