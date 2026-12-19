@@ -2458,6 +2458,23 @@ class EffectControls(QWidget):
                 trow.addWidget(tb)
             g.addLayout(trow, r, 2, 1, 2)
             r += 1
+            tools = QHBoxLayout()
+            for label,options in (("−1",dict(single=True,backward=True)),("Both",dict(both=True)),
+                                  ("+1",dict(single=True))):
+                button = QPushButton(label)
+                button.setEnabled(not busy)
+                button.setToolTip("Track both directions" if "both" in options else "Track one source frame")
+                button.clicked.connect(lambda _,opts=options:self.ctl.track_mask(c.id,**opts))
+                tools.addWidget(button)
+            pins = c.mask.get("protected",[])
+            pin = QPushButton(f"Protect ({len(pins)})")
+            pin.setToolTip("Toggle protection at the playhead. Protected source times (s) "
+                           +", ".join(f"{t:.3f}" for t in sorted(pins)))
+            pin.setEnabled(not busy)
+            pin.clicked.connect(lambda:self.ctl.protect_mask(c))
+            tools.addWidget(pin)
+            g.addLayout(tools,r,2,1,2)
+            r += 1
         inv = QCheckBox("Inverted")
         inv.setChecked(bool(m["invert"]))
 

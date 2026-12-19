@@ -69,7 +69,7 @@ def _backward(cap, start, count, cancelled):
         count -= size
 
 
-def track(path: str, t_from: float, t_to: float, box: tuple, progress=None, cancelled=lambda: False, lost=None) -> list[tuple]:
+def track(path: str, t_from: float, t_to: float, box: tuple, progress=None, cancelled=lambda: False, lost=None, reason=None) -> list[tuple]:
     """[(source time, cx, cy), ...] from t_from (the given box) to t_to, one per source frame.
     t_to < t_from tracks backward (bounded reverse chunks)."""
     cap = cv2.VideoCapture(path)
@@ -106,11 +106,31 @@ def track(path: str, t_from: float, t_to: float, box: tuple, progress=None, canc
             sy1 = int(min(H, cy * H + th / 2 + my))
             win = g[sy0:sy1, sx0:sx1].astype(np.float32)
             score = 0.
+            why = "Low confidence"
             if tmpl.std() >= 1 and win.shape[0] >= tmpl.shape[0] and win.shape[1] >= tmpl.shape[1]:
                 res = cv2.matchTemplate(win, tmpl, cv2.TM_CCOEFF_NORMED)
                 _, score, _, loc = cv2.minMaxLoc(res)
                 if score >= .5:
+                    # Reject a second, spatially distinct peak and inconsistent round trips.
+                    dx,dy = max(3,tw//5),max(3,th//5)
+                    u,v = loc
+                    res[max(0,v-dy):v+dy+1,max(0,u-dx):u+dx+1] = -1
+                    tile = win[v:v+tmpl.shape[0],u:u+tmpl.shape[1]]
+                    prev = previous[sy0:sy1,sx0:sx1].astype(np.float32)
+                    backmap = cv2.matchTemplate(prev,tile,cv2.TM_CCOEFF_NORMED)
+                    _,confidence,_,(bx,by) = cv2.minMaxLoc(backmap)
+                    if res.max() > score-.035:
+                        why = "Ambiguous match"
+                    elif confidence < .5 or np.hypot(sx0+bx-x0,sy0+by-y0)>max(3,min(tw,th)*.1):
+                        why = "Inconsistent return match"
+                    if why != "Low confidence":
+                        if reason:
+                            reason(why)
+                        if lost:
+                            lost(t_from+i*step,score)
+                        break
                     nx, ny = sx0 + loc[0], sy0 + loc[1]
+                    x0,y0 = nx,ny
                     cx, cy = (nx + tmpl.shape[1] / 2) / W, (ny + tmpl.shape[0] / 2) / H
                     cur = g[ny:ny + tmpl.shape[0], nx:nx + tmpl.shape[1]].astype(np.float32)
                     if cur.shape == tmpl.shape:
@@ -119,6 +139,7 @@ def track(path: str, t_from: float, t_to: float, box: tuple, progress=None, canc
                 if lost:
                     lost(t_from + i * step, score)
                 break
+        previous = g
         if i:
             pose = similarity(first,g,box) or pose
         out.append((round(t_from + i * step, 4), round(cx, 5), round(cy, 5), *pose))

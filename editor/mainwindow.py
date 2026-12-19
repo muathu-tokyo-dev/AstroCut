@@ -2173,7 +2173,31 @@ class MainWindow(QMainWindow):
         self.effect_controls.rebuild()
         return True
 
-    def track_mask(self, clip_id: str | None = None, backward: bool = False) -> bool:
+    def protect_mask(self,c):
+        import copy
+        if not c.mask or self.s.track_locked(c.track_id) or self.tracking(c.id):
+            return
+        t = round(self.s.playhead-c.start,4)
+        if not 0<=t<c.duration:
+            return
+        pins = c.mask.setdefault("protected",[])
+        at = round(c.in_point+t*c.speed,4)
+        existing = next((u for u in pins if abs(u-at)<.001),None)
+        if existing is None:
+            pins.append(at)
+            m = c.mask_at(self.s.playhead)
+            for field in (("pts",) if m["shape"]=="path" else ("x","y","w","h","rotation")):
+                attr = "mask:"+field
+                if c.key_at(attr,t) is None:
+                    keys = c.keyframes.setdefault(attr,[])
+                    keys.append([t,copy.deepcopy(m[field])])
+                    keys.sort(key=lambda k:k[0])
+        else:
+            pins.remove(existing)
+        self.s.commit()
+        self.effect_controls.rebuild()
+
+    def track_mask(self, clip_id: str | None = None, backward: bool = False, *, single=False, both=False) -> bool:
         """Effect Controls > Mask > Track Forward / Backward: follow the mask from the playhead to the clip's
         end (or back to its start)."""
         c = self.s.project.clip(clip_id) if clip_id else self.s.primary()
@@ -2184,21 +2208,42 @@ class MainWindow(QMainWindow):
             self._track_jobs = {}
             self.maskProgress.connect(self._mask_progress)
             self.maskTracked.connect(self._on_mask_tracked)
-        if c.id in self._track_jobs:
+        if c.id in self._track_jobs or self.s.track_locked(c.track_id):
             return False
         t_rel = max(0.0, min(c.duration, self.s.playhead - c.start))
-        if c.reverse or c.remap != 1 or c.keyframes.get("remap") or c.speed <= 0:
+        if c.reverse or c.hold >= 0 or c.remap != 1 or c.keyframes.get("remap") or c.speed <= 0:
             self.statusBar().showMessage("Track before reversing or time remapping this clip.", 5000)
             return False
         from .tracking import mask_box, track
         box = mask_box(c.mask_at(c.start + t_rel))
         src_from = c.in_point + c.remap_offset(t_rel) * c.speed
-        src_to = c.in_point + (0.0 if backward else c.duration * c.speed)
+        media = self.s.project.media.get(c.path)
+        step = 1./((media and media.fps) or self.s.project.clock.fps)
+        if t_rel >= c.duration:
+            self.statusBar().showMessage("Place the playhead inside the clip.",4000)
+            return False
+        pins = c.mask.get("protected",[])
+        def bound(sign):
+            end = c.in_point if sign<0 else c.in_point+c.duration*c.speed
+            # The clip Out point is exclusive. Never decode a frame from the following shot.
+            import math
+            frames = (math.floor((src_from-end)/step+1e-6) if sign<0 else
+                      max(0,math.ceil((end-src_from)/step-1e-6)-1))
+            end = src_from+sign*step*(min(frames,1) if single else frames)
+            for pin in pins:
+                if .001 < sign*(pin-src_from) <= sign*(end-src_from)+.001:
+                    end = src_from+sign*max(0.,abs(pin-src_from)-step)
+            return end
+        ends = [bound(sign) for sign in ((-1,1) if both else (-1,) if backward else (1,))]
+        if not any(abs(end-src_from)>=step*.5 for end in ends):
+            self.statusBar().showMessage("Protected frame or clip boundary.",4000)
+            return False
         import copy
         from PyQt6.QtWidgets import QProgressDialog
         path, cid = c.path, c.id
         progress = QProgressDialog("Tracking mask…", "Cancel", 0, 100, self)
         progress.setWindowTitle("Mask Tracking")
+        progress.single,progress.both = single,both
         progress.setAutoClose(False)
         progress.setAutoReset(False)
         stop = threading.Event()
@@ -2216,8 +2261,16 @@ class MainWindow(QMainWindow):
 
         def job():
             try:
-                res = track(path, src_from, src_to, box, report, stop.is_set,
-                            lambda t, score: loss.append((t, score)))
+                res = []
+                for index,end in enumerate(ends):
+                    if stop.is_set():
+                        break
+                    reasons = []
+                    rows = track(path, src_from, end, box,
+                                 lambda v: report((index+v)/len(ends)), stop.is_set,
+                                 lambda t,score: loss.append((t,score,reasons[-1] if reasons else "Low confidence")),
+                                 reasons.append)
+                    res.extend(rows[1:] if res else rows)
             except Exception:
                 res = []
             self.maskTracked.emit(cid, t_rel, res, backward)
@@ -2242,10 +2295,11 @@ class MainWindow(QMainWindow):
             self.effect_controls.rebuild()
             return
         if loss:
-            t, score = loss[0]
+            t = loss[0][0]
             self.s.set_playhead(c.start + (t-c.in_point)/c.speed)
-            self.statusBar().showMessage(
-                f"Low confidence ({score:.2f}). Correct this frame, then track forward or backward.", 9000)
+            stops = [f"{why} ({value:.2f}) at frame {round((c.start+(at-c.in_point)/c.speed)*project.clock.fps)}"
+                     for at,value,why in loss]
+            self.statusBar().showMessage(" • ".join(stops)+". Correct and protect this frame.", 9000)
         if len(res) < 2 and loss:
             self.effect_controls.rebuild()
             return
@@ -2257,7 +2311,9 @@ class MainWindow(QMainWindow):
         speed = max(1e-6, c.speed)
         poses = {round((row[0]-c.in_point)/speed,4): row[3:] or (1.,0.) for row in res}
         pts = [(round((t - c.in_point) / speed, 4), x, y) for t, x, y, *_ in res]
-        if backward:
+        if progress.both:
+            pts = sorted(q for q in pts if -.001<=q[0]<=c.duration+.001)
+        elif backward:
             pts = sorted(q for q in pts if -1e-3 <= q[0] <= t_rel0 + 1e-3)
         else:
             pts = [q for q in pts if t_rel0 - 1e-3 <= q[0] <= c.duration + 1e-3]
@@ -2267,10 +2323,13 @@ class MainWindow(QMainWindow):
         lo, hi = pts[0][0] - .001, pts[-1][0] + .001
 
         def keep(attr):
-            return [k for k in c.keyframes.get(attr, []) if not lo <= k[0] <= hi]
+            return [k for k in c.keyframes.get(attr, []) if not lo <= k[0] <= hi or pinned(k[0])]
+
+        def pinned(t):
+            return any(abs(c.in_point+t*speed-u)<.001 for u in c.mask.get("protected",[]))
 
         def merge(old, new):
-            return sorted(old + new, key=lambda k: k[0])
+            return sorted(old + [k for k in new if not pinned(k[0])], key=lambda k: k[0])
 
         if c.mask.get("shape") == "path":
             base = c.mask_at(c.start + t_rel0)["pts"]
@@ -2301,7 +2360,9 @@ class MainWindow(QMainWindow):
             c.keyframes["mask:y"] = merge(keep("mask:y"), [[t, y] for t, _, y in pts])
         self.s.commit()
         if not loss:
-            self.statusBar().showMessage(f"Mask tracked over {len(pts)} frames.", 4000)
+            if progress.single:
+                self.s.set_playhead(c.start+pts[0 if backward else -1][0])
+            self.statusBar().showMessage(f"Mask tracked over {len(pts)} frames. Range {pts[0][0]:.3f}–{pts[-1][0]:.3f} s.", 4000)
         self.effect_controls.rebuild()
 
     def stabilizing(self, clip_id: str, fid: str) -> bool:
