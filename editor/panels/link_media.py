@@ -97,6 +97,8 @@ class LinkMediaDialog(QDialog):
             row.addWidget(b)
             return b
         self.b_locate = btn("Locate…", "Show where the selected file is now", lambda: self.locate())
+        from .folder_links import locate
+        self.b_folder = btn("Locate Folder…", "Review matches before linking", lambda: self._folder(locate))
         self.b_search = btn("Search Folder…", "Look through a folder (and its subfolders) for the missing files "
                             "by name and link every one found", lambda: self.search())
         self.b_found = btn("Relink Found", "Link the files that were found next to the project", self.relink_found)
@@ -112,6 +114,10 @@ class LinkMediaDialog(QDialog):
         self.refresh()
 
     # ------------------------------------------------ state
+    def _folder(self, locate):
+        if locate(self.win, self.missing(), False, self):
+            self._done_if_empty()
+
     def missing(self) -> list[str]:
         off = sorted(self.s.offline, key=lambda p: os.path.basename(p).lower())
         return [p for p in off if self.only is None or p in self.only]

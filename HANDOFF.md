@@ -14,6 +14,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (19/12/2026)
 
+**P-54** (`p54_test`). Locate Folder quét nền và cho duyệt từng cặp trước khi nối trong một Undo.
+
 **P-53** (`p53_test`). Preview, Preflight và đóng gói nhận LUT trong hiệu ứng. File > Refresh Media khi thay LUT giữ nguyên mốc giờ và kích thước.
 
 **P-52** (`p52_test`). Sequence > 5.1 Routing, xuất WAV và QC từng kênh. Nghe thử stereo, chưa đo loa thật.
@@ -24,9 +26,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 **P-50** (`p50_test`). Ba dự án tổng hợp đạt QC trước và sau chuyển thư mục cùng máy. 19 frame khớp. Benchmark 1080p 60 s rớt 0/1785, p95 Full 343,5 ms, không đo được A/V.
 
-**P-48** (`p48_test`). Project Manager tách đoạn ProRes an toàn, giữ nguyên nguồn phức tạp. Verify Package đối chiếu manifest, đường dẫn và font. Đã chuyển thư mục trên cùng máy.
-
-**P-47** (`p47_test`). Effect Controls có EQ theo audio type và RGB Curves & LUT. Tracking hai hướng dừng khi mất dấu, có Cancel. Track trước khi reverse hoặc remap.
+**P-47–P-48** EQ, RGB Curves & LUT, tracking trước reverse hoặc remap. Project Manager tách đoạn ProRes an toàn, Verify Package thử cùng máy.
 
 **P-41–P-46** Mixer, Touch/Latch, submix stereo, Audio Follows Video tốc độ thường, nhóm Graphics, Caption Style, curve và scope SDR, Offline File và ghép proxy. Link Media bỏ qua tên trùng.
 
@@ -47,14 +47,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi đã hoàn tất đến P-53 trong phạm vi thử nghiệm. Tiếp P-54 Locate Folder. Người dùng mở lại P-49/51/52 với dữ liệu giả lập, nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P53-P68.md.
+Hàng đợi đã hoàn tất đến P-54 trong phạm vi thử nghiệm. Tiếp P-55 Auto Save. Người dùng mở lại P-49/51/52 với dữ liệu giả lập, nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P53-P68.md.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 117 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 118 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

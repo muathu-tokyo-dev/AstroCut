@@ -2423,6 +2423,9 @@ class ProjectPanel(QWidget):
                 m.addAction("Create Proxies", lambda: self._proxy(paths))
                 if all(k in pr.media and pr.media[k].kind == "video" for k in paths):
                     from .media_links import choose
+                    from .folder_links import locate
+                    m.addAction("Locate Folder — Reconnect…", lambda: locate(self.controller(), paths, False, self))
+                    m.addAction("Locate Folder — Proxies…", lambda: locate(self.controller(), paths, True, self))
                     m.addAction("Attach Proxies…", lambda: choose(self, paths, True))
                     m.addAction("Reconnect Full Resolution Media…", lambda: choose(self, paths, False))
             if len(paths) == 1 and self._real(paths[0]) in pr.media:

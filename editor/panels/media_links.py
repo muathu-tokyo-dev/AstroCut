@@ -14,13 +14,17 @@ def facts(m):
             f"Audio streams {m.n_audio}, channels {m.channels or '—'}")
 
 
+def assigned_paths(project):
+    return ({identity(p): p for p in project.media},
+            {identity(m.proxy): p for p, m in project.media.items() if m.proxy})
+
+
 def identity(path):
     return os.path.normcase(os.path.realpath(path))
 
 
-def inspect_links(project, pairs, proxy):
-    occupied = {identity(p): p for p in project.media}
-    attached = {identity(m.proxy): p for p, m in project.media.items() if m.proxy}
+def inspect_links(project, pairs, proxy, *, mixed=False, assignments=None):
+    occupied, attached = assignments or assigned_paths(project)
     seen = set()
     plan = []
     for old, path in pairs:
@@ -34,17 +38,23 @@ def inspect_links(project, pairs, proxy):
         sig = stamp(path)
         info = fu.probe(path)
         issues = []
-        if m.kind != "video" or info.kind != "video":
-            issues.append("video required")
-        if abs(m.fps-info.fps) > .02:
-            issues.append("frame rate")
-        if abs(m.duration-info.duration) > 2/max(1,m.fps):
+        if m.kind != info.kind or ((proxy or not mixed) and m.kind != "video"):
+            issues.append("media type")
+        elif m.kind == "video":
+            rate = m.native_fps or m.fps
+            if abs(rate-info.fps) > .02:
+                issues.append("frame rate")
+            if abs(m.duration*m.fps/rate-info.duration) > 2/max(1,rate):
+                issues.append("duration")
+            if abs(m.width/max(1,m.height)-info.width/max(1,info.height)) > .02:
+                issues.append("aspect ratio")
+            if not proxy and (m.width,m.height) != (info.width,info.height):
+                issues.append("full resolution")
+            if m.timecode and info.timecode and m.timecode != info.timecode:
+                issues.append("media start")
+        elif m.kind == "audio" and abs(m.duration-info.duration) > .05:
             issues.append("duration")
-        if abs(m.width/max(1,m.height)-info.width/max(1,info.height)) > .02:
-            issues.append("aspect ratio")
-        if not proxy and (m.width,m.height) != (info.width,info.height):
-            issues.append("full resolution")
-        if m.n_audio != info.n_audio or (m.channels and m.channels != info.channels):
+        if m.kind != "image" and (m.n_audio != info.n_audio or (m.channels and m.channels != info.channels)):
             issues.append("audio layout")
         if issues or not sig or sig != stamp(path):
             raise ValueError("Mismatch in " + (", ".join(issues) or "file timestamp") +
@@ -72,7 +82,8 @@ def apply_links(s, plan, proxy):
         m.offline = False
         for field in ("duration", "width", "height", "fps", "has_audio", "audio_streams",
                       "channels", "sample_rate", "vcodec", "acodec", "timecode", "video_format"):
-            setattr(m, field, getattr(info, field))
+            if not (m.native_fps and field in ("duration", "fps")):
+                setattr(m, field, getattr(info, field))
     before = set(s.offline)
     s.check_offline()
     if before == s.offline:
