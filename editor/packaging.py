@@ -26,6 +26,10 @@ def sources(data):
         if clip.get("path") and not clip["path"].startswith("syn:"):
             yield clip["path"]
         yield from clip.get("takes", [])
+        prior = clip.get("unrendered")
+        if prior:
+            yield prior["path"]
+            yield from (ref.path for ref in references(prior))
         yield from (ref.path for ref in references(clip))
 
 
@@ -48,6 +52,11 @@ def remap(data, mapping):
             clip["path"] = path(clip["path"])
         if clip.get("takes"):
             clip["takes"] = [path(x) for x in clip["takes"]]
+        prior = clip.get("unrendered")
+        if prior:
+            prior["path"] = path(prior["path"])
+            for ref in references(prior):
+                ref.params["lut"] = path(ref.path)
         for ref in references(clip):
             ref.params["lut"] = path(ref.path)
 
@@ -87,6 +96,7 @@ def plan(snapshot, selected, exclude=True, proxies=False, cancelled=None):
     if exclude:
         used = {c.get("path") for c in clips(data)}
         used.update(x for c in clips(data) for x in c.get("takes", []))
+        used.update(c["unrendered"]["path"] for c in clips(data) if c.get("unrendered"))
         synth = {c.get("syn_ref") for c in clips(data)}
         data["media"] = {k: v for k, v in data["media"].items() if k in used}
         data["subclips"] = [s for s in data["subclips"] if s["path"] in used]
@@ -210,6 +220,7 @@ def source_plan(data, files, handles):
     nested = {c.get("seq_ref") for c in clips(data) if c.get("seq_ref")}
     protected = {c.get("path") for seq in data["sequences"]
                  if seq["id"] in nested or seq.get("multicam") for c in seq.get("clips", [])}
+    protected.update(c["unrendered"]["path"] for c in clips(data) if c.get("unrendered"))
     proxies = {m.get("proxy") for m in data["media"].values()}
     rows = []
     for path, (rel, size) in files.items():

@@ -1214,6 +1214,7 @@ class ProjectPanel(QWidget):
             data = clip if isinstance(clip, dict) else vars(clip)
             used.add(data.get("path"))
             used.update(data.get("takes", []))
+            used.add(data.get("unrendered", {}).get("path"))
         return [path for path in pr.media if path not in used]
 
     def remove_unused(self):
@@ -2634,6 +2635,8 @@ class ProjectPanel(QWidget):
         pr = self.s.project
         used = {c.get("path") for sid in pr.sequence_ids() for c in (pr.seq_data(sid) or {}).get("clips", [])}
         used |= {x["path"] for x in pr.subclips}
+        used.update((c if isinstance(c,dict) else vars(c)).get("unrendered",{}).get("path")
+                    for c in pr.all_clips())
         busy = [p for p in paths if p in used]
         if busy:
             QMessageBox.information(self, "Project", "Cannot remove media that is used in the timeline:\n" +

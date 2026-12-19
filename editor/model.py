@@ -674,6 +674,7 @@ class Clip:
     stroke_color: str = "#ffffff"
     stroke_width: float = 0.0
     radius: float = 0.0
+    unrendered: dict = field(default_factory=dict)
 
     @property
     def end(self) -> float:

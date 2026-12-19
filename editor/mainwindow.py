@@ -1460,6 +1460,9 @@ class MainWindow(QMainWindow):
 
     def replace_menu(self, menu, clip=None):
         sub = menu.addMenu("Replace With Clip")
+        from .replacement import command
+        menu.addAction("Render and Replace…", lambda: command(self, clip, False))
+        menu.addAction("Restore Unrendered", lambda: command(self, clip, True))
         for mode, title in (("source", "From Source Monitor"),
                             ("match", "From Source Monitor, Match Frame"),
                             ("bin", "From Bin")):

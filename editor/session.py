@@ -212,12 +212,16 @@ class Session(QObject):
         for c in pr.clips:
             if c.path == old:
                 c.path = new
+            if c.unrendered.get("path") == old:
+                c.unrendered["path"] = new
             if old in c.takes:
                 c.takes = [new if x == old else x for x in c.takes]
         for d in pr.packed.values():
             for c in d.get("clips", []):
                 if c.get("path") == old:
                     c["path"] = new
+                if c.get("unrendered", {}).get("path") == old:
+                    c["unrendered"]["path"] = new
                 if old in c.get("takes", []):
                     c["takes"] = [new if x == old else x for x in c["takes"]]
         for x in pr.subclips:
