@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (112 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (113 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -83,6 +83,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p46 | Trùng tên, mismatch, Undo/Redo, marker, key trong nest, cảnh báo proxy, thay video và waveform thật |
 | | p47 | Che khuất 8 frame, Cancel, sửa rồi track hai chiều, EQ, ẩn key, lưu và áp preset, so pixel |
 | | p48 | Hai đoạn, handles, trùng tên, đổi thư mục, so pixel và audio, phát hiện file biến đổi, mất file, thiếu font và hủy |
+| | p50 | Ba dự án, Undo/Redo, chuyển thư mục, export hai lần, QC file thật, so pixel và audio, lưu acceptance.json |
 | | p36 | Monitor: Playback / Paused Resolution riêng (dừng thì vẽ lại theo Paused, nhớ qua lần mở), chỉ báo dropped frames (đếm, vàng, tooltip, click/lần phát sau reset; Source cũng có), rulers + guides (kéo từ ruler, di chuyển, kéo ra ngoài để xóa, Lock, Clear, Undo/Redo, không có trong ảnh render), đổi resolution/proxy giữ playhead và timecode. Đo tay: `tests/manual/bench_playback.py <repo> <scratch> [giây]` (không nằm trong run_all) |
 | | p35 | Phím theo panel: Ctrl+C/V tới Project / Effect Controls / Timeline theo focus, đổi tên bin và sửa caption thì Space/Delete chỉ gõ chữ, Shift+1..7, ` phóng to, J/K/L (K giữ + chạm L/J = 1 frame, K + L/J giữ = phát chậm, thả phím hoặc mất focus thì dừng, không auto-repeat), Keyboard Shortcuts: Reassign + Undo |
 | | p34 | Bố cục Editing: nút » và tooltip cho nhóm tab chật, lăn chuột đổi panel, thay đổi workspace được giữ khi chuyển/mở lại đến khi Reset to Saved Layout (Alt+Shift+0), rút/đổi màn hình đưa panel nổi và cửa sổ về vùng nhìn thấy, 1366×768 và 1920×1080 ở 100/125/150 % (màn hình ảo offscreen `configfile`) |
@@ -122,3 +123,27 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | Text | m6 | Text-Based Editing |
 | Tổng hợp 17/12 | o3 | Color Matte theo Motion; kéo clip đè = ghi đè; Linked Selection; menu Project (View đầu, Properties cuối); tốc độ video chồng (song song, decoder mỗi clip chồng, bỏ layer bị che — ảnh giống hệt); undo nhẹ; UI kiểu Premiere (Home, ≡ workspace, tiêu đề panel, "1 of N items selected", cột Frame Rate/Media Start, menu cờ lê) |
 | Tổng hợp | l1 | Markers / History / Info |
+
+## AstroCut · Nghiệm thu P-50
+
+Trên Windows 11 build 26300, Intel Core i7-1165G7, 8 luồng, RAM 15,8 GiB, Iris Xe, Python 3.14.10 và Qt offscreen. Bộ hồi quy đạt 113/113, mã thoát 0, REG_SAME. Mã ứng dụng tại 3cc9df6. P-50 bổ sung test và tài liệu.
+
+### Chuyển gói
+
+Các mẫu dùng nguồn màu và sóng sin tổng hợp. Nạp file v2 có clip màu, kiểm tra clip cũ, thay bằng nội dung thử, thêm marker, Undo/Redo, lưu, nạp lại và xuất. Đóng gói, đổi tên thư mục gốc, chuyển gói trong cùng máy, kiểm manifest rồi mở và xuất lần nữa. Sáu MP4 H.264/AAC đều đạt QC trên file thật. 19 frame trước mã hóa khớp từng pixel. So biên độ đỉnh audio sau giải mã theo từng 10 ms với sai số cho phép 0,0001. Không phát hiện đoạn im lặng 100 ms. Kiểm tra cả SRT tiếng Việt của mẫu dọc.
+
+| Mẫu | Kích thước | Xuất gốc → sau chuyển | RAM gốc → sau chuyển | Sai số trung bình lớn nhất ở frame đã mã hóa |
+|---|---|---|---|---|
+| Phỏng vấn ba góc, 4 s, 3 cut | 320×180 | 0,826 → 0,665 s | 172,3 → 182,4 MiB | 0,333/255 |
+| Graphic và phụ đề, 4 s | 180×320 | 0,405 → 0,398 s | 182,0 → 185,0 MiB | 0,702/255 |
+| 20 nest và hai submix, 120 s | 320×180 | 5,391 → 5,833 s | 188,2 → 190,3 MiB | 0/255 |
+
+Mỗi cặp chạy một lần, bản gốc trước. RAM là working set Python tại thời điểm sau QC, không tính tiến trình FFmpeg. Chưa có mốc RAM và thời gian xuất lịch sử tương đương. Không suy ra xu hướng hiệu năng từ một lượt đo.
+
+### Phát lại
+
+Chạy riêng tests/manual/bench_playback.py qua run_all.sh, 1080p30 trong 60 s. Mốc P-36 trong HANDOFF cũ rớt 2/1791 frame và seek p95 khoảng 323 ms. Lượt mới rớt 0/1785, Full p95 343,5 ms và 1/2 p95 394,2 ms. Chế độ audio là none nên không có số đo lệch A/V. Benchmark độc lập in JSON, không có marker FAILS hay OK. Mã thoát 0 và REG_SAME.
+
+### Giới hạn
+
+Chưa chuyển giữa hai máy hoặc hai ổ vật lý, chưa thử 4K thật, DPI hỗn hợp, màn hình hiệu chuẩn hay microphone. Tạm giữ P-49, P-51 và P-52 theo xác nhận của người dùng.
