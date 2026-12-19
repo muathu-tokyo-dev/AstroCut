@@ -20,15 +20,15 @@ SEARCH_LIMIT = 40000        # files looked at per folder search (a whole drive w
 
 
 def find_by_name(folder: str, names: set[str], limit: int = SEARCH_LIMIT) -> dict[str, str]:
-    """Files under `folder` whose name (case-insensitive) is in `names`: lower name -> first path found
-    (the shallowest one: folders are walked breadth first)."""
+    """Only unambiguous matches within the search budget."""
+    ambiguous = set()
     want = {n.lower() for n in names}
     out: dict[str, str] = {}
     if not folder or not os.path.isdir(folder) or not want:
         return out
     seen = 0
     queue = [folder]
-    while queue and len(out) < len(want) and seen < limit:
+    while queue and seen < limit:
         cur = queue.pop(0)
         try:
             entries = sorted(os.scandir(cur), key=lambda e: e.name.lower())
@@ -40,11 +40,14 @@ def find_by_name(folder: str, names: set[str], limit: int = SEARCH_LIMIT) -> dic
                 if e.is_dir(follow_symlinks=False):
                     if not e.name.startswith((".", "$")):
                         queue.append(e.path)
-                elif e.name.lower() in want and e.name.lower() not in out:
-                    out[e.name.lower()] = os.path.normpath(e.path)
+                elif e.name.lower() in want:
+                    key = e.name.lower()
+                    if key in out:
+                        ambiguous.add(key)
+                    out[key] = os.path.normpath(e.path)
             except OSError:
                 pass
-    return out
+    return {} if queue else {k:v for k,v in out.items() if k not in ambiguous}
 
 
 def nearest_existing(path: str) -> str:
@@ -161,11 +164,16 @@ class LinkMediaDialog(QDialog):
     def _look(self, folder: str, link: bool) -> int:
         """Search `folder` for the missing files by name; link them (or just offer them)."""
         miss = [p for p in self.missing() if link or p not in self.found]
+        from collections import Counter
+        from .media_links import identity
+        counts = Counter(os.path.basename(p).lower() for p in self.s.project.media)
+        miss = [p for p in miss if counts[os.path.basename(p).lower()] == 1]
+        occupied = {identity(p): p for p in self.s.project.media}
         hits = find_by_name(folder, {os.path.basename(p) for p in miss})
         n = 0
         for p in miss:
             new = hits.get(os.path.basename(p).lower())
-            if new is None:
+            if new is None or occupied.get(identity(new), p) != p:
                 continue
             if link:
                 n += bool(self.s.relink(p, new))
@@ -188,6 +196,10 @@ class LinkMediaDialog(QDialog):
                                                  f"{name} ({name});;All files (*.*)")
             if not new:
                 return False
+        from .media_links import identity
+        if any(p != path and identity(p) == identity(new) for p in self.s.project.media):
+            self.s.message.emit("File already assigned. Locate a separate source.", 5000)
+            return False
         if not self.s.relink(path, new):
             return False
         n = 1

@@ -197,24 +197,10 @@ class MediaCache(QDialog):
             self.w.project_panel._proxy(self.paths())
 
     def attach(self):
-        if len(self.paths())!=1:
-            QMessageBox.information(self,"Attach Proxy","Select one video source.")
-            return
-        path,_=QFileDialog.getOpenFileName(self,"Attach Proxy")
-        if not path:
-            return
-        source=self.w.s.project.media[self.paths()[0]]
-        try:
-            proxy=fu.probe(path)
-            if (os.path.normcase(path)==os.path.normcase(source.path) or proxy.kind!="video" or
-                    abs(proxy.fps-source.fps)>.02 or abs(proxy.duration-source.duration)>2/max(1,source.fps)
-                    or abs(proxy.width/max(1,proxy.height)-source.width/max(1,source.height))>.02):
-                raise ValueError("Select a separate video with matching duration, aspect ratio and frame rate.")
-        except Exception as exc:
-            QMessageBox.warning(self,"Attach Proxy",str(exc))
-            return
-        source.proxy=path
-        self.changed()
+        from .media_links import choose
+        if self.paths():
+            choose(self.w.project_panel, self.paths(), True)
+            self.refresh()
 
     def detach(self):
         for path in self.paths():

@@ -41,8 +41,8 @@ BIN_COLOR = "#e8a23c"      # Premiere's Mango: bins
 # List View columns; the editable ones map to MediaInfo / subclip fields (Name -> label / name)
 # stored in this order; shown like Premiere: Name, Frame Rate, Media Start, Media End, then the rest (SHOWN)
 COLUMNS = ["Name", "Type", "Duration", "Frame Size", "Frame Rate", "Scene", "Shot", "Description", "Log Note",
-           "Media Start", "Media End"]
-SHOWN = [0, 4, 9, 10, 1, 2, 3, 5, 6, 7, 8]
+           "Media Start", "Media End", "Status", "Proxy", "Proxy File Path"]
+SHOWN = [0, 4, 9, 10, 1, 2, 3, 5, 6, 7, 8, 11, 12, 13]
 META_COLS = {0: "label", 5: "scene", 6: "shot", 7: "description", 8: "log_note"}
 # badge on an Icon View thumbnail: (icon names drawn side by side, tooltip type word)
 BADGES = {"av": ("camera", "audio"), "video": ("camera",), "audio": ("audio",), "image": ("grid",),
@@ -196,12 +196,13 @@ VIEW_ICON, VIEW_LIST, VIEW_FREE = 0, 1, 2
 class Assets(QObject):
     """Ảnh thu nhỏ, dạng sóng âm, proxy — tạo ở luồng nền."""
     updated = pyqtSignal(str)
-    _thumb = pyqtSignal(str, str)
-    _sprite = pyqtSignal(str, str)
+    _thumb = pyqtSignal(str, str, int)
+    _wave = pyqtSignal(str, int, object, int)
+    _sprite = pyqtSignal(str, str, int)
     scrubReady = pyqtSignal(str)
     proxyDone = pyqtSignal(str, str, bool)
     seekProxyReady = pyqtSignal(str, str)
-    _seek_done = pyqtSignal(str, str)
+    _seek_done = pyqtSignal(str, str, int)
 
     def __init__(self):
         super().__init__()
@@ -212,6 +213,9 @@ class Assets(QObject):
         self.tmp = tempfiles.make("assets")
         self._started: set[str] = set()
         self._thumb.connect(self._on_thumb)
+        self._wave.connect(self._on_wave)
+        self._generation = {}
+        self._stamps = {}
         self.scrub: dict[str, QPixmap] = {}       # path -> SCRUB_FRAMES frames side by side
         self._scrub_started: set[str] = set()
         self._sprite.connect(self._on_sprite)
@@ -234,16 +238,20 @@ class Assets(QObject):
         if m.kind != "video" or m.path in self._seek_started or not seekproxy.enabled():
             return
         self._seek_started.add(m.path)
+        path = m.path
+        generation = self._generation.get(path, 0)
 
         def job():
             have = seekproxy.existing(m.path)
             if have is None and seekproxy.needed(m):
                 have = seekproxy.make(m.path)
             if have:
-                self._seek_done.emit(m.path, have)
+                self._seek_done.emit(path, have, generation)
         self.proxy_pool.submit(job)
 
-    def _on_seek_proxy(self, path, out):
+    def _on_seek_proxy(self, path, out, generation):
+        if generation != self._generation.get(path, 0):
+            return
         self.seek_proxies[path] = out
         self.seekProxyReady.emit(path, out)
 
@@ -251,14 +259,18 @@ class Assets(QObject):
         if m.kind != "video" or m.path in self._scrub_started:
             return
         self._scrub_started.add(m.path)
+        path = m.path
+        generation = self._generation.get(path, 0)
 
         def job():
-            out = os.path.join(self.tmp, f"{abs(hash(m.path))}_scrub.jpg")
+            out = os.path.join(self.tmp, f"{abs(hash(path))}_{generation}_scrub.jpg")
             if fu.scrub_sprite(m.path, out, m.duration, SCRUB_FRAMES):
-                self._sprite.emit(m.path, out)
+                self._sprite.emit(path, out, generation)
         self.pool.submit(job)
 
-    def _on_sprite(self, path, jpg):
+    def _on_sprite(self, path, jpg, generation):
+        if generation != self._generation.get(path, 0):
+            return
         pm = QPixmap(jpg)
         if not pm.isNull():
             self.scrub[path] = pm
@@ -303,9 +315,33 @@ class Assets(QObject):
         if path in self._started:
             return
         self._started.add(path)
-        self.pool.submit(self._wave_job, path, 0)
+        self.pool.submit(self._wave_job, path, 0, self._generation.get(path, 0))
+
+    def changed_sources(self, media):
+        from ..preview import stamp
+        changed = False
+        for path, m in media.items():
+            sig = stamp(path)
+            if self._stamps.setdefault(path, sig) == sig:
+                continue
+            self._stamps[path] = sig
+            changed = True
+            self._generation[path] = self._generation.get(path, 0) + 1
+            for cache in (self.thumbs, self.scrub, self.seek_proxies):
+                cache.pop(path, None)
+            for pending in (self._started, self._scrub_started, self._seek_started):
+                pending.discard(path)
+            for key in list(self.waves):
+                if key == path or key.startswith(path + "#a"):
+                    self.waves.pop(key, None)
+            if sig and not m.offline:
+                self.request(m)
+        return changed
 
     def request(self, m: MediaInfo):
+        if m.path not in self._stamps:
+            from ..preview import stamp
+            self._stamps[m.path] = stamp(m.path)
         if m.path in self._started:
             return
         self._started.add(m.path)
@@ -315,9 +351,9 @@ class Assets(QObject):
                 self.thumbs[m.path] = pm.scaledToHeight(108, Qt.TransformationMode.SmoothTransformation)
                 self.updated.emit(m.path)
         elif m.kind == "video":
-            self.pool.submit(self._thumb_job, m.path, self.poster_time(m))
+            self.pool.submit(self._thumb_job, m.path, self.poster_time(m), self._generation.get(m.path, 0))
         for k in range(m.n_audio):
-            self.pool.submit(self._wave_job, m.path, k)
+            self.pool.submit(self._wave_job, m.path, k, self._generation.get(m.path, 0))
 
     @staticmethod
     def poster_time(m: MediaInfo) -> float:
@@ -327,21 +363,27 @@ class Assets(QObject):
         """Make the thumbnail again from the media's (new) poster frame."""
         if m.kind == "video":
             self._started.add(m.path)
-            self.pool.submit(self._thumb_job, m.path, self.poster_time(m))
+            self.pool.submit(self._thumb_job, m.path, self.poster_time(m), self._generation.get(m.path, 0))
 
-    def _thumb_job(self, path, at):
-        out = os.path.join(self.tmp, f"{abs(hash(path))}_{int(at * 1000)}.jpg")
+    def _thumb_job(self, path, at, generation):
+        out = os.path.join(self.tmp, f"{abs(hash(path))}_{int(at * 1000)}_{generation}.jpg")
         if fu.thumbnail(path, out, at, width=320):
-            self._thumb.emit(path, out)
+            self._thumb.emit(path, out, generation)
 
-    def _wave_job(self, path, stream=0):
-        try:
-            self.waves[wave_key(path, stream)] = fu.waveform(path, WAVE_RATE, stream)
+    def _on_wave(self, path, stream, data, generation):
+        if generation == self._generation.get(path, 0):
+            self.waves[wave_key(path, stream)] = data
             self.updated.emit(path)
+
+    def _wave_job(self, path, stream, generation):
+        try:
+            self._wave.emit(path, stream, fu.waveform(path, WAVE_RATE, stream), generation)
         except Exception:
             pass
 
-    def _on_thumb(self, path, jpg):
+    def _on_thumb(self, path, jpg, generation):
+        if generation != self._generation.get(path, 0):
+            return
         pm = QPixmap(jpg)
         if not pm.isNull():
             self.thumbs[path] = pm
@@ -1003,7 +1045,7 @@ class ProjectPanel(QWidget):
         session.batchDone.connect(self._on_batch_done)
         session.projectReset.connect(self._on_reset)
         session.sequencesChanged.connect(self._on_sequences)
-        session.offlineChanged.connect(self.rebuild)
+        session.offlineChanged.connect(self._on_reset)
         session.mediaRemoved.connect(self.rebuild)
         session.itemsChanged.connect(self._on_sequences)       # (bins too; a rename typed in place: later)
         assets.updated.connect(self._refresh_icon)
@@ -1495,7 +1537,9 @@ class ProjectPanel(QWidget):
 
     def new_item_menu(self, parent) -> QMenu:
         """Like Premiere's New Item: each one asks for its settings, then lands in the Project panel."""
+        from .media_links import offline_file
         nm = QMenu("New Item", parent)
+        nm.addAction("Offline File…", lambda: offline_file(self))
         nm.addAction("Sequence…", lambda: self.controller().new_sequence_dialog(panel=self))
         nm.addSeparator()
         for t in sy.ORDER:
@@ -1870,7 +1914,10 @@ class ProjectPanel(QWidget):
                 mstart = clock.show(0)
                 mend = clock.show(max(0.0, m.duration - frame))
             it = QTreeWidgetItem([name, kind, dur, res, fps, fields["scene"], fields["shot"],
-                                  fields["description"], fields["log_note"], mstart, mend])
+                                  fields["description"], fields["log_note"], mstart, mend,
+                                  "Offline" if off else "Online",
+                                  ("Attached" if os.path.isfile(m.proxy) else "Missing")
+                                  if getattr(m, "proxy", "") else "", getattr(m, "proxy", "")])
             it.setData(0, ROLE_PATH, key)
             it.setData(0, ROLE_LABEL, theme.LABELS.get(pr.item_labels.get(key)))
             icon = self._icon(m)
@@ -2374,6 +2421,10 @@ class ProjectPanel(QWidget):
                     m.addAction("Clear Poster Frame", lambda: self.clear_poster_frame(paths[0]))
             if not paths[0].startswith(("seq:", "syn:")):
                 m.addAction("Create Proxies", lambda: self._proxy(paths))
+                if all(k in pr.media and pr.media[k].kind == "video" for k in paths):
+                    from .media_links import choose
+                    m.addAction("Attach Proxies…", lambda: choose(self, paths, True))
+                    m.addAction("Reconnect Full Resolution Media…", lambda: choose(self, paths, False))
             if len(paths) == 1 and self._real(paths[0]) in pr.media:
                 m.addAction("Replace Footage…", lambda: self.controller().replace_footage(paths[0]))
         # new

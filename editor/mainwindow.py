@@ -1355,7 +1355,12 @@ class MainWindow(QMainWindow):
             return
         if not self.playing:
             self.renderer.close_idle()        # don't keep files locked that are not being shown
-        if self.previews.changed_files():
+        replaced = self.assets.changed_sources(self.s.project.media)
+        if replaced:
+            self.s.audio_version += 1
+            self.program.cameras.invalidate()
+            self.project_panel.rebuild()
+        if replaced or self.previews.changed_files():
             self.previews.invalidate()
             self.renderer.clear()
             self.timeline.update()
@@ -1500,8 +1505,18 @@ class MainWindow(QMainWindow):
         return ok
 
     def offline_in_sequence(self) -> list:
-        return [c for c in self.s.project.clips if c.kind in ("video", "audio", "image") and c.enabled
-                and self.s.is_offline(c.path)]
+        def visit(pr, seen):
+            for c in pr.clips:
+                if not c.enabled:
+                    continue
+                if c.path and c.kind in ("video", "audio", "image") and self.s.is_offline(c.path):
+                    yield c
+                if c.seq_ref and c.seq_ref not in seen:
+                    seen.add(c.seq_ref)
+                    sub = pr.nest_project(c)
+                    if sub:
+                        yield from visit(sub, seen)
+        return list(visit(self.s.project, set()))
 
     def start_with_media(self, paths, place=True):
         """Import media into the current project, optionally laying it out on the timeline in order."""
@@ -3132,7 +3147,9 @@ class MainWindow(QMainWindow):
         self.s.check_offline()
         off = self.offline_in_sequence()
         if off:
-            names = sorted({os.path.basename(c.path) for c in off})
+            names = sorted({c.path for c in off})
+            if any(getattr(self.s.project.media.get(c.path), "proxy", "") for c in off):
+                names.insert(0, "Full resolution missing. Attached proxies are not used for export.")
             r = QMessageBox.question(self, "Export Media",
                                      f"{len(off)} clip{'s' if len(off) != 1 else ''} in this sequence "
                                      f"{'are' if len(off) != 1 else 'is'} Media Offline (file moved or deleted):\n\n"
