@@ -2552,12 +2552,8 @@ class MainWindow(QMainWindow):
         dlg = SceneDetectDialog(self)
         if self._run_dialog(dlg):
             cuts, markers, th = dlg.values()
-            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-            try:
-                n = self.s.scene_edit_detection(cuts=cuts, markers=markers, threshold=th)
-            finally:
-                QApplication.restoreOverrideCursor()
-            self.statusBar().showMessage(f"Scene Edit Detection: {n} cut point(s)", 4000)
+            from .panels.scene_review import review
+            review(self,cuts,markers,th)
 
     def edit_original(self, path: str):
         """Clip > Edit Original: the file in the program Windows opens it with."""

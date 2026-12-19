@@ -1395,7 +1395,7 @@ class Session(QObject):
         self.project.clips.append(right)
         return right
 
-    def razor(self, t: float, clips: list[Clip] | None = None, all_tracks=False) -> int:
+    def razor(self, t: float, clips: list[Clip] | None = None, all_tracks=False, *, commit=True) -> int:
         pr = self.project
         if clips is None:
             if all_tracks:
@@ -1411,7 +1411,7 @@ class Session(QObject):
             if c.start + MIN_CLIP <= t <= c.end - MIN_CLIP:
                 self._split_clip(c, t, link_map)
                 n += 1
-        if n:
+        if n and commit:
             self.structure()
         return n
 
@@ -1939,12 +1939,30 @@ class Session(QObject):
                 t = c.start + (s - c.in_point) / max(1e-6, c.speed * max(1e-6, c.remap))
                 if c.start + MIN_CLIP < t < c.end - MIN_CLIP:
                     found.append((c, round(t, 4), s))
+        return self.apply_scenes(found,cuts,markers)
+
+    def apply_scenes(self, found, cuts, markers, subclips=False):
+        pr = self.project
+        if subclips and found:
+            name = "Scenes"
+            i = 1
+            while name in pr.bins:
+                i += 1
+                name = f"Scenes {i}"
+            folder = self.new_bin(name=name,commit=False)
+            for cid in dict.fromkeys(c.id for c,_,_ in found):
+                c = pr.clip(cid)
+                points = [c.in_point] + sorted(x for clip,_,x in found if clip.id==cid) + [c.in_point+c.source_duration]
+                for a,b in zip(points,points[1:]):
+                    item = self.make_subclip(c.path,a,b,commit=False)
+                    if item:
+                        item["bin"]=folder
         for c, t, source in sorted(found, key=lambda x: -x[1]):
             if cuts:
                 cur = next((x for x in pr.clips if x.track_id == c.track_id and x.start < t < x.end), None)
                 if cur is not None:
                     self.razor(t, [cur] + [x for x in pr.clips if cur.link_id and x.link_id == cur.link_id
-                                           and x.id != cur.id])
+                                           and x.id != cur.id], commit=False)
             if markers and c.path in pr.media:
                 points = pr.media[c.path].markers
                 if not any(abs(m["t"] - source) < 1e-3 for m in points):
@@ -2029,7 +2047,7 @@ class Session(QObject):
         self.commit()
         return True
 
-    def make_subclip(self, path: str, a: float, b: float, name: str = "") -> dict | None:
+    def make_subclip(self, path: str, a: float, b: float, name: str = "", *, commit=True) -> dict | None:
         """Save a range of a media file as its own Project item."""
         m = self.project.media.get(path)
         if m is None or m.kind == "image" or b - a < MIN_CLIP:
@@ -2039,7 +2057,8 @@ class Session(QObject):
         sc = {"id": new_id(), "name": name.strip() or f"{base}.Subclip {n:03d}", "path": path,
               "in": round(max(0.0, a), 4), "out": round(min(m.duration, b), 4), "bin": m.bin}
         self.project.subclips.append(sc)
-        self.commit()
+        if commit:
+            self.commit()
         return sc
 
     def _free_track(self, kind: str, start: float, dur: float, prefer: str | None = None) -> Track:

@@ -14,6 +14,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (19/12/2026)
 
+**P-61** (`p61_test`). Scene Edit Detection chạy nền, duyệt ảnh và tạo subclip. 125/125, REG_SAME.
+
 **P-60** (`p60_test`). Keyboard Shortcuts theo panel, ưu tiên focus. 124/124, REG_SAME.
 
 **P-59** (`p59_test`). Render and Replace ghi Color vào ProRes HQ. Restore Unrendered giữ trim, motion và audio.
@@ -24,11 +26,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 **P-53–P-56** Refresh Media cho LUT, Locate Folder duyệt cặp, Auto Save 3 phút/20 bản, Verify Package v2. Gói v1 chưa xác định trạng thái project.
 
-**P-52** (`p52_test`). Sequence > 5.1 Routing, xuất WAV và QC từng kênh. Nghe thử stereo, chưa đo loa thật.
-
-**P-51** (`p51_test`). Sequence Settings bật xử lý SDR Rec.709, PAR và field. Nguồn giả lập đạt, chưa xác minh màn hình thật.
-
-**P-49** (`p49_test`). Export EDL một track hình, báo tương thích trước. Đã đọc lại CMX giả lập, chưa nhập vào NLE thật.
+**P-49/51/52** EDL một track, Rec.709 SDR tùy chọn, WAV 5.1 QC từng kênh. Chưa nghiệm thu bên nhận và thiết bị thật.
 
 **P-50** (`p50_test`). Ba dự án tổng hợp đạt QC trước và sau chuyển thư mục cùng máy. 19 frame khớp. Benchmark 1080p 60 s rớt 0/1785, p95 Full 343,5 ms, không đo được A/V.
 
@@ -53,14 +51,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi đã hoàn tất đến P-60 trong phạm vi thử nghiệm. Tiếp P-61 xem Scene Edit Detection trong session.py. P-49/51/52 dùng dữ liệu giả lập, nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P53-P68.md.
+Hàng đợi đã hoàn tất đến P-61 trong phạm vi thử nghiệm. Tiếp P-62 LayerStack và graphics.parts. P-49/51/52 dùng dữ liệu giả lập, nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P53-P68.md.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 124 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 125 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới
