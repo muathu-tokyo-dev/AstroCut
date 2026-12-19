@@ -423,8 +423,11 @@ class SourceMonitor(QWidget):
         m.addAction("Button Editor…", self.transport.edit)
 
     def cue(self, t):
+        rate = 1 if t>=self.t else -1
         self.stop()
         self.seek(t)
+        if getattr(self,"audition",None):
+            self.audition.start(rate,self,scrub=True)
 
     def set_marks(self, start, end):
         if self.media:
@@ -598,7 +601,7 @@ class SourceMonitor(QWidget):
         self._run(rate)
 
     def slow_play(self, rate):
-        """Play at a fraction of the speed (K + L / K + J held), without sound."""
+        """Play at a fraction of the speed (K + L / K + J held), with optional stereo audition."""
         if self.media and self._dur():
             self._run(rate)
 
@@ -621,10 +624,14 @@ class SourceMonitor(QWidget):
             self.player.play()
         else:
             self.player.pause()
+        if self.rate!=1 and getattr(self,"audition",None):
+            self.audition.start(self.rate,self)
         self.btn_play.setIcon(theme.icon("pause", 22, "#d0d0d0"))
         self.timer.start()
 
     def stop(self):
+        if getattr(self,"audition",None):
+            self.audition.stop()
         if self.playing:
             self.playing = False
             self.timer.stop()

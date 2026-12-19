@@ -220,7 +220,10 @@ class MainWindow(QMainWindow):
         self.project_panel.host = self
         self.bin_panels = []
         s.projectOpened.connect(self._clear_bin_panels)
+        from .shuttle import Shuttle
+        self.audition = Shuttle(self)
         self.source = SourceMonitor(self.assets)
+        self.source.audition = self.audition
         self.source.project_provider = lambda: self.s.project
         self.source.starting.connect(self.stop)
         self.source.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
@@ -231,6 +234,7 @@ class MainWindow(QMainWindow):
         self.timeline_panel.tc.formatChanged.connect(self._time_format)
         self.program.tc.formatChanged.connect(self._time_format)
         self.timeline = self.timeline_panel.canvas
+        self.timeline.scrubbed.connect(lambda rate: self.audition.start(rate,scrub=True))
         self.timeline.previews = self.previews
         self.effect_controls = EffectControls(s, self)
         self.effects = EffectsPanel()
@@ -997,6 +1001,16 @@ class MainWindow(QMainWindow):
         act(vo, "Set to Frame Size", lambda: s.set_to_frame_size())
 
         m = mb.addMenu("&Sequence")
+        audio_menu = m.addMenu("Stereo Audition")
+        for key, title in (("enabled","Play Audio While Shuttling"),("scrub","Play Audio While Scrubbing"),
+                           ("pitch","Maintain Pitch While Shuttling")):
+            def toggle(on, name=key):
+                self.audition.stop()
+                setattr(self.audition,name,on)
+                self.settings.setValue("audition/"+name,on)
+            on = self.settings.value("audition/"+key,False,type=bool)
+            setattr(self.audition,key,on)
+            act(audio_menu,title,toggle,checkable=True,checked=on)
         act(m, "New Sequence", lambda: s.new_sequence(bin_name=self.active_project().cur_bin), "Ctrl+N")
         act(m, "Rename Sequence…", lambda: self.timeline_panel.rename_sequence(s.project.seq_id))
         act(m, "Delete Sequence", lambda: s.delete_sequence(s.project.seq_id))
@@ -1728,6 +1742,7 @@ class MainWindow(QMainWindow):
         return change
 
     def closeEvent(self, e):
+        self.audition.stop()
         if self.preview_job is not None:
             self.preview_job.requestInterruption()
             e.ignore()
@@ -2773,9 +2788,11 @@ class MainWindow(QMainWindow):
         self._sync_timecode()
 
     def seek(self, t):
+        rate = 1 if t>=self.s.playhead else -1
         if self.playing:
             self.stop()
         self.s.set_playhead(max(0.0, t))
+        self.audition.start(rate,scrub=True)
         self.timeline.ensure_visible(self.s.playhead)
 
     def step(self, frames):
@@ -2819,7 +2836,7 @@ class MainWindow(QMainWindow):
         self._sync_audio_mode()
 
     def slow_play(self, rate):
-        """Play at a fraction of the speed (K + L / K + J held), without sound."""
+        """Play at a fraction of the speed (K + L / K + J held), with optional stereo audition."""
         if self.trim.active:
             return
         self.shuttle = float(rate)
@@ -2980,6 +2997,14 @@ class MainWindow(QMainWindow):
             self.player.play()
 
     def _sync_audio_mode(self):
+        self._audio_pending = False
+        self.audition.stop()
+        if self.shuttle != 1.:
+            self.audition.start(self.shuttle)
+        elif not self._live_on and self.audition.enabled and self.mixed_version != self.s.audio_version:
+            self.stop()
+            self.play()
+            return
         if self._live_on:
             if self.shuttle == 1.0:
                 self.live.start(self.s.project, self.s.playhead)
@@ -3010,6 +3035,8 @@ class MainWindow(QMainWindow):
         self.program.dropped.reset()       # the dropped frame indicator starts again with each playback
         self.program.set_playing(True)
         self._use_audio = with_audio
+        if self.shuttle != 1.:
+            self.audition.start(self.shuttle)
         if with_audio and not pending:
             self.player.setPosition(int(self.play_t0 * 1000))
             self.player.play()
@@ -3070,6 +3097,7 @@ class MainWindow(QMainWindow):
         self.render_program()
 
     def stop(self):
+        self.audition.stop()
         self.preview_end = None
         if self.trim.motion.isActive():
             self.trim.stop_dynamic()

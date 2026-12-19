@@ -86,4 +86,5 @@ class JKL(QObject):
             self.release(KEYS[event.key()])
         elif kind == QEvent.Type.WindowDeactivate and obj is self.win:
             self.release_all()
+            self.win.audition.stop()
         return False

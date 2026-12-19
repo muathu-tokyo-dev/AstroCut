@@ -265,6 +265,7 @@ RENDER_COLORS = {0: QColor("#47ca56"), 1: QColor("#f6d84a"), 2: QColor("#ef4545"
 class TimelineCanvas(QWidget):
     trim_monitor = None
     previews = None
+    scrubbed = pyqtSignal(int)
     clipDoubleClicked = pyqtSignal(str)
     requestSpeedDialog = pyqtSignal()
     viewChanged = pyqtSignal()
@@ -1866,7 +1867,9 @@ class TimelineCanvas(QWidget):
             t = self.t_of(pos.x())
             if e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
                 t = self._snap(t)
+            rate = 1 if t>=self.s.playhead else -1
             self.s.set_playhead(t)
+            self.scrubbed.emit(rate)
             return
         if d["mode"] == "marquee":
             if not d["moved"] and abs(pos.x() - d["x0"]) < 4 and abs(pos.y() - d["y0"]) < 4:
