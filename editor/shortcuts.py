@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import json
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QObject, QEvent
 from PyQt6.QtGui import QAction, QKeySequence
-from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QKeySequenceEdit,
+from PyQt6.QtWidgets import (QApplication, QComboBox, QPlainTextEdit, QTextEdit, QAbstractSpinBox, QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QKeySequenceEdit,
                              QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
                              QWidget)
 
@@ -26,11 +26,65 @@ def native(seq: str) -> str:
     return QKeySequence(seq).toString(QKeySequence.SequenceFormat.NativeText) if seq else ""
 
 
+SCOPES = ("Application","Timeline","Project","Source Monitor","Program Monitor","Effect Controls","Text")
+
+
+class PanelKeys(QObject):
+    """Claim local bindings before Qt dispatches a window shortcut."""
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.sync()
+
+    def sync(self):
+        app = QApplication.instance()
+        app.removeEventFilter(self)
+        if self.win.shortcut_reg.panels:
+            app.installEventFilter(self)
+
+    def scope(self, widget):
+        w = self.win
+        if not widget or QApplication.activeModalWidget() or QApplication.activePopupWidget():
+            return None
+        roots = (("Project",[w.project_panel,*w.bin_panels]), ("Timeline",[w.timeline_panel]),
+                 ("Source Monitor",[w.source]), ("Program Monitor",[w.program]),
+                 ("Effect Controls",[w.effect_controls]), ("Text",[w.text_panel,w.captions]))
+        while widget and widget is not w:
+            if isinstance(widget,(QLineEdit,QTextEdit,QPlainTextEdit,QAbstractSpinBox,QKeySequenceEdit,QComboBox,QDialog)):
+                return None
+            for name,widgets in roots:
+                if widget in widgets:
+                    return name
+            widget=widget.parentWidget()
+        return None
+
+    def eventFilter(self, obj, event):
+        if event.type() not in (QEvent.Type.ShortcutOverride,QEvent.Type.KeyPress):
+            return False
+        if not self.win.shortcut_reg.panels or obj is not QApplication.focusWidget():
+            return False
+        reg=self.win.shortcut_reg
+        bindings=reg.panels.get(self.scope(obj))
+        if not bindings:
+            return False
+        key=norm(QKeySequence(event.keyCombination()))
+        for cid,pair in bindings.items():
+            if key and key in pair:
+                action=reg.items[cid][0]
+                event.accept()
+                if event.type()==QEvent.Type.KeyPress and action.isEnabled() and (
+                        not event.isAutoRepeat() or action.autoRepeat()):
+                    action.trigger()
+                return True
+        return False
+
+
 class Registry:
     """The editable commands of a window: id -> (QAction, label, default [shortcut, alternate])."""
 
     def __init__(self):
         self.items: dict[str, tuple] = {}
+        self.panels = {}
 
     def add(self, cid: str, action: QAction, label: str):
         keys = [norm(k) for k in action.shortcuts()][:2]
@@ -77,6 +131,23 @@ class Registry:
                 if k and self.conflict(mapping, cid, k, slot):
                     mapping[cid][slot] = ""
         self.apply(mapping)
+        try:
+            panels = json.loads(settings().value("panel_shortcuts", "{}"))
+        except (ValueError, TypeError):
+            panels = {}
+        self.panels = {}
+        for scope, rows in panels.items() if isinstance(panels,dict) else ():
+            if scope not in SCOPES[1:] or not isinstance(rows,dict):
+                continue
+            scoped = {}
+            for cid, pair in rows.items():
+                if cid not in self.items or not isinstance(pair,list):
+                    continue
+                scoped[cid] = ["",""]
+                for slot,k in enumerate(pair[:2]):
+                    if isinstance(k,str) and k and not self.conflict(scoped,cid,norm(k),slot):
+                        scoped[cid][slot] = norm(k)
+            self.panels[scope]=scoped
 
     def save(self, mapping: dict):
         d = self.defaults()
@@ -104,11 +175,21 @@ class ShortcutsDialog(QDialog):
         self.resize(720, 560)
         self.reg = reg
         self.map = reg.current()
-        self.undo_stack: list[dict] = []
+        self.undo_stack = []
         self.quiet = False          # tests: no message boxes
         self.last_conflict = None
         self.last_reassigned = None
         v = QVBoxLayout(self)
+        self.maps = {"Application": self.map}
+        for scope in SCOPES[1:]:
+            self.maps[scope] = {cid:list(reg.panels.get(scope,{}).get(cid,["",""])) for cid in reg.items}
+        self.scope = QComboBox()
+        self.scope.addItems(SCOPES)
+        self.scope.currentTextChanged.connect(self.change_scope)
+        v.addWidget(self.scope)
+        self.winner = QLabel()
+        self.winner.setWordWrap(True)
+        v.addWidget(self.winner)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search commands or keys…")
         self.search.textChanged.connect(self.fill)
@@ -161,6 +242,26 @@ class ShortcutsDialog(QDialog):
         self.fill()
 
     # ------------------------------------------------ table
+    def change_scope(self, name):
+        self.map = self.maps[name]
+        self.fill()
+
+    def describe(self, cid):
+        scope = self.scope.currentText()
+        lines = []
+        for key in filter(None,self.map.get(cid,[])):
+            winners = []
+            for panel in SCOPES[1:] if scope=="Application" else [scope]:
+                owner = next((c for c,p in self.maps[panel].items() if key in p), None)
+                if owner:
+                    default = next((c for c,p in self.maps["Application"].items() if key in p),None)
+                    detail = f"{panel} → {self.reg.items[owner][1]}"
+                    if default:
+                        detail += f" (shadows {self.reg.items[default][1]})"
+                    winners.append(detail)
+            lines.append(native(key)+" · "+(", ".join(winners) or "Application → "+self.reg.items[cid][1]))
+        return "   ".join(lines) or "Panel bindings take priority over application shortcuts."
+
     def fill(self, *_):
         q = self.search.text().strip().lower()
         cur = self.current_id()
@@ -174,11 +275,12 @@ class ShortcutsDialog(QDialog):
             for slot in (0, 1):
                 k = self.map[cid][slot]
                 cell = QTableWidgetItem(native(k))
-                if k != self.reg.items[cid][2][slot]:
+                default = self.reg.items[cid][2][slot] if self.scope.currentIndex()==0 else ""
+                if k != default:
                     f = cell.font()
                     f.setBold(True)
                     cell.setFont(f)
-                    cell.setToolTip(f"Default: {native(self.reg.items[cid][2][slot]) or '(none)'}")
+                    cell.setToolTip(f"Default: {native(default) or '(none)'}")
                 self.table.setItem(r, 1 + slot, cell)
             if cid == cur:
                 self.table.setCurrentCell(r, 0)
@@ -205,6 +307,7 @@ class ShortcutsDialog(QDialog):
     def _load_editors(self):
         cid = self.current_id()
         self.cmd.setText(self.reg.items[cid][1] if cid else "")
+        self.winner.setText(self.describe(cid))
         for slot, ed in enumerate(self.edits):
             ed.blockSignals(True)
             ed.setKeySequence(QKeySequence(self.map[cid][slot]) if cid else QKeySequence())
@@ -248,7 +351,7 @@ class ShortcutsDialog(QDialog):
                         step.setdefault(oid, list(pair))
                         self.map[oid][s] = ""
             self.last_reassigned = other
-        self.undo_stack.append(step)
+        self.undo_stack.append((self.scope.currentText(),step))
         self.map[cid][slot] = key
         self.fill()
         if other and hasattr(self, "note"):
@@ -258,7 +361,8 @@ class ShortcutsDialog(QDialog):
     def undo(self):
         if not self.undo_stack:
             return
-        snap = self.undo_stack.pop()
+        scope,snap = self.undo_stack.pop()
+        self.scope.setCurrentText(scope)
         for cid, pair in snap.items():
             self.map[cid] = list(pair)
         if len(snap) == 1:
@@ -266,16 +370,21 @@ class ShortcutsDialog(QDialog):
         self.fill()
 
     def reset_defaults(self):
-        d = self.reg.defaults()
+        d = self.reg.defaults() if self.scope.currentIndex()==0 else {cid:["",""] for cid in self.map}
         if d == self.map:
             return
-        self.undo_stack.append({cid: list(p) for cid, p in self.map.items()})
-        self.map = d
+        self.undo_stack.append((self.scope.currentText(),self.map.copy()))
+        self.map = self.maps[self.scope.currentText()] = d
         self.fill()
 
     def accept(self):
-        self.reg.apply(self.map)
-        self.reg.save(self.map)
+        self.reg.apply(self.maps["Application"])
+        self.reg.save(self.maps["Application"])
+        self.reg.panels = {scope:{cid:list(pair) for cid,pair in self.maps[scope].items() if any(pair)}
+                           for scope in SCOPES[1:] if any(any(pair) for pair in self.maps[scope].values())}
+        settings().setValue("panel_shortcuts", json.dumps(self.reg.panels))
+        if getattr(self.parent(), "shortcut_reg", None) is self.reg:
+            self.parent().panel_keys.sync()
         super().accept()
 
 

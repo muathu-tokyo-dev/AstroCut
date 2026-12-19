@@ -1270,9 +1270,13 @@ class Project:
         return bool(self.transcript and (not src or
                     src["signature"] != self.transcript_signature(src["captions"])))
 
-    def _pack_active(self) -> dict:
+    def _pack_active(self, previous=None) -> dict:
+        def snapshot(c):
+            old = previous.get(c.id) if previous else None
+            return old if old is not None and vars(c)==old else asdict(c)
+
         return {"width": self.width, "height": self.height, "fps": self.fps,
-                "tracks": [asdict(t) for t in self.tracks], "clips": [asdict(c) for c in self.clips],
+                "tracks": [asdict(t) for t in self.tracks], "clips": [snapshot(c) for c in self.clips],
                 "markers": _plain(self.markers), "in_point": self.in_point, "out_point": self.out_point,
                 "patch_video": self.patch_video, "patch_audio": self.patch_audio,
                 "transcript_source": _plain(self.transcript_source),
@@ -1286,6 +1290,10 @@ class Project:
 
         def build(klass, data):
             names = _field_set(klass)
+            if own and klass is Clip and data.keys()==names:
+                item = object.__new__(Clip)
+                item.__dict__.update(data)
+                return item
             return klass(**{k: cp(v) for k, v in data.items() if k in names})
         self.width, self.height, self.fps = d.get("width", 1920), d.get("height", 1080), d.get("fps", 30)
         tracks = []
@@ -1620,11 +1628,11 @@ class Project:
         return sorted(pts)
 
     # ------------------------------------------------ lưu / mở
-    def to_dict(self) -> dict:
+    def to_dict(self, *, previous=None) -> dict:
         """Version 3: every sequence in "sequences" (in order), "active" = the open one."""
         seqs = []
         for m in self._metas():
-            content = self._pack_active() if m["id"] == self.seq_id else _plain(self.packed[m["id"]])
+            content = self._pack_active(previous) if m["id"] == self.seq_id else _plain(self.packed[m["id"]])
             seqs.append({**_plain(m), **content})
         return {
             "app": "AstroCut", "version": 3, "active": self.seq_id, "sequences": seqs,
@@ -1902,7 +1910,11 @@ class History:
         self._cur = s
 
     def push(self, project: Project) -> bool:
-        d = project.to_dict()
+        # Reuse immutable history rows only. Never share mutable values with the live project.
+        previous = None
+        if self._last and len(project.clips) >= 250:
+            previous = {c["id"]:c for q in self._last["sequences"] if q["id"]==project.seq_id for c in q["clips"]}
+        d = project.to_dict(previous=previous)
         d.pop("active", None)       # which sequence is open is a view, not an edit
         s = json.dumps(d)
         if self.index >= 0 and self.state(self.index) == s:
@@ -1929,8 +1941,8 @@ class History:
         s = self.state(i)
         self.index = i
         self._cur = s
-        self._last = json.loads(s)
-        return Project.from_dict(json.loads(s), copy=False)     # a second decode (C) beats copying _last
+        self._last = None  # Only a later edit needs the comparison snapshot.
+        return Project.from_dict(json.loads(s), copy=False)
 
     def undo(self) -> Project | None:
         if self.index <= 0:

@@ -53,7 +53,7 @@ class CvReader:
     jump backward also decodes the BACK_FILL frames before the target (decoding from the keyframe passes
     them anyway), so stepping back frame by frame does not decode from the keyframe again each time."""
     CACHE = 24
-    BACK_FILL = 12
+    BACK_FILL = CACHE - 1
 
     def __init__(self, path: str, fps: float, max_w: int | None):
         self.cap, self.hw = playback.hw_capture(cv_path(path))
@@ -562,6 +562,24 @@ def composite_offscreen(arr: np.ndarray, layer: np.ndarray, mods: "Mods", W: int
     alpha, border, col = mods.matte(W, H, k)
     # Work in strips to keep the float buffers in cache. Most rows have no border.
     color = np.array([col[0] / 255, col[1] / 255, col[2] / 255, 1.0], np.float32)
+    # On opaque footage, only the feather and border need float arithmetic.
+    if W*H >= 262144 and layer[...,3].min() == 255:
+        edge = (alpha > 0) & (alpha < 1)
+        if border is not None:
+            edge |= border > 0
+        if np.count_nonzero(edge) < W*H//6:
+            cv2.copyTo(layer, ((alpha == 1) & ~edge).view(np.uint8), arr)
+            yy, xx = np.nonzero(edge)
+            if yy.size:
+                a = alpha[yy,xx,None]
+                la = layer[yy,xx].astype(np.float32) / 255.
+                base = arr[yy,xx].astype(np.float32) / 255.
+                out = la*a + base*(1-a)
+                if border is not None:
+                    b = border[yy,xx,None]
+                    out = color*b + out*(1-b)
+                arr[yy,xx] = np.clip(out*255+.5,0,255).astype(np.uint8)
+            return
     for y in range(0, H, 32):
         rows = slice(y, y + 32)
         a = alpha[rows, :, None]

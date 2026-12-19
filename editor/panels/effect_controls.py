@@ -870,6 +870,10 @@ class KeyLanes(QWidget):
             return
         if d.get("attr") in self.ec.axes:
             self.ec.axes[d["attr"]].update()
+        if d["mode"] == "resize":
+            # The last mouse move may have been coalesced.
+            self.resize_graph(d["attr"], d["index"], d["sizes"], e.globalPosition().y() - d["y"])
+            return
         if d["mode"] == "vel" and not d["moved"] and d["split"]:      # Ctrl + click: join the handles again
             cc, a = self.ec.target(d["attr"])
             keys = cc.keyframes.get(a, [])
@@ -987,6 +991,10 @@ class KeyLanes(QWidget):
             self.ec.axes[d["attr"]].update()
         if d["mode"] == "resize":
             self.resize_graph(d["attr"], d["index"], d["sizes"], 0)
+            # Flush the new minimum size before hit testing the restored handle.
+            from PyQt6.QtCore import QCoreApplication, QEvent
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
         if d.get("saved") is not None and d.get("moved"):
             self._restore_snapshot(d["saved"])
             self.s.commit()                  # same state as the last step: nothing is added to the history
@@ -1517,6 +1525,17 @@ class EffectControls(QWidget):
 
     # ------------------------------------------------ dựng
     def rebuild(self):
+        c = self.s.primary()
+        # A structure signal may be followed immediately by a selection signal for the same clip.
+        key = None
+        if c is not None and c.kind in ("video","color") and not c.link_id and not c.mask:
+            key = (id(c), repr(vars(c)), tuple(id(fx) for fx in c.effects),
+                   repr(self.graph_sizes), frozenset(self.expanded), getattr(self.s,"geometry_focus",None))
+        if key is not None and getattr(self,"_built_page",None)==key:
+            self.refresh()
+            self.view_changed()
+            return
+        self._built_page = key
         self._building = True
         outer = self.left_layout
         # everything sits on one page widget: moving that single widget out (instead of every section,

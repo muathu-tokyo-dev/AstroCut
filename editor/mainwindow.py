@@ -1134,6 +1134,7 @@ class MainWindow(QMainWindow):
         for key, a in self.tool_actions.items():
             self.shortcut_reg.add(f"Tools/{a.text()}", a, f"Tools › {a.text()}")
         self.shortcut_reg.load()
+        self.panel_keys = shortcuts.PanelKeys(self)
         act(m, "About AstroCut", lambda: QMessageBox.about(
             self, "AstroCut", "AstroCut – non-linear video editor.\nPython + PyQt6 + FFmpeg."))
 

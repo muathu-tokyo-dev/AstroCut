@@ -203,6 +203,23 @@ mods = SimpleNamespace(film=None, matte=lambda w, h, k: (alpha, border, (0, 255,
 composite_offscreen(canvas, layer, mods, 117, 77, 1.)
 check(np.array_equal(canvas, np.clip(expected * 255 + .5, 0, 255).astype(np.uint8)), "strip matte matches every pixel")
 
+# Check the sparse opaque path against the full float expression.
+rng = np.random.default_rng(60)
+dst = rng.integers(0,256,(540,960,4),dtype=np.uint8)
+src = rng.integers(0,256,dst.shape,dtype=np.uint8)
+src[...,3] = 255
+mask = np.zeros(dst.shape[:2],np.float32)
+mask[:,:400] = 1.
+mask[:,400:470] = rng.random((540,70))
+line = np.zeros_like(mask)
+line[:,390:395] = .65
+a,b = mask[...,None],line[...,None]
+ref = src.astype(np.float32)/255*a + dst.astype(np.float32)/255*(1-a)
+ref = np.array([0.,1.,0.,1.],np.float32)*b + ref*(1-b)
+mods = SimpleNamespace(film=None, matte=lambda w,h,k:(mask,line,(0,255,0)))
+composite_offscreen(dst,src,mods,960,540,1.)
+check(np.array_equal(dst,np.clip(ref*255+.5,0,255).astype(np.uint8)), "opaque matte matches every pixel")
+
 # speed at 1080p
 p = project("iris_round", {"softness": 30, "border_width": 4})
 p.width, p.height = 1920, 1080
