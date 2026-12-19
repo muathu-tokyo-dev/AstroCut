@@ -33,7 +33,7 @@ def from_segments(subs) -> list:
         if not ws:
             ws = estimate_words(s, e, text)
         if ws:
-            segs.append({"s": ws[0][0], "e": ws[-1][1], "words": ws})
+            segs.append({"s": ws[0][0], "e": ws[-1][1], "words": ws, "estimated": not bool(words)})
     segs.sort(key=lambda g: g["s"])
     return segs
 
@@ -76,9 +76,96 @@ def cut(tr: list, a: float, b: float, ripple: bool) -> list:
                 e = a
             ws.append([round(s, 4), round(e, 4), w])
         if ws:
-            out.append({"s": ws[0][0], "e": ws[-1][1], "words": ws})
+            out.append({**g,"s": ws[0][0], "e": ws[-1][1], "words": ws})
     return out
 
 
 def text_of(tr: list) -> str:
     return "\n".join(" ".join(w[2] for w in g["words"]) for g in tr)
+
+
+def sources(pr, captions=False):
+    """Small JSON-safe edit list. Keep the source clock even when razor changes clip IDs."""
+    import hashlib
+    import json
+
+    def child_stamp(data, seen):
+        if not data:
+            return ""
+        nested = [child_stamp(pr.seq_data(sid), seen | {sid}) for row in data.get("clips", [])
+                  if (sid := row.get("seq_ref")) and sid not in seen]
+        return hashlib.sha256(json.dumps([data, nested], sort_keys=True, default=str).encode()).hexdigest()
+
+    kinds = {t.id:t.kind for t in pr.tracks}
+    rows = []
+    for c in pr.clips:
+        if not c.enabled or (kinds.get(c.track_id) != "caption" if captions else
+                             c.kind not in ("video","audio","nest")):
+            continue
+        stamp = child_stamp(pr.nest_source(c), {c.seq_ref,pr.seq_id}) if c.seq_ref or c.nested else ""
+        rows.append(dict(id=c.id, track=c.track_id, kind=c.kind, path=c.text if captions else c.path,
+                         seq=c.seq_ref, child=stamp, start=c.start, end=c.end, offset=c.in_point,
+                         speed=c.speed, reverse=c.reverse, hold=c.hold, remap=c.remap,
+                         keys=[list(k) for k in c.keyframes.get("remap", [])]))
+    return sorted(rows, key=lambda r:(r["start"],r["id"]))
+
+
+def reconcile(pr):
+    """Map word midpoints through simple edits only. Ambiguity leaves the entire original intact."""
+    src = pr.transcript_source
+    old = src.get("signature", [])
+    if not old or not isinstance(old[0], dict):
+        return
+    now = sources(pr, src["captions"])
+    def review(row, why):
+        src["review"] = [row["start"], row["end"], why]
+
+    def lane(rows):
+        return [r for r in rows if r["kind"]=="audio"] or rows
+
+    def same(a,b):
+        return all(a[k]==b[k] for k in ("track","kind","path","seq","child"))
+
+    def finish(r):
+        return r["offset"]+r["end"]-r["start"]
+
+    before, after = lane(old), lane(now)
+    for rows in (before,after):
+        for i,r in enumerate(rows):
+            if r["speed"]!=1 or r["reverse"] or r["hold"]>=0 or r["remap"]!=1 or r["keys"]:
+                return review(r,"Time mapping changed")
+            if i and r["start"] < rows[i-1]["end"]-1e-6:
+                return review(r,"Overlapping speech sources")
+    for r in now:
+        if any(a["id"]==r["id"] and not same(a,r) for a in old):
+            return review(r,"Source changed")
+        matches = [a for a in old if same(a,r)]
+        if not any(a["offset"]<=r["offset"]+1e-6 and finish(a)>=finish(r)-1e-6 for a in matches):
+            return review(r,"New source, caption or nested content")
+    if not after or (src["captions"] and len(after)<len(before)):
+        return review(before[0],"Source removed")
+    result = []
+    for g in pr.transcript:
+        groups = {}
+        for start,end,word in g["words"]:
+            mid = (start+end)/2
+            a = next((r for r in before if r["start"]<=mid<r["end"]),None)
+            if not a:
+                return review(dict(start=start,end=end),"No unique source for word")
+            anchor = a["offset"] + mid-a["start"]
+            for r in after:
+                if not same(a,r) or not r["offset"]<=anchor<finish(r):
+                    continue
+                parents = [b for b in before if same(b,r) and b["offset"]<=anchor<finish(b)]
+                if len(parents)>1:
+                    if r["id"] not in {b["id"] for b in parents}:
+                        return review(r,"Repeated source range")
+                    if r["id"]!=a["id"]:
+                        continue
+                delta = r["start"]-r["offset"]+a["offset"]-a["start"]
+                groups.setdefault(r["id"],[]).append([round(max(r["start"], start+delta),6),
+                                                      round(min(r["end"], end+delta),6),word])
+        for ws in groups.values():
+            result.append({**g,"s":ws[0][0],"e":ws[-1][1],"words":ws})
+    pr.transcript = sorted(result,key=lambda g:g["s"])
+    pr.mark_transcribed(src["captions"])

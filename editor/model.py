@@ -1258,11 +1258,8 @@ class Project:
         self.settings = {}
 
     def transcript_signature(self, captions=False):
-        ids = {tr.id for tr in self.tracks if tr.kind == "caption"}
-        return sorted([[c.track_id, c.start, c.duration, c.in_point, c.speed, c.reverse,
-                        c.text if captions else c.path, c.enabled, c.seq_ref]
-                       for c in self.clips if (c.track_id in ids if captions else
-                                               c.kind in ("video", "audio", "nest"))])
+        from .transcript import sources
+        return sources(self, captions)
 
     def mark_transcribed(self, captions=False):
         self.transcript_source = {"captions": captions, "signature": self.transcript_signature(captions)}

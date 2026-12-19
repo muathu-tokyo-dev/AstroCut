@@ -99,6 +99,9 @@ class Session(QObject):
         if self.project.no_seq and self.project.clips:     # a clip landed in the hidden sequence: show it
             self.project.no_seq = False
             QTimer.singleShot(0, self.sequencesChanged.emit)
+        if self.project.transcript and self.project.transcript_stale():
+            from .transcript import reconcile
+            reconcile(self.project)
         if self.history.push(self.project):
             if label:
                 self.history.labels[self.history.index] = label

@@ -110,6 +110,17 @@ class TranscriptPanel(QWidget):
         self.warning.setWordWrap(True)
         self.warning.setStyleSheet("color:#f5c36b")
         v.addWidget(self.warning)
+        actions = QHBoxLayout()
+        self.review = QPushButton("Review Changes")
+        self.review.clicked.connect(self.review_changes)
+        self.keep = QPushButton("Keep Current")
+        self.keep.clicked.connect(self.keep_current)
+        edit = QPushButton("Edit Word")
+        edit.clicked.connect(self.edit_word)
+        for button in (self.review, self.keep, edit):
+            actions.addWidget(button)
+        actions.addStretch()
+        v.addLayout(actions)
         v.addWidget(self.view, 1)
         bot = QHBoxLayout()
         self.info = QLabel("")
@@ -132,10 +143,16 @@ class TranscriptPanel(QWidget):
     # ------------------------------------------------ document
     def _signature(self):
         tr = self.s.project.transcript
-        return (id(self.s.project), len(tr), tuple((g["s"], g["e"], len(g["words"])) for g in tr))
+        return (id(self.s.project), len(tr), tuple((g["s"], g["e"], tuple(w[2] for w in g["words"])) for g in tr))
 
     def reload(self, force=False):
-        self.warning.setVisible(self.s.project.transcript_stale())
+        stale = self.s.project.transcript_stale()
+        for widget in (self.warning,self.review,self.keep):
+            widget.setVisible(stale)
+        self.btn_caps.setText("Rebuild from Captions" if self.s.project.transcript else "From Captions")
+        if stale:
+            a,b,reason = self.s.project.transcript_source.get("review",[0,self.s.project.duration(),"Timeline changed"])
+            self.warning.setText(f"{reason} • {fmt_tc(a,self.s.project.fps)} – {fmt_tc(b,self.s.project.fps)}")
         sig = self._signature()
         if sig == self._sig and not force:
             return
@@ -163,7 +180,7 @@ class TranscriptPanel(QWidget):
         for i, g in enumerate(tr):
             if i:
                 cur.insertText("\n\n", body)
-            cur.insertText(fmt_tc(g["s"], self.s.project.fps) + "\n", head)
+            cur.insertText(fmt_tc(g["s"], self.s.project.fps) + (" • Estimated" if g.get("estimated") else "") + "\n", head)
             for j, (s, e, w) in enumerate(g["words"]):
                 if j:
                     cur.insertText(" ", body)
@@ -238,6 +255,32 @@ class TranscriptPanel(QWidget):
         return ok
 
     # ------------------------------------------------ transcript sources
+    def review_changes(self):
+        a,b,_ = self.s.project.transcript_source.get("review",[0,self.s.project.duration(),""])
+        self.s.set_playhead(a)
+        hits = [i for i,(_,_,s,e) in enumerate(self.spans) if s<b and e>a]
+        if hits:
+            self.select_words(hits[0],hits[-1])
+
+    def keep_current(self):
+        pr = self.s.project
+        pr.mark_transcribed(pr.transcript_source.get("captions",False))
+        self.s.commit(audio=False)
+
+    def edit_word(self):
+        from PyQt6.QtWidgets import QInputDialog
+        pos = self.view.textCursor().selectionStart()
+        k = bisect.bisect_right(self._starts,pos)-1
+        if k<0 or pos>self.spans[k][1]:
+            self.s.message.emit("Select a word in the transcript.",3000)
+            return
+        tr = self.s.project.transcript
+        i,j,_,_,word = tx.flat(tr)[k]
+        value,ok = QInputDialog.getText(self,"Edit Word","Transcript only",text=word)
+        if ok and value.strip():
+            tr[i]["words"][j][2] = value.strip()
+            self.s.commit(audio=False)
+
     def from_captions(self):
         ids = {t.id for t in self.s.project.tracks_of("caption")}
         caps = [c for c in self.s.project.clips if c.track_id in ids]
