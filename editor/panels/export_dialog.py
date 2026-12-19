@@ -514,7 +514,8 @@ class ExportDialog(QDialog):
         g.addWidget(self.mrq, 0, 0)
         self.use_previews = QCheckBox("Use Previews")
         self.use_previews.setEnabled(False)
-        self.use_previews.setToolTip("AstroCut always renders export frames from the original media.")
+        cache = getattr(self.parent(), "previews", None)
+        self.preview_file = str(cache.location()) if cache else ""
         g.addWidget(self.use_previews, 0, 1)
         self.import_into = QCheckBox("Import into project")
         g.addWidget(self.import_into, 1, 0)
@@ -992,7 +993,8 @@ class ExportDialog(QDialog):
         mode = self.rate_mode.currentData()
         if hw and mode == "vbr2":
             mode = "vbr1"
-        st = {"out": self.out_path, "format": fmt, "size": self._size(), "fps": self._fps(), "range": self._range(),
+        st = {"preview_file": self.preview_file if self.use_previews.isChecked() and self.use_previews.isEnabled() else "",
+              "out": self.out_path, "format": fmt, "size": self._size(), "fps": self._fps(), "range": self._range(),
               "crf": 19, "preset": "medium", "hw": hw or "", "video": video, "audio": sound,
               "abitrate": self.abitrate.currentData(), "arate": self.arate.currentData(),
               "channels": self.channels.currentData(), "captions": self.captions.currentData(),
@@ -1511,6 +1513,10 @@ class ExportDialog(QDialog):
         W, H = st["size"]
         fps = exact_rate(st["fps"])
         clk = self.pr.clock
+        from ..export_previews import reason
+        why = reason(self.pr, st, (W,H))
+        self.use_previews.setEnabled(bool(self.preview_file and st.get("video") and not why))
+        self.use_previews.setToolTip(why or "Use matching full-size frames from Sequence > Render Export Previews.")
         self.out_link.setText(f'<a href="out" style="color:{BLUE}; text-decoration:none;">'
                               f'{os.path.basename(self.out_path)}</a>')
         self.out_link.setToolTip(self.out_path)

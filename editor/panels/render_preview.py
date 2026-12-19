@@ -76,7 +76,7 @@ class RenderDialog(QDialog):
         self.frames.setText(f"Rendering frame {done} of {total}")
         eta = elapsed_text((total - done) * elapsed / done) if done else "Calculating…"
         self.eta.setText(f"Estimated time left: {eta}")
-        w, h = size(job.project)
+        w, h = (job.project.width,job.project.height) if job.full else size(job.project)
         self.details.setText(f"{job.project.seq_name}    •    {w} × {h}    •    {job.project.rate:g} fps\n"
                              f"Lossless PNG    •    Elapsed: {elapsed_text(elapsed)}    •    "
                              f"{done / max(.001, elapsed):.1f} frames/sec")
@@ -90,7 +90,7 @@ class RenderDialog(QDialog):
             super().reject()
 
 
-def render_range(win, effects=False, selection=False):
+def render_range(win, effects=False, selection=False, full=False):
     if win.preview_job is not None:
         return
     win.stop()
@@ -98,11 +98,13 @@ def render_range(win, effects=False, selection=False):
     win.source.stop()
     cache = win.previews
     runs, a, b = cache.plan(effects, selection)
+    if full:
+        runs = [(a,b,None)]
     if b <= a:
         win.statusBar().showMessage("Select clips to render." if selection else "No frames in the render range.", 4000)
         return
     if runs:
-        job = PreviewJob(win.s.project, cache.path, runs)
+        job = PreviewJob(win.s.project, cache.path, runs, full=full)
         dialog = RenderDialog(win, job)
         win.preview_job = job
         job.start()
@@ -121,7 +123,7 @@ def render_range(win, effects=False, selection=False):
         win.statusBar().showMessage(f"Rendered {job.count} preview frames.", 3500)
     else:
         win.statusBar().showMessage("No video previews need rendering in this range.", 3500)
-    if win.play_after_render.isChecked():
+    if not full and win.play_after_render.isChecked():
         win.shuttle = 1.
         win.seek(a / win.s.project.clock.fps)
         win.preview_end = b / win.s.project.clock.fps

@@ -149,6 +149,7 @@ def connect(path):
     try:
         db.execute("PRAGMA auto_vacuum=FULL")
         db.execute("CREATE TABLE IF NOT EXISTS frames (n INTEGER PRIMARY KEY, signature TEXT, image BLOB)")
+        db.execute("CREATE TABLE IF NOT EXISTS export_frames (n INTEGER PRIMARY KEY, signature TEXT, image BLOB, checksum TEXT)")
         return db
     except sqlite3.Error:
         db.close()
@@ -354,6 +355,10 @@ class PreviewCache:
                 count = self.db.execute("DELETE FROM frames WHERE n >= ? AND n < ?", bounds(self.s.project)).rowcount
             else:
                 count = self.db.execute("DELETE FROM frames").rowcount
+            if marked:
+                count += self.db.execute("DELETE FROM export_frames WHERE n >= ? AND n < ?", bounds(self.s.project)).rowcount
+            else:
+                count += self.db.execute("DELETE FROM export_frames").rowcount
         self.refresh(True)
         return count
 
@@ -385,8 +390,9 @@ class PreviewCache:
 class PreviewJob(QThread):
     progress = pyqtSignal(int, int, float)
 
-    def __init__(self, project, path, runs):
+    def __init__(self, project, path, runs, full=False):
         super().__init__()
+        self.full = full
         self.project = Project.from_dict(project.to_dict())
         self.path, self.runs = path, runs
         self.total = sum(b - a for a, b, _ in runs)
@@ -396,12 +402,16 @@ class PreviewJob(QThread):
 
     def run(self):
         db = None
-        renderer = Renderer()
+        renderer = Renderer(export=self.full)
         started = time.monotonic()
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             db = connect(self.path)
             w, h = size(self.project)
+            if self.full:
+                from .export_previews import signature
+                w,h = self.project.width, self.project.height
+                export_key, files = signature(self.project)
             fps = self.project.clock.fps
             for part, (a, b, key) in enumerate(self.runs, 1):
                 for n in range(a, b):
@@ -415,7 +425,13 @@ class PreviewJob(QThread):
                     ok, png = cv2.imencode(".png", arr, [cv2.IMWRITE_PNG_COMPRESSION, 1])
                     if not ok:
                         raise OSError("Could not encode the preview frame.")
-                    db.execute("INSERT OR REPLACE INTO frames VALUES (?, ?, ?)", (n, key, png.tobytes()))
+                    if self.full:
+                        if any(stamp(p)!=old for p,old in files.items()):
+                            raise OSError("Sources changed during rendering.")
+                        db.execute("INSERT OR REPLACE INTO export_frames VALUES (?, ?, ?, ?)",
+                                   (n, export_key, png.tobytes(), hashlib.sha256(png).hexdigest()))
+                    else:
+                        db.execute("INSERT OR REPLACE INTO frames VALUES (?, ?, ?)", (n, key, png.tobytes()))
                     self.count += 1
                     if self.count % 12 == 0:
                         db.commit()

@@ -45,6 +45,8 @@ class FramePlan:
 
     def __init__(self, pr: Project, st: dict, W: int, H: int):
         self.pr, self.W, self.H = pr, W, H
+        from ..export_previews import Reader
+        self.cache = Reader(pr,st,(W,H)) if st.get("preview_file") else None
         self.crop = tuple(st.get("crop") or (0, 0, 0, 0))
         self.mode = st.get("scaling", "fit")
         if self.mode == "match":
@@ -67,6 +69,10 @@ class FramePlan:
     def picture(self, rend: Renderer, t: float) -> np.ndarray:
         """The output picture at sequence time t (BGRA, W×H). The plain case returns the renderer's canvas."""
         pr, W, H = self.pr, self.W, self.H
+        if self.cache and rend.export:
+            cached = self.cache.read(t)
+            if cached is not None:
+                return cached
         if self.direct:
             img, arr = rend.render(pr, t, W, H, transparent=self.transparent)
         else:
@@ -101,6 +107,7 @@ class ExportJob(QThread):
     def __init__(self, project_dict: dict, settings: dict):
         super().__init__()
         self.pd = project_dict
+        self.preview_report = ""
         self.st = settings
         self.cancelled = False
 
@@ -163,6 +170,8 @@ class ExportJob(QThread):
                 raise InterruptedError()
             pairs = [(tmp, final)] + ([(tmp_srt, es.sidecar_path(final))] if tmp_srt else [])
             dests = es.finalize(pairs, bool(st.get("replace")), srt=bool(tmp_srt))
+            if self.preview_report:
+                self.progress.emit(1., self.preview_report)
             self.done.emit(True, dests[0])
         except InterruptedError:
             self.done.emit(False, "Cancelled")
@@ -256,6 +265,8 @@ class ExportJob(QThread):
                 with open(err_path, "rb") as f:
                     err = f.read().decode("utf-8", "ignore")
                 raise RuntimeError("FFmpeg error:\n" + err[-1000:])
+        if plan.cache:
+            self.preview_report = plan.cache.summary()
 
 
 QC_COLORS = {"Pass": "#70cf97", "Warn": "#ffc361", "Fail": "#ff8585"}
@@ -470,7 +481,7 @@ class ExportQueue(QScrollArea):
                 qc.path = os.path.abspath(msg)
                 qc.settings["out"] = qc.path
                 bar.setValue(1000)
-                info.setText("✔ Done" + info_note)
+                info.setText("✔ Done" + info_note + (" · " + job.preview_report if job.preview_report else ""))
                 qc.show()
                 self.exported.emit(dict(settings))
                 if settings.get("qc", True) and not job.cancelled:

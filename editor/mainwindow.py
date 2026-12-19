@@ -1012,6 +1012,7 @@ class MainWindow(QMainWindow):
         for widget in (self.timeline_panel, self.timeline, self.program, self.program.view):
             widget.addAction(self.render_effects)
         act(m, "Render In to Out", lambda: render_range(self))
+        act(m, "Render Export Previews", lambda: render_range(self, full=True))
         act(m, "Render Selection", lambda: render_range(self, selection=True))
         act(m, "Delete Render Files", lambda: delete_previews(self))
         act(m, "Delete In to Out Render Files", lambda: delete_previews(self, marked=True))
