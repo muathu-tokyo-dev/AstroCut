@@ -14,15 +14,15 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (19/12/2026)
 
+**P-44** (`p44_test`). Captions bên trái, Caption Style bên phải, split/merge và ghi đè từng thuộc tính. Transcript cảnh báo khi nguồn thay đổi. Kiểm tra SRT tiếng Việt, ripple, Undo và track ẩn.
+
 **P-43** (`p43_test`). Chọn và kéo lớp trong Program, khóa, nhân bản, nhóm lồng, key riêng và ghim từng cạnh khung. Danh sách lồng chưa thu gọn. Test dùng logo hình học và chuột Qt.
 
 **P-42** (`p42_test`). Track Mixer > Routing có ba submix stereo, gửi pre/post, FX tuyến tính. Audio Follows Video tùy chọn trên cặp nest cùng mốc, tốc độ thường. Cắt trực tiếp nghe mix mới từ lần phát sau. Góc thiếu audio im lặng.
 
 **P-41** (`p41_test`). Audio Clip Mixer theo playhead, meter stereo live, Read/Base/Touch/Latch. Một lượt ghi một Undo. Kênh đã im hoàn toàn trong stem chỉ nghe lại sau khi render lại.
 
-**P-40** (`p40_test`). Edit Cameras trong menu cờ lê Program đổi thứ tự, tên và overlay. Phím số theo ô, giữ nguồn qua ID. Chưa đo bốn luồng 4K thật.
-
-**P-38–P-39** Razor/trim giữ key ngoài clip. Synchronize chạy nền, chọn kênh và đoạn tối đa 180 s, tốc độ thường. Chưa đối chiếu trực tiếp Premiere 15.x.
+**P-38–P-40** Razor/trim giữ key ngoài clip. Synchronize nền tối đa 180 s mỗi đoạn. Edit Cameras theo ID. Chưa đo trên Premiere 15.x hoặc bốn luồng 4K thật.
 
 **P-35–P-37** Timeline, phím theo focus và monitor. Thiếu bảng phím từng panel và tiếng shuttle nhanh/ngược. 1080p 60 s offscreen rớt 2/1791 frame, seek p95 ≈ 323 ms.
 
@@ -47,7 +47,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-43. Tiếp theo theo roadmap P33–P52 (`C:\Users\imhyu\Documents\Codex\2026-12-18\c-d-n-c-code-base\outputs\AstroCut-Roadmap-P33-P52.md`): P-44 Text, Captions và Track Style. Mỗi phần chạy test riêng và cả bộ, cập nhật tài liệu, commit và push.
+Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-44. Tiếp theo theo roadmap P33–P52 (`C:\Users\imhyu\Documents\Codex\2026-12-18\c-d-n-c-code-base\outputs\AstroCut-Roadmap-P33-P52.md`): P-45 Color và Scopes SDR. Mỗi phần chạy test riêng và cả bộ, cập nhật tài liệu, commit và push.
 
 **Còn mở của đợt C:** schema tham số đầy đủ (nhóm, điều kiện hiển thị, control chuyên biệt EQ/curve/LUT).
 
@@ -56,7 +56,7 @@ Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã tri
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 107 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 108 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

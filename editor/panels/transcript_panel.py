@@ -106,6 +106,10 @@ class TranscriptPanel(QWidget):
         self.view.selectionChanged.connect(self._on_selection)
         self.view.clicked.connect(self._on_click)
         self.view.deleteRequested.connect(lambda: self.cut(True))
+        self.warning = QLabel("Timeline changed or source unknown. Review the transcript before editing.")
+        self.warning.setWordWrap(True)
+        self.warning.setStyleSheet("color:#f5c36b")
+        v.addWidget(self.warning)
         v.addWidget(self.view, 1)
         bot = QHBoxLayout()
         self.info = QLabel("")
@@ -131,6 +135,7 @@ class TranscriptPanel(QWidget):
         return (id(self.s.project), len(tr), tuple((g["s"], g["e"], len(g["words"])) for g in tr))
 
     def reload(self, force=False):
+        self.warning.setVisible(self.s.project.transcript_stale())
         sig = self._signature()
         if sig == self._sig and not force:
             return
@@ -239,9 +244,10 @@ class TranscriptPanel(QWidget):
         if not caps:
             self.s.message.emit("There are no captions to build a transcript from.", 4000)
             return
-        self.set_transcript(tx.from_captions(caps))
+        self.set_transcript(tx.from_captions(caps), captions=True)
 
-    def set_transcript(self, segs: list):
+    def set_transcript(self, segs: list, captions=False):
+        self.s.project.mark_transcribed(captions)
         self.s.project.transcript = segs
         self.s.commit()
         self.reload(force=True)

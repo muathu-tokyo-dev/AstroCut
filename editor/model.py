@@ -546,6 +546,7 @@ class Track:
     send_db: float = -96.
     sends: dict = field(default_factory=dict)
     output_bus: str = ""
+    caption_style: dict = field(default_factory=dict)
     effects: list = field(default_factory=list)
     automation: dict = field(default_factory=dict)
     auto_mode: str = "read"
@@ -647,6 +648,7 @@ class Clip:
     eq: str = ""               # EQ preset (sound.EQ_PRESETS), "" = none
     # chữ
     graphic_layers: list = field(default_factory=list)
+    caption_overrides: list = field(default_factory=list)
     paragraph_width: float = 0.
     shape_points: list = field(default_factory=list)
     text: str = ""
@@ -1192,6 +1194,7 @@ class Project:
     patch_audio: str = ""
     # Text-Based Editing transcript (see transcript.py): [{"s", "e", "words": [[s, e, w], ...]}, ...]
     transcript: list = field(default_factory=list)
+    transcript_source: dict = field(default_factory=dict)
     # the sequence's Mix track (master) volume in dB, like Premiere's "Mix 0.0"; <= MIX_MIN_DB = silent
     submix_db: float = 0.
     submixes: dict = field(default_factory=dict)
@@ -1246,14 +1249,31 @@ class Project:
         self.patch_video = self.patch_audio = ""
         self.submix_db = 0.
         self.submixes = {}
+        self.transcript_source = {}
         self.master_volume = 0.0
         self.settings = {}
+
+    def transcript_signature(self, captions=False):
+        ids = {tr.id for tr in self.tracks if tr.kind == "caption"}
+        return sorted([[c.track_id, c.start, c.duration, c.in_point, c.speed, c.reverse,
+                        c.text if captions else c.path, c.enabled, c.seq_ref]
+                       for c in self.clips if (c.track_id in ids if captions else
+                                               c.kind in ("video", "audio", "nest"))])
+
+    def mark_transcribed(self, captions=False):
+        self.transcript_source = {"captions": captions, "signature": self.transcript_signature(captions)}
+
+    def transcript_stale(self):
+        src = self.transcript_source
+        return bool(self.transcript and (not src or
+                    src["signature"] != self.transcript_signature(src["captions"])))
 
     def _pack_active(self) -> dict:
         return {"width": self.width, "height": self.height, "fps": self.fps,
                 "tracks": [asdict(t) for t in self.tracks], "clips": [asdict(c) for c in self.clips],
                 "markers": _plain(self.markers), "in_point": self.in_point, "out_point": self.out_point,
                 "patch_video": self.patch_video, "patch_audio": self.patch_audio,
+                "transcript_source": _plain(self.transcript_source),
                 "transcript": _plain(self.transcript), "master_volume": self.master_volume, "submix_db": self.submix_db,
                 "submixes": _plain(self.submixes), "mix_keys": _plain(self.mix_keys), "settings": _plain(self.settings)}
 
@@ -1283,6 +1303,7 @@ class Project:
         self.patch_video = d.get("patch_video", "")
         self.patch_audio = d.get("patch_audio", "")
         self.transcript = cp(d.get("transcript", []))
+        self.transcript_source = cp(d.get("transcript_source", {}))
         self.submix_db = float(d.get("submix_db", 0.))
         self.submixes = cp(d.get("submixes", {}))
         if self.submixes:

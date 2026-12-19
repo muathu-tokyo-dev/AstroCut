@@ -441,6 +441,7 @@ class CaptionsPanel(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.itemChanged.connect(self._edited)
         self.table.currentCellChanged.connect(self._goto)
+        self.table.cellClicked.connect(self._goto)
         v.addWidget(self.table, 1)
         row = QHBoxLayout()
         b = QPushButton("+ Add Caption at Playhead")
@@ -451,8 +452,22 @@ class CaptionsPanel(QWidget):
         row.addWidget(b)
         row.addStretch(1)
         v.addLayout(row)
+        row = QHBoxLayout()
+        for title, fn in (("Split at Playhead", self.split), ("Merge Next", self.merge)):
+            button = QPushButton(title)
+            button.clicked.connect(fn)
+            row.addWidget(button)
+        v.addLayout(row)
+        self.style_panel = QWidget()
+        v = QVBoxLayout(self.style_panel)
+        self.target_label = QLabel("Select a caption")
+        v.addWidget(self.target_label)
+        self.scope = QComboBox()
+        self.scope.addItems(["Track Style", "Cue Override"])
+        self.scope.currentIndexChanged.connect(self.sync_style)
+        v.addWidget(self.scope)
         st = QHBoxLayout()
-        st.addWidget(QLabel("Style for all captions:"))
+        st.addWidget(QLabel("Font"))
         self.font = QFontComboBox()
         self.font.setCurrentFont(QFont("Arial"))
         self.font.setMinimumContentsLength(8)
@@ -470,6 +485,8 @@ class CaptionsPanel(QWidget):
         self.bg = QCheckBox("Background")
         self.bg.setChecked(True)
         st.addWidget(self.bg)
+        v.addLayout(st)
+        st = QHBoxLayout()
         self.ypos = QSpinBox()
         self.ypos.setRange(5, 95)
         self.ypos.setValue(88)
@@ -481,6 +498,12 @@ class CaptionsPanel(QWidget):
         b.clicked.connect(self.apply_style)
         st.addWidget(b)
         v.addLayout(st)
+        clear = QPushButton("Reset Cue to Track Style")
+        clear.clicked.connect(self.reset_cue)
+        v.addWidget(clear)
+        v.addStretch()
+        session.selectionChanged.connect(self.selection)
+        session.playheadChanged.connect(self.follow)
         for sig in (session.projectReset, session.structureChanged):
             sig.connect(self.reload)
         session.changed.connect(self._maybe_reload)
@@ -501,6 +524,7 @@ class CaptionsPanel(QWidget):
         caps = self.captions()
         self._count = sum(hash((c.id, round(c.start, 3), round(c.duration, 3), c.text)) for c in caps)
         self._lock = True
+        self._cues = caps
         self.table.setRowCount(len(caps))
         fps = self.s.project.fps
         for i, c in enumerate(caps):
@@ -509,6 +533,42 @@ class CaptionsPanel(QWidget):
                 it.setData(Qt.ItemDataRole.UserRole, c.id)
                 self.table.setItem(i, j, it)
         self._lock = False
+        self.table.resizeRowsToContents()
+        self.selection()
+
+    def current(self):
+        it = self.table.item(self.table.currentRow(), 0)
+        return self.s.project.clip(it.data(Qt.ItemDataRole.UserRole)) if it else None
+
+    def highlight(self, c):
+        if self._lock or self.table.state() == QAbstractItemView.State.EditingState:
+            return
+        self._lock = True
+        try:
+            row = next((i for i in range(self.table.rowCount()) if c and
+                        self.table.item(i, 0).data(Qt.ItemDataRole.UserRole) == c.id), -1)
+            if self.table.currentRow() != row:
+                self.table.setCurrentCell(row, 2)
+        finally:
+            self._lock = False
+
+    def selection(self):
+        c = self.s.primary()
+        if c and self.s.project.track(c.track_id) and self.s.project.track(c.track_id).kind == "caption":
+            self.highlight(c)
+        self.sync_style()
+
+    def follow(self, t):
+        if not self.isVisible() or self._lock:
+            return
+        c = self.current()
+        if c and c.start <= t < c.end:
+            return
+        active = next((x for x in self._cues if x.start <= t < x.end), None)
+        if active is None and c is None:
+            return
+        self.highlight(active)
+        self.sync_style()
 
     def _parse(self, s: str) -> float | None:
         try:
@@ -530,6 +590,9 @@ class CaptionsPanel(QWidget):
         c = self.s.project.clip(it.data(Qt.ItemDataRole.UserRole))
         if c is None:
             return
+        if self.s.track_locked(c.track_id):
+            self.reload()
+            return
         if it.column() == 2:
             c.text = it.text()
         else:
@@ -550,8 +613,8 @@ class CaptionsPanel(QWidget):
             return
         c = self.s.project.clip(it.data(Qt.ItemDataRole.UserRole))
         if c:
-            self.s.set_playhead(c.start + 0.01)
             self.s.select([c.id])
+            self.s.set_playhead(c.start)
 
     def caption_track(self):
         trs = self.s.project.tracks_of("caption")
@@ -562,22 +625,60 @@ class CaptionsPanel(QWidget):
         self.s.project.tracks.insert(0, t)
         return t
 
-    def new_caption(self, start, dur, text) -> Clip:
-        tr = self.caption_track()
-        return Clip("text", tr.id, start, dur, text=text, font_family=self.font.currentFont().family(),
-                    font_size=self.size.value(), color=self._color, bg_enabled=self.bg.isChecked(),
-                    pos_y=self.ypos.value() / 100, outline_width=0 if self.bg.isChecked() else 2.5)
+    def new_caption(self, start, dur, text, tr=None) -> Clip:
+        tr = tr or self.caption_track()
+        style = tr.caption_style or dict(font_family="Arial", font_size=52, color="#ffffff",
+                                         bg_enabled=True, pos_y=.88, outline_width=0.)
+        return Clip("text", tr.id, start, dur, text=text, **style)
+
+    def split(self):
+        from ..model import MIN_CLIP
+        c = self.current()
+        t = round(self.s.playhead*self.s.project.rate)/self.s.project.rate
+        if not c or self.s.track_locked(c.track_id) or not c.start+MIN_CLIP <= t <= c.end-MIN_CLIP:
+            self.s.message.emit("Place the playhead inside an unlocked caption.", 3000)
+            return
+        right = self.s._split_clip(c, t)
+        lines = c.text.splitlines()
+        if len(lines) > 1:
+            c.text, right.text = lines[0], "\n".join(lines[1:])
+        else:
+            words = c.text.split()
+            if len(words) > 1:
+                i = len(words)//2
+                c.text, right.text = " ".join(words[:i]), " ".join(words[i:])
+        self.s.select([right.id])
+        self.s.structure()
+
+    def merge(self):
+        c = self.current()
+        if not c or self.s.track_locked(c.track_id):
+            return
+        following = next((x for x in self.captions() if x.track_id == c.track_id and x.start > c.start), None)
+        if not following:
+            self.s.message.emit("No next caption on this track.", 3000)
+            return
+        if c.text != following.text:
+            c.text += "\n" + following.text
+        c.duration = max(c.end, following.end) - c.start
+        self.s.project.clips.remove(following)
+        self.s.select([c.id])
+        self.s.structure()
 
     def add(self):
         t = self.s.playhead
-        tr = self.caption_track()
+        current = self.current()
+        tr = self.s.project.track(current.track_id) if current else self.caption_track()
+        if self.s.track_locked(tr.id) or any(c.start <= t < c.end for c in self.s.project.clips_on(tr.id)):
+            self.s.message.emit("Caption track is locked or occupied.", 2500)
+            return
         if not self.s.project.is_free(tr.id, t, 2.0):
-            nxt = min((c.start for c in self.captions() if c.start > t), default=t + 2.0)
+            nxt = min((c.start for c in self.s.project.clips_on(tr.id) if c.start > t), default=t + 2.0)
             if nxt - t < 0.3:
                 self.s.message.emit("There is already a caption here.", 2500)
                 return
-        c = self.new_caption(t, 2.0, "Caption text")
-        nxt = min((x.start for x in self.captions() if x.start > t), default=None)
+        c = self.new_caption(t, 2.0, "Caption text", tr)
+        nxt = min((x.start for x in self.s.project.clips_on(tr.id) if x.start > t), default=None)
         if nxt is not None:
             c.duration = min(c.duration, nxt - t)
         self.s.project.clips.append(c)
@@ -587,14 +688,56 @@ class CaptionsPanel(QWidget):
     def remove(self):
         rows = sorted({i.row() for i in self.table.selectedItems()})
         ids = [self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) for r in rows]
-        self.s.delete(ids)
+        ids = [i for i in ids if not self.s.track_locked(self.s.project.clip(i).track_id)]
+        if ids:
+            self.s.delete(ids)
+
+    fields = ("font_family", "font_size", "color", "bg_enabled", "outline_width", "pos_y")
+
+    def sync_style(self, *_):
+        c = self.current()
+        self.style_panel.setEnabled(bool(c and not self.s.track_locked(c.track_id)))
+        if not c:
+            self.target_label.setText("Select a caption")
+            return
+        tr = self.s.project.track(c.track_id)
+        self.target_label.setText(tr.name + (" · Override" if c.caption_overrides else ""))
+        values = tr.caption_style if self.scope.currentIndex() == 0 else {}
+        self.font.setCurrentFont(QFont(values.get("font_family", c.font_family)))
+        self.size.setValue(round(values.get("font_size", c.font_size)))
+        self._color = values.get("color", c.color)
+        self.cbtn.repaint_color()
+        self.bg.setChecked(values.get("bg_enabled", c.bg_enabled))
+        self.ypos.setValue(round(values.get("pos_y", c.pos_y)*100))
 
     def apply_style(self):
-        for c in self.captions():
-            c.font_family = self.font.currentFont().family()
-            c.font_size = self.size.value()
-            c.color = self._color
-            c.bg_enabled = self.bg.isChecked()
-            c.outline_width = 0 if c.bg_enabled else 2.5
-            c.pos_y = self.ypos.value() / 100
+        c = self.current()
+        if not c or self.s.track_locked(c.track_id):
+            return
+        tr = self.s.project.track(c.track_id)
+        style = dict(font_family=self.font.currentFont().family(), font_size=self.size.value(),
+                     color=self._color, bg_enabled=self.bg.isChecked(),
+                     outline_width=0 if self.bg.isChecked() else 2.5, pos_y=self.ypos.value()/100)
+        if self.scope.currentIndex():
+            if not tr.caption_style:
+                tr.caption_style = {k:getattr(c, k) for k in self.fields}
+            c.caption_overrides = [k for k,v in style.items() if tr.caption_style[k] != v]
+            for k, v in style.items():
+                setattr(c, k, v)
+        else:
+            tr.caption_style = style
+            for cue in self.s.project.clips_on(tr.id):
+                for k, v in style.items():
+                    if k not in cue.caption_overrides:
+                        setattr(cue, k, v)
         self.s.commit()
+        self.sync_style()
+
+    def reset_cue(self):
+        c = self.current()
+        if c and not self.s.track_locked(c.track_id):
+            for k, v in self.s.project.track(c.track_id).caption_style.items():
+                setattr(c, k, v)
+            c.caption_overrides = []
+            self.s.commit()
+            self.sync_style()

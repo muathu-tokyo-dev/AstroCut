@@ -1505,7 +1505,7 @@ class Session(QObject):
         self._after_range_edit()
         return True
 
-    def extract(self) -> bool:
+    def extract(self, *, transcript_updated=False) -> bool:
         """Remove the In–Out range from targeted tracks and close the gap (sync-locked tracks follow)."""
         rng = self._io_range()
         if rng is None:
@@ -1523,6 +1523,8 @@ class Session(QObject):
                 c.start -= gap
         pr.in_point = pr.out_point = -1.0
         self.set_playhead(a)
+        if transcript_updated:
+            pr.mark_transcribed(pr.transcript_source.get("captions", False))
         self._after_range_edit()
         return True
 
@@ -1533,17 +1535,20 @@ class Session(QObject):
         pr = self.project
         if b - a <= 1e-4:
             return False
+        synced = bool(pr.transcript) and not pr.transcript_stale()
         old = (pr.transcript, pr.in_point, pr.out_point)
         pr.in_point, pr.out_point = a, b
         pr.transcript = tx.cut(pr.transcript, a, b, ripple)
         if ripple:
-            if not self.extract():
+            if not self.extract(transcript_updated=synced):
                 pr.transcript, pr.in_point, pr.out_point = old
                 return False
             return True
         for tr in [t for t in pr.tracks if t.targeted and not t.locked]:      # Lift, one undo step
             self.clear_range(tr.id, a, b)
         pr.in_point = pr.out_point = -1.0
+        if synced:
+            pr.mark_transcribed(pr.transcript_source.get("captions", False))
         self._after_range_edit()
         return True
 

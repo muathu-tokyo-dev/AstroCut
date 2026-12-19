@@ -255,6 +255,7 @@ class MainWindow(QMainWindow):
             ("essential_sound", "Sound", self.essential_sound), ("mixer", "Audio Track Mixer", self.mixer),
             ("clip_mixer", "Audio Clip Mixer", self.clip_mixer),
             ("graphics", "Graphics", self.graphics_panel), ("captions", "Captions", self.captions),
+            ("caption_style", "Caption Style", self.captions.style_panel),
             ("text", "Text", self.text_panel), ("markers", "Markers", self.markers_panel),
             ("history", "History", self.history_panel), ("info", "Info", self.info_panel),
             ("queue", "Export Queue", self.queue),
@@ -479,10 +480,12 @@ class MainWindow(QMainWindow):
             tab("captions", "text")
             D["captions"].raise_()
             put(R, "program")
-            tab("program", "graphics")
-            D["program"].raise_()
+            split("program", "caption_style", H)
+            tab("caption_style", "graphics")
+            D["caption_style"].raise_()
             put(B, "timeline")
-            self.resizeDocks([D["captions"], D["program"]], [int(W * 0.4), int(W * 0.6)], H)
+            self.resizeDocks([D["captions"], D["program"], D["caption_style"]],
+                             [int(W * .28), int(W * .5), int(W * .22)], H)
             self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.6), int(Hh * 0.4)], V)
         if name in self.custom_names():
             geometry = self.settings.value("windowGeometry/"+name)
@@ -3007,7 +3010,7 @@ class MainWindow(QMainWindow):
         n = 0
         for a, b, body, *_ in subs:
             if b - a >= MIN_CLIP and body.strip():
-                c = self.captions.new_caption(a, b - a, body.strip())
+                c = self.captions.new_caption(a, b - a, body.strip(), tr)
                 c.track_id = tr.id
                 pr.clips.append(c)
                 n += 1
@@ -3016,7 +3019,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Added {n} captions to track {tr.name}", 5000)
 
     def export_srt(self, p: str = ""):
-        caps = self.captions.captions()
+        caps = [c for c in self.captions.captions()
+                if c.enabled and not self.s.project.track(c.track_id).hidden]
         if not caps:
             QMessageBox.information(self, "Captions", "There are no captions on the caption track.")
             return
@@ -3099,6 +3103,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("No speech was detected.", 5000)
             return
         self.s.project.transcript = tx.from_segments(subs)
+        self.s.project.mark_transcribed()
         if getattr(self, "_stt_target", "captions") == "text":
             self.s.commit()
             self.text_panel.reload(force=True)
