@@ -57,9 +57,21 @@ def similarity(first, current, box):
         return scale, float(np.degrees(np.arctan2(b,a)))
 
 
-def track(path: str, t_from: float, t_to: float, box: tuple, progress=None) -> list[tuple]:
+def _backward(cap, start, count, cancelled):
+    """Decode a bounded chunk at a time instead of retaining the whole clip."""
+    while count and not cancelled():
+        size = min(count, 48)
+        cap.set(cv2.CAP_PROP_POS_FRAMES, start + count - size)
+        chunk = list(_frames(cap, size))
+        if len(chunk) != size:
+            return
+        yield from reversed(chunk)
+        count -= size
+
+
+def track(path: str, t_from: float, t_to: float, box: tuple, progress=None, cancelled=lambda: False, lost=None) -> list[tuple]:
     """[(source time, cx, cy), ...] from t_from (the given box) to t_to, one per source frame.
-    t_to < t_from tracks backward (the frames are read forward once, then walked in reverse)."""
+    t_to < t_from tracks backward (bounded reverse chunks)."""
     cap = cv2.VideoCapture(path)
     if not cap.isOpened():
         return []
@@ -69,14 +81,16 @@ def track(path: str, t_from: float, t_to: float, box: tuple, progress=None) -> l
     cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, t_to if back else t_from) * 1000)
     frames = _frames(cap, n)
     if back:
-        frames = list(frames)[::-1]
-        n = len(frames)
+        frames = _backward(cap, max(0, round(t_to*fps)), n, cancelled)
     step = -1.0 / fps if back else 1.0 / fps
     cx, cy, bw, bh = box
     tmpl = None
     pose = (1.,0.)
     out = []
     for i, g in enumerate(frames):
+        if cancelled():
+            out.clear()
+            break
         H, W = g.shape
         tw, th = max(8, int(bw * W)), max(8, int(bh * H))
         if tmpl is None:
@@ -91,15 +105,20 @@ def track(path: str, t_from: float, t_to: float, box: tuple, progress=None) -> l
             sx1 = int(min(W, cx * W + tw / 2 + mx))
             sy1 = int(min(H, cy * H + th / 2 + my))
             win = g[sy0:sy1, sx0:sx1].astype(np.float32)
-            if win.shape[0] >= tmpl.shape[0] and win.shape[1] >= tmpl.shape[1]:
+            score = 0.
+            if tmpl.std() >= 1 and win.shape[0] >= tmpl.shape[0] and win.shape[1] >= tmpl.shape[1]:
                 res = cv2.matchTemplate(win, tmpl, cv2.TM_CCOEFF_NORMED)
                 _, score, _, loc = cv2.minMaxLoc(res)
-                if score > 0.3:
+                if score >= .5:
                     nx, ny = sx0 + loc[0], sy0 + loc[1]
                     cx, cy = (nx + tmpl.shape[1] / 2) / W, (ny + tmpl.shape[0] / 2) / H
                     cur = g[ny:ny + tmpl.shape[0], nx:nx + tmpl.shape[1]].astype(np.float32)
                     if cur.shape == tmpl.shape:
                         tmpl = tmpl * 0.85 + cur * 0.15
+            if not score >= .5:
+                if lost:
+                    lost(t_from + i * step, score)
+                break
         if i:
             pose = similarity(first,g,box) or pose
         out.append((round(t_from + i * step, 4), round(cx, 5), round(cy, 5), *pose))

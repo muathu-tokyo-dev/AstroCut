@@ -1667,6 +1667,25 @@ class EffectControls(QWidget):
             # the clip's sound: an audio clip, or the audio linked to a video clip (Premiere shows both)
             pre = "" if aud is c else "@a:"
             band("Audio")
+            from ..sound import EQ_PRESETS
+            eq_grid = section("Essential Sound EQ")
+            eq = QComboBox()
+            eq.setObjectName("ClipEQ")
+            eq.addItem("Off", "")
+            for key, (label, _) in EQ_PRESETS.items():
+                if key:
+                    eq.addItem(label, key)
+            eq.setCurrentIndex(max(0, eq.findData(aud.eq)))
+            eq.setEnabled(bool(aud.role))
+            eq.setToolTip("Assign an audio type in Essential Sound to activate EQ.")
+
+            def change_eq():
+                aud.eq = eq.currentData()
+                self.s.commit()
+
+            eq.currentIndexChanged.connect(change_eq)
+            eq_grid.addWidget(QLabel("Preset" if aud.role else "Set audio type first"), 0, 1)
+            eq_grid.addWidget(eq, 0, 2, 1, 2)
             reset_vol = lambda: self._reset_attrs(("volume",), clip=aud)
             g = section("Volume", reset=reset_vol, menu=self._menu_intrinsic("volume", "Volume", reset_vol))
             self._row(g, 0, "Level", pre + "volume", 0, 400, 1, 1, factor=100, suffix=" %")
@@ -1766,7 +1785,60 @@ class EffectControls(QWidget):
         hdr.installEventFilter(filt)
         row = 0
         for p in d["params"]:
-            if p["kind"] == "num":
+            if p.get("visible_if") and not e["params"].get(p["visible_if"]):
+                continue
+            if p.get("group"):
+                title = QLabel(p["group"])
+                title.setObjectName("Dim")
+                g.addWidget(title, row, 1, 1, 3)
+                row += 1
+            if p["kind"] == "curve":
+                if p["key"] != "curve_master":
+                    continue
+                from .color_widgets import CurveEditor
+                curve = CurveEditor()
+                channels = QComboBox()
+                points = {}
+                for spec in d["params"]:
+                    if spec["kind"] == "curve":
+                        ch = spec["key"].removeprefix("curve_")
+                        channels.addItem(spec["label"], ch)
+                        points[ch] = e["params"].get(spec["key"])
+                curve.set_curves(points)
+                channels.currentIndexChanged.connect(lambda _: curve.set_channel(channels.currentData()))
+
+                def update_curve(channel, value):
+                    e["params"]["curve_" + channel] = value
+                    self.s.live()
+
+                curve.edited.connect(update_curve)
+                curve.finished.connect(lambda: self.s.commit(audio=False))
+                g.addWidget(channels, row, 1, 1, 3)
+                row += 1
+                g.addWidget(curve, row, 1, 1, 3)
+            elif p["kind"] == "lut":
+                from PyQt6.QtWidgets import QFileDialog, QMessageBox
+                import os
+                path = e["params"].get("lut", "")
+                pick = QPushButton(os.path.basename(path) or p["label"])
+                pick.setToolTip(path or "Select a .cube file")
+
+                def browse():
+                    from ..color import load_cube
+                    filename, _ = QFileDialog.getOpenFileName(self, "Load LUT", "", "Cube LUT (*.cube)")
+                    if filename:
+                        if load_cube(filename) is None:
+                            QMessageBox.warning(self, "Load LUT", "Cannot read this cube.")
+                        else:
+                            self.fx_set(fid, "lut", filename)
+
+                pick.clicked.connect(browse)
+                remove = QPushButton("Clear")
+                remove.setEnabled(bool(path))
+                remove.clicked.connect(lambda: self.fx_set(fid, "lut", ""))
+                g.addWidget(pick, row, 1, 1, 2)
+                g.addWidget(remove, row, 3)
+            elif p["kind"] == "num":
                 self._row(g, row, p["label"], fx_attr(e, p["key"]), p["lo"], p["hi"], p["step"], p["dec"],
                           suffix=p["suffix"])
             elif p["kind"] == "bool":

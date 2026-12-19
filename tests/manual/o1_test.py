@@ -69,7 +69,18 @@ w.save_project()
 check(os.path.isfile(proj), "saved")
 check(not s.offline, "nothing offline at first")
 
+def wait_for_assets(*paths):
+    # Windows does not allow a move while a relink thumbnail or audio reader is open.
+    from PyQt6.QtTest import QTest
+    for _ in range(500):
+        if all(p in w.assets.thumbs and p in w.assets.waves for p in paths):
+            return
+        QTest.qWait(20)
+    raise AssertionError(f"Media readers did not finish for {paths}")
+
+
 # ---------------------------------------------------------------- moved / deleted while closed
+wait_for_assets(A, B)
 w.renderer.close_idle(-1)       # what the 2 s timer does after 10 s: no file stays locked
 moved_dir = os.path.join(root, "elsewhere", "deep")
 os.makedirs(moved_dir)
@@ -209,6 +220,7 @@ check(A2 in pr().media, "relinked path saved")
 # ---------------------------------------------------------------- found next to the project + Locate auto
 os.makedirs(os.path.join(root, "moved here"))
 B2 = os.path.join(root, "moved here", "clip_b.mp4")
+wait_for_assets(A2, B)
 w.renderer.close_idle(-1)
 shutil.move(B, B2)
 A3dir = os.path.normpath(os.path.join(scratch, "o1 other"))
@@ -231,6 +243,7 @@ check(d.result() == 1 or not d.isVisible(), "dialog done when nothing is missing
 s.place_media(B2, 40.0)
 s.structure()
 w.save_project()
+wait_for_assets(A3, B2)
 w.renderer.close_idle(-1)
 for p in (A3, B2):
     shutil.move(p, os.path.join(A3dir, "x_" + os.path.basename(p)))
@@ -248,6 +261,7 @@ check(not s.offline, "locating A relinked B automatically (same folder)")
 # ---------------------------------------------------------------- deleted / moved while open
 Bnow = os.path.join(A3dir, "both", "clip_b.mp4")
 pump()
+wait_for_assets(Bnow)
 w.renderer.close_idle(-1)
 shutil.move(Bnow, Bnow + ".bak")
 w.poll_offline()

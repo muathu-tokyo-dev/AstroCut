@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (110 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (111 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -81,6 +81,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p44 | SRT tiếng Việt nhiều dòng, tách gộp, hai track, kế thừa và override, ripple, cảnh báo transcript, ẩn/disable, round trip. |
 | | p45 | Năm đường, màu sát 0°, xám, lấy mẫu 3 điểm, Reset/Bypass, so pixel xuất và đo chi phí All Scopes. |
 | | p46 | Trùng tên, mismatch, Undo/Redo, marker, key trong nest, cảnh báo proxy, thay video và waveform thật |
+| | p47 | Che khuất 8 frame, Cancel, sửa rồi track hai chiều, EQ, ẩn key, lưu và áp preset, so pixel |
 | | p36 | Monitor: Playback / Paused Resolution riêng (dừng thì vẽ lại theo Paused, nhớ qua lần mở), chỉ báo dropped frames (đếm, vàng, tooltip, click/lần phát sau reset; Source cũng có), rulers + guides (kéo từ ruler, di chuyển, kéo ra ngoài để xóa, Lock, Clear, Undo/Redo, không có trong ảnh render), đổi resolution/proxy giữ playhead và timecode. Đo tay: `tests/manual/bench_playback.py <repo> <scratch> [giây]` (không nằm trong run_all) |
 | | p35 | Phím theo panel: Ctrl+C/V tới Project / Effect Controls / Timeline theo focus, đổi tên bin và sửa caption thì Space/Delete chỉ gõ chữ, Shift+1..7, ` phóng to, J/K/L (K giữ + chạm L/J = 1 frame, K + L/J giữ = phát chậm, thả phím hoặc mất focus thì dừng, không auto-repeat), Keyboard Shortcuts: Reassign + Undo |
 | | p34 | Bố cục Editing: nút » và tooltip cho nhóm tab chật, lăn chuột đổi panel, thay đổi workspace được giữ khi chuyển/mở lại đến khi Reset to Saved Layout (Alt+Shift+0), rút/đổi màn hình đưa panel nổi và cửa sổ về vùng nhìn thấy, 1366×768 và 1920×1080 ở 100/125/150 % (màn hình ảo offscreen `configfile`) |

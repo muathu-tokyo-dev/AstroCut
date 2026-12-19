@@ -206,6 +206,15 @@ _INFO = {
     "luma_key": ("Makes dark (or bright) areas transparent by brightness.",
                  ("luminance", "brightness", "black", "white", "transparent", "keying")),
 }
+EFFECT_DEFS["curve_lut"] = {
+    "name": "RGB Curves & LUT", "cat": "Color Correction",
+    "params": [
+        {"key": "lut", "label": "Load LUT…", "kind": "lut", "default": "", "group": "Input LUT"},
+        dict(_num("lut_intensity", "Intensity", 0, 100, 100., 1, 1, " %"), visible_if="lut"),
+        {"key": "curve_master", "label": "Master", "kind": "curve", "default": None, "group": "RGB Curves"},
+        *({"key": "curve_" + channel, "label": channel.title(), "kind": "curve", "default": None}
+          for channel in ("red", "green", "blue"))]}
+_INFO["curve_lut"] = ("Apply a .cube LUT followed by master and channel curves.", ("grade", "color"))
 for _k, _d in EFFECT_DEFS.items():
     _d.setdefault("version", 1)
     _d["desc"], _d["keywords"] = _INFO.get(_k, ("", ()))
@@ -760,7 +769,16 @@ def warp_stabilize(a, clip, e: dict, tk: float):
     return cv2.warpAffine(a, m, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
 
 
-PROCESS = {"gaussian_blur": gaussian_blur, "sharpen": sharpen, "crop": crop, "mirror": mirror,
+def curve_lut(a, p, k):
+    from .color import apply_lumetri, is_identity
+    if is_identity(p):
+        return a
+    rgb, alpha = _unpremul(a)
+    result = apply_lumetri((rgb + .5).astype(np.uint8), p)
+    return _premul(result, alpha)
+
+
+PROCESS = {"curve_lut": curve_lut, "gaussian_blur": gaussian_blur, "sharpen": sharpen, "crop": crop, "mirror": mirror,
            "lens_distortion": lens_distortion, "black_white": black_white, "tint": tint,
            "transform": transform, "ultra_key": ultra_key, "warp_stabilizer": lambda a, p, k: a, "brightness_contrast": brightness_contrast, "invert": invert,
            "mosaic": mosaic, "posterize": posterize, "find_edges": find_edges, "noise": noise,
