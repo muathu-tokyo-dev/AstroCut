@@ -51,11 +51,11 @@ def clip_key(pr, c, files, seen):
             state.setdefault("dependencies", {})[path] = files[path]
     media = pr.media.get(c.path)
     if media:
-        state["source"] = media.width, media.height, media.fps, media.duration, media.offline, media.field_mode, media.native_fps
+        state["source"] = media.width, media.height, media.fps, media.duration, media.offline, media.field_mode, media.native_fps, media.video_format
     if c.kind == "nest" and c.seq_ref not in seen:
         sub = pr.nest_project(c)
         if sub:
-            state["child"] = (sub.width, sub.height, sub.rate, [
+            state["child"] = (sub.width, sub.height, sub.rate, sub.settings, [
                 (asdict(x), clip_key(sub, x, files, seen | {c.seq_ref}))
                 for tr in sub.visual_tracks_bottom_up() if not tr.hidden
                 for x in sub.clips_on(tr.id) if x.enabled])
@@ -86,7 +86,7 @@ def spans(pr, files=None):
     items = []
     base = (pr.width, pr.height, pr.clock.fps, size(pr),
             {k: v for k, v in pr.settings.items() if k.startswith(("preview_", "max_"))
-             or k in ("linear_color", "color_space", "fields", "par")})
+             or k in ("linear_color", "color_space", "fields", "par", "sdr709")})
     for tr in pr.visual_tracks_bottom_up():
         if tr.hidden:
             continue

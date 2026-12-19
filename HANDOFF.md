@@ -14,6 +14,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (19/12/2026)
 
+**P-51** (`p51_test`). Sequence Settings bật xử lý SDR Rec.709, PAR và field. Nguồn giả lập đạt, chưa xác minh màn hình thật.
+
 **P-49** (`p49_test`). Export EDL một track hình, báo tương thích trước. Đã đọc lại CMX giả lập, chưa nhập vào NLE thật.
 
 **P-50** (`p50_test`). Ba dự án tổng hợp đạt QC trước và sau chuyển thư mục cùng máy. 19 frame khớp. Benchmark 1080p 60 s rớt 0/1785, p95 Full 343,5 ms, không đo được A/V.
@@ -22,9 +24,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 **P-47** (`p47_test`). Effect Controls có EQ theo audio type và RGB Curves & LUT. Tracking hai hướng dừng khi mất dấu, có Cancel. Track trước khi reverse hoặc remap.
 
-**P-44–P-46** Caption Style, curve và scope SDR. Offline File, ghép proxy/nguồn theo cặp. Link Media bỏ qua tên trùng. Thử thay file cùng đường dẫn.
-
-**P-41–P-43** Clip Mixer, Touch/Latch và ba submix stereo. Stem im hẳn cần render lại. Audio Follows Video cho cặp nest cùng mốc tốc độ thường, cắt trực tiếp nghe lần phát sau. Graphics có nhóm lồng chưa thu gọn.
+**P-41–P-46** Mixer, Touch/Latch, submix stereo, Audio Follows Video tốc độ thường, nhóm Graphics, Caption Style, curve và scope SDR, Offline File và ghép proxy. Link Media bỏ qua tên trùng.
 
 **P-38–P-40** Razor/trim giữ key ngoài clip. Synchronize nền tối đa 180 s mỗi đoạn. Edit Cameras theo ID. Chưa đo trên Premiere 15.x hoặc bốn luồng 4K thật.
 
@@ -43,14 +43,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi đã hoàn tất đến P-50 trong phạm vi thử nghiệm. Tiếp P-51 SDR và P-52 audio. Người dùng mở lại P-49/51/52 với dữ liệu giả lập, nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P53-P68.md.
+Hàng đợi đã hoàn tất đến P-51 trong phạm vi thử nghiệm. Tiếp P-52 giả lập 5.1. Người dùng mở lại P-49/51/52 với dữ liệu giả lập, nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P53-P68.md.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 114 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 115 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

@@ -32,6 +32,11 @@ def preflight(pr):
             if c.path and not c.path.startswith("syn:"):
                 if not os.path.isfile(c.path) or getattr(p.media.get(c.path),"offline",False):
                     bad.add(("Media Offline" if p is pr else "Nested media offline")+" · "+c.name)
+            from ..video_format import enabled
+            if enabled(p) and c.path in p.media:
+                tags = p.media[c.path].video_format
+                if tags.get("color_transfer") in ("smpte2084","arib-std-b67") or tags.get("color_primaries") == "bt2020":
+                    bad.add("HDR / wide gamut not converted to Rec. 709 · "+c.name)
             lut=c.lumetri.get("lut")
             if lut and not os.path.isfile(lut):
                 bad.add("Missing LUT · "+str(lut))

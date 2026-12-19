@@ -236,6 +236,9 @@ def source_plan(data, files, handles):
             reason = "Unused or unsupported format"
         elif m.get("proxy") or m.get("native_fps") or m.get("vcodec") in ("prores","qtrle","png","vp9"):
             reason = "Proxy, interpreted rate or protected codec"
+        elif (m.get("video_format",{}).get("sample_aspect_ratio","1:1") not in ("1:1","0:1") or
+              m.get("video_format",{}).get("field_order") in ("tt","bb","tb","bt")):
+            reason = "Anamorphic or interlaced source"
         elif rel in protected:
             reason = "Nested sequence or multicamera"
         elif (m.get("markers") or m.get("poster", -1) >= 0 or

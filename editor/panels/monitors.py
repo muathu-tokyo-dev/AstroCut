@@ -467,10 +467,14 @@ class SourceMonitor(QWidget):
         self.view.pan = QPointF(0, 0)
         self.drag_v.setEnabled(m.kind in ("video", "image"))
         self.drag_a.setEnabled(bool(m.has_audio))
+        from .. import video_format as vf
+        self.managed = hasattr(self,"project_provider") and vf.enabled(self.project_provider())
         self.view.aspect = (m.width / m.height) if m.width and m.height else 16 / 9
+        if self.managed:
+            self.view.aspect *= vf.source_par(m)
         if m.kind == "video":
             try:
-                self.reader = CvReader(m.path, m.fps, 1280)
+                self.reader = vf.reader(m) if self.managed else CvReader(m.path, m.fps, 1280)
             except Exception:
                 self.reader = PipeReader(m.path, m.width, m.height, m.fps, 1280)
             self._proxy_timer.start()
@@ -540,7 +544,7 @@ class SourceMonitor(QWidget):
                      and abs(self.t - self._shown_t) * fps > 1.5)
             self._shown_at, self._shown_t = now, self.t
             r = self.reader
-            if scrub:
+            if scrub and not self.managed:
                 r = self._proxy_reader() or self.reader
                 self._settle.start()
             self.scrubbing = r is not self.reader

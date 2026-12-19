@@ -71,7 +71,7 @@ def apply_links(s, plan, proxy):
             s._relinks[path] = old
         m.offline = False
         for field in ("duration", "width", "height", "fps", "has_audio", "audio_streams",
-                      "channels", "sample_rate", "vcodec", "acodec", "timecode"):
+                      "channels", "sample_rate", "vcodec", "acodec", "timecode", "video_format"):
             setattr(m, field, getattr(info, field))
     before = set(s.offline)
     s.check_offline()

@@ -513,6 +513,7 @@ class MediaInfo:
     channels_mode: str = "Stereo"
     native_fps: float = 0.
     field_mode: str = "None"
+    video_format: dict = field(default_factory=dict)
 
     @property
     def name(self) -> str:

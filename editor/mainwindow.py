@@ -220,6 +220,7 @@ class MainWindow(QMainWindow):
         self.bin_panels = []
         s.projectOpened.connect(self._clear_bin_panels)
         self.source = SourceMonitor(self.assets)
+        self.source.project_provider = lambda: self.s.project
         self.source.starting.connect(self.stop)
         self.source.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.program = ProgramMonitor(s, self)
@@ -1256,7 +1257,8 @@ class MainWindow(QMainWindow):
         self._sync_timecode()
         self.stop()
         pr = self.s.project
-        self.program.view.aspect = pr.width / pr.height
+        from .video_format import par
+        self.program.view.aspect = pr.width * float(par(pr)) / pr.height
         self.timeline.update_height()
         self.timeline_panel.sync_scroll()
         if self.s.restoring:     # undo / redo: keep the open decoders and the timeline view as they are

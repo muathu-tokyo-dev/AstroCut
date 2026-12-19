@@ -257,7 +257,7 @@ class Session(QObject):
                 m.path = new
                 m.offline = False
                 if info is not None:
-                    for k in ("duration", "width", "height", "fps", "has_audio", "audio_streams"):
+                    for k in ("duration", "width", "height", "fps", "has_audio", "audio_streams", "video_format"):
                         setattr(m, k, getattr(info, k))
                 if m.proxy and not os.path.isfile(m.proxy):
                     m.proxy = ""
@@ -380,7 +380,7 @@ class Session(QObject):
         else:
             m.path = new
             if info is not None:
-                for k in ("duration", "width", "height", "fps", "has_audio", "audio_streams"):
+                for k in ("duration", "width", "height", "fps", "has_audio", "audio_streams", "video_format"):
                     setattr(m, k, getattr(info, k))
             m.proxy = ""                 # the proxy was made from the old file
             m.poster = -1.0

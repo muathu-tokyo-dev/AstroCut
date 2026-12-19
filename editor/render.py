@@ -131,6 +131,7 @@ class PipeReader:
         sc = min(1.0, (max_w or w) / max(1, w))
         self.w = max(2, int(w * sc) // 2 * 2)
         self.h = max(2, int(h * sc) // 2 * 2)
+        self.filters = None
         self.rate = rate or 30.0
         self.proc = None
         self.t0 = 0.0
@@ -145,7 +146,7 @@ class PipeReader:
             [fu.FFMPEG, "-v", "error", *self.hw, "-ss", f"{self.t0:.4f}", "-i", self.path, "-an", "-sn",
              # GPU frames arrive as NV12: repack to yuv420p first (lossless) so the colour conversion and the
              # picture are the same as the CPU decoder's
-             "-vf", ("format=yuv420p," if self.hw else "") + f"fps={self.rate},scale={self.w}:{self.h}",
+             "-vf", self.filters or ("format=yuv420p," if self.hw else "") + f"fps={self.rate},scale={self.w}:{self.h}",
              "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
             max(8 << 20, 3 * size), stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
         self.cur = -1
@@ -752,7 +753,11 @@ class Renderer:
             sp = self.seek_proxies[clip.path]
             if os.path.exists(sp):
                 path = sp
+        from . import video_format as vf
+        managed = m is not None and vf.enabled(project)
         key = clip.id if self.export else (path if not slot else f"{path}#{slot}")
+        if managed:
+            key = f"sdr:{clip.path}:{slot}:{clip.id}:{m.field_mode}:{m.video_format}"
         self._used[key] = time.monotonic()
         r = self.readers.get(key)
         if r is not None:
@@ -760,14 +765,16 @@ class Renderer:
             return r
         fps = m.fps if m else 30.0
         w, h = (m.width, m.height) if m else (1280, 720)
-        if clip.reverse and clip.hold < 0:      # backwards: its own chunked reader (per clip)
+        if managed:
+            r = vf.reader(m)
+        elif clip.reverse and clip.hold < 0:      # backwards: its own chunked reader (per clip)
             key = f"rev:{clip.id}"
             r = self.readers.get(key)
             if r is None:
                 r = self.readers[key] = ReverseReader(path, w, h, fps, None if self.export else PREVIEW_DECODE_W)
             self._used[key] = time.monotonic()
             return r
-        if self.export:      # decoded at the size it is shown at (a picture-in-picture needs far fewer pixels)
+        elif self.export:      # decoded at the size it is shown at (a picture-in-picture needs far fewer pixels)
             r = PipeReader(path, w, h, project.fps * clip.speed, self._shown_width(project, clip, w, h),
                            export_hw(m))
         else:
@@ -908,6 +915,9 @@ class Renderer:
             return min(W / img.width(), H / img.height())
         m = project.media.get(c.path)
         src_w = m.width if m and m.width else img.width()
+        if m and project.settings.get("sdr709"):
+            from .video_format import source_par, par
+            src_w *= source_par(m)/float(par(project))
         return (W / max(1, project.width)) * (src_w / img.width())
 
     def _interpolated(self, project: Project, c: Clip, st: float, frame):
@@ -945,7 +955,9 @@ class Renderer:
     def source_time(self, project: Project, clip: Clip, t: float) -> float:
         src = clip.src_time(t)
         m = project.media.get(clip.path)
-        hi = (m.duration - 1.0 / max(1.0, m.fps)) if m and m.duration > 0 else src
+        from .video_format import enabled, fields
+        multiplier = 2 if m and enabled(project) and fields(m) else 1
+        hi = (m.duration - 1.0 / max(1.0, m.fps * multiplier)) if m and m.duration > 0 else src
         return max(0.0, min(src, hi)) * (m.fps / m.native_fps if m and m.native_fps else 1.)
 
     # ------------------------------------------------ dựng khung hình
@@ -964,6 +976,19 @@ class Renderer:
 
     def render(self, project: Project, t: float, W: int, H: int,
                transparent: bool = False) -> tuple[QImage, np.ndarray]:
+        from .video_format import par
+        raster = max(2, round(W * par(project)))
+        image, array = self._render_raster(project, t, raster, H, transparent)
+        if raster == W:
+            return image, array
+        image = image.scaled(W, H, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        for polygon in self.boxes.values():
+            for i in range(len(polygon)):
+                pt = polygon[i]
+                polygon[i] = QPointF(pt.x()*W/raster, pt.y())
+        return image, image_view(image)
+
+    def _render_raster(self, project, t, W, H, transparent):
         self.boxes = {}
         if not self._depth:
             self._out = (W, H)
@@ -1111,6 +1136,8 @@ class Renderer:
             m = project.media.get(c.path)
             if m is None or m.width <= 0 or m.height <= 0:
                 return False
+            if project.settings.get("sdr709"):
+                return False
             return abs(m.width / m.height - project.width / max(1, project.height)) < 0.005
         return True
 
@@ -1126,7 +1153,7 @@ class Renderer:
             slot = slots.get(c.path, 0)
             slots[c.path] = slot + 1
             st = self.source_time(project, c, t)
-            if self.streaming and not self.export and playback.streamable(c):
+            if self.streaming and not self.export and playback.streamable(c) and not project.settings.get("sdr709"):
                 jobs.append((self._stream_job, (project, c, slot, st, out)))
                 continue
             r = self._reader(project, c, 0 if self.export else slot)
@@ -1187,7 +1214,12 @@ class Renderer:
             if c.interp != "sampling" and c.hold < 0:
                 frame = self._interpolated(project, c, st, frame)
             media = project.media.get(c.path)
-            if media and media.field_mode != "None" and len(frame) > 1:
+            from . import video_format as vf
+            if media and vf.enabled(project):
+                ratio = vf.source_par(media)
+                if ratio != 1:
+                    frame = cv2.resize(frame, (max(1, round(frame.shape[1]*ratio)), frame.shape[0]))
+            elif media and media.field_mode != "None" and len(frame) > 1:
                 field = frame[int(media.field_mode == "Lower Field First")::2]
                 frame = cv2.resize(field, (frame.shape[1], frame.shape[0]))
             if not is_identity(c.lumetri):
@@ -1211,11 +1243,12 @@ class Renderer:
             boxes = self.boxes
             self._depth += 1
             # a nested sequence of another frame size is fitted (letterboxed), not stretched
-            k_fit = min(W / max(1, sub.width), H / max(1, sub.height))
+            from .video_format import par
+            k_fit = min(W / max(1, sub.width*float(par(sub))), H / max(1, sub.height))
             sw = max(2, int(round(sub.width * k_fit)))
             sh = max(2, int(round(sub.height * k_fit)))
             try:
-                img, _ = self.render(sub, c.src_time(t), sw, sh,
+                img, _ = self._render_raster(sub, c.src_time(t), max(2,round(sw*par(sub))), sh,
                                      transparent=True)
             finally:
                 self._depth -= 1

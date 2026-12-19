@@ -303,6 +303,12 @@ class NewSequenceDialog(QDialog):
         self.color.addItems(COLOR_SPACES)
         self.color.setCurrentText(st["color_space"])
         cf.addRow("Working Color Space:", self.color)
+        self.sdr = QCheckBox("Process Rec. 709 SDR, PAR and fields")
+        self.sdr.setToolTip("Full-resolution decode. Untagged YUV defaults to limited Rec. 709. No HDR conversion.")
+        self.sdr.setChecked(bool(st.get("sdr709")))
+        self.sdr.setEnabled(self.color.currentText()=="Rec. 709")
+        self.color.currentTextChanged.connect(lambda value: self.sdr.setEnabled(value=="Rec. 709"))
+        cf.addRow(self.sdr)
         mid.addWidget(color)
         audio = QGroupBox("Audio")
         af = QFormLayout(audio)
@@ -448,7 +454,7 @@ class NewSequenceDialog(QDialog):
         """name, width, height (even: H.264 / yuv420p need them), fps (whole frames), rate (exact), settings,
         tracks (video, audio)."""
         rate = float(self.rate.currentData())
-        st = {**self.extra, "start_frame": self.start_frame, "rate": rate, "editing_mode": self.mode.currentText(), "par": self.par.currentText(),
+        st = {**self.extra, "sdr709": self.sdr.isChecked() and self.sdr.isEnabled(), "start_frame": self.start_frame, "rate": rate, "editing_mode": self.mode.currentText(), "par": self.par.currentText(),
               "fields": self.fields.currentText(), "display_format": self.display.currentData(),
               "color_space": self.color.currentText(), "sample_rate": int(self.sample.currentData()),
               "audio_display": self.adisplay.currentText(), "preview_format": self.pformat.currentText(),

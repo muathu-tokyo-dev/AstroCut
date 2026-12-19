@@ -185,6 +185,9 @@ class ExportJob(QThread):
         lim = (st.get("effects") or {}).get("limiter") or {}
         if lim.get("on"):
             vf.append(es.limiter_filter(lim))
+        from ..video_format import output
+        filters, tags, order = output(pr,fmt,fps,st.get("hw"),H)
+        vf.extend(filters)
         if vf:
             opts["vf"] = vf
         times = list(es.seq_frame_times(a, b, in_fps, seq_fps, "sampling" if optical else interp))
@@ -193,12 +196,15 @@ class ExportJob(QThread):
         rate = st.get("rate")
         passes = [1, 2] if rate and rate[0] == "vbr2" and fmt in es.BITRATE_FORMATS else [0]
         log = os.path.join(work, "pass")
-        pix = fu.input_pix_fmt(fmt)
+        pix = "bgra" if tags else fu.input_pix_fmt(fmt)
+        opts["input_pixels"] = pix
         for k, p in enumerate(passes):
             o = dict(opts, **({"pass": (p, log)} if p else {}))
             cmd = fu.encode_command(fmt, W, H, in_fps, tmp, wav, crf=st.get("crf", 19), preset=st.get("preset", "medium"),
                                     hw=st.get("hw") or "", abitrate=st.get("abitrate", 320),
                                     arate=st.get("arate", 48000), opts=o)
+            if tags:
+                cmd[-1:-1] = tags
             if p != 1 and fmt in ("mp4_h264", "mp4_hevc", "mov_prores"):
                 tc = st.get("start_tc") or ""
                 if not tc and fps == pr.clock.fps and (pr.clock.start or pr.clock.drop or a > 0):
@@ -221,6 +227,11 @@ class ExportJob(QThread):
                     if w > 1e-3:
                         first = np.array(arr)
                         arr = es.frame_blend(first, plan.picture(rend, t1), w)
+                    if order:
+                        arr = arr.copy()
+                        later = plan.picture(rend,t0+.5/fps)
+                        second = 1 if order=="tff" else 0
+                        arr[second::2] = later[second::2]
                     proc.stdin.write(fu.frame_bytes(arr, pix))
                     if i % 5 == 0:
                         el = time.time() - t_start

@@ -162,6 +162,8 @@ def probe(path: str) -> MediaInfo:
                               for key, value in stream.get("tags", {}).items()
                               if key.lower() == "timecode" and value), "")
         info.vcodec = str(v.get("codec_name", "") or "")
+        info.video_format = {key: v[key] for key in ("sample_aspect_ratio","field_order","color_range",
+                             "color_space","color_primaries","color_transfer") if v.get(key)}
     if v is not None:
         info.width, info.height = int(v.get("width", 0)), int(v.get("height", 0))
         info.fps = _rate(v.get("avg_frame_rate")) or _rate(v.get("r_frame_rate")) or 30.0
@@ -172,6 +174,9 @@ def probe(path: str) -> MediaInfo:
         rot = rot or int(v.get("tags", {}).get("rotate", 0) or 0)
         if abs(rot) % 180 == 90:
             info.width, info.height = info.height, info.width
+            if "sample_aspect_ratio" in info.video_format:
+                info.video_format["sample_aspect_ratio"] = ":".join(
+                    reversed(info.video_format["sample_aspect_ratio"].split(":")))
     return info
 
 
@@ -981,7 +986,7 @@ def encode_command(fmt: str, W: int, H: int, fps: float, out: str, wav: str, crf
             codec = ["-c:a", "aac", "-b:a", f"{int(abitrate)}k"]
         return [FFMPEG, "-y", "-hide_banner", "-v", "error", "-i", wav, "-vn", *codec, "-ar", str(int(arate)),
                 *ac, *meta, out]
-    base = [FFMPEG, "-y", "-hide_banner", "-v", "error", "-f", "rawvideo", "-pix_fmt", input_pix_fmt(fmt),
+    base = [FFMPEG, "-y", "-hide_banner", "-v", "error", "-f", "rawvideo", "-pix_fmt", o.get("input_pixels") or input_pix_fmt(fmt),
             "-s", f"{W}x{H}", "-r", rate_arg(float(fps)), "-i", "-"]
     vf = list(o.get("vf") or [])
     if fmt == "gif":

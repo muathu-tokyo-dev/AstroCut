@@ -1512,6 +1512,9 @@ class ExportDialog(QDialog):
         self.out_link.setText(f'<a href="out" style="color:{BLUE}; text-decoration:none;">'
                               f'{os.path.basename(self.out_path)}</a>')
         self.out_link.setToolTip(self.out_path)
+        from ..video_format import enabled, par
+        ratio = str(par(self.pr)) if enabled(self.pr) else "1.0"
+        fields = self.pr.settings.get("fields","Progressive") if enabled(self.pr) else "Progressive"
         out = [self.out_path]
         video, sound = st["video"], st["audio"]
         if video:
@@ -1519,7 +1522,7 @@ class ExportDialog(QDialog):
             if fmt in es.BITRATE_FORMATS:
                 enc = ", Hardware Encoding" if st["hw"] else ", Software Encoding"
             shown = (min(W, 640), int(H * min(W, 640) / max(1, W))) if fmt == "gif" else (W, H)
-            out.append(f"{shown[0]}x{shown[1]} (1.0), {_rate_text(15 if fmt == 'gif' else fps)} fps, Progressive{enc}, "
+            out.append(f"{shown[0]}x{shown[1]} ({ratio}), {_rate_text(15 if fmt == 'gif' else fps)} fps, {fields}{enc}, "
                        f"{clk.show(dur, duration=True)}")
             if fmt in es.BITRATE_FORMATS:
                 mode, t, m = st["rate"]
@@ -1541,7 +1544,7 @@ class ExportDialog(QDialog):
         else:
             out.append("No audio")
         src = [f"Sequence, {self.pr.seq_name}",
-               f"{self.pr.width}x{self.pr.height} (1.0), {_rate_text(self.pr.rate)} fps, Progressive, "
+               f"{self.pr.width}x{self.pr.height} ({ratio}), {_rate_text(self.pr.rate)} fps, {fields}, "
                f"{clk.show(self.pr.duration(), duration=True)}",
                f"{int(self.pr.settings.get('sample_rate', 48000))} Hz, Stereo"]
         self._summary_lines = ("Output: " + "\n".join(out), "Source: " + "\n".join(src))
