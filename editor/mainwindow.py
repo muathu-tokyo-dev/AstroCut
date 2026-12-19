@@ -234,6 +234,7 @@ class MainWindow(QMainWindow):
         self.effects.session = s
         s.selectionChanged.connect(self.effects.compatibility)
         self.lumetri = LumetriPanel(s, lambda: self.last_frame)
+        self.lumetri.sampleRequested.connect(lambda: self.program.view.start_pick(self.lumetri.sample_color))
         self.scopes = ScopesPanel()
         self.essential_sound = EssentialSound(s, self)
         from .panels.clip_mixer import ClipMixer
@@ -2656,8 +2657,7 @@ class MainWindow(QMainWindow):
         if fs is not None and fs.isVisible():
             fs.update()
         self.last_frame = arr.copy()
-        if self.docks["scopes"].isVisible():
-            self.scopes.set_frame(self.last_frame)
+        self.scopes.set_frame(self.last_frame)
         self._sync_timecode()
 
     def seek(self, t):

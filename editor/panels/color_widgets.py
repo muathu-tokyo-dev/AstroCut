@@ -182,6 +182,80 @@ class CurveEditor(QWidget):
             self.update()
 
 
+class SelectiveCurve(CurveEditor):
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(145)
+        self.load("curve_hue_sat", None)
+
+    def load(self, key, points):
+        self.channel = key
+        self._drag = None
+        self.curves[key] = [list(p) for p in points] if points else [[0., .5], [1., .5]]
+        self.update()
+
+    def _area(self):
+        return QRectF(9, 8, self.width()-18, self.height()-26)
+
+    def _emit(self):
+        pts = self._pts()
+        if self.channel.startswith("curve_hue_"):
+            if self._drag == len(pts)-1:
+                pts[0][1] = pts[-1][1]
+            else:
+                pts[-1][1] = pts[0][1]
+        self.edited.emit(self.channel, [list(p) for p in pts])
+
+    def reset(self):
+        self.load(self.channel, None)
+        self.edited.emit(self.channel, None)
+        self.finished.emit()
+
+    def mouseDoubleClickEvent(self, e):
+        if self._hit(e.position()) is None:
+            self.reset()
+
+    def sample(self, x):
+        from ..color import selective_values
+        pts = self._pts()
+        wrap = self.channel.startswith("curve_hue_")
+        positions = [(x+k)%1 if wrap else max(0., min(1., x+k)) for k in (-.075, 0., .075)]
+        for pos in positions:
+            if not any(abs(px-pos) < .01 for px, _ in pts):
+                pts.append([pos, float(selective_values(self.channel, pts, pos))])
+                pts.sort()
+        self._emit()
+        self.finished.emit()
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        area = self._area()
+        p.fillRect(area, QColor("#181818"))
+        p.setPen(QPen(QColor("#414141"), 1))
+        for v in (.25, .5, .75):
+            p.drawLine(self._to_px(v, 0), self._to_px(v, 1))
+            p.drawLine(self._to_px(0, v), self._to_px(1, v))
+        for i in range(int(area.width())):
+            x = i/area.width()
+            if self.channel == "curve_luma_sat":
+                color = QColor.fromRgbF(x, x, x)
+            elif self.channel == "curve_sat_sat":
+                color = QColor.fromHsvF(.55, x, 1.)
+            else:
+                color = QColor.fromHsvF(x, 1., 1.)
+            p.fillRect(QRectF(area.left()+i, area.bottom()+3, 1., 8.), color)
+        p.setPen(QPen(QColor("#d5dbe0"), 1.6))
+        pts = [self._to_px(x, y) for x,y in self._pts()]
+        for a,b in zip(pts, pts[1:]):
+            p.drawLine(a,b)
+        p.setBrush(QColor("#388bdf"))
+        for q in pts:
+            p.drawEllipse(q, 3.5, 3.5)
+        p.end()
+
+
 class ColorWheel(QWidget):
     """Hue/saturation wheel: drag the puck to tint, double-click to reset."""
     edited = pyqtSignal(float, float)    # dx, dy in the unit disc (y up), live

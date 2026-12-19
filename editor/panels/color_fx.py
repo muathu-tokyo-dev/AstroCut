@@ -332,6 +332,7 @@ SLIDER_RAMPS = {"temperature": ("#2f7de0", "#e9a23b"), "tint": ("#3fbf4a", "#d24
 
 
 class LumetriPanel(QScrollArea):
+    sampleRequested = pyqtSignal()
     def __init__(self, session: Session, frame_provider):
         super().__init__()
         self.s = session
@@ -447,6 +448,30 @@ class LumetriPanel(QScrollArea):
         sec.body.addLayout(wrap)
         self.curves.edited.connect(lambda ch, pts: self._set_live("curve_" + ch, pts))
         self.curves.finished.connect(self.s.commit)
+
+        from .color_widgets import SelectiveCurve
+        from ..color import SELECTIVE
+        self.selective = SelectiveCurve()
+        self.curve_type = QComboBox()
+        for key, title in SELECTIVE.items():
+            self.curve_type.addItem(title, key)
+        self.curve_type.currentIndexChanged.connect(self.load_selective)
+        controls = QHBoxLayout()
+        controls.addWidget(self.curve_type, 1)
+        pick = QPushButton("Sample")
+        pick.setToolTip("Pick a color in the Program Monitor")
+        pick.clicked.connect(self.sampleRequested.emit)
+        controls.addWidget(pick)
+        reset = QPushButton("Reset")
+        reset.clicked.connect(self.selective.reset)
+        controls.addWidget(reset)
+        sec.body.addLayout(controls)
+        sec.body.addWidget(self.selective)
+        self.bypass_selective = QCheckBox("Bypass Hue and Saturation Curves")
+        self.bypass_selective.clicked.connect(self.toggle_selective)
+        sec.body.addWidget(self.bypass_selective)
+        self.selective.edited.connect(self._set_live)
+        self.selective.finished.connect(self.s.commit)
 
         # ---- Color Wheels
         sec = Section("Color Wheels", key="lumetri.wheels")
@@ -582,6 +607,8 @@ class LumetriPanel(QScrollArea):
         self.hsl_mask.setChecked(p["hsl_show_mask"] >= 0.5)
         d = c.lumetri if c else {}
         self.curves.set_curves({ch: d.get("curve_" + ch) for ch in CHANNEL_COLORS})
+        self.load_selective()
+        self.bypass_selective.setChecked(bool(d.get("bypass_selective")))
         for key, (wheel, lum) in self.wheels.items():
             dx, dy, lv = (list(d.get(key) or []) + [0.0, 0.0, 0.0])[:3]
             wheel.set_offset(dx, dy)
@@ -621,6 +648,27 @@ class LumetriPanel(QScrollArea):
         self.s.commit()
         self.load()
         self.match_info.setText("Matched — fine-tune with the R/G/B curves, or Undo (Ctrl+Z).")
+
+    def load_selective(self, *_):
+        targets = self.targets()
+        key = self.curve_type.currentData()
+        self.selective.load(key, targets[-1].lumetri.get(key) if targets else None)
+
+    def toggle_selective(self, on):
+        self._set_live("bypass_selective", True if on else None)
+        self.s.commit()
+
+    def sample_color(self, u, v):
+        frame = self.frame_provider()
+        if frame is None or not self.targets():
+            return
+        h, w = frame.shape[:2]
+        pixel = frame[min(h-1, max(0, int(v*h))), min(w-1, max(0, int(u*w))), :3].astype(np.float32)/255.
+        hue, sat, _ = cv2.cvtColor(pixel.reshape(1,1,3), cv2.COLOR_BGR2HSV)[0,0]
+        key = self.curve_type.currentData()
+        x = float(pixel @ [.0722, .7152, .2126]) if key == "curve_luma_sat" else (
+            float(sat) if key == "curve_sat_sat" else float(hue)/360.)
+        self.selective.sample(x)
 
     def _set_live(self, key, value):
         """Like _set, but None removes the key (neutral curve / wheel)."""
@@ -708,7 +756,7 @@ class ScopesPanel(QWidget):
         v.setContentsMargins(4, 4, 4, 4)
         top = QHBoxLayout()
         self.mode = QComboBox()
-        self.mode.addItems(["Waveform (Luma)", "RGB Parade", "Histogram", "Vectorscope YUV"])
+        self.mode.addItems(["Waveform (Luma)", "RGB Parade", "Histogram", "Vectorscope YUV", "All Scopes"])
         self.mode.currentIndexChanged.connect(lambda _: self._redraw())
         top.addWidget(self.mode)
         top.addStretch(1)
@@ -724,10 +772,14 @@ class ScopesPanel(QWidget):
         self.timer.setInterval(120)
         self.timer.timeout.connect(self._redraw)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._redraw()
+
     def set_frame(self, arr: np.ndarray):
+        self.frame = arr
         if not self.isVisible():
             return
-        self.frame = arr
         if not self.timer.isActive():
             self.timer.start()
 
@@ -747,8 +799,21 @@ class ScopesPanel(QWidget):
             img = np.hstack(parts)
         elif mode == 2:
             img = self._hist(f)
-        else:
+        elif mode == 3:
             img = self._vector(f)
+        else:
+            img = np.zeros((536, 760, 3), np.uint8)
+            parade = np.hstack([self._wave(f[:,:,ch], col) for ch, col in
+                                ((2,(255,80,80)), (1,(80,255,80)), (0,(90,140,255)))])
+            charts = [self._wave(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (220,220,220)),
+                      parade, self._hist(f), self._vector(f)]
+            for i, chart in enumerate(charts):
+                x, y = (i%2)*380, (i//2)*268
+                cv2.putText(img, self.mode.itemText(i), (x+10,y+18), cv2.FONT_HERSHEY_SIMPLEX,
+                            .5, (205,205,205), 1, cv2.LINE_AA)
+                width = 240 if i==3 else 360
+                left = x+(380-width)//2
+                img[y+24:y+264,left:left+width] = cv2.resize(chart,(width,240),interpolation=cv2.INTER_AREA)
         img = np.ascontiguousarray(img)
         q = QImage(img.data, img.shape[1], img.shape[0], img.strides[0], QImage.Format.Format_RGB888).copy()
         pm = QPixmap.fromImage(q).scaled(self.view.size(), Qt.AspectRatioMode.KeepAspectRatio,

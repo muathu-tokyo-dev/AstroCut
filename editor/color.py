@@ -190,7 +190,55 @@ def lumetri_params(d: dict) -> dict:
     return p
 
 
+SELECTIVE = {"curve_hue_sat": "Hue vs Sat", "curve_hue_hue": "Hue vs Hue",
+             "curve_hue_luma": "Hue vs Luma", "curve_luma_sat": "Luma vs Sat",
+             "curve_sat_sat": "Sat vs Sat"}
+
+
+def selective_active(d):
+    return d and not d.get("bypass_selective") and any(
+        abs(y - .5) > 1e-6 for key in SELECTIVE for _, y in d.get(key, []))
+
+
+def selective_values(key, pts, x):
+    xp, yp = np.asarray(pts, dtype=np.float32).T
+    if key.startswith("curve_hue_"):
+        yp[-1] = yp[0]  # red is one position on the circle
+    return np.interp(x, xp, yp).astype(np.float32)
+
+
+def selective_grade(img, d):
+    """Sample every curve from the same SDR input. Neutral is 0.5."""
+    rgb = img.astype(np.float32) / 255.
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_BGR2HSV)
+    hue, sat, value = cv2.split(hsv)
+    hue /= 360.
+    gain = 1.
+    shift = 0.
+    for key in SELECTIVE:
+        pts = d.get(key)
+        if not pts or all(abs(y-.5) < 1e-6 for _, y in pts):
+            continue
+        if key == "curve_luma_sat":
+            x = rgb[:,:,2]*.2126 + rgb[:,:,1]*.7152 + rgb[:,:,0]*.0722
+        else:
+            x = sat if key == "curve_sat_sat" else hue
+        y = selective_values(key, pts, x)
+        if key == "curve_hue_hue":
+            shift = y-.5
+        elif key == "curve_hue_luma":
+            value *= np.where(sat > 1e-5, y*2, 1.)
+        else:
+            gain = gain * (y*2)
+    hsv[:,:,0] = ((hue + shift) % 1.) * 360.
+    hsv[:,:,1] = np.clip(sat*gain, 0., 1.)
+    hsv[:,:,2] = np.clip(value, 0., 1.)
+    return np.rint(cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)*255).astype(np.uint8)
+
+
 def is_identity(d: dict) -> bool:
+    if selective_active(d):
+        return False
     p = lumetri_params(d)
     for k, v in LUMETRI_DEFAULTS.items():
         if k in ("lut_intensity",) or k in HSL_KEY_PARAMS or k in HSL_CORRECTIONS:
@@ -341,6 +389,8 @@ def apply_lumetri(img: np.ndarray, d: dict, strength: float = 1.0) -> np.ndarray
     grade = grade_lut(d)
     if grade is not None:        # Curves, then Color Wheels (Lumetri order: after Creative, before Vignette)
         out = cv2.LUT(np.ascontiguousarray(out), grade)
+    if selective_active(d):
+        out = selective_grade(out, d)
     if hsl_active(p):            # HSL Secondary comes after Curves / Color Wheels
         out = apply_hsl_secondary(np.ascontiguousarray(out), p)
     if abs(p["vignette"]) > 1e-6:
