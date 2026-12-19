@@ -7,6 +7,7 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
+from .lut_refs import references
 
 
 def clips(data):
@@ -25,12 +26,7 @@ def sources(data):
         if clip.get("path") and not clip["path"].startswith("syn:"):
             yield clip["path"]
         yield from clip.get("takes", [])
-        for fx in clip.get("effects", []):
-            if fx.get("type") == "curve_lut" and fx.get("params", {}).get("lut"):
-                yield fx["params"]["lut"]
-        lut = clip.get("lumetri", {}).get("lut")
-        if lut:
-            yield lut
+        yield from (ref.path for ref in references(clip))
 
 
 def remap(data, mapping):
@@ -52,12 +48,8 @@ def remap(data, mapping):
             clip["path"] = path(clip["path"])
         if clip.get("takes"):
             clip["takes"] = [path(x) for x in clip["takes"]]
-        for fx in clip.get("effects", []):
-            if fx.get("type") == "curve_lut" and fx.get("params", {}).get("lut"):
-                fx["params"]["lut"] = path(fx["params"]["lut"])
-        color = clip.get("lumetri", {})
-        if color.get("lut"):
-            color["lut"] = path(color["lut"])
+        for ref in references(clip):
+            ref.params["lut"] = path(ref.path)
 
 
 def portable_paths(data, project_file, loading):

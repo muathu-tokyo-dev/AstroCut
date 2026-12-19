@@ -917,6 +917,7 @@ class MainWindow(QMainWindow):
         act(m, "Import Media…", self.import_dialog, "Ctrl+I")
         act(m, "Import Captions (.srt)…", self.import_srt)
         act(m, "Link Media…", self._link_media_menu)
+        act(m, "Refresh Media", self.refresh_media)
         m.addSeparator()
         act(m, "Export Media…", self.export_video, "Ctrl+M")
         from .panels.edl_dialog import EdlDialog
@@ -1356,6 +1357,17 @@ class MainWindow(QMainWindow):
         return True
 
     # ================================================================ media offline
+    def refresh_media(self):
+        """Force a new LUT read even if an external editor preserved file timestamps."""
+        from .lut_refs import refresh
+        refresh()
+        self.renderer.clear()
+        self.program.cameras.invalidate()
+        self.previews.refresh(True)
+        self.timeline.update()
+        self.request_render()
+        self.poll_offline()
+
     def poll_offline(self):
         """Files deleted / moved / renamed while the project is open go offline (and come back if returned)."""
         if not self.isVisible():
@@ -1368,6 +1380,8 @@ class MainWindow(QMainWindow):
             self.program.cameras.invalidate()
             self.project_panel.rebuild()
         if replaced or self.previews.changed_files():
+            from .lut_refs import refresh
+            refresh()
             self.previews.invalidate()
             self.renderer.clear()
             self.timeline.update()

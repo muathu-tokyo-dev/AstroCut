@@ -44,11 +44,15 @@ def clip_key(pr, c, files, seen):
     state = asdict(c)
     for name in ("trans_in", "trans_out", "label", "group_id", "link_id", "color_label"):
         state.pop(name, None)
-    for path in (c.path, c.lumetri.get("lut")):
+    from .lut_refs import references, fingerprint
+    tables = {ref.path for ref in references(c, pr.seq_id) if ref.active}
+    for path in (c.path, *tables):
         if path:
             if path not in files:
                 files[path] = stamp(path)
             state.setdefault("dependencies", {})[path] = files[path]
+            if path in tables:
+                state.setdefault("tables", {})[path] = fingerprint(path, files[path])
     media = pr.media.get(c.path)
     if media:
         state["source"] = media.width, media.height, media.fps, media.duration, media.offline, media.field_mode, media.native_fps, media.video_format

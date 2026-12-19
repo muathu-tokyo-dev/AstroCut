@@ -37,9 +37,13 @@ def preflight(pr):
                 tags = p.media[c.path].video_format
                 if tags.get("color_transfer") in ("smpte2084","arib-std-b67") or tags.get("color_primaries") == "bt2020":
                     bad.add("HDR / wide gamut not converted to Rec. 709 · "+c.name)
-            lut=c.lumetri.get("lut")
-            if lut and not os.path.isfile(lut):
-                bad.add("Missing LUT · "+str(lut))
+            from ..lut_refs import references
+            from ..color import load_cube
+            for ref in references(c, p.seq_id):
+                if ref.active and load_cube(ref.path) is None:
+                    issue = "Missing LUT" if not os.path.isfile(ref.path) else "Invalid LUT"
+                    name = (p.seq_meta(ref.sequence) or {}).get("name", ref.sequence)
+                    bad.add(f"{issue} · {ref.path} · {name} / {c.name} ({ref.clip}) / {ref.slot}")
             names=[c.font_family] if c.kind=="text" else []
             names.extend(item.get("style",{}).get("font_family","Arial") for item in c.graphic_layers
                          if item.get("kind")=="text" and not item.get("base") and not item.get("hidden"))
