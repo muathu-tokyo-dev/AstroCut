@@ -298,20 +298,51 @@ def digest(path, cancelled):
 
 def verify(project, installed=None, cancelled=lambda: False):
     """Verify a moved package without reading paths outside its directory."""
-    root = Path(project).resolve().parent
-    report = json.loads((root/"manifest.json").read_text(encoding="utf8"))
-    data = json.loads(Path(project).read_text(encoding="utf8"))
-    errors = []
-    for rel in sorted(set(sources(data)) | set(report["files"])):
+    project = Path(project).resolve()
+    root = project.parent
+    manifest = root/"manifest.json"
+    if cancelled():
+        raise InterruptedError()
+    if not manifest.is_file():
+        return ["Missing manifest"]
+    if manifest.resolve().parent != root:
+        return ["External manifest"]
+    try:
+        report = json.loads(manifest.read_text(encoding="utf8"))
+        entries = report["files"]
+        if not isinstance(entries, dict) or any(not isinstance(v.get("sha256"), str) for v in entries.values()):
+            return ["Invalid manifest"]
+        if report["version"] == 1:
+            errors = ["Legacy manifest · Project status unknown"]
+        elif report["version"] == 2:
+            original = report["project"]
+            if original["path"] != project.name:
+                return ["Wrong project · Expected " + str(original["path"])]
+            errors = [] if digest(project, cancelled) == original["sha256"] else ["Project modified"]
+        else:
+            return ["Unsupported manifest"]
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return ["Invalid manifest"]
+    try:
+        data = json.loads(project.read_text(encoding="utf8"))
+        if data.get("app") != "AstroCut" or not isinstance(data["sequences"], list):
+            return ["Invalid project"]
+        paths = sorted(set(sources(data)) | set(entries))
+        required = fonts(data)
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return ["Invalid project"]
+    for rel in paths:
+        if cancelled():
+            raise InterruptedError()
         path = (root / rel).resolve()
         if not path.is_relative_to(root/"Media") or not rel.startswith("Media/"):
             errors.append("External path: " + rel)
         elif not path.is_file():
-            errors.append("Missing: " + rel)
-        elif rel not in report["files"] or digest(path, cancelled) != report["files"][rel]["sha256"]:
-            errors.append("Changed or unlisted: " + rel)
+            errors.append("Missing media: " + rel)
+        elif rel not in entries or digest(path, cancelled) != entries[rel]["sha256"]:
+            errors.append("Changed media: " + rel)
     if installed is not None:
-        errors.extend("Missing font: " + name for name in fonts(data) if name not in installed)
+        errors.extend("Missing font: " + name for name in required if name not in installed)
     return errors
 
 
@@ -380,7 +411,8 @@ def collect(data, files, destination, title, cancelled, progress, handles=None):
             if not path.is_relative_to((stage/"Media").resolve()) or not path.is_file():
                 raise ValueError("Missing package dependency: " + rel)
             records[rel] = dict(bytes=path.stat().st_size, sha256=digest(path, cancelled))
-        manifest = dict(version=1, sources=rows, files=records, fonts=fonts(data))
+        manifest = dict(version=2, sources=rows, files=records, fonts=fonts(data),
+                        project=dict(path=project.name, sha256=digest(project, cancelled)))
         (stage/"manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf8")
         if cancelled():
             raise InterruptedError()

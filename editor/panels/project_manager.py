@@ -4,7 +4,7 @@ import shutil
 
 from PyQt6.QtCore import Qt, QThread, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QFontDatabase
-from PyQt6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QGridLayout, QGroupBox,
+from PyQt6.QtWidgets import (QMessageBox, QApplication, QCheckBox, QDialog, QFileDialog, QGridLayout, QGroupBox,
                              QHBoxLayout, QLabel, QLineEdit, QProgressBar, QPushButton, QRadioButton, QSpinBox,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
@@ -44,8 +44,10 @@ class Collector(QThread):
         try:
             if self.verify_path:
                 self.issues = verify(self.verify_path, self.installed, self.isInterruptionRequested)
-                self.summary = (f"{len(self.issues)} package issues" if self.issues else
-                                "Verified package paths, media checksums and required font families.")
+                self.summary = (self.issues[0] if self.issues else
+                                "Original · Project, media and required fonts verified.")
+                if len(self.issues)>1:
+                    self.summary += f" (+{len(self.issues)-1} more)"
                 return
             data, files = plan(*self.args, cancelled=self.isInterruptionRequested)
             self.files = files
@@ -178,6 +180,10 @@ class ProjectManager(QDialog):
         self.verify.clicked.connect(self.verify_package)
         self.verify.setAutoDefault(False)
         buttons.addWidget(self.verify)
+        self.report = QPushButton("Export Report…")
+        self.report.setEnabled(False)
+        self.report.clicked.connect(self.export_report)
+        buttons.addWidget(self.report)
         buttons.addStretch()
         self.ok = QPushButton("OK")
         self.ok.setDefault(True)
@@ -230,6 +236,18 @@ class ProjectManager(QDialog):
         else:
             self.start(False)
 
+    def export_report(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Export Report", "Verification.txt", "Text (*.txt)")
+        if not path:
+            return
+        try:
+            with Path(path).open("x", encoding="utf8") as target:
+                target.write(self.report_text)
+        except FileExistsError:
+            QMessageBox.warning(self, "Export Report", "Choose a new file name to preserve existing files.")
+        except OSError as exc:
+            QMessageBox.warning(self, "Export Report", str(exc))
+
     def verify_package(self):
         path, _ = QFileDialog.getOpenFileName(self, "Verify Package", self.folder.text(),
                                                "Collected Project (*.hcproj)")
@@ -245,6 +263,7 @@ class ProjectManager(QDialog):
                                 self.handles.value() if self.transcode.isChecked() else None)
         self.worker.verify_path = verify_path
         self.verify.setDisabled(True)
+        self.report.setEnabled(False)
         for group in self.groups:
             group.setDisabled(True)
         self.ok.setEnabled(False)
@@ -266,6 +285,9 @@ class ProjectManager(QDialog):
         self.verify.setEnabled(True)
         if not worker.verify_path:
             self.output = worker.output
+        elif not worker.error:
+            self.report_text = "\n".join([worker.verify_path, *(worker.issues or [worker.summary])]) + "\n"
+            self.report.setEnabled(True)
         self.cancel.setEnabled(True)
         self.reset_summary()
         self.ok.setDefault(True)
