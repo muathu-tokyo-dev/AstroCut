@@ -14,11 +14,11 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (19/12/2026)
 
+**P-68** (`p68_test`). 8 MP4 qua QC, 25 mốc pixel trùng sau chuyển thư mục cùng máy. 132/132 REG_SAME.
+
 **P-67** (`p67_test`). Export Queue lưu snapshot. Review and Restart sau gián đoạn. 131/131 REG_SAME.
 
-**P-66** (`p66_test`). Mask ±1 frame, hai hướng và Protect. 130/130 REG_SAME.
-
-**P-65** (`p65_test`). Stereo Audition tùy chọn. Xung giả lập 1× lệch 0 frame. 129/129 REG_SAME.
+**P-65–P-66** Stereo Audition giả lập và mask Protect, tracking hai hướng.
 
 **P-63–P-64** Track Matte Key theo ID, transcript giữ sửa tay khi trim/ripple rõ nguồn.
 
@@ -53,14 +53,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi đã hoàn tất đến P-67 trong phạm vi thử nghiệm. Tiếp P-68 nghiệm thu quy trình. P-49/51/52 dùng dữ liệu giả lập, nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P53-P68.md.
+Hàng đợi đã hoàn tất đến P-68 trong phạm vi thử nghiệm. Chưa nghiệm thu máy thứ hai, ổ rời, DPI hỗn hợp, 4K và A/V thật. P-49/51/52 dùng dữ liệu giả lập, nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P53-P68.md.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 131 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 132 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

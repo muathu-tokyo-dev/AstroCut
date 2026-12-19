@@ -140,10 +140,12 @@ class PipeReader:
 
     def _start(self, t: float):
         self.close()
+        # Truncate to microseconds. Rounding 29/30 to .9667 discards frame 29.
         self.t0 = max(0.0, t)
+        seek_us = int(self.t0*1_000_000)
         size = self.w * self.h * 3
         self.proc = fu.popen_out(
-            [fu.FFMPEG, "-v", "error", *self.hw, "-ss", f"{self.t0:.4f}", "-i", self.path, "-an", "-sn",
+            [fu.FFMPEG, "-v", "error", *self.hw, "-ss", f"{seek_us}us", "-i", self.path, "-an", "-sn",
              # GPU frames arrive as NV12: repack to yuv420p first (lossless) so the colour conversion and the
              # picture are the same as the CPU decoder's
              "-vf", self.filters or ("format=yuv420p," if self.hw else "") + f"fps={self.rate},scale={self.w}:{self.h}",

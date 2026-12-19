@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (131 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (132 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -102,6 +102,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p65 | 440/880 Hz, 0,5×, 1×, 2×, lùi, atempo, scrub và đổi hướng. Sink giả trễ ban đầu 100 ms, 3 xung đúng frame, dừng và mất focus. |
 | | p66 | Đổi sáng, xoay nhẹ, che 8 frame, vật giống nhau. Sai số tâm tối đa 0 px, dừng sớm 0/1 trên mẫu che, 0 key sau mất dấu. Protect, Undo/Redo và hủy giữa hai hướng với Pen. |
 | | p67 | Ba snapshot, Pause, Duplicate, Skip, thứ tự, gián đoạn encode/QC, Review, MP4 và SRT cũ, lỗi nguồn/LUT, QC đổi file và JSON hỏng. |
+| | p68 | Ba camera và proxy relink, dọc burn/sidecar, 120 giây 20 nest, Render and Replace/Restore, queue gián đoạn, lỗi ghi và recovery. Xem out/p68/acceptance.json và ảnh cùng frame. |
 | | p36 | Monitor: Playback / Paused Resolution riêng (dừng thì vẽ lại theo Paused, nhớ qua lần mở), chỉ báo dropped frames (đếm, vàng, tooltip, click/lần phát sau reset; Source cũng có), rulers + guides (kéo từ ruler, di chuyển, kéo ra ngoài để xóa, Lock, Clear, Undo/Redo, không có trong ảnh render), đổi resolution/proxy giữ playhead và timecode. Đo tay: `tests/manual/bench_playback.py <repo> <scratch> [giây]` (không nằm trong run_all) |
 | | p35 | Phím theo panel: Ctrl+C/V tới Project / Effect Controls / Timeline theo focus, đổi tên bin và sửa caption thì Space/Delete chỉ gõ chữ, Shift+1..7, ` phóng to, J/K/L (K giữ + chạm L/J = 1 frame, K + L/J giữ = phát chậm, thả phím hoặc mất focus thì dừng, không auto-repeat), Keyboard Shortcuts: Reassign + Undo |
 | | p34 | Bố cục Editing: nút » và tooltip cho nhóm tab chật, lăn chuột đổi panel, thay đổi workspace được giữ khi chuyển/mở lại đến khi Reset to Saved Layout (Alt+Shift+0), rút/đổi màn hình đưa panel nổi và cửa sổ về vùng nhìn thấy, 1366×768 và 1920×1080 ở 100/125/150 % (màn hình ảo offscreen `configfile`) |
@@ -141,6 +142,12 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | Text | m6 | Text-Based Editing |
 | Tổng hợp 17/12 | o3 | Color Matte theo Motion; kéo clip đè = ghi đè; Linked Selection; menu Project (View đầu, Properties cuối); tốc độ video chồng (song song, decoder mỗi clip chồng, bỏ layer bị che — ảnh giống hệt); undo nhẹ; UI kiểu Premiere (Home, ≡ workspace, tiêu đề panel, "1 of N items selected", cột Frame Rate/Media Start, menu cờ lê) |
 | Tổng hợp | l1 | Markers / History / Info |
+
+## AstroCut · Nghiệm thu P-68
+
+Giữ nguyên p50_test để chạy đối chứng. Chạy p68_test trong scratch mới. Dữ liệu sinh tự động, mã frame 7 bit và tín hiệu 48 kHz có xung ở 250 ms mỗi giây. Xem out/p68/acceptance.json, ảnh PNG trước/sau tại cùng frame và SRT. Thử ngắt job bằng worker giả. Không dùng thiết bị thật.
+
+Lượt Windows 11 offscreen ngày 19/12/2026 đạt 132/132, REG_SAME. P-68 có 8 MP4 qua QC, 4.200 frame giải mã đúng mã và góc, 25 điểm so pixel trước encode trùng tuyệt đối khi mở gói đã di chuyển. MAE lớn nhất trong các ảnh mẫu sau encode là 1,8387/255. Timeline 120 s có 1.800 frame, 120 xung không lệch cửa sổ 10 ms, −24,3 LUFS và −8,1 dBTP. Không suy ra đồng bộ A/V vật lý. Chưa kiểm trên máy thứ hai không gắn ổ gốc, ổ rời, hai màn hình DPI khác nhau hay 4K.
 
 ## AstroCut · Nghiệm thu P-50
 
