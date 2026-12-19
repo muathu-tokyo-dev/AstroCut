@@ -14,6 +14,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (19/12/2026)
 
+**P-43** (`p43_test`). Chọn và kéo lớp trong Program, khóa, nhân bản, nhóm lồng, key riêng và ghim từng cạnh khung. Danh sách lồng chưa thu gọn. Test dùng logo hình học và chuột Qt.
+
 **P-42** (`p42_test`). Track Mixer > Routing có ba submix stereo, gửi pre/post, FX tuyến tính. Audio Follows Video tùy chọn trên cặp nest cùng mốc, tốc độ thường. Cắt trực tiếp nghe mix mới từ lần phát sau. Góc thiếu audio im lặng.
 
 **P-41** (`p41_test`). Audio Clip Mixer theo playhead, meter stereo live, Read/Base/Touch/Latch. Một lượt ghi một Undo. Kênh đã im hoàn toàn trong stem chỉ nghe lại sau khi render lại.
@@ -28,7 +30,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 **P-33** Export Settings, xuất an toàn và caption theo In/Out. Chưa có SDR Conform, Time Tuner, Publish.
 
-**P-30–P-32** Project Manager, multicam và Graphics. Chưa có quản lý màu, trộn đa kênh hoặc keyframe riêng từng lớp. Nhóm graphic còn phẳng.
+**P-30–P-32** Project Manager, multicam và Graphics. Chưa có quản lý màu hoặc trộn đa kênh.
 
 **P-27–P-29:** tracking mask có thể trượt khi bị che; nest cũ dùng đường trộn cũ, chưa có nhiều bus/FX trên bus; chưa thử footage interlaced thật.
 
@@ -45,7 +47,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-42. Tiếp theo theo roadmap P33–P52 (`C:\Users\imhyu\Documents\Codex\2026-12-18\c-d-n-c-code-base\outputs\AstroCut-Roadmap-P33-P52.md`): P-43 Graphics và Program. Mỗi phần chạy test riêng và cả bộ, cập nhật tài liệu, commit và push.
+Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-43. Tiếp theo theo roadmap P33–P52 (`C:\Users\imhyu\Documents\Codex\2026-12-18\c-d-n-c-code-base\outputs\AstroCut-Roadmap-P33-P52.md`): P-44 Text, Captions và Track Style. Mỗi phần chạy test riêng và cả bộ, cập nhật tài liệu, commit và push.
 
 **Còn mở của đợt C:** schema tham số đầy đủ (nhóm, điều kiện hiển thị, control chuyên biệt EQ/curve/LUT).
 
@@ -54,7 +56,7 @@ Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã tri
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 106 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 107 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

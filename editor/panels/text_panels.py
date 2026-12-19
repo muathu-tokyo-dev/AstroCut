@@ -234,6 +234,8 @@ class EssentialGraphics(QScrollArea):
     def _apply(self, attr, val):
         c0 = self.s.primary()
         for c in self.targets(c0.kind if c0 else None):
+            if self.s.track_locked(c.track_id) or any(x.get("base") and x.get("locked") for x in c.graphic_layers):
+                continue
             setattr(c, attr, val)
         self.s.live()
 
@@ -248,6 +250,7 @@ class EssentialGraphics(QScrollArea):
             row.addWidget(b)
         v.addLayout(row)
         v.addWidget(self.layers)          # persistent: re-parented into each rebuilt body
+        self.layers.show()
         c = self.s.primary()
         if c is None or c.kind not in ("text", "shape"):
             lab = QLabel("Select a text or shape layer in the timeline to edit its style.\n\n"
@@ -262,7 +265,14 @@ class EssentialGraphics(QScrollArea):
         f.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         from .graphic_layers import LayerStack
         self.stack = LayerStack(self.s, c)
+        self.stack.scopeChanged.connect(self.layers.setHidden)
+        self.layers.setHidden(bool(c.graphic_layers))
         v.addWidget(self.stack)
+        base = QLabel("Base Layer Style")
+        base.setObjectName("SubHeader")
+        base.setVisible(bool(c.graphic_layers))
+        self.stack.scopeChanged.connect(base.setVisible)
+        v.addWidget(base)
         v.addLayout(f)
         if c.kind == "text":
             pw = QDoubleSpinBox()

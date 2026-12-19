@@ -18,6 +18,13 @@ from .model import (BIN_SEP, DEFAULT_STILL, MIN_CLIP, TIMED_KINDS, Clip, History
 
 class Session(QObject):
     projectReset = pyqtSignal()
+    graphicSelected = pyqtSignal(str, str)
+    active_graphic = ("", "")
+
+    def select_graphic(self, clip_id, layer_id):
+        self.active_graphic = (clip_id, layer_id)
+        self.graphicSelected.emit(clip_id, layer_id)
+
     changed = pyqtSignal()               # mọi thay đổi cần vẽ lại
     structureChanged = pyqtSignal()      # thêm/bớt track hoặc clip
     selectionChanged = pyqtSignal()

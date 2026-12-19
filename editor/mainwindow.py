@@ -1202,6 +1202,7 @@ class MainWindow(QMainWindow):
         self.timeline.viewChanged.connect(self.timeline_panel.sync_scroll)
         self.program.view.transformEdited.connect(lambda: self.s.live())
         self.program.view.transformDone.connect(self.s.commit)
+        self.s.graphicSelected.connect(lambda *_: self.program.view.update())
         self.program.compareChanged.connect(self.request_render)
         self.voice = VoiceOver(self)
         self.voice.stateChanged.connect(lambda *_: self.timeline.update())

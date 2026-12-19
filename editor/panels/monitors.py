@@ -983,6 +983,21 @@ class ProgramView(FrameView):
             for q in pts:
                 p.drawRect(QRectF(q.x() - 4, q.y() - 4, 8, 8))
             c = self.monitor.session.primary()
+            s = self.monitor.session
+            if c and c.graphic_layers and s.active_graphic[0] == c.id:
+                from ..graphics import parts
+                W, H = s.project.width, s.project.height
+                for item, image, transform, _ in parts(c, W, H, s.playhead):
+                    if item["id"] == s.active_graphic[1]:
+                        rect = QRectF(image.rect())
+                        corners = (rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft())
+                        p.save()
+                        p.setBrush(Qt.BrushStyle.NoBrush)
+                        p.setPen(QPen(QColor("#ffc357"), 1.5, Qt.PenStyle.DashLine))
+                        p.drawPolygon(QPolygonF([self.from_layer(q.x()/W, q.y()/H, pts)
+                                                 for q in map(transform.map, corners)]))
+                        p.restore()
+                        break
             tgt = self.mask_target(c)
             if tgt is not None:
                 m = tgt[0]
@@ -1297,6 +1312,38 @@ class ProgramView(FrameView):
                 self._drag = {"mode": "mask", "h": h, "pts": pts, "uv0": self.to_layer(pos, pts),
                               "m0": m0, "pre": pre}
                 return
+        if c.graphic_layers and e.button() == Qt.MouseButton.LeftButton:
+            from ..graphics import parts
+            s = mon.session
+            if s.track_locked(c.track_id):
+                return
+            W, H = s.project.width, s.project.height
+            u, v = self.to_layer(pos, pts)
+            for item, image, transform, _ in reversed(list(parts(c, W, H, s.playhead))):
+                inv, ok = transform.inverted()
+                q = inv.map(QPointF(u*W, v*H)).toPoint()
+                if not ok or not image.rect().contains(q) or not image.pixelColor(q).alpha():
+                    continue
+                s.select_graphic(c.id, item["id"])
+                self.update()
+                group = [x for x in c.graphic_layers if x is item or
+                         (item.get("group") and x.get("group") == item["group"])]
+                if any(x.get("locked") for x in group):
+                    return
+                original = {}
+                for member in group:
+                    for axis in ("x", "y"):
+                        attr = f"layer:{member['id']}:{axis}"
+                        ratio = member.get("aspect", W/H)
+                        pin = member.get("pin")
+                        factor = 1.
+                        if axis == "x" and pin in ("Left", "Right"):
+                            factor = W/H/ratio
+                        if axis == "y" and pin in ("Top", "Bottom"):
+                            factor = ratio*H/W
+                        original[attr] = (c.value(attr, s.playhead), factor)
+                self._drag = dict(mode="graphic", pts=pts, uv0=(u,v), clip=c, values=original)
+                return
         ctr = self._pivot_view(pts, r)
         mode = self._hit_mode(pos, pts)
         if mode is None:
@@ -1314,6 +1361,17 @@ class ProgramView(FrameView):
             return
         d = self._drag
         pos = e.position()
+        if d and d["mode"] == "graphic":
+            s = self.monitor.session
+            c = d["clip"]
+            if c is s.primary() and not s.track_locked(c.track_id):
+                u, v = self.to_layer(pos, d["pts"])
+                for attr, (base, factor) in d["values"].items():
+                    delta = u - d["uv0"][0] if attr.endswith(":x") else v - d["uv0"][1]
+                    c.set_value(attr, s.playhead, base + delta * factor)
+                s.changed.emit()
+                self.update()
+            return
         if d and d["mode"] == "fx":
             s = self.monitor.session
             cid,fid = d["focus"]

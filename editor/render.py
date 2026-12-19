@@ -1229,7 +1229,7 @@ class Renderer:
                                          float(c.synth.get("fps", project.fps)), c.synth)
             fit = 1.0
         else:  # text / shape
-            img = graphics.layer(c, W, H)
+            img = graphics.layer(c, W, H, tk)
             if img is None:
                 return
             fit = 1.0

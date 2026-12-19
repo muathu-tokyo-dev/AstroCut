@@ -708,8 +708,14 @@ class Clip:
     def effect(self, fid: str) -> dict | None:
         return next((e for e in self.effects if e.get("id") == fid), None)
 
+    def graphic_item(self, layer_id):
+        return next((x for x in self.graphic_layers if x["id"] == layer_id), None)
+
     def base_value(self, attr: str):
         """Un-keyframed value of a property; "fx:<id>:<param>" names an effect parameter."""
+        if attr.startswith("layer:"):
+            _, lid, field = attr.split(":")
+            return (self.graphic_item(lid) or {}).get(field, 1. if field in ("scale", "opacity") else 0.)
         if attr.startswith("fx:"):
             _, fid, key = attr.split(":", 2)
             e = self.effect(fid)
@@ -729,6 +735,12 @@ class Clip:
         return getattr(self, attr)
 
     def set_base(self, attr: str, v) -> None:
+        if attr.startswith("layer:"):
+            _, lid, field = attr.split(":")
+            item = self.graphic_item(lid)
+            if item is not None:
+                item[field] = v
+            return
         if attr.startswith("fx:"):
             _, fid, key = attr.split(":", 2)
             e = self.effect(fid)

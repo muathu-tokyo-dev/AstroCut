@@ -11,18 +11,24 @@ from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QImage, QLinearGr
                          QPen)
 
 from .model import Clip
+from PyQt6.QtGui import QTransform
 
 _cache: OrderedDict = OrderedDict()
 _CACHE_MAX = 300
 
 
-def _key(clip: Clip, H: int) -> str:
+def base_style(clip):
     if clip.kind == "text":
         attrs = ("text", "font_family", "font_size", "bold", "italic", "color", "gradient", "color2",
                  "outline_color", "outline_width", "bg_enabled", "bg_color", "bg_opacity", "shadows")
     else:
         attrs = ("shape", "shape_w", "shape_h", "fill", "stroke_color", "stroke_width", "radius")
-    return json.dumps([clip.kind, H, clip.paragraph_width, clip.shape_points, clip.graphic_layers] + [getattr(clip, a) for a in attrs], ensure_ascii=False)
+    from copy import deepcopy
+    return {a: deepcopy(getattr(clip, a)) for a in (*attrs, "paragraph_width", "shape_points")}
+
+
+def _key(clip, H):
+    return json.dumps([clip.kind, H, clip.graphic_layers, base_style(clip)], ensure_ascii=False)
 
 
 def qimage_to_np(img: QImage) -> np.ndarray:
@@ -38,9 +44,41 @@ def np_to_qimage_premul(arr: np.ndarray) -> QImage:
     return q.copy()
 
 
-def layer(clip: Clip, W: int, H: int) -> QImage | None:
+def parts(clip, W, H, t):
+    """Yield each visible bitmap and the same local transform for paint and hit testing."""
+    for item in clip.graphic_layers:
+        if item.get("hidden"):
+            continue
+        def value(field):
+            return clip.value(f"layer:{item['id']}:{field}", t)
+        alpha = value("opacity")
+        if alpha <= 0:
+            continue
+        pin = item.get("pin", "Center")
+        aspect = item.get("aspect", W / H) if pin != "Center" else W / H
+        width = round(aspect * H)
+        height = H
+        if pin in ("Top", "Bottom"):
+            width, height = W, round(W/aspect)
+        child = clip if item.get("base") else Clip(item["kind"], "", 0., clip.duration, **item["style"])
+        part = _render_text(child, width, height) if child.kind == "text" else _render_shape(child, width, height)
+        if part is None:
+            continue
+        origin = 0 if pin == "Left" else W - width if pin == "Right" else (W - width) / 2
+        transform = QTransform()
+        top = H - height if pin == "Bottom" else 0
+        transform.translate(origin + width*(.5+value("x")), top + height*(.5+value("y")))
+        transform.rotate(value("rotation"))
+        transform.scale(value("scale"), value("scale"))
+        transform.translate(-part.width()/2, -part.height()/2)
+        yield item, part, transform, alpha
+
+
+def layer(clip: Clip, W: int, H: int, t=None) -> QImage | None:
     """Ảnh lớp đồ họa (đã nhân alpha), đặt tâm tại vị trí của clip."""
-    key = _key(clip, H) + f"|{W}"
+    t = clip.start if t is None else t
+    animated = [a for a in clip.keyframes if a.startswith("layer:")]
+    key = _key(clip, H) + f"|{W}" + repr([(a, clip.value(a, t)) for a in animated])
     img = _cache.get(key)
     if img is not None:
         _cache.move_to_end(key)
@@ -53,16 +91,14 @@ def layer(clip: Clip, W: int, H: int) -> QImage | None:
         img.fill(Qt.GlobalColor.transparent)
         painter = QPainter(img)
         try:
-            for item in clip.graphic_layers:
-                if item.get("hidden"):
-                    continue
-                child = clip if item.get("base") else Clip(item["kind"],"",0.,clip.duration,**item["style"])
-                part = render(child)
-                if part is not None:
-                    painter.drawImage(QPointF((W-part.width())/2+item.get("x",0)*W,
-                                              (H-part.height())/2+item.get("y",0)*H),part)
+            for item, part, transform, alpha in parts(clip, W, H, t):
+                painter.setTransform(transform)
+                painter.setOpacity(alpha)
+                painter.drawImage(QPointF(), part)
         finally:
             painter.end()
+    if animated:  # avoid retaining hundreds of full-size frames during animated titles
+        return img
     _cache[key] = img
     while len(_cache) > _CACHE_MAX:
         _cache.popitem(last=False)
