@@ -14,6 +14,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (19/12/2026)
 
+**P-49** (`p49_test`). Export EDL một track hình, báo tương thích trước. Đã đọc lại CMX giả lập, chưa nhập vào NLE thật.
+
 **P-50** (`p50_test`). Ba dự án tổng hợp đạt QC trước và sau chuyển thư mục cùng máy. 19 frame khớp. Benchmark 1080p 60 s rớt 0/1785, p95 Full 343,5 ms, không đo được A/V.
 
 **P-48** (`p48_test`). Project Manager tách đoạn ProRes an toàn, giữ nguyên nguồn phức tạp. Verify Package đối chiếu manifest, đường dẫn và font. Đã chuyển thư mục trên cùng máy.
@@ -26,11 +28,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 **P-38–P-40** Razor/trim giữ key ngoài clip. Synchronize nền tối đa 180 s mỗi đoạn. Edit Cameras theo ID. Chưa đo trên Premiere 15.x hoặc bốn luồng 4K thật.
 
-**P-33–P-37** Thiếu SDR Conform, Time Tuner, Publish, bảng phím từng panel, tiếng shuttle nhanh/ngược. 1080p 60 s offscreen rớt 2/1791 frame, seek p95 ≈ 323 ms.
-
-**P-30–P-32** Project Manager, multicam và Graphics. Chưa có quản lý màu hoặc trộn đa kênh.
-
-**P-27–P-29** Nest cũ dùng đường trộn cũ. Chưa thử footage interlaced thật.
+**P-27–P-37** Chưa có SDR Conform, Time Tuner, Publish, bảng phím riêng từng panel và tiếng shuttle. Nest cũ dùng đường trộn cũ.
 
 **Chưa làm từ các đợt trên (nêu khi báo cáo):** New Sequence: PAR, fields, color space… chỉ lưu và hiện lại; Project panel chưa khóa bin.
 
@@ -45,14 +43,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi `docs/implementation-roadmap.md` (đợt B–G) đã xong. Đã triển khai P-28 đến P-48 và P-50. Theo roadmap P33–P52 (`C:\Users\imhyu\Documents\Codex\2026-12-18\c-d-n-c-code-base\outputs\AstroCut-Roadmap-P33-P52.md`): Người dùng xác nhận giữ P-49, P-51, P-52 ở trạng thái chờ cho đến khi có bên nhận EDL, mẫu hình chuẩn hoặc cấu hình audio tương ứng. Mỗi phần chạy test riêng và cả bộ, cập nhật tài liệu, commit và push.
+Hàng đợi đã hoàn tất đến P-50 trong phạm vi thử nghiệm. Tiếp P-51 SDR và P-52 audio. Người dùng mở lại P-49/51/52 với dữ liệu giả lập, nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P53-P68.md.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 113 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 114 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

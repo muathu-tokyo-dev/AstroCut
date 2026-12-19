@@ -918,6 +918,8 @@ class MainWindow(QMainWindow):
         act(m, "Link Media…", self._link_media_menu)
         m.addSeparator()
         act(m, "Export Media…", self.export_video, "Ctrl+M")
+        from .panels.edl_dialog import EdlDialog
+        act(m, "Export EDL…", lambda: self.delivery_dialog(EdlDialog))
         from .panels.delivery import Batch, MediaCache
         act(m,"Batch Export…",lambda: self.delivery_dialog(Batch))
         act(m,"Media Cache and Proxies…",lambda: self.delivery_dialog(MediaCache))
