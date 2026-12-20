@@ -31,6 +31,7 @@
 
 ## 4. Hình: render, playback, hiệu ứng
 
+- **P-100** — `p100_test` mở bản sao gói cũ, kiểm hàng đợi gián đoạn, xung tiếng, sidecar, raster, mã góc và luồng còn sống. Hai nguồn đo tách biệt theo thời gian và xen kẽ.
 - **P-99** — `EffectControls._sync` căn theo gốc thật của lanes. `ExportDialog._fit_settings` giới hạn chiều cao header và options, cho crop cuộn riêng. Summary ngắt đường dẫn chỉ khi hiển thị.
 - **P-98** — `Assets` giữ hai yêu cầu thumbnail đang chạy, thứ tự ưu tiên theo viewport và số thứ tự poster để loại kết quả cũ. `ProjectPanel` lập bảng theo khóa, trì hoãn tạo tile ở List View lớn. `mediaRenamed` tách đổi tên tại chỗ.
 - **P-97** — `TimelineCanvas._index_rows` lập chỉ mục theo track khi thay đổi, dùng prefix max và khoảng transition trong `_paint_range`. Giữ chung hình học `_header_buttons` khi vẽ và bấm.

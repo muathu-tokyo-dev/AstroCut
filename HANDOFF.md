@@ -14,6 +14,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (20/12/2026)
 
+**P-100** — Đạt luồng tổng hợp, master và review đúng 240/240 mã khung và góc. Bốn cặp P-85 so với P-100 không chứng minh cải thiện seek nguội Full (+2,43%). Phát 1× không bỏ bước, khởi động tăng 9,36 → 105,11 ms. 164/164, REG_SAME.
+
 **P-99** — Export Settings vừa vùng 911×512, cuộn nhóm phụ, giữ nút Queue và Export. Căn đồ thị theo splitter. 163/163, REG_SAME.
 
 **P-98** — Project ưu tiên ảnh vùng nhìn, gộp tìm kiếm, cập nhật tên và icon theo khóa. 162/162, REG_SAME.
@@ -24,15 +26,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 **P-95** — Kéo vạch ngang thu Project và Timeline còn dải tab 32 px logic, kéo lên phục hồi cả hai. Đã kiểm Graphics và Editing, lưu, mở lại và reset. 159/159, REG_SAME.
 
-**P-94** — Program > cờ lê > Adaptive Playback, tắt mặc định. Giữ Paused Resolution và zoom. 158/158, REG_SAME.
-
-**P-93** — Auto thử lại một lần bằng CPU ở tệp tạm mới khi encoder tương thích gặp lỗi. Queue giữ lịch sử. 157/157, REG_SAME.
-
-**P-92** — Giữ CPU sau thử nghiệm resize SDR, không bật OpenCL. 156/156, REG_SAME.
-
-**P-91** — FFmpeg stream lỗi thử CPU một lần tại đích hiện tại, phân biệt EOF và báo lỗi theo nguồn. 155/155, REG_SAME.
-
-**P-90** — Program > cờ lê > Playback Diagnostics. Dò build theo yêu cầu, tách tên, thử và sử dụng. 154/154, REG_SAME.
+**P-90–94** Tách chẩn đoán ba backend, dự phòng decode CPU. Auto xuất lại từ đầu nếu tương thích. Adaptive Playback tắt mặc định. Đã kiểm CPU, lỗi giả, chưa thử GPU thật.
 
 **P-85–89** Đo hình, worker kéo, LRU 256 MiB, preroll và đồng bộ PCM. P-85 gốc p95 Full 344,7 ms, proxy 27,0 ms. P-88 ba camera nhỏ mở chậm hơn. Giữ ASTROCUT_CUT_SCHEDULER=0 để đối chứng. Luôn chạy qua run_all.sh cho Qt giả và CPU.
 
@@ -51,14 +45,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-P-100 theo AstroCut-Roadmap-P85-P100.md. Nghiệm thu A–E và đóng gói riêng tư.
+Đã nghiệm thu phần mềm P-85–100. Nếu tiếp tục, ưu tiên đo khởi động phát, cache proxy ấm và seek nguội. Phần cứng và máy thứ hai cần nghiệm thu riêng.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 163 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 164 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới
