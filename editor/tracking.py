@@ -84,7 +84,7 @@ def track(path: str, t_from: float, t_to: float, box: tuple, progress=None, canc
         frames = _backward(cap, max(0, round(t_to*fps)), n, cancelled)
     step = -1.0 / fps if back else 1.0 / fps
     cx, cy, bw, bh = box
-    tmpl = None
+    previous = tmpl = None
     pose = (1.,0.)
     out = []
     for i, g in enumerate(frames):

@@ -40,6 +40,14 @@ INFO = {
                     ("fade", "crossfade", "audio", "linear", "constant gain")),
     "atrans:exp": ("Logarithmic fade: the level moves evenly in decibels, so it sounds smooth to the ear.",
                    ("fade", "crossfade", "audio", "logarithmic", "exponential", "smooth")),
+    "trans:additive": ("Add light from the incoming shot, then fade out the original.", ("blend", "bright")),
+    "trans:iris_diamond": ("Open a diamond around a chosen center.", ("iris", "reveal")),
+    "trans:iris_cross": ("Reveal a cross expanding from a movable center.", ("iris", "reveal")),
+    "trans:barn_doors": ("Open two edges from the middle.", ("wipe", "doors")),
+    "trans:venetian": ("Reveal the next shot in parallel strips.", ("slats", "wipe")),
+    "trans:checker_wipe": ("Wipe alternating groups of tiles.", ("checkerboard", "tiles")),
+    "trans:random_blocks": ("Reveal tiles in a repeatable random order.", ("tiles", "wipe")),
+    "trans:pinwheel": ("Rotate several radial blades around a chosen center.", ("spin", "wipe")),
     "trans:cross": ("Blends the outgoing clip into the incoming one.", ("dissolve", "fade", "mix", "blend")),
     "trans:clock_wipe": ("Sweeps around a movable center.", ("clock", "angular")),
     "trans:radial_wipe": ("Reveals the incoming clip in two fans.", ("radial", "angular")),
@@ -171,7 +179,12 @@ def accepts(entry: Entry, clip, project=None) -> bool:
         return "audio" in kinds
     if entry.kind == "color_preset":
         return clip.kind in COLOR_KINDS
-    return True                                  # video transitions: an audio clip gets a fade
+    if entry.kind == "video_transition":
+        if project is None:
+            return clip.kind not in ("audio", "adjust")
+        from .transitions import video_target
+        return video_target(project, clip, True) is not None
+    return True
 
 
 # ------------------------------------------------------------------ Favorites / Recently Used

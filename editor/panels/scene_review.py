@@ -45,7 +45,7 @@ class Scan(QThread):
                     start=round(c.in_point*fps)
                     count=round(c.source_duration*fps)
                     cap.set(cv2.CAP_PROP_POS_FRAMES,start)
-                    prev=mid=None
+                    older=prev=mid=None
                     for n in range(count):
                         if self.isInterruptionRequested():
                             return

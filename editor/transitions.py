@@ -15,6 +15,27 @@ from .model import AUDIO_TRANSITIONS, TRANSITIONS, transition_lead
 VERSION = 1
 
 
+def video_target(project, clip, at_start, duration=1.0):
+    """Resolve a drop or shortcut to the one clip that owns this edit."""
+    if clip.kind == "audio":
+        clip = next((c for c in project.linked(clip) if c.kind not in ("audio", "adjust")), None)
+    if clip is None or clip.kind == "adjust":
+        return None
+    track = project.track(clip.track_id)
+    if track is None or track.locked:
+        return None
+    prev, nxt = project.neighbors(clip)
+    if not at_start and nxt is not None and nxt.kind not in ("audio", "adjust"):
+        prev, clip, at_start = clip, nxt, True
+    if at_start and prev is not None and prev.kind not in ("audio", "adjust"):
+        length = min(duration, 2*prev.duration, 2*clip.duration)
+        return clip, True, "Between clips", clip.start - length/2, length
+    length = min(duration, clip.duration)
+    if at_start:
+        return clip, True, "Clip start", clip.start, length
+    return clip, False, "Clip end", clip.end-length, length
+
+
 @dataclass
 class Transition:
     id: str

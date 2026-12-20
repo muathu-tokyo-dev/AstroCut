@@ -2477,12 +2477,38 @@ class MainWindow(QMainWindow):
             if commit:
                 self.statusBar().showMessage(msg, 4000)
             return False
+        def locked(item):
+            track = self.s.project.track(item.track_id)
+            return bool(track and track.locked)
+
+        if key.startswith(("audio:", "atrans:")) or key == "afade":
+            if any(locked(a) for a in targets_audio):
+                return refuse("Unlock the audio track before applying an effect.")
+        elif key.startswith(("vfx:", "preset:", "lumetri:")):
+            visual = c if c.kind != "audio" else next(
+                (x for x in self.s.project.linked(c) if x.kind != "audio"), None)
+            if visual and locked(visual):
+                return refuse("Unlock the video track before applying an effect.")
+
         if key.startswith("trans:"):
             k = key.split(":", 1)[1]
-            if c.kind == "audio":
-                setattr(c, "audio_fade_in" if at_start else "audio_fade_out", 1.0)
-            else:
-                setattr(c, "trans_in" if at_start else "trans_out", {"type": k, "dur": 1.0})
+            from .transitions import video_target
+            from .through import continuous
+            target = video_target(self.s.project, c, at_start)
+            if not target or k not in TRANSITIONS:
+                return refuse("Choose a supported video transition and an unlocked visual clip.")
+            tgt, at_start, label, _, duration = target
+            if label == "Between clips":
+                prev, _ = self.s.project.neighbors(tgt)
+                prev.trans_out = None
+                if continuous(prev, tgt) and k in ("cross", "film_dissolve", "wipe", "clock_wipe",
+                                                  "radial_wipe", "band_wipe", "iris_round", "iris_box",
+                                                  "iris_cross", "iris_diamond", "barn_doors", "pinwheel",
+                                                  "venetian", "checker_wipe", "random_blocks"):
+                    note = "Both sides use the same source frames. Trim one side or use a motion transition."
+            if self.s.project.track(tgt.track_id).hidden or not tgt.enabled:
+                note = "The transition is on a hidden track or disabled clip. Enable it to see the preview."
+            setattr(tgt, "trans_in" if at_start else "trans_out", {"type": k, "dur": duration})
         elif key == "afade" or key.startswith("atrans:"):
             if not (targets_audio if c.kind != "audio" else [c]):
                 return refuse("Audio transitions go on audio clips (or video clips with linked audio).")
@@ -2540,7 +2566,7 @@ class MainWindow(QMainWindow):
         self.effect_controls.rebuild()
         if note:
             self.statusBar().showMessage(note, 8000)
-        elif key.startswith("trans:") and self.s.project.transition_short(c):
+        elif key.startswith("trans:") and self.s.project.transition_short(tgt):
             self.statusBar().showMessage("Insufficient media: the file ends before the transition does, so its "
                                          "last / first frames repeat (red stripes). Trim the clips to leave room.", 8000)
         else:
@@ -2582,6 +2608,10 @@ class MainWindow(QMainWindow):
         if not clips:
             self.statusBar().showMessage("Select a clip in the timeline first, or drag the effect onto a clip.", 4000)
             return
+        if key.startswith("trans:"):
+            selected_video = [c for c in clips if c.kind != "audio"]
+            if selected_video:
+                clips = selected_video
         entry = fx_registry.get(key)
         name = entry.name if entry is not None else key
         seen, done, skipped = set(), 0, 0
@@ -2613,14 +2643,25 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(msg + ".", 5000)
 
     def apply_transition(self, kind, where):
+        changed = False
         for c in self.s.selected_clips():
-            if c.kind == "audio":
+            track = self.s.project.track(c.track_id)
+            if c.kind == "audio" or not track or track.locked:
                 continue
-            if where in ("in", "both"):
-                c.trans_in = {"type": kind, "dur": 1.0} if kind else None
-            if where in ("out", "both"):
-                c.trans_out = {"type": kind, "dur": 1.0} if kind else None
-        self.s.commit()
+            if kind:
+                for side in ("in", "out"):
+                    if where in (side, "both"):
+                        changed |= self.apply_effect_to(c, "trans:"+kind, side == "in", commit=False)
+            else:
+                for side in ("in", "out"):
+                    if where in (side, "both"):
+                        setattr(c, "trans_"+side, None)
+                        changed = True
+                _, nxt = self.s.project.neighbors(c)
+                if nxt and where in ("out", "both") and nxt.kind != "audio":
+                    nxt.trans_in = None
+        if changed:
+            self.s.commit()
 
     def default_transition(self, audio=False):
         if self.trim.active and not audio:
@@ -2635,11 +2676,14 @@ class MainWindow(QMainWindow):
         if not clips:
             return
         for c in clips:
+            track = pr.track(c.track_id)
+            if not track or track.locked:
+                continue
             near_start = abs(self.s.playhead - c.start) <= abs(self.s.playhead - c.end)
             if audio and c.kind == "audio":
                 self.set_audio_transition(c, near_start, "power")
             elif not audio and c.kind != "audio":
-                setattr(c, "trans_in" if near_start else "trans_out", {"type": "cross", "dur": 1.0})
+                self.apply_effect_to(c, "trans:cross", near_start, commit=False)
         self.s.commit()
 
     def toggle_link(self):

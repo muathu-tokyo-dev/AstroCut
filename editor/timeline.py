@@ -2838,7 +2838,7 @@ class TimelineCanvas(QWidget):
             eff = bytes(md.data(EFFECT_MIME)).decode("utf-8")
             if c is not None and eff.startswith(("trans:", "afade", "atrans:")):
                 tgt, at_start, label, t0, dur = self.transition_spot(c, r, e.position().x(), eff)
-                self._drop_hint = (c.track_id, t0, dur, label)
+                self._drop_hint = (tgt.track_id, t0, dur, label) if dur else None
             else:
                 self._drop_hint = (c.track_id, c.start, c.duration) if c else None
         else:
@@ -2896,14 +2896,11 @@ class TimelineCanvas(QWidget):
         Left half -> start of the clip, right half -> end; at a cut between two touching clips
         it is centred on the cut ("Between clips"), like a Cross Dissolve between two shots."""
         left = (x - r.left()) < r.width() / 2
-        prev, nxt = self.pr.neighbors(c)
-        between_ok = eff.startswith("trans:") and c.kind != "audio"
+        if eff.startswith("trans:"):
+            from .transitions import video_target
+            return video_target(self.pr, c, left, dur) or (c, left, "Unavailable", c.start, 0.)
         if left:
-            if between_ok and prev is not None and prev.kind != "audio":
-                return c, True, "Between clips", c.start - dur / 2, dur
             return c, True, "Clip start", c.start, min(dur, c.duration)
-        if between_ok and nxt is not None and nxt.kind != "audio":
-            return nxt, True, "Between clips", c.end - dur / 2, dur
         return c, False, "Clip end", c.end - min(dur, c.duration), min(dur, c.duration)
 
     def dragLeaveEvent(self, e):
