@@ -46,6 +46,7 @@ class Session(QObject):
         super().__init__()
         self.project = Project()
         self.path: str | None = None
+        self.saved_revision = None
         self.dirty = False
         self.history = History()
         self.recovery_id = uuid4().hex
@@ -74,6 +75,8 @@ class Session(QObject):
     def reset(self, project: Project, path: str | None):
         self.project = project
         self.path = path
+        from .recovery import revision
+        self.saved_revision = revision(path) if path else None
         self.project_clipboard = []
         self.recovery_id = uuid4().hex
         self.projectOpened.emit()

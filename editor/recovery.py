@@ -24,15 +24,33 @@ def key(path, session_id):
     return uuid5(NAMESPACE_URL, recent._norm(path)).hex if path else session_id
 
 
-def atomic(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(uuid4().hex+".tmp")
+def revision(path):
+    import hashlib
     try:
-        with tmp.open("x", encoding="utf8") as stream:
-            json.dump(data, stream, ensure_ascii=False)
+        with open(path,"rb") as stream:
+            return hashlib.file_digest(stream,"sha256").hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+def atomic(path, data, *, indent=None, expected=...):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf8", dir=path.parent,
+                                          suffix=".tmp", delete=False)
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            json.dump(data, stream, ensure_ascii=False, indent=indent)
             stream.flush()
             os.fsync(stream.fileno())
+        stamp = None
+        if expected is not ...:
+            stamp = revision(tmp)
+            if revision(path) != expected:
+                raise FileExistsError("The destination changed during Save. Review it and try again.")
         os.replace(tmp, path)
+        return stamp
     finally:
         tmp.unlink(missing_ok=True)
 

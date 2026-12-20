@@ -1752,15 +1752,13 @@ class Project:
         if not self.tracks_of("caption"):
             self.tracks.insert(0, Track("caption", "Captions"))
 
-    def save(self, path: str) -> None:
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            data = self.to_dict()
-            if self.collected:
-                from .packaging import portable_paths
-                portable_paths(data, path, loading=False)
-            json.dump(data, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, path)
+    def save(self, path: str, *, expected=...):
+        from .recovery import atomic
+        data = self.to_dict()
+        if self.collected:
+            from .packaging import portable_paths
+            portable_paths(data, path, loading=False)
+        return atomic(path, data, indent=1, expected=expected)
 
     @classmethod
     def load(cls, path: str) -> "Project":

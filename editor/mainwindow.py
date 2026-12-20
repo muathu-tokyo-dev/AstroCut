@@ -1602,6 +1602,18 @@ class MainWindow(QMainWindow):
         dialog.exec()
         dialog.deleteLater()
 
+    def _save_conflict(self,path):
+        box = QMessageBox(self)
+        box.setWindowTitle("Project Changed on Disk")
+        box.setText("The project was modified or removed outside AstroCut.")
+        box.setInformativeText(path)
+        copy = box.addButton("Save As…", QMessageBox.ButtonRole.ActionRole)
+        overwrite = box.addButton("Overwrite", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(copy)
+        box.exec()
+        return "overwrite" if box.clickedButton() is overwrite else "copy" if box.clickedButton() is copy else "cancel"
+
     def save_project(self, save_as=False) -> bool:
         path = self.s.path
         if save_as or not path:
@@ -1611,8 +1623,21 @@ class MainWindow(QMainWindow):
                 return False
             if not path.lower().endswith(".hcproj"):
                 path += ".hcproj"
+                if os.path.exists(path) and QMessageBox.question(
+                        self,"Save Project",f"Replace {path}?",defaultButton=QMessageBox.StandardButton.No
+                ) != QMessageBox.StandardButton.Yes:
+                    return False
         try:
-            self.s.project.save(path)
+            from .recovery import revision
+            current = revision(path)
+            same = self.s.path and os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(self.s.path))
+            if same and current != self.s.saved_revision:
+                choice = self._save_conflict(path)
+                if choice == "copy":
+                    return self.save_project(True)
+                if choice != "overwrite":
+                    return False
+            self.s.saved_revision = self.s.project.save(path, expected=current)
         except Exception as ex:
             QMessageBox.critical(self, "Error", f"Could not save:\n{ex}")
             return False
