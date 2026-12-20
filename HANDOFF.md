@@ -14,6 +14,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (20/12/2026)
 
+**P-142** — Phát 1× bám mốc khung hình. Thử CPU 1080p60 có tiếng, nguồn và proxy có mã riêng, đầu và sau tua. Giữ kiểm tra riêng trên thiết bị thật.
+
 **P-138–140** — Bốn cặp AB/BA từ 98151a5 đến 8e5af08, mỗi bên đúng 1.920 đích. p95 nguội master giảm 27,10% Full và 22,37% 1/2. Tua lặp master chậm thêm 0,72–1,10 ms. Playback 30 fps ở B thiếu một mã trong 7.200, không vẽ sai.
 
 **P-121–137** — Tua H.264 bằng PyAV cho nguồn AVC phù hợp. Khi lỗi quay lại OpenCV. Cờ ASTROCUT_AVC_SEEK=0 có hiệu lực khi mở reader mới. Program có thể nhận reader đã dừng ở đích từ worker khi bấm Play. Phát hiện ảnh đen sau tua xa do đợi FFmpeg quá 500 ms, đã sửa đường chuyển và kiểm mã hình. Qua 6 bài nhanh, 22 bài chọn lọc, 6 bài dự phòng và 172/172 hồi quy, REG_SAME, FAILED SCRIPTS bằng 0.
@@ -43,14 +45,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Sửa zoom, marquee, tab, chia đôi Timeline, chuyển clip giữa hai sequence và kiểm lag 60 fps theo ảnh người dùng.
+Sửa zoom, marquee, tab, chia đôi Timeline, chuyển clip giữa hai sequence theo ảnh người dùng.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 172 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 173 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

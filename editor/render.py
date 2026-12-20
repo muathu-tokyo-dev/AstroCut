@@ -907,6 +907,8 @@ class Renderer:
             s = None
         if s is None:
             s = playback.StreamReader(path, m.fps if m else 30.0, w, h, self.stream_w)
+            s.limit_threads = bool(m and 50 <= s.fps <= 60.1 and w*h <= 1920*1080
+                                   and m.vcodec == "h264" and path == clip.path)
             s.duration = m.duration if m and m.native_fps in (0, m.fps) else 0.
             self.streams[clip.id] = s
         return s

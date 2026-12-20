@@ -31,6 +31,7 @@
 
 ## 4. Hình: render, playback, hiệu ứng
 
+- **P-142** — `MainWindow._play_timeout` hẹn một lần theo biên khung kế tiếp trên đồng hồ phát 1×. Khi timer đến sớm, chờ phần còn lại để tránh dựng trùng. Giữ nhịp riêng cho shuttle và trim review. `StreamReader.limit_threads` giới hạn FFmpeg giải mã CPU 4 luồng và lọc 2 luồng ở master H.264 50–60,1 fps tối đa diện tích Full HD, tránh tranh tài nguyên khi nối hình sau tua. Không tác động xuất hoặc độ phân giải dừng.
 - **P-138** — Trên mẫu AVC 1080p30 GOP 240, p95 nguội Full 230,395 → 167,656 ms và 1/2 271,116 → 204,019 ms. Số mã riêng biệt khi phát có thể thấp hơn số khung trừ số bước bỏ vì Qt gộp yêu cầu. Đếm cả hai.
 
 - **P-121–137** — `editor/avc_seek.py` chọn đường CPU cho master MP4/MOV/M4V, h264 avc1 progressive 8-bit yuv420p có B-frame. Yêu cầu lưới PTS nguyên, gốc 0, đúng fps và độ dài. Quan sát IDR thực, từ chối gói hỏng hoặc nhịp bất thường. Chỉ bỏ gói trước PTS đích có một NAL 0x01 dài khớp, không có side data. Vẫn trả ảnh BGR đúng vị trí, resize và LRU do CvReader quản lý. `ASTROCUT_AVC_SEEK=0` để đối chứng. Lỗi mở/đọc đổi về OpenCV trong reader, CancelledError đóng slot và không chạy lại tác vụ cũ. Không dùng cho proxy, xuất, SDR quản lý màu hay nguồn lớn hơn 2560×1440 theo diện tích.

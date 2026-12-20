@@ -142,6 +142,7 @@ class StreamReader:
         self.identity = source_key(path)
         self.disabled = None
         self.started_at = 0.0
+        self.limit_threads = False
         self.first_latency = None               # s from (re)start to the first frame, last time
 
     # ------------------------------------------------------------------ decoder
@@ -169,7 +170,9 @@ class StreamReader:
         else:
             self.fallback = ""
         self.hw = bool(hw)
-        cmd = [fu.FFMPEG, "-v", "error", "-nostdin", *hw, "-ss", f"{int(self.t0*1_000_000)/1_000_000:.6f}", "-i", self.path,
+        # Leave CPU time for painting and the sequential reader during a cold seek.
+        threads = ["-threads", "4", "-filter_threads", "2"] if self.limit_threads and not hw else []
+        cmd = [fu.FFMPEG, "-v", "error", "-nostdin", *hw, *threads, "-ss", f"{int(self.t0*1_000_000)/1_000_000:.6f}", "-i", self.path,
                "-an", "-sn", "-dn", "-vf", f"scale={self.w}:{self.h}:flags=bilinear", "-pix_fmt", "bgr24",
                "-f", "rawvideo", "-"]
         try:

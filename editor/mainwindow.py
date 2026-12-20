@@ -1,6 +1,7 @@
 """Cửa sổ chính AstroCut — bố cục panel và workspace kiểu Premiere Pro."""
 from __future__ import annotations
 
+import math
 import os
 import re
 import threading
@@ -89,8 +90,9 @@ class MainWindow(QMainWindow):
         self.clock = QElapsedTimer()
         self.audio_sync = AudioSync()
         self.play_timer = QTimer(self)
-        self.play_timer.setInterval(15)
-        self.play_timer.timeout.connect(self._tick)
+        self.play_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.play_timer.setSingleShot(True)
+        self.play_timer.timeout.connect(self._play_timeout)
         self.audio_out = QAudioOutput(self)
         self.audio_out.setVolume(0.85)
         self.player = QMediaPlayer(self)
@@ -3231,7 +3233,31 @@ class MainWindow(QMainWindow):
         if with_audio and not pending:
             self.player.setPosition(int(self.play_t0 * 1000))
             self.player.play()
-        self.play_timer.start()
+        self._next_frame_time = None
+        self.play_timer.start(1)
+
+    def _play_timeout(self):
+        if not self.playing:
+            return
+        deadline = self._next_frame_time
+        if deadline is not None and self.shuttle == 1. and not self.trim.review:
+            remaining = deadline - self._now()
+            if 0 < remaining < .05:
+                self.play_timer.start(max(1, math.ceil(remaining*1000)))
+                return
+        self._next_frame_time = None
+        self._tick()
+        if not self.playing:
+            return
+        delay = 15
+        if self.shuttle == 1. and not self.trim.review:
+            # Anchor every deadline to the playback clock. A fixed 15 ms
+            # period draws duplicate frames and produces 30 ms gaps at 60 Hz.
+            fps = self.s.project.clock.fps
+            boundary = (playback_frame(self.s.project, self.s.playhead) + 1) / fps
+            self._next_frame_time = boundary
+            delay = max(1, min(50, math.ceil((boundary - self._now()) * 1000)))
+        self.play_timer.start(delay)
 
     def _now(self):
         return max(0.0, self.play_t0 + self.clock.elapsed() / 1000.0 * self.shuttle)
