@@ -14,17 +14,17 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (21/12/2026)
 
-**Sau P-160** — Đã sửa đích thả Video Transition, kiểm 23 chuyển cảnh và 30 video effect. Qua 24 bài chọn lọc và 180/180 hồi quy. Một lượt Checker Wipe thiếu mẫu paint, chưa rõ nguyên nhân. Kiểm thêm giật lúc mở lần đầu.
+**P-163–180** — 41 hiệu ứng hình, 35 chuyển cảnh. Thử trên 2 clip khác nhau ở 30 fps. Cùng nguồn liên tục có thể không thấy khác biệt. Clip End hiển thị cả chuyển cảnh trên clip kế. Giảm dựng lại Effect Controls và Info. Qua 22 bài chọn lọc, 5 bài OpenCV và 181/181 hồi quy.
 
-**P-158–160** — P-157 từng vẽ 8 ảnh trễ. Sau sửa, bốn cặp d46ba72 → 1678b7d đúng 9.600/9.600 mã, gap p95 tối đa 19,53 ms. Tua ấm giảm 35,7–72,0%. CPU chưa giảm 10% mọi nhóm, tua nguội master chậm hơn trong một lượt lịch sử. Qua 26 bài và 178/178 hồi quy.
+Lượt dài CPU offscreen cuối đủ 2.400/2.400 mã 60 fps. Sau tua xa master có gap p95 20,34 ms, quá đích 20 ms. Tua nguội proxy p95 giảm khoảng 52%. Master Full 167,67 ms, chưa đạt giảm 10%. Đo thêm nhiều cặp trước khi đổi decoder, giữ so sánh SHA-256, bit proxy và PCM giả.
 
-**P-144–157** — Giảm vẽ Timeline và sao chép ảnh Program. Phát 1× từ 50 fps có thể giữ decoder qua điểm cắt liên tục. Tua ấm dùng lại raster và khung đúng từ worker rảnh. Qua 8 bài OpenCV, 23 bài tích hợp và 178/178 hồi quy, REG_SAME. P-93 một lần lệch video giải mã, không tái hiện sau 5 lần và toàn bộ.
+P-93 tái hiện lệch gói hình dù YUV giống nhau. Dùng một luồng libx264 cho ảnh nhỏ đến 76.800 pixel, giữ các đường khác. Chưa kết luận nguyên nhân nội bộ encoder. Chi tiết xem TEST_GUIDE.
+
+**P-144–162** — Giữ decoder qua điểm cắt liên tục, dùng lại raster và reader rảnh khi tua ấm. Sửa đích thả Video Transition. Một lần Checker Wipe thiếu mẫu paint ở P-162.
 
 **P-141, P-143** — Thanh zoom hết chiều ngang dưới header, chọn chỉ viền xanh. Kéo tab đến cạnh để chia hai Timeline. Thả clip sang bên kia để sao chép, Ctrl để chèn. Đổi tên trong Project hoặc Sequence. Hàng dưới thu còn 32 px.
 
-**P-121–137** — Tua H.264 bằng PyAV cho AVC phù hợp, lỗi quay lại OpenCV. ASTROCUT_AVC_SEEK=0 tắt ở reader mới. Program nhận reader từ worker. 172/172 hồi quy và REG_SAME.
-
-**P-85–120** — Xem TECHNICAL_MAP về LRU, preroll, Adaptive Playback, thu hàng dưới còn 32 px, giao diện hẹp và dùng lại khung ảnh. Mốc đối chứng P-120 là 98151a5.
+**P-85–137** — Tua AVC có đường dự phòng OpenCV. ASTROCUT_AVC_SEEK=0 tắt ở reader mới. Xem TECHNICAL_MAP về LRU và Adaptive Playback.
 
 **Chưa làm từ các đợt trên (nêu khi báo cáo):** Project panel chưa khóa bin. P-51 chỉ xử lý SDR trong phạm vi đã thử.
 
@@ -46,7 +46,7 @@ Kiểm thao tác kéo và nhịp phát bằng thiết bị thật khi có quyề
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 180 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 181 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

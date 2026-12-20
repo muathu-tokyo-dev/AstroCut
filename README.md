@@ -35,7 +35,7 @@ Kéo tiêu đề để ghép panel hoặc tách thành cửa sổ riêng. Viền
 | Program | Kết quả dựng. Kéo hình để di chuyển, kéo góc để đổi cỡ, vùng an toàn, xuất khung hình, chọn chất lượng xem trước, bật proxy |
 | Timeline | Track V/A/Phụ đề với khóa, ẩn/hiện, M/S. Có thanh công cụ, marker, In/Out, hút cạnh, đồng hồ âm thanh |
 | Effect Controls | Vị trí, tỉ lệ, xoay, độ mờ, âm lượng, cân bằng kênh, **keyframe** (đồng hồ bấm giờ — tắt khi đã có keyframe sẽ hỏi trước, ◀ ◆ ▶; chuột phải key: Temporal Interpolation, Keyframe Velocity…; đồ thị vận tốc kéo được: dọc = tốc độ, ngang = ảnh hưởng, Ctrl tách hai phía, Esc hủy; key Position: Spatial Interpolation Linear/Bezier — đường đi và tay nắm hiện trong Program Monitor), chuyển cảnh, tốc độ |
-| Effects | Preset màu, hiệu ứng âm thanh, chuyển cảnh hình (Cross Dissolve, Dip to Black/White, Push, Wipe, Zoom) và chuyển cảnh âm thanh. Kéo thả lên clip |
+| Effects | 41 hiệu ứng video, 35 chuyển cảnh hình, preset màu và hiệu ứng âm thanh. Tìm theo tên hoặc từ khóa, kéo hiệu ứng lên clip hoặc chuyển cảnh tới điểm cắt. Trong Effect Controls, Clip End của clip trước và Clip Start của clip sau cùng chỉnh một chuyển cảnh chung. Với hai đoạn liên tục của cùng nguồn, thử Cross Zoom hoặc Dip to Black để thấy rõ thay đổi. |
 | Lumetri Color | Nhiệt độ màu, sắc độ, phơi sáng, tương phản, vùng sáng/tối, trắng/đen, bão hòa, độ rực, LUT `.cube`, vignette, preset có ảnh xem trước, nút Tự động |
 | Lumetri Scopes | Waveform, RGB Parade, Histogram, Vectorscope |
 | Essential Sound | Phân loại âm thanh (Lời thoại / Nhạc / SFX / Nền). Giảm tạp âm, làm rõ giọng, **tự giảm nhạc khi có lời (Auto Ducking)**, đo độ lớn LUFS |
