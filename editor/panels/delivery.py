@@ -250,6 +250,11 @@ class PreflightScan(QualityCheck):
             if b<=a:
                 raise ValueError("Empty export range.")
             if video:
+                from .. import cadence, queue_store
+                for path in queue_store.dependencies(pr,self.st):
+                    if path in pr.media and pr.media[path].kind=="video":
+                        self.progress.emit("Scanning frame timing…")
+                        rows.append(f"Frame Rate Mode · {Path(path).name} · {cadence.scan(path,self)}")
                 renderer=Renderer(export=True)
                 fps=self.st["fps"]
                 frames=math.ceil((b-a)*fps-1e-6)

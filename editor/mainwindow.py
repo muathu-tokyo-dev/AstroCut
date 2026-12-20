@@ -2125,6 +2125,13 @@ class MainWindow(QMainWindow):
         if not rows:
             return None
         d = PropertiesDialog(self, title, rows)
+        pr=self.s.project
+        clip=pr.clip(clip_id) if clip_id else None
+        sub=pr.subclip(key) if key and key.startswith("sub:") else None
+        media=pr.media.get(clip.path if clip else sub["path"] if sub else key)
+        if media and media.kind=="video":
+            from .cadence import attach
+            attach(d,media.path)
         hook = getattr(self, "_dialog_hook", None)
         if hook is not None:
             hook(d)
