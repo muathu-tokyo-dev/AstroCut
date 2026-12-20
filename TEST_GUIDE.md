@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (154 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (155 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -121,6 +121,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p81 | 12/12 cặp giảm MAE ít nhất 20%, trung bình 18,46 → 1,55. Mean/std cùng vùng 0,97 và tốt hơn ở 7 cặp. Kiểm clipping, Undo, Cancel, alpha, vùng phẳng, chữ ký preview và MP4. |
 | | p82 | PCM mono, stereo và 5.1 so FFmpeg loudnorm, tối đa 0,04 LU và 0,05 dBTP. True peak AAC thấp hơn PCM 1,10 dBTP trên mẫu. Xung từng kênh, đoạn ngắn, im lặng, submix, automation, hủy và chuyển sequence. |
 | | p83 | MP4 60 frame, audio 96.000 sample, SHA-256, mở lại, hủy, JSON không đường dẫn, thay SRT và tệp đồng kích thước, hỏng giữa MP4, cắt WAV, GIF đổi độ trễ, thay khi đo. |
+| | p91 | Lỗi giả trước và giữa dòng, khung 29/30, EOF, CPU lỗi, đổi nguồn và proxy, xuất thiếu byte. out/p91/fallback.json. |
 | | p90 | Bộ giả cho thiếu encoder, thất bại, nhiều profile, timeout, hủy, đóng, sao chép bỏ đường dẫn. out/p90/capabilities.json. |
 | | p89 | Ba tốc độ, lệch ±100/300 ms, jitter, vòng lặp clock giả 600 s, PCM hai bus 120 s, mất sink và ghi ngắn. out/p89/sync.json. |
 | | p88 | 30 cut, giả lập startup 900 ms, EOF, chờ chung và 29/30. ASTROCUT_P88_BENCH=1 lưu 4 cặp lịch cũ/mới trên ba mẫu, out/p88/cut-trace.json. |

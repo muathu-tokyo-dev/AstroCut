@@ -2918,6 +2918,13 @@ class MainWindow(QMainWindow):
             return
         finally:
             self.renderer.seek_frames = {}
+        if self.renderer.streaming:
+            for event in self.renderer.stream_events:
+                if event["failure"]:
+                    failed = pr.clip(event["clip"])
+                    name = os.path.basename(failed.path) if failed else "Video"
+                    self.statusBar().showMessage(f"{name}: {event['failure']}", 4000)
+                    break
         view = self.program.view
         view.aspect = pr.width / max(1, pr.height)
         view.image = img

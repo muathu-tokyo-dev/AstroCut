@@ -14,6 +14,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (20/12/2026)
 
+**P-91** — FFmpeg stream lỗi thử CPU một lần tại đích hiện tại, phân biệt EOF và báo lỗi theo nguồn. 155/155, REG_SAME.
+
 **P-90** — Program > cờ lê > Playback Diagnostics. Dò build theo yêu cầu, tách tên, thử và sử dụng. 154/154, REG_SAME.
 
 **P-89** — Đồng bộ PCM theo clock phát đơn điệu. Bù có giới hạn, xóa mẫu cũ khi stop. 153/153, REG_SAME.
@@ -41,14 +43,16 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-P-91 theo AstroCut-Roadmap-P85-P100.md. Khôi phục lỗi decode theo nguồn và phiên bản. Không thử GPU thật.
+P-92 theo AstroCut-Roadmap-P85-P100.md. Đo CPU và đánh giá một phép SDR.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
+
+P-95 theo yêu cầu người dùng ngày 20/12, cho kéo vạch ngang sát mép dưới để thu gọn cả Project và Timeline trong Graphics và Editing. Kiểm kéo ngược và lưu/mở lại. Ảnh Screenshot 2026-12-20 142235.png.
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 154 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 155 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

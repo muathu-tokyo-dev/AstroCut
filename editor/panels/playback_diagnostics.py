@@ -79,6 +79,9 @@ def rows(renderer, build=None, tests=None, media=None, table=None):
         observed, detail = "OpenCV CPU", "Software seek or fallback"
     else:
         observed, detail = "Unknown", "No active decoder evidence"
+    reasons = sorted({getattr(s, "failure", "") or getattr(s, "fallback", "") for s in streams} - {""})
+    if reasons:
+        detail += " · " + ", ".join(reasons)
     key = None
     if media is not None and build:
         fmt = media.video_format

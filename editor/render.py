@@ -58,6 +58,7 @@ class CvReader:
     def __init__(self, path: str, fps: float, max_w: int | None, budget=None):
         self.budget = budget or frame_budget.shared
         self.owner = self.budget.register(self)
+        self.path = path
         self.cap, self.hw = playback.hw_capture(cv_path(path))
         if not self.cap.isOpened():
             raise IOError("OpenCV could not open")
@@ -105,6 +106,13 @@ class CvReader:
                 break
             self.next_idx += 1
         frame = self._read()
+        if frame is None and self.hw and idx < self.cap.get(cv2.CAP_PROP_FRAME_COUNT):
+            self.close()
+            path = cv_path(self.path)
+            playback._hw_ok[(playback.source_key(path), cv2.__version__)] = False
+            self.cap, self.hw = cv2.VideoCapture(path), False
+            self.next_idx = 0
+            return self.frame_at(t)
         if frame is not None:
             self.last, self.last_idx = frame, idx
         return self.last
@@ -169,6 +177,8 @@ class PipeReader:
         while self.cur < k:
             b = self.proc.stdout.read(size)
             if len(b) < size:
+                if b or self.proc.wait(timeout=2):
+                    raise RuntimeError("Video decoder failed or returned an incomplete frame")
                 break
             self.cur += 1
             buf = b
@@ -854,11 +864,13 @@ class Renderer:
         w, h = (m.width, m.height) if m else (1280, 720)
         size = playback.out_size(w, h, self.stream_w)
         s = self.streams.get(clip.id)
-        if s is not None and (s.path != path or (s.w, s.h) != size):
+        if s is not None and (s.identity != playback.source_key(path) or (s.w, s.h) != size
+                              or (m and m.fps and s.fps != m.fps)):
             s.close()
             s = None
         if s is None:
             s = playback.StreamReader(path, m.fps if m else 30.0, w, h, self.stream_w)
+            s.duration = m.duration if m and m.native_fps in (0, m.fps) else 0.
             self.streams[clip.id] = s
         return s
 
@@ -1361,10 +1373,11 @@ class Renderer:
         frame = s.frame_at(st, wait)
         missing = frame is None or s.missing
         self.stream_events.append(dict(clip=c.id, time=st, queued=s.ahead(), first=s.first_latency,
-                                       waited=s.waited, allowed=wait, missing=missing, eof=s.eof))
+                                       waited=s.waited, allowed=wait, missing=missing, eof=s.eof,
+                                       failure=s.failure, fallback=s.fallback))
         if missing:
             self.stream_misses += 1
-            if frame is None and (not self.cut_scheduler or s.eof):
+            if frame is None and not s.failure and (not self.cut_scheduler or s.eof):
                 frame = self._reader(project, c, slot).frame_at(st)
         else:
             self.stream_hits += 1

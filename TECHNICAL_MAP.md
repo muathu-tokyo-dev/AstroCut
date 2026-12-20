@@ -31,6 +31,7 @@
 
 ## 4. Hình: render, playback, hiệu ứng
 
+- **P-91** — `StreamReader._take` chờ theo deadline. Luồng đọc báo mã thoát lỗi, pipe, thiếu byte hoặc hết sớm. Khóa cấu hình theo file, fps, raster, cờ và FFmpeg trong reader. Không tự chuyển giữa file xuất. OpenCV giữ H.264 CPU, đổi file làm mất hiệu lực ghi nhớ lỗi.
 - **P-90** — `editor/panels/playback_diagnostics.py` tách Decode, Image Processing, Encode. Thông tin build lấy trong worker có hủy và timeout, chỉ khi bấm nút. Cờ FFmpeg không chứng minh dùng GPU. Format gồm codec, profile, bit depth, kích thước, version. Encode lấy từ lệnh video đã hoàn thành, không ghi đường dẫn.
 - **P-89** — `AudioSync.observe` lưu tối đa 256 mốc thời gian, vị trí mẫu 48 kHz và lệch. Phát 1× chỉnh live hoặc player nếu ba lần liên tiếp lệch cùng chiều quá một frame, tối đa 350 ms/lần, cách nhau ≥500 ms. Pending, mất đầu ra và shuttle giữ clock vận chuyển. LiveMix chỉ tăng con trỏ theo số frame đã ghi, reset hàng đợi khi dừng. Không đổi offset clip.
 - **P-88** — `Renderer._prepare_cuts` đặt trước theo thứ tự cut, tốc độ và RAM còn trống, dự trù tối đa 128 MiB cho queue. Không phải trần RAM decoder. Hạn chờ stream chung cho cả lần dựng, không giới hạn chi phí mở file và compositing. StreamReader lấy phần nguyên vị trí và cắt -ss xuống microgiây. Renderer.stream_events ghi thiếu ảnh kể cả khi dùng lại khung cùng nguồn. Khi stream chưa sẵn sàng có thể thiếu lớp trong một khung.

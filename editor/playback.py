@@ -31,7 +31,15 @@ AHEAD = 6                   # frames decoded ahead of the playhead
 RESTART_AHEAD_S = 1.5       # a request further ahead than this restarts the decoder at that time
 MAX_RATE = 4.0              # faster clips (source seconds per second) use the seeking reader instead
 
-_hw_ok: dict[str, bool] = {}            # path -> False once GPU decoding failed for it (use software)
+_hw_ok = {}
+
+
+def source_key(path):
+    try:
+        stat = os.stat(path)
+        return path, stat.st_size, stat.st_mtime_ns, stat.st_ino
+    except (ValueError, OSError):
+        return path, None
 
 
 def hw_enabled() -> bool:
@@ -75,7 +83,8 @@ def capture_codec(cap) -> str:
 def hw_capture(path: str):
     """cv2.VideoCapture with hardware decoding when it works for this file and helps (HEVC / AV1 / VP9),
     else software. Returns (capture, used_hw)."""
-    if hw_enabled() and _hw_ok.get(path, True):
+    key = (source_key(path), cv2.__version__)
+    if hw_enabled() and _hw_ok.get(key, True):
         cap = cv2.VideoCapture(path)
         if not capture_codec(cap).strip().startswith(HW_SEEK_CODECS):
             return cap, False
@@ -91,7 +100,7 @@ def hw_capture(path: str):
             cap.release()
         except Exception:
             pass
-        _hw_ok[path] = False
+        _hw_ok[key] = False
     cap = cv2.VideoCapture(path)
     return cap, False
 
@@ -128,6 +137,10 @@ class StreamReader:
         self.used = time.monotonic()
         self.restarts = 0
         self.hw = False
+        self.failure = self.fallback = ""
+        self.duration = 0.
+        self.identity = source_key(path)
+        self.disabled = None
         self.started_at = 0.0
         self.first_latency = None               # s from (re)start to the first frame, last time
 
@@ -147,7 +160,14 @@ class StreamReader:
             self.last_idx = -1
         self.restarts += 1
         self.started_at = time.monotonic()
+        self.failure = ""
+        self.identity = source_key(self.path)
         hw = hw_args()
+        self.config = self.identity, self.w, self.h, self.fps, tuple(hw), fu.FFMPEG
+        if self.disabled == self.config:
+            hw = []
+        else:
+            self.fallback = ""
         self.hw = bool(hw)
         cmd = [fu.FFMPEG, "-v", "error", "-nostdin", *hw, "-ss", f"{int(self.t0*1_000_000)/1_000_000:.6f}", "-i", self.path,
                "-an", "-sn", "-dn", "-vf", f"scale={self.w}:{self.h}:flags=bilinear", "-pix_fmt", "bgr24",
@@ -157,6 +177,7 @@ class StreamReader:
                                     creationflags=fu.NO_WINDOW, bufsize=self.size * 2)
         except OSError:
             with self.cond:
+                self.failure = "Decoder could not start"
                 self.eof = True
                 self.cond.notify_all()
             return
@@ -167,8 +188,21 @@ class StreamReader:
         k = 0
         out = proc.stdout
         while True:
-            buf = out.read(self.size)
+            try:
+                buf = out.read(self.size)
+            except (OSError, ValueError):
+                reason = "Decoder pipe closed"
+                break
             if len(buf) < self.size:
+                try:
+                    code = proc.wait(timeout=1.)
+                    reason = "Incomplete frame" if buf else ("Decoder exited with error" if code else "")
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                    reason = "Decoder did not exit"
+                if not reason and self.duration and self.t0 + (k+1.5)/self.fps < self.duration:
+                    reason = "Unexpected end of video"
                 break
             frame = np.frombuffer(buf, np.uint8).reshape(self.h, self.w, 3)
             with self.cond:
@@ -184,8 +218,7 @@ class StreamReader:
             k += 1
         with self.cond:
             if self.gen == gen:
-                # (no frame at all is not a GPU failure: FFmpeg falls back to the CPU by itself; a start
-                # at the very end of a file simply has no frame left)
+                self.failure = reason
                 self.eof = True
                 self.cond.notify_all()
 
@@ -203,6 +236,20 @@ class StreamReader:
     # ------------------------------------------------------------------ frames
     def frame_at(self, t: float, wait: float = 0.05):
         self.used = time.monotonic()
+        deadline = self.used + max(0., wait)
+        for _ in range(2):
+            frame = self._take(t, deadline)
+            if not self.failure or not self.missing:
+                return frame
+            if not self.hw:
+                return None
+            # Retry only the failing configuration, once, at the current request.
+            self.disabled = self.config
+            self.fallback = self.failure
+            self.start(t)
+        return None
+
+    def _take(self, t, deadline):
         with self.cond:
             started = self.proc is not None or self.eof
             k = math.floor((t - self.t0)*self.fps+1e-6)
@@ -211,10 +258,13 @@ class StreamReader:
         # restart: not running, the playhead went back, or it is far ahead of a decoder that is already
         # running (a decoder still starting is never restarted for being behind: that loop never caught up
         # with 4K files, whose decoder needs ~0.9 s to start)
-        if not started or k < self.last_idx or k < 0 or (delivered and k > head + RESTART_AHEAD_S * self.fps):
+        if self.failure and not self.hw and k > head:
+            self.missing = True
+            return None
+        if not started or k < self.last_idx or k < 0 or (not self.failure and delivered and
+                                                        k > head + RESTART_AHEAD_S * self.fps):
             self.start(t)
             k = 0
-        deadline = time.monotonic() + max(0.0, wait)
         with self.cond:
             while True:
                 while self.frames and self.frames[0][0] <= k:
