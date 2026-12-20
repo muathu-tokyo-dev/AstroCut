@@ -75,11 +75,14 @@ def rows(renderer, build=None, tests=None, media=None, table=None):
         detail = "Hardware requested, decoder not verified" if observed == "Unconfirmed" else "Software stream"
     elif any(getattr(r, "hw", False) for r in readers):
         observed, detail = "OpenCV hardware", "Accelerated reader opened and decoded"
+    elif any(getattr(r, "avc", False) for r in readers):
+        observed, detail = "PyAV CPU", "Frame-accurate AVC preview"
     elif any(hasattr(r, "cap") for r in readers):
         observed, detail = "OpenCV CPU", "Software seek or fallback"
     else:
         observed, detail = "Unknown", "No active decoder evidence"
-    reasons = sorted({getattr(s, "failure", "") or getattr(s, "fallback", "") for s in streams} - {""})
+    reasons = sorted({getattr(s, "failure", "") or getattr(s, "fallback", "")
+                      for s in streams + readers} - {""})
     if reasons:
         detail += " · " + ", ".join(reasons)
     key = None

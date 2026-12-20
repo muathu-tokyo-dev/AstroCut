@@ -11,7 +11,7 @@ from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PyQt6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMenu, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
                              QStyle)
 
-from .. import theme
+from .. import theme, avc_seek
 from .monitor_controls import AdaptivePlayback, DroppedFrames, Scrubber, Timecode, Transport, range_duration
 from .guides import AddGuideDialog, Guides
 from ..recent import settings
@@ -495,7 +495,8 @@ class SourceMonitor(QWidget):
             self.view.aspect *= vf.source_par(m)
         if m.kind == "video":
             try:
-                self.reader = vf.reader(m) if self.managed else CvReader(m.path, m.fps, 1280)
+                self.reader = vf.reader(m) if self.managed else CvReader(
+                    m.path, m.fps, 1280, avc=avc_seek.eligible(m, m.path))
             except Exception:
                 self.reader = PipeReader(m.path, m.width, m.height, m.fps, 1280)
             self._proxy_timer.start()
@@ -560,7 +561,8 @@ class SourceMonitor(QWidget):
         path = self.assets.seek_proxies.get(m.path) if dragging and self.assets else None
         if not path or not os.path.isfile(path):
             path = m.path
-        return Target.make("source", path, m.fps, self.t * (m.fps / m.native_fps if m.native_fps else 1.), 1280)
+        return Target.make("source", path, m.fps, self.t * (m.fps / m.native_fps if m.native_fps else 1.),
+                           1280, avc=avc_seek.eligible(m, path))
 
     def _show(self, *, released=False):
         self.seeks.cancel()

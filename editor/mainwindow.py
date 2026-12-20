@@ -3217,7 +3217,8 @@ class MainWindow(QMainWindow):
             self.previews.refresh()
             if playback_frame(pr, self.s.playhead) not in self.previews.valid:
                 self.renderer.warm(pr, self.s.playhead, timeout=.35 if self.renderer.cut_scheduler else 0.,
-                                   bridge=self.shuttle == 1. and not self.trim.review)
+                                   bridge=self.shuttle == 1. and not self.trim.review,
+                                   take_seek=self._seeks.take_avc)
         self.playing = True
         self.clip_mixer.playing = True
         self.play_t0 = self.s.playhead

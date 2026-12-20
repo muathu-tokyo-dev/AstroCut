@@ -7,7 +7,7 @@ Viết bằng Python, dùng PyQt6 cho giao diện và FFmpeg để xử lý vide
 1. Cài **Python 3.10 trở lên** từ python.org. Khi cài, nhớ tick “Add Python to PATH”.
 2. Cài **FFmpeg 5 trở lên**: mở PowerShell, chạy `winget install Gyan.FFmpeg`, rồi mở lại PowerShell.
    Cách khác: chép `ffmpeg.exe` và `ffprobe.exe` vào thư mục `ffmpeg\bin` nằm cạnh `main.py`.
-3. Cài thư viện: mở terminal trong thư mục AstroCut, chạy `pip install -r requirements.txt`.
+3. Trong terminal tại thư mục AstroCut, chạy `pip install -r requirements.txt`. Bản này dùng thêm PyAV để tua nhanh trên nguồn H.264 phù hợp. Mở Playback Diagnostics để xem bộ giải mã đang dùng. Nếu cần kiểm tra bằng OpenCV, đặt `ASTROCUT_AVC_SEEK=0` trước khi khởi động lại.
 4. *(Không bắt buộc)* Để dùng tính năng tạo phụ đề tự động, chạy thêm `pip install faster-whisper`.
 5. Chạy chương trình: `python main.py`, hoặc nháy đúp `run.bat`.
 

@@ -14,11 +14,9 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (20/12/2026)
 
-**P-118–120** — Đối chứng b84bd3a với 4ac93b5. Bốn cặp AB, BA, AB, BA. Tua đúng 1.920/1.920 đích mỗi bên. Bản mới Play trả về 9.28 ms, có hình chuyển động đúng đầu sau 51.71 ms ở mẫu A. Proxy ấm Full -36.18%, 1/2 -8.98%. Master Full nguội -0.17% theo cặp. Kiểm thử chức năng P-119 hoàn tất trước khi đo bản đã chốt. Đã xác minh lại hai panel, nguồn cũ, 2 bản xuất, 168/168 script và REG_SAME. Gói riêng AstroCut-Transfer-P120 lưu dữ liệu ngoài repo.
+**P-121–137** — Tua H.264 bằng PyAV cho nguồn AVC phù hợp. Khi lỗi quay lại OpenCV. Cờ ASTROCUT_AVC_SEEK=0 có hiệu lực khi mở reader mới. Program có thể nhận reader đã dừng ở đích từ worker khi bấm Play. Phát hiện ảnh đen sau tua xa do đợi FFmpeg quá 500 ms, đã sửa đường chuyển và kiểm mã hình. Qua 6 bài nhanh, 22 bài chọn lọc, 6 bài dự phòng và 172/172 hồi quy, REG_SAME, FAILED SCRIPTS bằng 0.
 
-**P-101–117** — Tua và phát. Source và Program giữ một reader trong worker khi kéo. Program có thể dùng lại ảnh dừng đơn giản và dùng reader tuần tự trong lúc FFmpeg khởi động. Danh sách Project dùng lại nhãn timecode theo đồng hồ bất biến. Đã qua 17/17 chọn lọc, 10/10 sau sửa và 168/168 hồi quy, REG_SAME, FAILED SCRIPTS bằng 0. Phần cứng thật vẫn chờ.
-
-**P-100** — Mốc đối chứng trước tối ưu. Giữ gói và dữ liệu P-85.
+**P-101–120** — Mốc đối chứng 98151a5. Project dùng lại nhãn thời gian. Monitor dùng lại ảnh dừng đơn, giới hạn reader, không nộp job khi đóng. Trước P-121, master Full nguội chưa đạt giảm 20%.
 
 **P-96–99** — Monitor hẹp, chỉ mục Timeline, lọc Project, Effect Controls và Export vừa màn hình thấp.
 
@@ -43,14 +41,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Đã chốt P-101–120. Ưu tiên lần tới là chi phí giải mã từ khung khóa khi tua xa GOP dài. Xem CvReader.frame_at và p101_test trước. Kiểm trên máy và thiết bị thật khi được phép.
+P-138–140 chốt đối chứng P-120 và bàn giao. Sau đó sửa zoom, marquee, tab, chia đôi Timeline, chuyển clip giữa hai sequence và kiểm lag 60 fps theo ảnh người dùng.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 168 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 172 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

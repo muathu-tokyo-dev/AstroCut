@@ -8,12 +8,12 @@ import os
 import time
 import subprocess
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 
 import cv2
 import numpy as np
 
-from . import effects
+from . import effects, avc_seek
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter, QPolygonF, QTransform
 
@@ -56,20 +56,34 @@ class CvReader:
     CACHE = 24
     BACK_FILL = CACHE - 1
 
-    def __init__(self, path: str, fps: float, max_w: int | None, budget=None):
+    def __init__(self, path: str, fps: float, max_w: int | None, budget=None, *, avc=False):
         self.budget = budget or frame_budget.shared
         self.owner = self.budget.register(self)
         self.path = path
-        self.cap, self.hw = playback.hw_capture(cv_path(path))
-        if not self.cap.isOpened():
-            raise IOError("OpenCV could not open")
-        f = self.cap.get(cv2.CAP_PROP_FPS)
-        self.fps = f if f and f > 1 else fps
+        self.avc = False
+        self.fallback = ""
+        if avc:
+            try:
+                self.cap = avc_seek.AvcSeek(path, fps)
+                self.hw = False
+                self.fps = self.cap.fps
+                self.avc = True
+            except Exception as ex:
+                self.fallback = type(ex).__name__
+        if not self.avc:
+            self._open_cv(fps)
         self.max_w = max_w
         self.next_idx = 0
         self.last_idx = -1
         self.last = None
         self.cache: OrderedDict[int, np.ndarray] = OrderedDict()
+
+    def _open_cv(self, fps):
+        self.cap, self.hw = playback.hw_capture(cv_path(self.path))
+        if not self.cap.isOpened():
+            raise IOError("OpenCV could not open")
+        f = self.cap.get(cv2.CAP_PROP_FPS)
+        self.fps = f if f and f > 1 else fps
 
     def _read(self):
         ok, frame = self.cap.read()
@@ -90,6 +104,23 @@ class CvReader:
         if hit is not None:
             self.last, self.last_idx = hit, idx
             return hit
+        if self.avc:
+            try:
+                return self._decode_at(idx, t)
+            except CancelledError:
+                # LatestSeek owns and closes this interrupted reader.
+                raise
+            except Exception as ex:
+                # Do not retain a stale frame or a decoder with a partial seek.
+                self.fallback = type(ex).__name__
+                self.close()
+                self.avc = False
+                self.next_idx = 0
+                self._open_cv(self.fps)
+                return self.frame_at(t)
+        return self._decode_at(idx, t)
+
+    def _decode_at(self, idx, t):
         if idx < self.next_idx or idx > self.next_idx + int(self.fps * 2):
             start = idx
             if idx < self.next_idx <= idx + self.fps * 2:      # a short jump back: fill the frames before it
@@ -97,7 +128,10 @@ class CvReader:
                 with self.budget.lock:
                     while start < idx and start in self.cache:
                         start += 1
-            self.cap.set(cv2.CAP_PROP_POS_FRAMES, start)
+            if self.avc:
+                self.cap.seek(start)
+            else:
+                self.cap.set(cv2.CAP_PROP_POS_FRAMES, start)
             self.next_idx = start
             while self.next_idx < idx:
                 if self._read() is None:
@@ -841,7 +875,7 @@ class Renderer:
                            export_hw(m) if path == clip.path else [])
         else:
             try:
-                r = CvReader(path, fps, PREVIEW_DECODE_W, self.budget)
+                r = CvReader(path, fps, PREVIEW_DECODE_W, self.budget, avc=avc_seek.eligible(m, path))
             except Exception:
                 r = PipeReader(path, w, h, fps, PREVIEW_DECODE_W)
         if not self.export:
@@ -973,10 +1007,16 @@ class Renderer:
         # The pipe may have delivered only frame 0 while the playhead is at 3.
         # Hand off when its queue includes the requested frame, not before.
         with stream.cond:
-            ready = stream.frames and stream.frames[-1][0] >= idx - round(stream.t0*r.fps)
+            target = idx - round(stream.t0*r.fps)
+            # A long seek can take longer than the entire six-frame queue.
+            # Release stale entries so the producer can catch the playhead.
+            if stream.frames and stream.frames[-1][0] < target and not stream.eof:
+                stream.frames.clear()
+                stream.cond.notify_all()
+            ready = bool(stream.frames and stream.frames[-1][0] >= target)
         if (ready or stream.failure or stream.eof or time.monotonic() >= end
                 or self.readers.get(stream.path) is not r or idx < r.last_idx
-                or idx > r.next_idx + 1 or idx != int(st*r.fps + 1e-4)):
+                or idx > r.next_idx + 4 or idx != int(st*r.fps + 1e-4)):
             self._bridge = None
             return None
         frame = r.frame_at(st)
@@ -986,7 +1026,7 @@ class Renderer:
         return None
 
     def warm(self, project: Project, t: float, timeout: float = 0.0, big_timeout: float = 1.0,
-             bridge: bool = False) -> int:
+             bridge: bool = False, take_seek=None) -> int:
         """Start visible streams. Wait within one shared deadline unless a single
         sequential reader can cover the first frames. Return the ready count."""
         self._bridge = None
@@ -1014,9 +1054,22 @@ class Renderer:
                 clip, mods = layers[0]
                 s = todo[0][0]
                 if self.streams.get(clip.id) is s and self._plain_full(project, clip, mods, t):
-                    r = self._ready_reader(project, clip, s, self.source_time(project, clip, t))
+                    st = self.source_time(project, clip, t)
+                    r = self._ready_reader(project, clip, s, st)
+                    if (r is None and take_seek and not s.failure
+                            and (s.path in self.readers or len(self.readers) < 16)
+                            and avc_seek.eligible(project.media.get(clip.path), s.path)):
+                        moved = take_seek(self._signature(s.path, PREVIEW_DECODE_W), st)
+                        if moved is not None:
+                            previous = self.readers.pop(s.path, None)
+                            if previous:
+                                previous.close()
+                            self.readers[s.path] = moved
+                            self._used[s.path] = time.monotonic()
+                            r = self._ready_reader(project, clip, s, st)
                     if r is not None and not s.failure:
-                        self._bridge = s, r, time.monotonic() + .5
+                        # Long GOP cold starts can exceed half a second.
+                        self._bridge = s, r, time.monotonic() + 2.
                         todo = [(s, 0.)]
         end = time.monotonic() + max((tm for _, tm in todo), default=0)
         ready = 0
@@ -1200,7 +1253,8 @@ class Renderer:
                     or media_missing(c.path)):
                 continue
             path = self._preview_path(c, m, scrub)
-            target = Target.make(c.id, path, m.fps, self.source_time(project, c, t), PREVIEW_DECODE_W)
+            target = Target.make(c.id, path, m.fps, self.source_time(project, c, t), PREVIEW_DECODE_W,
+                                 avc=avc_seek.eligible(m, path))
             if target:
                 targets.append(target)
         return tuple(targets)

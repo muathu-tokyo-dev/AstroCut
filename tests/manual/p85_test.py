@@ -216,7 +216,14 @@ def run_a(index):
                 w.renderer.clear()
                 for mode in ("cold", "warm"):
                     w.move_to(n)
-                    group[mode].append(w.wait_paint())
+                    row = w.wait_paint()
+                    if pair_data:
+                        # Sample only after paint_end. The paired harness uses this same code on both builds.
+                        reader = w.renderer.readers.get(proxy if use else src)
+                        row.update(raster_sha256=hashlib.sha256(w.last_frame).hexdigest(),
+                                   avc=bool(getattr(reader, "avc", False)),
+                                   discarded_packets=getattr(getattr(reader, "cap", None), "skipped", 0))
+                    group[mode].append(row)
             for mode in ("cold", "warm"):
                 group[mode+"_ms"] = stats(group[mode])
             group["memory_bytes"] = working_set()

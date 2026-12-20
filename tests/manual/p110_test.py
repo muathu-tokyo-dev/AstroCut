@@ -92,6 +92,7 @@ try:
                     assert np.array_equal(got,expected)
                 stream.frames.append((1,expected))
                 assert r._bridge_frame(stream,time) is got
+                assert not stream.frames  # stale frames cannot block a full producer queue
                 stream.frames.append((2,expected))
                 assert r._bridge_frame(stream,time) is None and r._bridge is None
                 assert np.array_equal(stream.frame_at(time,0),expected)

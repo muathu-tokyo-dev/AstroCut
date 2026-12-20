@@ -1,0 +1,145 @@
+"""P-130/132. Cancel a superseded demux, scrub both monitors and play after seeking."""
+import json
+import os
+import sys
+from concurrent.futures import CancelledError
+from pathlib import Path
+from time import perf_counter
+from unittest.mock import patch
+
+import numpy as np
+from PyQt6.QtGui import QImage
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
+
+assert os.environ["ASTROCUT_CPU_RUNNER"] == "1"
+out = Path(sys.argv[2]) / "out" / "p130"
+out.mkdir()
+os.environ["ASTROCUT_SETTINGS"] = str(out/"guard.ini")
+from editor import monitor_seek as ms, ffmpeg_utils as fu
+from editor.mainwindow import MainWindow
+from editor.panels import playback_diagnostics as diagnostics
+from editor.model import Clip
+from editor.render import CvReader, Renderer, image_view
+from editor.theme import apply_theme
+
+app = QApplication(sys.argv)
+apply_theme(app)
+source = os.getenv("ASTROCUT_P123_SOURCE")
+path = source or str(out.parents[1]/"sample.mp4")
+media = fu.probe(path)
+n = 1193 if source else 150
+slot = ms._Slot()
+batch = ms._Batch([ms.Target.make("v",path,30,n/30,960,avc=True)],slot)
+reader = slot.open(batch[0])
+assert reader.avc
+real = reader.cap.seek
+
+
+def interrupt(index):
+    real(index)
+    batch.cancelled.set()
+
+
+with patch.object(reader.cap,"seek",interrupt), patch.object(CvReader,"_open_cv",side_effect=AssertionError):
+    try:
+        ms.decode(batch)
+    except CancelledError:
+        pass
+    else:
+        raise AssertionError("obsolete seek was not interrupted")
+    assert slot.reader is None and not reader.cap.isOpened()
+
+w = MainWindow()
+w.resize(1366,768)
+w.show()
+p = w.s.project
+p.width,p.height = media.width,media.height
+p.media[path] = media
+p.clips.append(Clip("video",p.tracks_of("video")[0].id,0.,media.duration,path=path))
+w.s.structure()
+sm,pm = w.source,w.program
+sm.load(media)
+QTest.qWait(220)
+report = dict(target=n, released=[], playback=[])
+
+
+def drained():
+    return not (w._render_timer.isActive() or w._seeks.active or sm.seeks.active)
+
+
+try:
+    for target in (n-40, n-30, n):
+        pm.scrub.drag = sm.scrub.drag = "seek"
+        for pos in (1, n-15, n-10, target):
+            pm.scrub.seek.emit(pos/30)
+            sm.scrub.seek.emit(pos/30)
+            app.processEvents()
+        begin = perf_counter()
+        for mon in (pm,sm):
+            mon.scrub.drag = None
+            mon.scrub.released.emit()
+        while not drained() and perf_counter()-begin < 8:
+            QTest.qWait(4)
+        assert drained()
+        pm.view.repaint()
+        sm.view.repaint()
+        report["released"].append((perf_counter()-begin)*1000)
+        assert sm.t == target/30 and w.s.playhead == target/30
+        assert w._seeks.take_avc(("wrong",), sm.t) is None
+        assert w._seeks.slot.reader.avc and sm.seeks.slot.reader.avc
+        with patch.dict(os.environ, ASTROCUT_AVC_SEEK="0"):
+            ref = Renderer()
+            image, arr = ref.render(p,target/30,*pm.view.render_size)
+            assert np.array_equal(w.last_frame,arr)
+            ref.clear()
+        baseline = CvReader(path,30,1280)
+        source_img = sm.view.image.convertToFormat(QImage.Format.Format_RGB32)
+        assert np.array_equal(image_view(source_img)[:,:,:3],baseline.frame_at(target/30))
+        baseline.close()
+    w._settle.stop()
+    released = w._seeks.slot.reader
+    assert released is not None
+    for at in (n, n-60):
+        if at != n:
+            w.s.set_playhead(at/30)
+            w.render_program()
+        w._settle.stop()
+        w.shuttle = 1.
+        start = perf_counter()
+        w.play()
+        ready = perf_counter()
+        assert w.renderer._bridge
+        if at == n:
+            assert w.renderer.readers[path] is released and w._seeks.slot.reader is None
+        records = []
+        previous = -1
+        try:
+            while perf_counter()-start < 1.5:
+                QTest.qWait(4)
+                if not w.renderer.stream_events:
+                    continue
+                event = w.renderer.stream_events[-1]
+                target = int(event["time"]*30+1e-6)
+                if target == previous:
+                    continue
+                previous = target
+                img = pm.view.image
+                code = sum(1 << i for i in range(12) if img.pixelColor(
+                    int(img.width()*(i+.5)/16),img.height()//12).green()>127) if source else None
+                records.append(dict(ms=(perf_counter()-start)*1000, target=target, image=code, event=event))
+        finally:
+            w.stop()
+        report["playback"].append(dict(at=at,call_ms=(ready-start)*1000,frames=records))
+        assert len(records)>=12 and any(not r["event"].get("bridge") for r in records)
+        if source:
+            assert all(r["target"]==r["image"] for r in records), [r for r in records if r["target"]!=r["image"]]
+        assert not w.renderer.streams and w.renderer._bridge is None
+        assert diagnostics.rows(w.renderer)[0][2] == "PyAV CPU"
+    assert w.s.project.media[path] is media
+finally:
+    (out/"handover.json").write_text(json.dumps(report,indent=2),encoding="utf8")
+    w.s.dirty = False
+    w.close()
+print("PASS cancel before fallback, exact Source and Program, Play after random access, handoff and shutdown")
+print("FAILS: 0")

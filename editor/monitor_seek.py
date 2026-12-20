@@ -18,14 +18,15 @@ class Target:
     seconds: float
     width: int
     stamp: tuple
+    avc: bool = False
 
     @classmethod
-    def make(cls, key, path, fps, seconds, width):
+    def make(cls, key, path, fps, seconds, width, *, avc=False):
         try:
             info = os.stat(path)
         except OSError:
             return None
-        return cls(key, path, fps, seconds, width, (info.st_size, info.st_mtime_ns, info.st_ino))
+        return cls(key, path, fps, seconds, width, (info.st_size, info.st_mtime_ns, info.st_ino), avc)
 
 
 class _Slot:
@@ -33,10 +34,10 @@ class _Slot:
     reader = key = None
 
     def open(self, target):
-        key = target.path, target.stamp, target.fps, target.width, hw_enabled()
+        key = target.path, target.stamp, target.fps, target.width, target.avc, hw_enabled()
         if self.key != key:
             self.clear()
-            self.reader = CvReader(target.path, target.fps, target.width)
+            self.reader = CvReader(target.path, target.fps, target.width, avc=target.avc)
             # The next drag target is unpredictable. Avoid converting 23 extra frames.
             self.reader.BACK_FILL = 0
             self.key = key
@@ -63,8 +64,10 @@ def decode(targets):
     for target in targets:
         if slot and targets.cancelled.is_set():
             return {}
-        reader = slot.open(target) if slot else CvReader(target.path, target.fps, target.width)
+        reader = slot.open(target) if slot else CvReader(target.path, target.fps, target.width, avc=target.avc)
         try:
+            if slot and reader.avc:
+                reader.cap.cancel = targets.cancelled
             frame = reader.frame_at(target.seconds)
             if frame is None or reader.last_idx != int(target.seconds*reader.fps + .0001):
                 raise IOError("No frame at the requested position")
@@ -74,6 +77,8 @@ def decode(targets):
                 slot.clear()
             raise
         finally:
+            if reader.avc:
+                reader.cap.cancel = None
             if not slot:
                 reader.close()
     return result
@@ -98,6 +103,23 @@ class LatestSeek:
         self.active = self.pending = None
         self.closed = False
         owner.destroyed.connect(self.close)
+
+    def take_avc(self, signature, st):
+        """Transfer exclusive ownership on Play, before the idle timer fires."""
+        if self.closed or self.active or self.pending or not self.idle.isActive():
+            return None
+        r = self.slot.reader
+        if r is None or not r.avc or r.last is None:
+            return None
+        path, stamp, _, width, *_ = self.slot.key
+        index = int(st*r.fps + 1e-6)
+        if ((path, width, *stamp) != signature or r.last_idx != index or r.next_idx != index+1):
+            return None
+        self.idle.stop()
+        self.slot.reader = self.slot.key = None
+        r.BACK_FILL = type(r).BACK_FILL
+        r._signature = signature
+        return r
 
     def _retire(self):
         if not self.closed and not self.active:
