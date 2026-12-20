@@ -138,6 +138,13 @@ class ExportJob(QThread):
         legacy = "captions" not in st          # Batch / older settings: captions drawn, .srt when asked
         captions = st.get("captions") or ("sidecar" if st.get("srt") else "none")
         try:
+            if getattr(self,"sources",None) is not None:
+                self.progress.emit(0.,"Verifying queued sources…")
+                now=store.fingerprints(store.dependencies(pr,st),lambda:self.cancelled)
+                changes=store.changes(self.sources,now)
+                if changes:
+                    self.changed_sources=True
+                    raise ValueError("\n".join(changes))
             video = fmt in es.VIDEO_FORMATS and st.get("video", True) is not False
             audio = fmt in es.AUDIO_ONLY or (fmt != "gif" and st.get("audio", True))
             if not video and not audio:
@@ -418,6 +425,19 @@ class QCControls(QWidget):
         self.dialog = None
 
 
+class SourceScan(QThread):
+    def __init__(self,paths):
+        super().__init__()
+        self.paths = paths
+        self.result = None
+
+    def run(self):
+        try:
+            self.result = store.fingerprints(self.paths,self.isInterruptionRequested)
+        except InterruptedError:
+            pass
+
+
 class ExportQueue(QScrollArea):
     """Hàng đợi xuất (giống Adobe Media Encoder): chạy nền, xem tiến độ, hủy."""
     status = pyqtSignal(str)
@@ -447,8 +467,14 @@ class ExportQueue(QScrollArea):
         self.loading = True
         if path:
             try:
-                for project,st,entry in store.load(path):
+                rejected=[]
+                for project,st,entry in store.load(path,rejected):
                     self.add(project,st,restored=entry)
+                if rejected:
+                    import shutil,uuid
+                    backup=path.with_name(path.name+"."+uuid.uuid4().hex+".bak")
+                    shutil.copyfile(path,backup)
+                    self.v.insertWidget(0,QLabel(f"Skipped damaged jobs {rejected}. Original saved in {backup.name}."))
             except Exception:
                 self.path = None
                 warning = QLabel("Saved queue is unreadable. Original preserved. New jobs are session only.")
@@ -495,6 +521,25 @@ class ExportQueue(QScrollArea):
             self.v.insertWidget(self.v.count()-1,j.row)
         self.persist()
 
+    def scan(self,project,settings):
+        from PyQt6.QtWidgets import QProgressDialog
+        paths=store.dependencies(project,settings)
+        if not paths:
+            return {}
+        worker=SourceScan(paths)
+        progress=QProgressDialog("Verifying source files…","Cancel",0,0,self)
+        progress.setWindowTitle("Export Queue")
+        worker.finished.connect(progress.accept)
+        worker.start()
+        if not progress.exec():
+            worker.requestInterruption()
+            worker.wait()
+            progress.deleteLater()
+            return None
+        worker.wait()
+        progress.deleteLater()
+        return worker.result
+
     def review(self,job):
         try:
             project=Project.from_dict(job.pd)
@@ -502,9 +547,19 @@ class ExportQueue(QScrollArea):
         except Exception:
             job.info.setText("Invalid project or export settings.")
             return
-        if issues:
-            job.info.setText("\n".join(issues))
+        scanned=self.scan(project,job.st)
+        if scanned is None:
             return
+        lines=store.changes(job.sources,scanned)
+        if issues or any(val in ("Missing","Unverified") for val in scanned.values()):
+            job.info.setText("\n".join(issues+lines))
+            return
+        if lines:
+            job.info.setText("\n".join(lines))
+            if QMessageBox.question(self,"Review Changes","\n".join(lines)+
+                    "\nCreate a new snapshot using these files?",defaultButton=QMessageBox.StandardButton.No
+                    ) != QMessageBox.StandardButton.Yes:
+                return
         if QMessageBox.question(self,"Review Export",
                 f"Restart from the beginning? Existing files will be kept.\n{project.seq_name}\n{out}") != QMessageBox.StandardButton.Yes:
             return
@@ -512,13 +567,18 @@ class ExportQueue(QScrollArea):
         settings["out"]=out
         settings.pop("replace",None)
         job.retire("Requeued",save=False)
-        self.add(project,settings)
+        self.add(project,settings,verified=scanned)
 
-    def add(self, project: Project, settings: dict, finished_out: str = "", *, restored=None):
+    def add(self, project: Project, settings: dict, finished_out: str = "", *, restored=None, verified=None):
         """Queue an export. finished_out: an export already written (the dialog's Export button): the row
         only shows it and runs Quality Check."""
         settings=deepcopy(settings)
         settings["out"]=os.path.abspath(settings["out"])
+        if not restored and not finished_out and verified is None and self.path:
+            project=Project.from_dict(project.to_dict())
+            verified=self.scan(project,settings)
+            if verified is None:
+                return
         self.empty.hide()
         row = QWidget()
         row.setObjectName("QueueRow")
@@ -552,6 +612,7 @@ class ExportQueue(QScrollArea):
         job.state = "Waiting"
         job.stamp = None
         job.report_rows = []
+        job.sources = restored.get("sources") if restored else verified
         job.row,job.info,job.qc = row,info,qc
         qc.job = job
         tools = QWidget()
@@ -606,6 +667,9 @@ class ExportQueue(QScrollArea):
                     qc.start(automatic=True)
                 self.status.emit(f"Export complete: {os.path.basename(msg)}")
             else:
+                if getattr(job,"changed_sources",False):
+                    job.state="Interrupted"
+                    retry.setText("Review Changes")
                 retry.show()
                 info.setText("✖ " + msg)
                 self.status.emit("Export cancelled" if job.cancelled else
@@ -621,6 +685,10 @@ class ExportQueue(QScrollArea):
                 cancel.setEnabled(False)
 
         def restart():
+            if getattr(job,"changed_sources",False):
+                self.review(job)
+                retry.setEnabled(job.state!="Requeued")
+                return
             retry.setEnabled(False)
             self.retry(job)
         retry.clicked.connect(restart)
