@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (148 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (149 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -16,6 +16,9 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 - Ngoại lệ: `e2e.py` không in `FAILS`/`OK` (chỉ xem mã thoát); `home_test.py` nhận đối số 2 là `<SCR>/out` (run_all tự lo).
 - Cả bộ mất hơn 10 phút: chạy nền, **không sửa code khi đang chạy**, đọc kết quả trước khi commit. Nhiều người/agent chạy song song thì mỗi người một `<SCR>` riêng.
 - Ngoài `run_all.sh`: `mic_test.py` thử **micro thật** — chỉ chạy khi người dùng cho phép (đã đạt 17/12/2026). `shot.py`: công cụ chụp màn hình, không phải test.
+
+- **Từ P-85** luôn chạy qua run_all.sh. tests/cpu_runner.py thay endpoint Qt trước khi nạp editor, cô lập capture và encoder, không mở Explorer. P-34 chuyển cả tiến trình con qua runner. O5 vẫn kiểm tùy chọn, T6 kiểm chính sách HEVC giả và so hai lượt CPU. Thử phần cứng thật còn chờ. Không dùng runner cho mic_test. Chỉ nhận log có CPU_RUNNER và không có DEVICE_BLOCKED.
+- Chạy dài riêng với ASTROCUT_P85_BASELINE=1 và p85_test. Khảo sát riêng với ASTROCUT_P85_SURVEY=1 theo thứ tự p68_test p84_test p85_test trong cùng scratch mới. Bỏ cả hai biến khi hồi quy. Chỉ so cùng raster, seed, cache. Đo P-85 trên 318654f bằng cách mang các tệp tests của mốc này sang bản sao nguồn riêng. Kết quả ở out/p85. Scale E mô phỏng bằng kích thước logic, ảnh phóng theo tỷ lệ, không phản ánh DPI phần cứng.
 
 ## 2. Viết test mới
 
@@ -118,6 +121,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p81 | 12/12 cặp giảm MAE ít nhất 20%, trung bình 18,46 → 1,55. Mean/std cùng vùng 0,97 và tốt hơn ở 7 cặp. Kiểm clipping, Undo, Cancel, alpha, vùng phẳng, chữ ký preview và MP4. |
 | | p82 | PCM mono, stereo và 5.1 so FFmpeg loudnorm, tối đa 0,04 LU và 0,05 dBTP. True peak AAC thấp hơn PCM 1,10 dBTP trên mẫu. Xung từng kênh, đoạn ngắn, im lặng, submix, automation, hủy và chuyển sequence. |
 | | p83 | MP4 60 frame, audio 96.000 sample, SHA-256, mở lại, hủy, JSON không đường dẫn, thay SRT và tệp đồng kích thước, hỏng giữa MP4, cắt WAV, GIF đổi độ trễ, thay khi đo. |
+| | p85 | Tiêm 119 tại 120, xác minh paint, ID, yêu cầu gộp, khôi phục và replay. baseline.json và survey.json trong chế độ dài. |
 | | p84 | Bốn ca A–D ghi out/p84/acceptance.json. 5 MP4, 1.740 frame, 120 xung hai bus, chuyển gói cùng máy. Chạy riêng p84_test với ASTROCUT_P84_4K=1 trong scratch mới để thử 24 frame 3840×2160 phần mềm, bỏ biến khi chạy cả bộ. |
 | | p36 | Monitor: Playback / Paused Resolution riêng (dừng thì vẽ lại theo Paused, nhớ qua lần mở), chỉ báo dropped frames (đếm, vàng, tooltip, click/lần phát sau reset; Source cũng có), rulers + guides (kéo từ ruler, di chuyển, kéo ra ngoài để xóa, Lock, Clear, Undo/Redo, không có trong ảnh render), đổi resolution/proxy giữ playhead và timecode. Đo tay: `tests/manual/bench_playback.py <repo> <scratch> [giây]` (không nằm trong run_all) |
 | | p35 | Phím theo panel: Ctrl+C/V tới Project / Effect Controls / Timeline theo focus, đổi tên bin và sửa caption thì Space/Delete chỉ gõ chữ, Shift+1..7, ` phóng to, J/K/L (K giữ + chạm L/J = 1 frame, K + L/J giữ = phát chậm, thả phím hoặc mất focus thì dừng, không auto-repeat), Keyboard Shortcuts: Reassign + Undo |

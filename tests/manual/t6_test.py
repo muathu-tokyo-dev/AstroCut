@@ -47,7 +47,8 @@ def project(rate=30.0, pip=False):
 check(fu.rate_arg(29.97) == "30000/1001" and fu.rate_arg(23.976) == "24000/1001" and fu.rate_arg(25.0) == "25",
       "exact NTSC rates for FFmpeg")
 encs = fu.available_encoders()
-print("working hardware encoders:", encs)
+cpu_only = os.getenv("ASTROCUT_CPU_RUNNER") == "1"
+print("Hardware encoders pending" if cpu_only else "working hardware encoders:", encs)
 for e in encs:
     r = fu.run([fu.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=640x360:d=0.2", "-frames:v", "2",
                 "-pix_fmt", "yuv420p", "-c:v", e, *fu.hw_quality_args(e, 19), "-f", "null", "-"])
@@ -95,20 +96,29 @@ check(len(ffy) == yuv.size and float(np.abs(ffy.astype(np.int16) - yuv.reshape(-
 
 # --- GPU decoding when exporting: only for HEVC / AV1 / VP9 sources (H.264 is faster on the CPU)
 from editor import playback
-os.environ.pop("ASTROCUT_HW_DECODE", None)
+if not cpu_only:
+    os.environ.pop("ASTROCUT_HW_DECODE", None)
 m264 = fu.probe(src)
 check(R.export_hw(m264) == [] and m264.vcodec == "h264", f"an H.264 source decodes on the CPU ({m264.vcodec})")
 hevc = os.path.join(out, "t6_hevc.mp4")
 fu.run([fu.FFMPEG, "-v", "error", "-y", "-i", src, "-t", "2", "-an", "-c:v", "libx265", "-preset", "ultrafast",
         "-x265-params", "log-level=error", hevc])
 mh = fu.probe(hevc)
-check(mh.vcodec == "hevc" and R.export_hw(mh) == playback.hw_args() != [],
-      f"an HEVC source decodes on the GPU ({mh.vcodec}, {R.export_hw(mh)})")
+if cpu_only:
+    from unittest.mock import patch
+    with patch.object(playback, "hw_args", return_value=["-hwaccel", "mock"]):
+        check(mh.vcodec == "hevc" and R.export_hw(mh) == playback.hw_args() and not R.export_hw(m264),
+              "HEVC requests acceleration, H.264 uses software (mock policy)")
+    check(not encs and not R.export_hw(mh), "software only in runner")
+else:
+    check(mh.vcodec == "hevc" and R.export_hw(mh) == playback.hw_args() != [],
+          f"an HEVC source decodes on the GPU ({mh.vcodec}, {R.export_hw(mh)})")
 pg = R.PipeReader(hevc, mh.width, mh.height, 30, None, R.export_hw(mh))
 pc = R.PipeReader(hevc, mh.width, mh.height, 30, None)
 fg, fc = pg.frame_at(1.0), pc.frame_at(1.0)
 dg = float(np.abs(fg.astype(np.int16) - fc.astype(np.int16)).mean()) if fg is not None and fc is not None else 99
-check(dg < 1.0, f"GPU-decoded export frame = CPU-decoded one (mean diff {dg:.2f})")
+label = "Software repeat" if cpu_only else "GPU-decoded export frame"
+check(dg < 1.0, f"{label} = CPU-decoded one (mean diff {dg:.2f})")
 pg.close()
 pc.close()
 

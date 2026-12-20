@@ -14,6 +14,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (20/12/2026)
 
+**P-85** — Đo tới ảnh Program đã vẽ, runner CPU. 149/149, REG_SAME, e2e H.264/AAC 90 khung. Gốc 318654f, 4 lượt × 60 đích, trung vị p95 nguội Full 344,7 ms, proxy 27,0 ms. Không sửa đường phát ở mốc này.
+
 **P-84** (`p84_test`). Nghiệm thu A–D và 4K phần mềm riêng. 148/148, rc=0, REG_SAME, FAILED SCRIPTS: 0. e2e 90 frame H.264/AAC.
 
 **P-76–P-77** Move và Slip Into Sync, Flatten Multi-Camera trên bản sao.
@@ -49,14 +51,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi đã xong đến P-84. Đã hoàn tất roadmap phần mềm. Đọc báo cáo AstroCut-Validation-P84 và lập phạm vi tiếp theo khi có yêu cầu. Nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P69-P84.md.
+P-86 theo AstroCut-Roadmap-P85-P100.md. Tách decode khi kéo, bỏ kết quả cũ và chốt đúng ảnh. Khi phát 1× StreamReader làm tròn có thể sớm 1 khung so với playback_frame. Chỉ báo cũ đếm bước playhead. Dùng run_all.sh kể cả khi chỉ chạy một script để có bộ giả.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 148 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 149 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

@@ -247,7 +247,8 @@ pump()
 for W, H in ((1366, 768), (1920, 1080)):
     for sc in (1.0, 1.25, 1.5):
         env = dict(os.environ, ASTROCUT_SETTINGS=str(out / f"p34-{os.getpid()}-{W}-{sc}.ini"))
-        r = subprocess.run([sys.executable, "-u", __file__, sys.argv[1], sys.argv[2], "child", str(W), str(H), str(sc)],
+        runner = [str(Path(sys.argv[1]) / "tests/cpu_runner.py")] if os.getenv("ASTROCUT_CPU_RUNNER") else []
+        r = subprocess.run([sys.executable, "-u", *runner, __file__, sys.argv[1], sys.argv[2], "child", str(W), str(H), str(sc)],
                            env=env, capture_output=True, text=True, timeout=300)
         lines = [ln for ln in r.stdout.splitlines() if ln.startswith(("UNREACHABLE", "WINDOW"))]
         check(r.returncode == 0, f"{W}x{H} at {round(sc * 100)} %: everything reachable {lines or r.stderr[-300:]}")
