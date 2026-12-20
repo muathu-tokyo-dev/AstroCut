@@ -30,6 +30,10 @@ base = dict(format="mp4_h264", size=[320, 180], fps=30, range=[0., 1.], hw="h264
             replace=True, preset="veryfast", profile="high", metadata={"title":"Example"})
 real_open = fu.popen_in
 real_picture = FramePlan.picture
+real_bytes = fu.frame_bytes
+for width, height, hw in ((1920, 1080, ""), (320, 180, "h264_qsv")):
+    cmd = fu.encode_command("mp4_h264", width, height, 30, "out.mp4", "", hw=hw)
+    assert "-threads:v" not in cmd
 matrix = {}
 
 
@@ -61,9 +65,10 @@ class Failed:
 def intercept(cmd, *args, **kwargs):
     temps.append(cmd[-1])
     captures.append([])
+    encoder_inputs.append([])
     if "h264_qsv" in cmd:
         return Failed(cmd[-1])
-    assert "libx264" in cmd
+    assert "libx264" in cmd and cmd[cmd.index("-threads:v")+1] == "1"
     assert cmd[cmd.index("-profile:v")+1] == "high"
     return real_open(cmd, *args, **kwargs)
 
@@ -72,6 +77,12 @@ def picture(plan, *args):
     raster = real_picture(plan, *args)
     captures[-1].append(hashlib.sha256(raster.tobytes()).hexdigest())
     return raster
+
+
+def encoder_input(arr, pix):
+    data = real_bytes(arr, pix)
+    encoder_inputs[-1].append(hashlib.sha256(data).hexdigest())
+    return data
 
 
 def decode(path, flags):
@@ -96,9 +107,10 @@ for case in ("before", "partial", "explicit", "cancel", "legacy", "incompatible"
     st["size"][0] = 2
     st["metadata"]["title"] = "changed"
     assert job.st["size"][0] == 320 and job.st["metadata"]["title"] == "Example"
-    results, temps, captures = [], [], []
+    results, temps, captures, encoder_inputs = [], [], [], []
     job.done.connect(lambda ok, msg: results.append((ok, msg)))
-    with patch.object(fu, "popen_in", intercept), patch.object(FramePlan, "picture", picture):
+    with (patch.object(fu, "popen_in", intercept), patch.object(FramePlan, "picture", picture),
+          patch.object(fu, "frame_bytes", encoder_input)):
         job.run()
     ok, msg = results[0]
     assert len(results) == 1 and all(not Path(t).exists() for t in temps)
@@ -114,11 +126,14 @@ for case in ("before", "partial", "explicit", "cancel", "legacy", "incompatible"
     video = decode(dest, ["-an", "-pix_fmt", "bgr24", "-f", "rawvideo"])
     pcm = decode(dest, ["-vn", "-ar", "48000", "-ac", "2", "-f", "s16le"])
     assert len(video) == 30*320*180*3 and len(pcm) >= 48000*4
+    assert len(encoder_inputs[-1]) == 30
+    matrix[case]["frame_digests"] = encoder_inputs[-1]
     if case == "before":
-        first = video, pcm, captures[-1]
+        first = video, pcm, captures[-1], encoder_inputs[-1]
     else:
         assert first[2] == captures[-1], (case, "raster", [i for i, item in enumerate(captures[-1])
                                                           if item != first[2][i]])
+        assert first[3] == encoder_inputs[-1], (case, "encoder input")
         assert first[1] == pcm, (case, "PCM")
         assert first[0] == video, (case, "decoded video", hashlib.sha256(first[0]).hexdigest(),
                                    hashlib.sha256(video).hexdigest())

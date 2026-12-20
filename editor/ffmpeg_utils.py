@@ -1036,6 +1036,11 @@ def encode_command(fmt: str, W: int, H: int, fps: float, out: str, wav: str, crf
         v = ["-c:v", "libx265", "-preset", preset, "-crf", str(crf + 4)]
     else:
         v = ["-c:v", "libx264", "-preset", preset, "-crf", str(crf)]
+    # At thumbnail sizes the frame queue can be larger than the work per
+    # picture. Replayed 320x180 YUV produced different x264 packets on auto
+    # threads after retry. Keep HD, hardware and other codecs independent.
+    if enc == "libx264" and W*H <= 320*240:
+        v += ["-threads:v", "1"]
     if o.get("profile"):
         v += ["-profile:v", str(o["profile"]).lower()]
     if o.get("level") and not hw:
