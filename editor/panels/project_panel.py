@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import subprocess
 from collections import OrderedDict
+from functools import lru_cache
 from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 
@@ -49,6 +50,12 @@ META_COLS = {0: "label", 5: "scene", 6: "shot", 7: "description", 8: "log_note"}
 # badge on an Icon View thumbnail: (icon names drawn side by side, tooltip type word)
 BADGES = {"av": ("camera", "audio"), "video": ("camera",), "audio": ("audio",), "image": ("grid",),
           "sequence": ("filmstrip",), "item": ("new",), "subclip": ("camera",)}
+
+
+@lru_cache(maxsize=1024)
+def _catalog_time(clock, seconds, duration=False):
+    """Reuse labels only for identical immutable rate, mode, offset and time."""
+    return clock.show(seconds, duration=duration)
 
 
 def fps_text(fps: float) -> str:
@@ -1768,7 +1775,7 @@ class ProjectPanel(QWidget):
                 tip = "Multi-Camera Source Sequence\n" + tip
             out.append((key, m, meta["name"], "Sequence", clock.show(dur, duration=True), tip, dict(blank), meta.get("bin", "")))
         for m in sorted(pr.media.values(), key=lambda m: m.display.lower()):
-            dur = "" if m.kind == "image" else source_clock(m).show(m.duration, duration=True)
+            dur = "" if m.kind == "image" else _catalog_time(source_clock(m), m.duration, True)
             kind = {"video": "Video", "audio": "Audio", "image": "Image"}[m.kind] + (" (proxy)" if m.proxy else "")
             fields = {k: getattr(m, k) for k in ("scene", "shot", "description", "log_note")}
             tip = self._tip(m.display, {"video": "Movie", "audio": "Audio", "image": "Still Image"}[m.kind], m,
@@ -1802,7 +1809,7 @@ class ProjectPanel(QWidget):
         lines = [name, kind + (f", {m.width} x {m.height} (1.0)" if getattr(m, "width", 0) else "")]
         if m.kind != "image":
             clock = m.clock if m.kind == "sequence" else source_clock(m)
-            lines.append(clock.show(dur, duration=True) + (f", {fps_text(m.fps)}" if m.kind != "audio" else ""))
+            lines.append(_catalog_time(clock, dur, True) + (f", {fps_text(m.fps)}" if m.kind != "audio" else ""))
         if audio:
             lines.append(audio)
         return "\n".join(lines)
@@ -1990,7 +1997,9 @@ class ProjectPanel(QWidget):
                 self.tree.addTopLevelItem(it)
             tree_bin_items[x] = it
         tiles = {}
-        tile_keys = {r["key"] for r in tile_rows}
+        offline_color = QColor(OFFLINE_TEXT)
+        deferred = len(tile_bins) + len(tile_rows) >= 250 and self.stack.currentWidget() is self.tree
+        tile_keys = set() if deferred else {r["key"] for r in tile_rows}
         for r in rows:
             key, m, name, kind, dur, tip, fields = (r[k] for k in ("key", "m", "name", "kind", "dur", "tip", "fields"))
             clock = m.clock if m.kind == "sequence" else source_clock(m)
@@ -2008,8 +2017,8 @@ class ProjectPanel(QWidget):
             elif m.kind == "image":
                 mstart = mend = ""
             else:
-                mstart = clock.show(0)
-                mend = clock.show(max(0.0, m.duration - frame))
+                mstart = _catalog_time(clock, 0)
+                mend = _catalog_time(clock, max(0.0, m.duration - frame))
             it = QTreeWidgetItem([name, kind, dur, res, fps, fields["scene"], fields["shot"],
                                   fields["description"], fields["log_note"], mstart, mend,
                                   "Offline" if off else "Online",
@@ -2023,7 +2032,7 @@ class ProjectPanel(QWidget):
             it.setToolTip(0, tip)
             if off:
                 for col in range(len(COLUMNS)):
-                    it.setForeground(col, QColor(OFFLINE_TEXT))
+                    it.setForeground(col, offline_color)
                 it.setToolTip(1, tip)
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsEditable)
             parent = tree_bin_items.get(r["bin"])
@@ -2039,7 +2048,7 @@ class ProjectPanel(QWidget):
         order = [("bin", x) for x in sorted(tile_bins, key=lambda x: bin_leaf(x).lower())] + \
             [("item", r["key"]) for r in self._sorted_tiles([r for r in tile_rows])]
         placed = []
-        self._deferred_tiles = len(order) >= 250 and self.stack.currentWidget() is self.tree
+        self._deferred_tiles = deferred
         for what, k in (() if self._deferred_tiles else order):
             for view in (self.grid, self.free):
                 if what == "bin":

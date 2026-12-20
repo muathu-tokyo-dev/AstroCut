@@ -166,7 +166,11 @@ def probe(path: str) -> MediaInfo:
                              "color_space","color_primaries","color_transfer","profile","bits_per_raw_sample") if v.get(key)}
     if v is not None:
         info.width, info.height = int(v.get("width", 0)), int(v.get("height", 0))
-        info.fps = _rate(v.get("avg_frame_rate")) or _rate(v.get("r_frame_rate")) or 30.0
+        average, nominal = _rate(v.get("avg_frame_rate")), _rate(v.get("r_frame_rate"))
+        info.fps = average or nominal or 30.0
+        if average and nominal and abs(average-nominal) > .001:
+            # A mismatch is a warning for frame-indexed playback, not proof of CFR otherwise.
+            info.video_format["rate_mismatch"] = True
         rot = 0
         for sd in v.get("side_data_list", []) or []:
             if "rotation" in sd:

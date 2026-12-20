@@ -3,6 +3,7 @@ Dùng chung cho màn hình Program và khi xuất video, nên xem trước và t
 from __future__ import annotations
 
 import math
+import weakref
 import os
 import time
 import subprocess
@@ -765,12 +766,14 @@ class Renderer:
         self.stream_w = PREVIEW_DECODE_W
         self.cut_scheduler = os.getenv("ASTROCUT_CUT_SCHEDULER", "1") != "0"
         self.cut_time = None
+        self._bridge = None
         self._prepared = set()
         self.stream_events = []
         self._deadline = 0.
         self.stream_wait = 0.04          # s to wait for a stream's frame before showing its previous one
         self.streams: dict = {}          # clip id -> playback.StreamReader
         self.stream_hits = 0             # frames served by streams / by the seeking readers (playback)
+        self.repeat_preview = None  # borrowed (monitor image, independent scope pixels) during one render
         self.stream_misses = 0
 
     def clear(self):
@@ -943,11 +946,50 @@ class Renderer:
         for cid in [k for k, s in self.streams.items() if now - s.used > 3.0 and k not in soon]:
             self.streams.pop(cid).close()
 
-    def warm(self, project: Project, t: float, timeout: float = 0.0, big_timeout: float = 1.0) -> int:
-        """Play pressed: start the streams of the clips shown at t. Files larger than 1440p are waited for (up
-        to `big_timeout`: their decoder needs ~0.9 s to start and the seeking reader is too slow to bridge
-        that); smaller ones start playing at once, bridged by the seeking reader for the ~0.4 s FFmpeg
-        needs. Returns how many streams are ready."""
+    def _ready_reader(self, project, clip, stream, st):
+        """Bridge only an already decoded, sequential 1x frame. Never seek here."""
+        m = project.media.get(clip.path)
+        r = self.readers.get(stream.path)
+        if (not isinstance(r, CvReader) or r.last is None or not m or m.width*m.height > 2560*1440
+                or m.video_format.get("vfr") or m.video_format.get("rate_mismatch")
+                or project.settings.get("sdr709") or clip.speed != 1
+                or clip.remap != 1 or abs(r.fps-stream.fps) > .001
+                or (m.native_fps and abs(m.native_fps-r.fps) > .001)
+                or abs(project.clock.fps-r.fps) > .001
+                or r._signature != self._signature(stream.path, PREVIEW_DECODE_W)):
+            return None
+        idx = int(st*r.fps + 1e-6)
+        if idx != r.last_idx or r.next_idx != idx+1:
+            return None
+        return r
+
+    def _bridge_frame(self, stream, st):
+        if self._bridge is None:
+            return None
+        owner, r, end = self._bridge
+        if owner is not stream:
+            return None
+        idx = int(st*r.fps + 1e-6)
+        # The pipe may have delivered only frame 0 while the playhead is at 3.
+        # Hand off when its queue includes the requested frame, not before.
+        with stream.cond:
+            ready = stream.frames and stream.frames[-1][0] >= idx - round(stream.t0*r.fps)
+        if (ready or stream.failure or stream.eof or time.monotonic() >= end
+                or self.readers.get(stream.path) is not r or idx < r.last_idx
+                or idx > r.next_idx + 1 or idx != int(st*r.fps + 1e-4)):
+            self._bridge = None
+            return None
+        frame = r.frame_at(st)
+        if frame is not None and r.last_idx == idx:
+            return frame
+        self._bridge = None
+        return None
+
+    def warm(self, project: Project, t: float, timeout: float = 0.0, big_timeout: float = 1.0,
+             bridge: bool = False) -> int:
+        """Start visible streams. Wait within one shared deadline unless a single
+        sequential reader can cover the first frames. Return the ready count."""
+        self._bridge = None
         if not self.streaming or self.export:
             return 0
         todo = []
@@ -966,6 +1008,16 @@ class Renderer:
                 m = project.media.get(c.path)
                 big = bool(m and m.width * m.height > 2560 * 1440)
                 todo.append((s, big_timeout if big else timeout))
+        if bridge and self.cut_scheduler and len(todo) == 1:
+            layers, mattes = self._layers(project, t)
+            if len(layers) == 1 and not mattes:
+                clip, mods = layers[0]
+                s = todo[0][0]
+                if self.streams.get(clip.id) is s and self._plain_full(project, clip, mods, t):
+                    r = self._ready_reader(project, clip, s, self.source_time(project, clip, t))
+                    if r is not None and not s.failure:
+                        self._bridge = s, r, time.monotonic() + .5
+                        todo = [(s, 0.)]
         end = time.monotonic() + max((tm for _, tm in todo), default=0)
         ready = 0
         for s, tm in todo:
@@ -973,6 +1025,7 @@ class Renderer:
         return ready
 
     def stop_streams(self):
+        self._bridge = None
         self._prepared.clear()
         self.cut_time = None
         for s in self.streams.values():
@@ -1165,6 +1218,27 @@ class Renderer:
         saved = self._frame_readers
         self._frame_readers = frame_readers
         self.stats = {"layers": len(layers), "decoded": len(frame_readers)}
+        # Only the Program monitor opts in. The caller still owns the image and
+        # its independent scope copy. Re-evaluate layer eligibility and decode
+        # before considering a hit, including on identical time requests.
+        raw = None
+        if (self.repeat_preview is not None and not self.export and not self.streaming
+                and not transparent and not self._depth and len(layers) == 1):
+            c, mods = layers[0]
+            reader = frame_readers.get(c.id)
+            if (isinstance(reader, CvReader) and c.interp == "sampling"
+                    and is_identity(c.lumetri) and self._plain_full(project, c, mods, t)
+                    and reader.last_idx == int(self.source_time(project, c, t)*reader.fps + 1e-4)):
+                raw = reader.last
+                old, pixels = self.repeat_preview
+                if (raw is not None and old is not None and pixels is not None
+                        and getattr(old, "_plain_key", None) == old.cacheKey()
+                        and old._plain_source() is raw and (old.width(), old.height()) == (W, H)
+                        and pixels.shape == (H, W, 4)):
+                    self.boxes[c.id] = QPolygonF(QRectF(0, 0, W, H))
+                    self._frame_readers = saved
+                    self.stats["repeat"] = True
+                    return old, pixels
         if transparent:     # a nested sequence: empty areas show the layers below it
             canvas = QImage(W, H, QImage.Format.Format_ARGB32_Premultiplied)
         else:
@@ -1245,6 +1319,9 @@ class Renderer:
         finally:
             self._frame_readers = saved
         p.end()
+        if blit and raw is not None:
+            canvas._plain_source = weakref.ref(raw)
+            canvas._plain_key = canvas.cacheKey()
         return canvas, arr
 
     def _isolated(self,project,c,t,tk,W,H,opacity,mods):
@@ -1370,6 +1447,13 @@ class Renderer:
         seeking reader (so playback starts at once)."""
         s = self._stream(project, c)
         wait = max(0., self._deadline-time.monotonic()) if self.cut_scheduler else self.stream_wait
+        frame = self._bridge_frame(s, st)
+        if frame is not None:
+            self.stream_events.append(dict(clip=c.id, time=st, queued=s.ahead(), first=s.first_latency,
+                                           waited=0., allowed=wait, missing=False, eof=s.eof, bridge=True,
+                                           failure=s.failure, fallback=s.fallback))
+            out[c.id] = _Fixed(frame)
+            return
         frame = s.frame_at(st, wait)
         missing = frame is None or s.missing
         self.stream_events.append(dict(clip=c.id, time=st, queued=s.ahead(), first=s.first_latency,

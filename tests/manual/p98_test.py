@@ -141,8 +141,9 @@ if os.getenv("ASTROCUT_P98_AB") == "1":
     import types
     old = types.ModuleType("editor.panels.pre98")
     old.__package__ = "editor.panels"
-    code = subprocess.check_output(["rtk","proxy","git","show","d8b7657:editor/panels/project_panel.py"])
-    exec(compile(code,"P97/editor/panels/project_panel.py","exec"),old.__dict__)
+    ref = "b84bd3a" if os.getenv("ASTROCUT_P116_AB") == "1" else "d8b7657"
+    code = subprocess.check_output(["rtk","proxy","git","show",ref+":editor/panels/project_panel.py"])
+    exec(compile(code,ref+"/editor/panels/project_panel.py","exec"),old.__dict__)
     from editor.session import Session
     for pair, order in enumerate(("AB","BA","AB","BA")):
         for mode in order:

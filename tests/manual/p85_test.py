@@ -27,7 +27,8 @@ from editor.panels.monitors import ProgramView
 from editor.render import CvReader
 from editor.theme import apply_theme
 
-long = os.getenv("ASTROCUT_P85_BASELINE") == "1"
+pair_data = os.getenv("ASTROCUT_P118_DATA")
+long = os.getenv("ASTROCUT_P85_BASELINE") == "1" or bool(pair_data)
 width, height, duration = (1920, 1080, 60) if long else (640, 360, 5)
 src, proxy = (str(out / name) for name in ("a.mp4", "proxy.mp4"))
 targets = random.Random(7).sample(range(1800), 60)
@@ -244,7 +245,11 @@ def run_a(index):
     w.active = None
     w.stop()
     rows = w.play_rows
+    first = next((r["correct_ns"] for r in rows if "correct_ns" in r), None)
+    motion = next((r["correct_ns"] for r in rows if r["target"] > 0 and "correct_ns" in r), None)
     sample["play"] = dict(expected=1800, startup_ms=(ready-begin)/1e6, rows=rows, counts=replay(rows),
+                          first_ms=(first-begin)/1e6 if first else None,
+                          motion_ms=(motion-begin)/1e6 if motion else None,
                           skipped=w.program.dropped.count, distinct=len({r["image"] for r in rows if "image" in r}))
     record()
 
@@ -258,7 +263,11 @@ report = dict(schema=1, epoch=time(), sha=subprocess.check_output(
     timing="monotonic ns through ProgramView.paintEvent; decode includes seek/resize or stream wait",
     cache="cold reader cleared, warm immediate repeat, OS uncontrolled",
     hardware="Pending hardware", child_memory="N/A: no per-child sampler in this run")
-make()
+if pair_data:
+    src, proxy = (str(Path(pair_data)/name) for name in ("a.mp4", "proxy.mp4"))
+    report["sources"] = [hashlib.sha256(Path(name).read_bytes()).hexdigest() for name in (src, proxy)]
+else:
+    make()
 w = Window()
 w.resize(1600, 940)
 w.show()
@@ -280,7 +289,7 @@ try:
             from p85_survey import survey
             survey(w, out, working_set)
         if long:
-            for i in range(4):
+            for i in range(1 if pair_data else 4):
                 run_a(i+1)
             assert all(g[m+"_ms"]["correct"] == 60 for a in report["A"] for g in a["groups"]
                        for m in ("cold", "warm"))

@@ -2922,6 +2922,8 @@ class MainWindow(QMainWindow):
             self._settle.start()
         if self.renderer.streaming:
             self.renderer.stream_w = max(320, min(960, W))
+        if not self.playing and not self.program.view.compare:
+            self.renderer.repeat_preview = self.program.view.image, self.last_frame
         self.renderer.seek_frames = prepared or {}
         try:
             cached = self.previews.read(t, W, H) if self.playing and not self.trim.active else None
@@ -2930,6 +2932,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Preview error: {ex}", 4000)
             return
         finally:
+            self.renderer.repeat_preview = None
             self.renderer.seek_frames = {}
         if self.renderer.streaming:
             for event in self.renderer.stream_events:
@@ -2963,7 +2966,8 @@ class MainWindow(QMainWindow):
         view.update()
         if fs is not None and fs.isVisible():
             fs.update()
-        self.last_frame = arr.copy()
+        if arr is not self.last_frame:
+            self.last_frame = arr.copy()
         self.scopes.set_frame(self.last_frame)
         self._sync_timecode()
         if dragging:
@@ -3212,7 +3216,8 @@ class MainWindow(QMainWindow):
             self.renderer.stream_w = max(320, min(960, self._render_size(True)[0]))
             self.previews.refresh()
             if playback_frame(pr, self.s.playhead) not in self.previews.valid:
-                self.renderer.warm(pr, self.s.playhead, timeout=.35 if self.renderer.cut_scheduler else 0.)
+                self.renderer.warm(pr, self.s.playhead, timeout=.35 if self.renderer.cut_scheduler else 0.,
+                                   bridge=self.shuttle == 1. and not self.trim.review)
         self.playing = True
         self.clip_mixer.playing = True
         self.play_t0 = self.s.playhead
@@ -3303,6 +3308,8 @@ class MainWindow(QMainWindow):
         else:
             self.program.dropped.last = None
         self.s.set_playhead(t)
+        # set_playhead schedules a paint, but this tick renders that position now.
+        self._render_timer.stop()
         self.render_program()
 
     def stop(self):

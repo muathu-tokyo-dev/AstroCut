@@ -14,15 +14,11 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (20/12/2026)
 
+**P-101–117** — Tua và phát. Source và Program giữ một reader trong worker khi kéo. Program có thể dùng lại ảnh dừng đơn giản và dùng reader tuần tự trong lúc FFmpeg khởi động. Danh sách Project dùng lại nhãn timecode theo đồng hồ bất biến. Đã qua 17/17 chọn lọc, 10/10 sau sửa và 168/168 hồi quy, REG_SAME, FAILED SCRIPTS bằng 0. Phần cứng thật vẫn chờ.
+
 **P-100** — Đạt luồng tổng hợp, master và review đúng 240/240 mã khung và góc. Bốn cặp P-85 so với P-100 không chứng minh cải thiện seek nguội Full (+2,43%). Phát 1× không bỏ bước, khởi động tăng 9,36 → 105,11 ms. 164/164, REG_SAME.
 
-**P-99** — Export Settings vừa vùng 911×512, cuộn nhóm phụ, giữ nút Queue và Export. Căn đồ thị theo splitter. 163/163, REG_SAME.
-
-**P-98** — Project ưu tiên ảnh vùng nhìn, gộp tìm kiếm, cập nhật tên và icon theo khóa. 162/162, REG_SAME.
-
-**P-97** — Timeline tra clip theo khoảng thời gian, giữ phép vẽ trực tiếp khi kéo/trim. 161/161, REG_SAME.
-
-**P-96** — Monitor hẹp ưu tiên Play, Step, In/Out, trạng thái Adaptive Playback ở tooltip. 160/160, REG_SAME.
+**P-96–99** — Monitor hẹp, chỉ mục Timeline, lọc Project, Effect Controls và Export vừa màn hình thấp.
 
 **P-95** — Kéo vạch ngang thu Project và Timeline còn dải tab 32 px logic, kéo lên phục hồi cả hai. Đã kiểm Graphics và Editing, lưu, mở lại và reset. 159/159, REG_SAME.
 
@@ -45,14 +41,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Đã nghiệm thu phần mềm P-85–100. Nếu tiếp tục, ưu tiên đo khởi động phát, cache proxy ấm và seek nguội. Phần cứng và máy thứ hai cần nghiệm thu riêng.
+P-118–120 đo lại bốn cặp đối chứng với P-100, chốt số liệu và gói riêng tư. Đo Play trả về và thời gian tới hình đúng đầu tiên riêng.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 164 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 168 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

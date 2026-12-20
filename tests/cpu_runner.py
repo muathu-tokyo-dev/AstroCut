@@ -123,7 +123,11 @@ capture = cv2.VideoCapture
 
 
 def software_capture(path, *args, **kwargs):
-    if isinstance(path, int) or len(args) > 1 or "params" in kwargs:
+    # Allow only an explicit bounded CPU thread count, never a device or HW option.
+    cpu_threads = (len(args) == 2 and args[0] == cv2.CAP_FFMPEG and type(args[1]) is list
+                   and len(args[1]) == 2 and args[1][0] == cv2.CAP_PROP_N_THREADS
+                   and type(args[1][1]) is int and 1 <= args[1][1] <= 16)
+    if isinstance(path, int) or (len(args) > 1 and not cpu_threads) or "params" in kwargs:
         blocked()
     return capture(path, *args, **kwargs)
 

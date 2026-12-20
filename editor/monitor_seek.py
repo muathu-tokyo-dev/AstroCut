@@ -1,11 +1,13 @@
 """Bounded, latest-only video seeks. Only scalar media data crosses into the worker."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from threading import Event
 import os
 
 from PyQt6.QtCore import QTimer
 
 from .render import CvReader
+from .playback import hw_enabled
 
 
 @dataclass(frozen=True)
@@ -23,20 +25,57 @@ class Target:
             info = os.stat(path)
         except OSError:
             return None
-        return cls(key, path, fps, seconds, width, (info.st_size, info.st_mtime_ns))
+        return cls(key, path, fps, seconds, width, (info.st_size, info.st_mtime_ns, info.st_ino))
+
+
+class _Slot:
+    """One decoder per serial executor. Close only after its final operation."""
+    reader = key = None
+
+    def open(self, target):
+        key = target.path, target.stamp, target.fps, target.width, hw_enabled()
+        if self.key != key:
+            self.clear()
+            self.reader = CvReader(target.path, target.fps, target.width)
+            # The next drag target is unpredictable. Avoid converting 23 extra frames.
+            self.reader.BACK_FILL = 0
+            self.key = key
+        return self.reader
+
+    def clear(self):
+        if self.reader is not None:
+            self.reader.close()
+            self.reader = self.key = None
+
+
+class _Batch(tuple):
+    """No QObject references. Cancellation is cooperative between sources."""
+    def __new__(cls, targets, slot):
+        batch = super().__new__(cls, targets)
+        batch.slot = slot
+        batch.cancelled = Event()
+        return batch
 
 
 def decode(targets):
     result = {}
+    slot = getattr(targets, "slot", None)
     for target in targets:
-        reader = CvReader(target.path, target.fps, target.width)
+        if slot and targets.cancelled.is_set():
+            return {}
+        reader = slot.open(target) if slot else CvReader(target.path, target.fps, target.width)
         try:
             frame = reader.frame_at(target.seconds)
             if frame is None or reader.last_idx != int(target.seconds*reader.fps + .0001):
                 raise IOError("No frame at the requested position")
             result[target.key] = frame
+        except Exception:
+            if slot:
+                slot.clear()
+            raise
         finally:
-            reader.close()
+            if not slot:
+                reader.close()
     return result
 
 
@@ -45,6 +84,13 @@ class LatestSeek:
 
     def __init__(self, owner):
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="monitor-seek")
+        self.slot = _Slot()
+        self.tail = None
+        self.batch = None
+        self.idle = QTimer(owner)
+        self.idle.setSingleShot(True)
+        self.idle.setInterval(1500)
+        self.idle.timeout.connect(self._retire)
         self.timer = QTimer(owner)
         self.timer.setInterval(5)
         self.timer.timeout.connect(self.collect)
@@ -53,14 +99,21 @@ class LatestSeek:
         self.closed = False
         owner.destroyed.connect(self.close)
 
+    def _retire(self):
+        if not self.closed and not self.active:
+            self.tail = self.pool.submit(self.slot.clear)
+
     def cancel(self):
+        if self.batch is not None:
+            self.batch.cancelled.set()
         self.serial += 1
         self.pending = None
 
     def submit(self, targets, present):
         if self.closed:
             return
-        self.serial += 1
+        self.idle.stop()
+        self.cancel()
         self.pending = self.serial, tuple(targets), present
         if not self.active:
             self._start()
@@ -68,7 +121,9 @@ class LatestSeek:
     def _start(self):
         serial, targets, present = self.pending
         self.pending = None
-        self.active = serial, self.pool.submit(decode, targets), present
+        self.batch = _Batch(targets, self.slot)
+        self.tail = self.pool.submit(decode, self.batch)
+        self.active = serial, self.tail, present
         self.timer.start()
 
     def collect(self):
@@ -77,8 +132,11 @@ class LatestSeek:
         serial, future, present = self.active
         self.active = None
         self.timer.stop()
+        self.batch = None
         if self.pending:
             self._start()
+        else:
+            self.idle.start()
         if serial != self.serial or self.closed:
             self.discarded += 1
             return
@@ -95,4 +153,11 @@ class LatestSeek:
         self.cancel()
         self.active = None
         self.timer.stop()
-        self.pool.shutdown(wait=False, cancel_futures=True)
+        self.idle.stop()
+        # QObject destruction can run after the interpreter has stopped accepting
+        # executor submissions. Retire after the last operation without starting
+        # a thread or capturing the widget in a callback.
+        if self.tail is not None:
+            self.tail.add_done_callback(lambda _, slot=self.slot: slot.clear())
+            self.tail = None
+        self.pool.shutdown(wait=False)

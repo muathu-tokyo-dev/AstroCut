@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (164 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (168 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -17,6 +17,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 - Cả bộ mất hơn 10 phút: chạy nền, **không sửa code khi đang chạy**, đọc kết quả trước khi commit. Nhiều người/agent chạy song song thì mỗi người một `<SCR>` riêng.
 - Ngoài `run_all.sh`: `mic_test.py` thử **micro thật** — chỉ chạy khi người dùng cho phép (đã đạt 17/12/2026). `shot.py`: công cụ chụp màn hình, không phải test.
 
+- P-118 dùng ASTROCUT_P118_DATA trỏ tới cặp A dài cố định để chạy p85_test một lượt đủ 60 đích, 8 nhóm. Ghi SHA-256 media, Play trả về, hình đúng đầu và chuyển động đúng đầu. P-116 thêm ASTROCUT_P116_AB=1 cùng ASTROCUT_P98_AB=1 để so Project với b84bd3a. Xóa cờ riêng khi chạy hồi quy. CPU runner chỉ chấp nhận tham số bổ sung FFmpeg N_THREADS từ 1 đến 16, tiếp tục chặn thiết bị và tăng tốc.
 - **Từ P-85** luôn chạy qua run_all.sh. tests/cpu_runner.py thay endpoint Qt trước khi nạp editor, cô lập capture và encoder, không mở Explorer. P-34 chuyển cả tiến trình con qua runner. O5 vẫn kiểm tùy chọn, T6 kiểm chính sách HEVC giả và so hai lượt CPU. Thử phần cứng thật còn chờ. Không dùng runner cho mic_test. Chỉ nhận log có CPU_RUNNER và không có DEVICE_BLOCKED.
 - Chạy dài riêng với ASTROCUT_P85_BASELINE=1 và p85_test. Khảo sát riêng với ASTROCUT_P85_SURVEY=1 theo thứ tự p68_test p84_test p85_test trong cùng scratch mới. Bỏ cả hai biến khi hồi quy. Chỉ so cùng raster, seed, cache. Đo P-85 trên 318654f bằng cách mang các tệp tests của mốc này sang bản sao nguồn riêng. Kết quả ở out/p85. Scale E mô phỏng bằng kích thước logic, ảnh phóng theo tỷ lệ, không phản ánh DPI phần cứng.
 
@@ -121,6 +122,10 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p81 | 12/12 cặp giảm MAE ít nhất 20%, trung bình 18,46 → 1,55. Mean/std cùng vùng 0,97 và tốt hơn ở 7 cặp. Kiểm clipping, Undo, Cancel, alpha, vùng phẳng, chữ ký preview và MP4. |
 | | p82 | PCM mono, stereo và 5.1 so FFmpeg loudnorm, tối đa 0,04 LU và 0,05 dBTP. True peak AAC thấp hơn PCM 1,10 dBTP trên mẫu. Xung từng kênh, đoạn ngắn, im lặng, submix, automation, hủy và chuyển sequence. |
 | | p83 | MP4 60 frame, audio 96.000 sample, SHA-256, mở lại, hủy, JSON không đường dẫn, thay SRT và tệp đồng kích thước, hỏng giữa MP4, cắt WAV, GIF đổi độ trễ, thay khi đo. |
+| | p117 | Đỉnh working set Python và tiến trình FFmpeg riêng. ASTROCUT_P117_DATA tùy chọn có libx264.mp4, libx265.mp4 4K tổng hợp. Đọc 12 ảnh, đóng và đợi child. |
+| | p110 | So pixel Program, scope, proxy, độ phân giải, opacity, cache lùi, phát lại và bàn giao cho queue đến đúng khung. |
+| | p106 | Đọc liên tiếp và lùi ở biên, thay kích thước và chữ ký tệp, hủy trước đọc, lỗi, đóng slot. |
+| | p101 | Profile OpenCV CPU và SHA-256. ASTROCUT_P101_DATA tùy chọn trỏ tới a.mp4 và proxy.mp4 dài P-85. Có 12 đích mỗi cấu hình, đối chiếu pixel và mã. |
 | | p100 | Luồng tổng hợp và 2×120 mã. ASTROCUT_P100_P84 trỏ thư mục package Portrait gốc để kiểm thêm bản sao có SHA cố định. out/p100/acceptance.json. |
 | | p99 | Sửa 100 key, so raster, Bezier, Undo/Redo, chữ Việt, sáu cỡ Export và Queue hai SRT. out/p99/controls-export.json. |
 | | p98 | 5.000 dòng và 50 ảnh cùng tên, 20 truy vấn, kéo thả, poster đến muộn, hủy. ASTROCUT_P98_AB=1 đối chiếu d8b7657. |

@@ -31,6 +31,11 @@
 
 ## 4. Hình: render, playback, hiệu ứng
 
+- **P-116–117** — `_catalog_time` giữ tối đa 1.024 nhãn theo FrameClock bất biến, giây và cờ duration. List đông bỏ tạo bản sao dữ liệu thẻ khi Icon và Freeform đã được hoãn. Không cache sự tồn tại của media ở đây. Đỉnh RAM FFmpeg ở P-117 thuộc từng tiến trình giải mã riêng.
+- **P-111–115** — `Renderer._ready_reader` chỉ nối hình cho lớp đơn phát 1× có reader tuần tự khớp đúng tệp, tốc độ, khung và vị trí kế. Trúng cache khi lùi có thể không tuần tự. Loại trên 1440p theo diện tích và lệch fps khi thăm dò. Cờ rate_mismatch là dấu hiệu nghi ngờ, không chứng minh CFR. `_bridge_frame` chuyển sang pipe khi hàng đợi tới đúng đích hoặc hết 0,5 s. Không áp dụng cho export. Tick bỏ timer dựng trùng do set_playhead. Không đổi clock âm thanh.
+- **P-108–110** — `Renderer.repeat_preview` mượn ảnh Program và bản sao scope trong đúng một lần dựng hình dừng. Vẫn xét lại lớp, đường dẫn, hiệu ứng và đọc reader. Chỉ dùng lại nếu ảnh gốc cùng đối tượng qua weakref, cacheKey và kích thước khớp, một lớp video phủ kín không chỉnh màu. Mảng image_view không sở hữu QImage, phải giữ ảnh sống đến hết phép đọc.
+- **P-104–107** — `LatestSeek` dùng một `_Slot` trên executor nối tiếp của từng monitor. Khóa path, cỡ, mtime_ns, ID tệp, fps, bề rộng và HW. Không đọc lùi bổ sung khi đang kéo. Hủy giữa các nguồn, chỉ xuất kết quả đúng serial. Đóng decoder sau 1,5 s rảnh hoặc theo thứ tự sau việc cuối khi đóng. Giữ BACK_FILL thường khi đi từng khung. Khi QObject hủy, không nộp job mới vì executor có thể đã ngừng nhận việc. Gắn dọn dẹp vào Future cuối.
+- **P-101–103** — `p101_test` đo riêng mở, đặt vị trí, đọc và resize. Giữ mặc định OpenCV. Không áp số luồng từ phép thử cho toàn ứng dụng.
 - **P-100** — `p100_test` mở bản sao gói cũ, kiểm hàng đợi gián đoạn, xung tiếng, sidecar, raster, mã góc và luồng còn sống. Hai nguồn đo tách biệt theo thời gian và xen kẽ.
 - **P-99** — `EffectControls._sync` căn theo gốc thật của lanes. `ExportDialog._fit_settings` giới hạn chiều cao header và options, cho crop cuộn riêng. Summary ngắt đường dẫn chỉ khi hiển thị.
 - **P-98** — `Assets` giữ hai yêu cầu thumbnail đang chạy, thứ tự ưu tiên theo viewport và số thứ tự poster để loại kết quả cũ. `ProjectPanel` lập bảng theo khóa, trì hoãn tạo tile ở List View lớn. `mediaRenamed` tách đổi tên tại chỗ.

@@ -115,6 +115,13 @@ for i,n in enumerate([11,29,30,59,60,61]):
     pm.scrub.seek.emit(n/30)
     app.processEvents()
 pm.proxy.setChecked(False)
+# Finish the last drag and its proxy repaint before injecting failure on
+# release. Otherwise an older queued repaint can cancel the pending test job.
+for _ in range(250):
+    QTest.qWait(10)
+    if not w._seeks.active and not w._render_timer.isActive():
+        break
+assert not w._seeks.active and not w._seeks.pending and not w._render_timer.isActive()
 pm.scrub.drag = None
 with patch.object(monitor_seek,"decode",side_effect=OSError("decoder unavailable")) as fail:
     pm.scrub.released.emit()
@@ -122,7 +129,7 @@ with patch.object(monitor_seek,"decode",side_effect=OSError("decoder unavailable
         QTest.qWait(10)
         if not w._seeks.active and not w._render_timer.isActive():
             break
-    assert fail.called
+    assert fail.called and not w._seeks.active and not w._seeks.pending
 assert s.playhead==61/30 and not w.renderer.use_proxy
 ref = Renderer()
 img, data = ref.render(p,61/30,320,180)
