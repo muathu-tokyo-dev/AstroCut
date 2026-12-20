@@ -1245,6 +1245,7 @@ class MainWindow(QMainWindow):
         self.voice = VoiceOver(self)
         self.voice.stateChanged.connect(lambda *_: self.timeline.update())
         self.ref_frame = None
+        self.lumetri.reference_time = lambda: self.program.ref_t if self.program.view.compare else None
         self.lumetri.ref_provider = lambda: self.ref_frame if self.program.view.compare else None
         self.lumetri.btn_compare.clicked.connect(self.program.toggle_compare)
         self.program.view.typeClick.connect(self._type_click)

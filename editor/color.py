@@ -184,6 +184,58 @@ def match_curves(cur_bgr: np.ndarray, ref_bgr: np.ndarray, existing: dict) -> di
     return out
 
 
+def match_samples(image, rect):
+    """Normalized rectangle on an 8-bit SDR frame. Exclude alpha, black bars and clipped lights."""
+    h, w = image.shape[:2]
+    x, y, right, bottom = np.clip(rect, 0, 1)
+    region = image[round(y*h):round(bottom*h), round(x*w):round(right*w)]
+    bgr = region[:, :, :3]
+    valid = (bgr.max(2) > 8) & (bgr.max(2) < 251)
+    if region.shape[2] == 4:
+        valid &= region[:, :, 3] == 255
+    pixels = bgr[valid]
+    if len(pixels) < 128:
+        raise ValueError("Too few usable pixels. Select a larger opaque region.")
+    sample = pixels[::max(1, len(pixels)//100000)].astype(float)
+    luma = sample @ [.0722, .7152, .2126]
+    lo, hi = np.percentile(luma, [10, 90])
+    if hi-lo < 12:
+        raise ValueError("Flat region. Include more shadows and highlights.")
+    return sample, luma
+
+
+def region_grade(current, reference, target_box, ref_box, existing, amount, legacy=False):
+    """Fit channel percentiles, with a neutral midtone anchor when both samples have one."""
+    if amount == 0:
+        return dict(existing)
+    target, ty = match_samples(current, target_box)
+    ref, ry = match_samples(reference, ref_box)
+    tn = target[(np.ptp(target, axis=1) <= 24) & (ty > 40) & (ty < 215)]
+    rn = ref[(np.ptp(ref, axis=1) <= 24) & (ry > 40) & (ry < 215)]
+    old_mode = match_curves(target[:, None], ref[:, None], existing) if legacy else {}
+    result = dict(existing)
+    xs = np.linspace(0., 1., 256)
+    for i, key in enumerate(("curve_blue", "curve_green", "curve_red")):
+        old = curve_values(existing.get(key))
+        if legacy:
+            full = curve_values(old_mode[key])
+        else:
+            q = [5, 20, 35, 50, 65, 80, 95]
+            a, b = (np.percentile(sample[:, i], q) for sample in (target, ref))
+            if np.ptp(a) < 8:
+                continue
+            gain = np.clip((b[-1]-b[0])/(a[-1]-a[0]), .5, 2.)
+            offset = np.median(b - gain*a)
+            if min(len(tn), len(rn)) >= 32:
+                anchor = np.median(rn[:, i]) - gain*np.median(tn[:, i])
+                offset += .25 * np.clip(anchor-offset, -12, 12)
+            full = np.clip(old*gain + offset/255., 0., 1.)
+        values = old + (full-old) * (amount/100.)
+        knots = sorted({*np.linspace(0., 1., 17), *(x for x, y in existing.get(key) or [])})
+        result[key] = [[float(x), float(np.interp(x, xs, values))] for x in knots]
+    return result
+
+
 def lumetri_params(d: dict) -> dict:
     p = dict(LUMETRI_DEFAULTS)
     p.update({k: v for k, v in (d or {}).items() if k in LUMETRI_DEFAULTS})

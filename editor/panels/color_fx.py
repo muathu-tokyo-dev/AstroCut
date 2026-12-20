@@ -536,14 +536,18 @@ class LumetriPanel(QScrollArea):
         row.setContentsMargins(10, 4, 10, 8)
         self.btn_compare = QPushButton("Comparison View")
         self.btn_compare.setToolTip("Show a reference frame next to the current one in the Program monitor")
-        self.btn_match = QPushButton("Apply Match")
+        self.btn_match = QPushButton("Legacy Match")
         self.btn_match.setObjectName("Primary")
         self.btn_match.setToolTip("Match this clip's colour to the reference frame (adjusts the R/G/B curves)")
         self.btn_match.clicked.connect(self.color_match)
         row.addWidget(self.btn_compare)
         row.addWidget(self.btn_match)
         sec.body.addLayout(row)
-        self.match_info = QLabel("Turn on Comparison View, pick a reference shot, then Apply Match.")
+        self.reference_time = lambda: None
+        self.region_btn = QPushButton("Match Sample Regions…")
+        self.region_btn.clicked.connect(self.match_regions)
+        sec.body.addWidget(self.region_btn)
+        self.match_info = QLabel("Use Comparison View, then pick a reference shot and sample regions.")
         self.match_info.setObjectName("Dim")
         self.match_info.setWordWrap(True)
         self.match_info.setContentsMargins(10, 0, 10, 8)
@@ -627,6 +631,27 @@ class LumetriPanel(QScrollArea):
         if key == "lut":
             self.lut_name.setText(os.path.basename(value) if value else "None")
         self.s.live()
+
+    def match_regions(self):
+        from .region_match import MatchDialog
+        targets, t = self.targets(), self.reference_time()
+        if t is None or len(targets) != 1:
+            self.match_info.setText("Enable Comparison View and select one clip at the playhead.")
+            return
+        c = targets[0]
+        if self.s.track_locked(c.track_id) or not c.start <= self.s.playhead < c.end:
+            self.match_info.setText("Select an unlocked clip at the playhead.")
+            return
+        p = self.s.project
+        if (p.settings.get("color_space", "Rec. 709") != "Rec. 709" or
+                any(m.video_format.get("color_transfer") in ("smpte2084", "arib-std-b67")
+                    or m.video_format.get("color_primaries") == "bt2020" for m in p.media.values())):
+            self.match_info.setText("Region matching requires an SDR project. HDR conversion is not supported.")
+            return
+        dialog = MatchDialog(self.s, c, t, self)
+        if dialog.exec():
+            self.load()
+        dialog.deleteLater()
 
     def color_match(self):
         ref = self.ref_provider()
