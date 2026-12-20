@@ -1587,6 +1587,50 @@ class Session(QObject):
         self.structure()
 
     # ------------------------------------------------ sao chép
+    def transfer_plan(self, clips, grabbed, dest, track):
+        """Map actual source tracks by kind and lane, never by ID across sequences."""
+        pr = self.project
+        if not clips or not track or track.locked or grabbed not in clips:
+            return None
+        anchor = pr.track(grabbed.track_id)
+        if not anchor or track.kind != anchor.kind:
+            return None
+
+        def lanes(project, kind):
+            order = project.tracks_of(kind)
+            return order[::-1] if kind == "video" else order
+
+        if self.linked_selection and any(
+                self.track_locked(x.track_id) for clip in clips for x in pr.linked(clip)):
+            return None
+        shift = lanes(dest, track.kind).index(track) - lanes(pr, anchor.kind).index(anchor)
+        plan = []
+        begin = min(c.start for c in clips)
+        for c in clips:
+            source = pr.track(c.track_id)
+            if not source or source.locked or c.track_matte:
+                return None
+            if c.seq_ref and pr.reaches(c.seq_ref, dest.seq_id):
+                return None
+            targets = lanes(dest, source.kind)
+            idx = lanes(pr, source.kind).index(source) + (shift if source.kind == anchor.kind else 0)
+            if not 0 <= idx < len(targets) or targets[idx].locked:
+                return None
+            plan.append(dict(asdict(c), start=c.start-begin, track_id=targets[idx].id))
+        return plan
+
+    def transfer_clips(self, sid, plan, time, insert=False):
+        """Activate only after validation. Keep the source and clipboard intact."""
+        dest = self.project.packed.get(sid)
+        if not dest or not plan:
+            return
+        unlocked = {t["id"] for t in dest["tracks"] if not t.get("locked")}
+        if any(d["track_id"] not in unlocked for d in plan):
+            return
+        if self.switch_sequence(sid):
+            items = [(d, self.project.track(d["track_id"])) for d in plan]
+            self._paste_items(items, time, insert, 0)
+
     def copy_selection(self):
         from dataclasses import asdict
         clips = self.selected_clips()
@@ -1620,9 +1664,6 @@ class Session(QObject):
         if not self.clipboard:
             return
         pr = self.project
-        t = self.playhead
-        link_map: dict = {}
-        new_ids = []
         dest = self._paste_dest({d["kind"] if d["kind"] in ("audio", "caption") else "video"
                                  for d in self.clipboard} | {"video", "audio", "caption"})
         items, skipped = [], 0
@@ -1643,6 +1684,12 @@ class Session(QObject):
                               for x in self.clipboard)):
                 self.message.emit("Paste on the original tracks or remove Track Matte Key first.", 5000)
                 return
+        self._paste_items(items, self.playhead, insert, skipped)
+
+    def _paste_items(self, items, t, insert, skipped):
+        pr = self.project
+        link_map: dict = {}
+        new_ids = []
         dur = max(d["start"] + d["duration"] for d, _ in items)
         if insert:
             self.ripple_insert_space(t, dur, {tr.id for _, tr in items if tr != "missing"})

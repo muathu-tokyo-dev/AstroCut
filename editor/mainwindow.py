@@ -265,9 +265,11 @@ class MainWindow(QMainWindow):
         self.info_panel = InfoPanel(s)
         from .queue_store import location
         self.queue = ExportQueue(location())
+        from .sequence_panes import SequencePanes
+        self.sequence_panes = SequencePanes(self.timeline_panel)
         for key, title, w in (
             ("project", "Project", self.project_panel), ("source", "Source", self.source),
-            ("program", "Program", self.program), ("timeline", "Timeline", self.timeline_panel),
+            ("program", "Program", self.program), ("timeline", "Timeline", self.sequence_panes),
             ("effect_controls", "Effect Controls", self.effect_controls), ("effects", "Effects", self.effects),
             ("lumetri", "Color", self.lumetri), ("scopes", "Scopes", self.scopes),
             ("essential_sound", "Sound", self.essential_sound), ("mixer", "Audio Track Mixer", self.mixer),
@@ -1321,7 +1323,7 @@ class MainWindow(QMainWindow):
             self.request_render()
             return
         self.renderer.clear()
-        if pr.clips:
+        if pr.clips and not self.sequence_panes.other:
             QTimer.singleShot(0, self.timeline.zoom_fit)
         self._update_title()
         self.request_render()

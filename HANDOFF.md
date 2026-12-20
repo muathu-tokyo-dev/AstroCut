@@ -14,23 +14,15 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (20/12/2026)
 
+**P-141, P-143** — Thanh zoom hết chiều ngang dưới header, chọn chỉ viền xanh. Kéo tab đến cạnh để chia hai Timeline. Thả clip sang bên kia để sao chép, Ctrl để chèn. Đổi tên trong Project hoặc Sequence. Qua 21 bài tích hợp, 175/175 hồi quy, REG_SAME, e2e giải mã đủ, 12/12 ca kéo xuống 32 px. P-142 đo sau tích hợp đúng 960/960 khung trong một lượt 1080p60 CPU với đầu ra giả.
+
 **P-142** — Phát 1× bám mốc khung hình. Thử CPU 1080p60 có tiếng, nguồn và proxy có mã riêng, đầu và sau tua. Giữ kiểm tra riêng trên thiết bị thật.
 
 **P-138–140** — Bốn cặp AB/BA từ 98151a5 đến 8e5af08, mỗi bên đúng 1.920 đích. p95 nguội master giảm 27,10% Full và 22,37% 1/2. Tua lặp master chậm thêm 0,72–1,10 ms. Playback 30 fps ở B thiếu một mã trong 7.200, không vẽ sai.
 
-**P-121–137** — Tua H.264 bằng PyAV cho nguồn AVC phù hợp. Khi lỗi quay lại OpenCV. Cờ ASTROCUT_AVC_SEEK=0 có hiệu lực khi mở reader mới. Program có thể nhận reader đã dừng ở đích từ worker khi bấm Play. Phát hiện ảnh đen sau tua xa do đợi FFmpeg quá 500 ms, đã sửa đường chuyển và kiểm mã hình. Qua 6 bài nhanh, 22 bài chọn lọc, 6 bài dự phòng và 172/172 hồi quy, REG_SAME, FAILED SCRIPTS bằng 0.
+**P-121–137** — Tua H.264 bằng PyAV cho AVC phù hợp, lỗi quay lại OpenCV. ASTROCUT_AVC_SEEK=0 tắt ở reader mới. Program nhận reader từ worker. 172/172 hồi quy và REG_SAME.
 
-**P-101–120** — Mốc đối chứng 98151a5. Project dùng lại nhãn thời gian. Monitor dùng lại ảnh dừng đơn, giới hạn reader, không nộp job khi đóng. Trước P-121, master Full nguội chưa đạt giảm 20%.
-
-**P-96–99** — Monitor hẹp, chỉ mục Timeline, lọc Project, Effect Controls và Export vừa màn hình thấp.
-
-**P-95** — Kéo vạch ngang thu Project và Timeline còn dải tab 32 px logic, kéo lên phục hồi cả hai. Đã kiểm Graphics và Editing, lưu, mở lại và reset. 159/159, REG_SAME.
-
-**P-90–94** Tách chẩn đoán ba backend, dự phòng decode CPU. Auto xuất lại từ đầu nếu tương thích. Adaptive Playback tắt mặc định. Đã kiểm CPU, lỗi giả, chưa thử GPU thật.
-
-**P-85–89** — Đo mã hình, LRU 256 MiB, preroll, đồng bộ PCM. Giữ ASTROCUT_CUT_SCHEDULER=0 để đối chứng. Luôn dùng run_all.sh.
-
-**Đến P-84** Đã chốt roadmap phần mềm cũ. Đối chiếu bằng chứng trong gói AstroCut-Transfer-P84-P100 và mục tương ứng trong TECHNICAL_MAP.
+**P-85–120** — Xem TECHNICAL_MAP về LRU, preroll, Adaptive Playback, thu hàng dưới còn 32 px, giao diện hẹp và dùng lại khung ảnh. Mốc đối chứng P-120 là 98151a5.
 
 **Chưa làm từ các đợt trên (nêu khi báo cáo):** Project panel chưa khóa bin. P-51 chỉ xử lý SDR trong phạm vi đã thử.
 
@@ -45,14 +37,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Sửa zoom, marquee, tab, chia đôi Timeline, chuyển clip giữa hai sequence theo ảnh người dùng.
+Kiểm thao tác kéo và nhịp phát bằng thiết bị thật khi có quyền. Chia đôi là trạng thái phiên, mở lại giữ nội dung và trở về một nhóm tab. Khi kéo giữa hai Timeline, nếu dùng Track Matte Key hoặc thiếu track phù hợp, ứng dụng từ chối cả nhóm để tránh sai dữ liệu.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 173 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 175 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

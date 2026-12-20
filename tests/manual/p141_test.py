@@ -1,0 +1,98 @@
+"""Long sequence zoom, empty marquee and tab gestures."""
+import os
+import sys
+from pathlib import Path
+
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QLineEdit
+
+out = Path(sys.argv[2]) / "out/p141"
+out.mkdir()
+os.environ["ASTROCUT_SETTINGS"] = str(out/"guard.ini")
+from editor.mainwindow import MainWindow
+from editor.model import Clip
+from editor.timeline import HEADER_W
+from editor.theme import apply_theme
+
+app = QApplication(sys.argv)
+apply_theme(app)
+w = MainWindow()
+w.resize(1520, 920)
+w.show()
+s, panel, c = w.s, w.timeline_panel, w.timeline
+s.new_sequence("Rough", fps=60)
+p = s.project
+tr = p.tracks_of("video")[-1]
+p.clips.append(Clip("video", tr.id, 0, 930.4, path=str(out.parent.parent/"sample.mp4")))
+s.structure()
+QTest.qWait(250)
+b, tabs = panel.hbar, panel.seq_tabs
+left = Qt.MouseButton.LeftButton
+fail = []
+
+
+def check(ok, name):
+    print("PASS" if ok else "FAIL", name, flush=True)
+    if not ok:
+        fail.append(name)
+
+
+def drag(widget, start, end):
+    QTest.mousePress(widget, left, pos=start)
+    QTest.mouseMove(widget, end)
+    QTest.mouseRelease(widget, left, pos=end)
+    QTest.qWait(30)
+
+
+for size in (1520, 1180):
+    w.resize(size, 900)
+    QTest.qWait(70)
+    c.zoom_fit()
+    check(b.mapTo(panel, QPoint()).x() < HEADER_W, "rail reaches under headers")
+    check(c.visible_seconds() >= 930.4 and c.pps < 1, "fit long sequence")
+    c.set_zoom(2, HEADER_W)
+    r = b.thumb_rect()
+    check(b.hit(r.right()-8) == "right" and b.hit(r.left()+8) == "left", "full knobs")
+    drag(b, QPoint(round(r.right()-5), 7), QPoint(b.width()-2, 7))
+    check(c.visible_seconds() >= 930.4 and c.offset == 0, "right handle zooms out")
+    c.set_zoom(2, HEADER_W)
+    pt = b.thumb_rect().center().toPoint()
+    drag(b, pt, pt+QPoint(140, 0))
+    check(c.offset > 0 and abs(c.pps-2) < .001, "body right")
+    end = c.offset+c.visible_seconds()
+    drag(b, QPoint(round(b.thumb_rect().left()+5), 7), QPoint(2, 7))
+    check(c.offset == 0 and abs(end-c.visible_seconds()) < .01, "left handle to zero")
+    pt = b.thumb_rect().center().toPoint()
+    drag(b, pt, pt+QPoint(90, 0))
+    drag(b, b.thumb_rect().center().toPoint(), QPoint(2, 7))
+    check(c.offset == 0, "body left to zero")
+c.zoom_fit()
+QTest.qWait(80)
+panel.grab().save(str(out/"long.png"))
+y = int(next(y for t,y,h in c.rows() if t.id == tr.id))
+a, z = QPoint(HEADER_W+20, y-15), QPoint(HEADER_W+130, y+29)
+QTest.mousePress(c, left, pos=a)
+QTest.mouseMove(c, z)
+QTest.qWait(50)
+check(p.clips[0].id in s.selected, "marquee selects")
+inside = c.grab()
+inside.save(str(out/"marquee.png"))
+QTest.mouseRelease(c, left, pos=z)
+QTest.qWait(50)
+after = c.grab()
+k = inside.devicePixelRatio()
+def pixel(im, x, y):
+    return im.toImage().pixelColor(round(x*k), round(y*k))
+check(all(pixel(inside, x, y+12) == pixel(after, x, y+12)
+          for x in range(a.x()+5, z.x()-4, 5)), "no interior brush")
+check(any(pixel(inside, a.x()+i, y+8).blue() > 190 for i in (-1,0,1)), "blue outline")
+QTest.mouseClick(c, left, pos=a)
+check(not s.selected, "blank click clears")
+QTest.mouseClick(tabs, left, pos=tabs.tabRect(tabs.currentIndex()).center())
+QTest.qWait(50)
+check(not tabs.findChildren(QLineEdit), "press never renames")
+w.s.dirty = False
+w.close()
+print("FAILS:",len(fail))
+sys.exit(bool(fail))

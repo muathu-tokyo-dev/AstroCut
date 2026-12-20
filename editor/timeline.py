@@ -849,10 +849,15 @@ class TimelineCanvas(QWidget):
         return near if near is not None else (None, None, tr)
 
     def visible_seconds(self):
-        return max(1.0, (self.width() - HEADER_W) / self.pps)
+        return max(1, self.width() - HEADER_W) / self.pps
+
+    def bounded_zoom(self, pps):
+        # Even a long edit must fit inside the actual clip viewport.
+        floor = min(1., max(1, self.width()-HEADER_W-10) / (self.pr.duration()*1.04 + 30))
+        return max(floor, min(1200., pps))
 
     def set_zoom(self, pps, anchor_x=None):
-        pps = max(1.0, min(1200.0, pps))
+        pps = self.bounded_zoom(pps)
         if anchor_x is None:
             anchor_x = self.x_of(self.s.playhead)
         at = self.t_of(anchor_x)
@@ -863,7 +868,7 @@ class TimelineCanvas(QWidget):
 
     def zoom_fit(self):
         d = max(5.0, self.pr.duration() * 1.04)
-        self.pps = max(1.0, (self.width() - HEADER_W - 10) / d)
+        self.pps = self.bounded_zoom(max(1, self.width() - HEADER_W - 10) / d)
         self.offset = 0.0
         self.viewChanged.emit()
         self.update()
@@ -1033,8 +1038,8 @@ class TimelineCanvas(QWidget):
                 p.restore()
         if d is not None and d.get("mode") == "marquee" and d.get("moved"):
             mr = self.marquee_rect(d)
-            p.fillRect(mr, QColor(120, 160, 255, 40))
-            p.setPen(QPen(QColor(170, 200, 255), 1))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor("#3095ff"), 1))
             p.drawRect(mr)
         if d is not None and d.get("mode") == "zoomrect" and "x1" in d:
             a, b = sorted((d["x0"], d["x1"]))
@@ -2276,7 +2281,7 @@ class TimelineCanvas(QWidget):
             else:
                 a, b = sorted((max(HEADER_W, d["x0"]), max(HEADER_W, x1)))
                 t0, t1 = self.t_of(a), self.t_of(b)
-                self.pps = max(1.0, min(1200.0, (self.width() - HEADER_W) / max(1e-3, t1 - t0)))
+                self.pps = self.bounded_zoom((self.width() - HEADER_W) / max(1e-3, t1 - t0))
                 self.offset = max(0.0, t0)
                 self.viewChanged.emit()
             self.update()
@@ -2962,33 +2967,6 @@ class TimelineCanvas(QWidget):
         e.acceptProposedAction()
 
 
-class _TabRename(QLineEdit):
-    """In-place editor over a sequence tab: Enter / focus out keeps, Esc cancels."""
-    done = pyqtSignal(str, bool)
-
-    def __init__(self, parent, text):
-        super().__init__(text, parent)
-        self._sent = False
-
-    def _finish(self, ok):
-        if not self._sent:
-            self._sent = True
-            self.done.emit(self.text(), ok)
-
-    def keyPressEvent(self, e):
-        if e.key() == Qt.Key.Key_Escape:
-            self._finish(False)
-            return
-        if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self._finish(True)
-            return
-        super().keyPressEvent(e)
-
-    def focusOutEvent(self, e):
-        super().focusOutEvent(e)
-        self._finish(True)
-
-
 class ZoomScrollBar(QWidget):
     """Thanh cuộn ngang có hai tay kéo ở hai đầu (kiểu Premiere).
 
@@ -3029,9 +3007,9 @@ class ZoomScrollBar(QWidget):
 
     def hit(self, x):
         r = self.thumb_rect()
-        if abs(x - r.left()) <= self.KNOB / 2 + 2:
+        if r.left() - 2 <= x <= r.left() + self.KNOB:
             return "left"
-        if abs(x - r.right()) <= self.KNOB / 2 + 2:
+        if r.right() - self.KNOB <= x <= r.right() + 2:
             return "right"
         if r.left() < x < r.right():
             return "move"
@@ -3088,10 +3066,10 @@ class ZoomScrollBar(QWidget):
             st = max(0.0, min(max(0.0, tot - vis), s0 + dt))
             self.rangeChanged.emit(st, st + vis)
         elif mode == "left":
-            st = max(0.0, min(e0 - min_vis, s0 + dt))
+            st = 0. if x <= 1 + self.KNOB/2 else max(0.0, min(e0 - min_vis, s0 + dt))
             self.rangeChanged.emit(st, e0)
         else:
-            en = max(s0 + min_vis, e0 + dt)
+            en = tot if x >= self.width()-1-self.KNOB/2 else max(s0 + min_vis, e0 + dt)
             self.rangeChanged.emit(s0, en)
 
     def mouseReleaseEvent(self, e):
@@ -3195,10 +3173,11 @@ class TimelinePanel(QWidget):
         mv = QVBoxLayout(mid)
         mv.setContentsMargins(0, 0, 0, 0)
         mv.setSpacing(0)
-        # one tab per sequence (click = open it, double-click = rename, right-click = menu); MainWindow puts
-        # them in the Timeline panel's title bar, in place of its name (like Premiere's sequence tabs)
-        self.seq_tabs = QTabBar(self)
+        from .sequence_panes import SequenceTabs
+        self.seq_tabs = SequenceTabs(self)
+        self.panes = None
         self.seq_tabs.setObjectName("SequenceTabs")
+        self.seq_tabs.setToolTip("Drag to reorder. Drop near an edge to split the timeline.")
         self.seq_tabs.setDocumentMode(True)
         self.seq_tabs.setExpanding(False)
         self.seq_tabs.setUsesScrollButtons(True)
@@ -3208,14 +3187,6 @@ class TimelinePanel(QWidget):
         self.seq_tabs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.seq_tabs.customContextMenuRequested.connect(self._tab_menu)
         self.seq_tabs.currentChanged.connect(self._tab_changed)
-        # rename in place: double-click a tab, click the open tab again, or F2
-        self.seq_tabs.tabBarDoubleClicked.connect(self.start_tab_rename)
-        self.seq_tabs.tabBarClicked.connect(
-            lambda i: i == self.seq_tabs.currentIndex() and QTimer.singleShot(0, lambda: self.start_tab_rename(i)))
-        f2 = QShortcut(QKeySequence("F2"), self)
-        f2.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        f2.activated.connect(lambda: self.start_tab_rename(self.seq_tabs.currentIndex()))
-        self.tab_edit = None
         # the playhead timecode, with the timeline tool buttons in a row under it (like Premiere): over the left
         # end of the time ruler band (above the track headers), so the ruler and the tracks start at the top
         bar = QWidget()
@@ -3281,11 +3252,13 @@ class TimelinePanel(QWidget):
         sa.verticalScrollBar().actionTriggered.connect(lambda _: QTimer.singleShot(0, self._remember_view))
         sa.viewport().installEventFilter(self)
         session.structureChanged.connect(lambda: QTimer.singleShot(0, self._apply_view))
-        session.projectReset.connect(lambda: None if session.restoring else QTimer.singleShot(0, self.center_tracks))
+        session.projectReset.connect(
+            lambda: None if session.restoring or (self.panes and self.panes.other)
+            else QTimer.singleShot(0, self.center_tracks))
         self._centred_once = False
         self.hbar = ZoomScrollBar()
         hrow = QHBoxLayout()
-        hrow.setContentsMargins(HEADER_W, 0, 12, 0)
+        hrow.setContentsMargins(0, 0, 0, 0)
         hrow.setSpacing(0)
         hrow.addWidget(self.hbar)
         mv.addLayout(hrow)
@@ -3310,7 +3283,10 @@ class TimelinePanel(QWidget):
         tb.blockSignals(True)
         while tb.count():
             tb.removeTab(0)
-        for m in pr.visible_seqs():
+        metas = pr.visible_seqs()
+        if self.panes and self.panes.live is self:
+            metas = [m for m in self.panes.ordered(metas) if m["id"] != self.panes.other]
+        for m in metas:
             if m["id"] in self.s.closed_tabs and m["id"] != pr.seq_id:
                 continue
             i = tb.addTab(m["name"])
@@ -3319,7 +3295,7 @@ class TimelinePanel(QWidget):
             clock = pr.seq_clock(m["id"])
             tb.setTabToolTip(i, f"{m['name']} — {clock.show(pr.seq_duration(m['id']), duration=True)} · "
                                 f"{d.get('width')}×{d.get('height')} {clock.rate:g} fps")
-        if tb.count() == 1:     # the only tab cannot be closed
+        if tb.count() == 1 and not (self.panes and self.panes.other):
             for side in (QTabBar.ButtonPosition.RightSide, QTabBar.ButtonPosition.LeftSide):
                 btn = tb.tabButton(0, side)
                 if btn is not None:
@@ -3332,27 +3308,6 @@ class TimelinePanel(QWidget):
         sid = self.seq_tabs.tabData(i)
         if sid and sid != self.s.project.seq_id:
             self.s.switch_sequence(sid)
-
-    def start_tab_rename(self, i):
-        sid = self.seq_tabs.tabData(i) if i >= 0 else None
-        m = self.s.project.seq_meta(sid) if sid else None
-        if m is None or (self.tab_edit is not None and self.tab_edit.isVisible()):
-            return
-        ed = _TabRename(self.seq_tabs, m["name"])
-        ed.setGeometry(self.seq_tabs.tabRect(i).adjusted(4, 3, -22, -3))
-        ed.done.connect(lambda name, ok: self._tab_renamed(sid, name, ok))
-        ed.show()
-        ed.setFocus()
-        ed.selectAll()
-        self.tab_edit = ed
-
-    def _tab_renamed(self, sid, name, ok):
-        ed, self.tab_edit = self.tab_edit, None
-        if ed is not None:
-            ed.hide()
-            ed.deleteLater()
-        if ok:
-            self.s.rename_sequence(sid, name)
 
     def rename_sequence(self, sid):
         m = self.s.project.seq_meta(sid) if sid else None
@@ -3369,7 +3324,8 @@ class TimelinePanel(QWidget):
         m.addAction("New Sequence", lambda: self.s.new_sequence())
         if sid:
             m.addAction("Duplicate Sequence", lambda: self.duplicateRequested.emit([sid]))
-            m.addAction("Rename…", lambda: self.rename_sequence(sid))
+            if self.panes:
+                self.panes.add_actions(m, sid)
             m.addAction("Sequence Settings…", lambda: self.window().sequence_settings(sid))
             if sid == self.s.project.seq_id:
                 m.addAction("Start Time…", self.start_time)
@@ -3437,6 +3393,8 @@ class TimelinePanel(QWidget):
     def eventFilter(self, obj, e):
         if obj is self.track_sa.viewport() and e.type() == QEvent.Type.Resize:
             vh = e.size().height()
+            if e.size().width() != e.oldSize().width() and hasattr(self, "hbar"):
+                QTimer.singleShot(0, self.sync_scroll)
             if vh != self.canvas.view_h:
                 self.canvas.view_h = vh
                 self.canvas.update_height()
@@ -3463,7 +3421,7 @@ class TimelinePanel(QWidget):
         """Khoảng nhìn thấy mới [start, end] từ thanh zoom → pps + offset."""
         c = self.canvas
         w = max(1.0, c.width() - HEADER_W)
-        pps = max(1.0, min(1200.0, w / max(1e-6, end - start)))
+        pps = c.bounded_zoom(w / max(1e-6, end - start))
         c.pps = pps
         c.offset = max(0.0, start)
         c.viewChanged.emit()

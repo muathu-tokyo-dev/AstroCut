@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (173 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (175 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -17,6 +17,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 - Cả bộ mất hơn 10 phút: chạy nền, **không sửa code khi đang chạy**, đọc kết quả trước khi commit. Nhiều người/agent chạy song song thì mỗi người một `<SCR>` riêng.
 - Ngoài `run_all.sh`: `mic_test.py` thử **micro thật** — chỉ chạy khi người dùng cho phép (đã đạt 17/12/2026). `shot.py`: công cụ chụp màn hình, không phải test.
 
+- P-141 và P-143 dùng QTest qua run_all.sh. Kiểm riêng p141_test p143_test p95_test với QT_SCALE_FACTOR lần lượt 1.25 và 1.5. Sau khi kích hoạt khung kia, tính lại tọa độ cục bộ khi thả theo vị trí toàn cục.
 - P-142 chạy p142_test qua run_all.sh. ASTROCUT_60_BENCH=1 dùng 1080p60 dài 24 giây. ASTROCUT_60_DATA trỏ thư mục chứa a.mp4 và proxy.mp4 khi dùng lại mẫu đã tạo. Mỗi ca đo 240 khung từ đầu hoặc từ khung 1171, với sink PCM giả. Mặc định dùng 45 khung mỗi ca ở 640×360. Xem out/p142/trace.json.
 - P-138 đo AB, BA, AB, BA trên hai git archive tách biệt (98151a5 và 8e5af08). Dùng cùng p85_test và ASTROCUT_P118_DATA. Mỗi lượt kiểm 480 đích và 60 giây phát. Đối chiếu mã, bit proxy, raster, backend, SHA-256 của từng ảnh, rồi lấy trung vị bốn tỷ lệ p95 B/A trừ 1.
 - P-121–140 cài requirements.txt trong venv (đã đo PyAV 18.1.1). ASTROCUT_P123_SOURCE trỏ đến a.mp4 dài đã gắn mã để mở rộng p123_test, p126_test, p130_test. Chạy ngoài hồi quy. ASTROCUT_AVC_SEEK=0 chỉ để đối chứng ở các bài không yêu cầu backend mới. p85_test khi có ASTROCUT_P118_DATA ghi thêm SHA-256 raster sau khi đo paint và số packet bỏ qua.
@@ -49,7 +50,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | Timeline & sửa | p2 | Patching, targeting, sync lock, Lift/Extract |
 | | m1 / m2 / m3 | Drag Video/Audio Only; thanh zoom timeline; công cụ (Track Select, Zoom, Rect/Ellipse, Pen) |
 | | n3 | Cột Tools: nhóm công cụ, kéo rộng (nhiều cột, lưu settings), căn giữa; cây Effects |
-| | n4 | Marker (hộp thoại, M, menu, nhấp đúp thước); Project panel (List mặc định, sọc màu, menu New Item/View/New Sequence From Clip/Rename); đổi tên tab tại chỗ; clip đầu khớp sequence trống |
+| | n4 | Marker (hộp thoại, M, menu, nhấp đúp thước); Project panel (List mặc định, sọc màu, menu New Item/View/New Sequence From Clip/Rename); đổi tên từ Sequence, nhấn tab không đổi tên; clip đầu khớp sequence trống |
 | | n7 | Trim to Playhead (Q/W ripple, Ctrl+Alt+Q/W), audio liên kết, track khóa, undo |
 | | k5 | Automation trên timeline (thêm/kéo/xóa điểm, chọn nhiều, Delete) |
 | Sequence | l2 | Group, Subclip, Nest |
@@ -125,6 +126,8 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p81 | 12/12 cặp giảm MAE ít nhất 20%, trung bình 18,46 → 1,55. Mean/std cùng vùng 0,97 và tốt hơn ở 7 cặp. Kiểm clipping, Undo, Cancel, alpha, vùng phẳng, chữ ký preview và MP4. |
 | | p82 | PCM mono, stereo và 5.1 so FFmpeg loudnorm, tối đa 0,04 LU và 0,05 dBTP. True peak AAC thấp hơn PCM 1,10 dBTP trên mẫu. Xung từng kênh, đoạn ngắn, im lặng, submix, automation, hủy và chuyển sequence. |
 | | p83 | MP4 60 frame, audio 96.000 sample, SHA-256, mở lại, hủy, JSON không đường dẫn, thay SRT và tệp đồng kích thước, hỏng giữa MP4, cắt WAV, GIF đổi độ trễ, thay khi đo. |
+| | p141 | Kéo hai tay nắm, thân thanh và zoom fit 930,4 giây, kiểm pixel trong vùng chọn và click tab. |
+| | p143 | Kéo tab bốn hướng, đổi tỷ lệ, gộp, kéo cặp A/V từ cả khung chưa có focus, track khóa, Undo/Redo, lưu mở lại. |
 | | p142 | Khoảng cách giữa hình mới, mã hình thật và bit proxy, tiếng 48 kHz giả lập, phát đầu và sau tua. |
 | | p133 | Nguồn 30000/1001, BT.709, GOP ngắn, 4K và codec khác qua điều kiện chọn, kiểm fallback khi thiếu frame. |
 | | p130 | Hủy khi đọc gói, hai monitor, nhận reader lúc Play, kiểm chuyển tiếp sau tua xa. Mã trên hình cần nguồn dài. |

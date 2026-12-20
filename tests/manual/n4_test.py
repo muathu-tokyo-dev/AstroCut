@@ -1,6 +1,6 @@
 """Markers on the ruler (dialog: name / color / duration / comments, M on a marker opens it, right-click menu,
 double-click), Project panel (List View default, label stripes, right-click New Item / View / New Sequence
-From Clip / Rename), sequences (no "+" tab button, in-place tab rename, the first clip conforms an untouched
+From Clip / Rename), sequences (no "+" tab button, drag-only tab names, the first clip conforms an untouched
 sequence). argv: app_dir scratch_dir"""
 import os, sys
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -77,27 +77,22 @@ A = s.project.sequence_ids()[0]
 s.switch_sequence(A)
 pump()
 
-# ================= tab rename in place
+# ================= tab names are drag handles. Rename remains in Sequence and Project.
+from unittest.mock import patch
+from PyQt6.QtWidgets import QInputDialog, QLineEdit
+
 i = tp.seq_tabs.currentIndex()
-tp.start_tab_rename(i)
-ed = tp.tab_edit
-check(ed is not None and ed.isVisible() and ed.text() == "sample", "F2 / click: line edit over the tab")
-ed.setText("Main Cut")
-QApplication.sendEvent(ed, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier))
+tp.seq_tabs.tabBarClicked.emit(i)
+tp.seq_tabs.tabBarDoubleClicked.emit(i)
 pump()
-check(pr().seq_name == "Main Cut" and tp.tab_edit is None, "Enter renames")
-tp.start_tab_rename(tp.seq_tabs.currentIndex())
-tp.tab_edit.setText("Nope")
-QApplication.sendEvent(tp.tab_edit, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
+check(not tp.seq_tabs.findChildren(QLineEdit), "click and double click never edit a tab")
+with patch.object(QInputDialog, "getText", return_value=("Main Cut", True)):
+    tp.rename_sequence(A)
 pump()
-check(pr().seq_name == "Main Cut", "Esc cancels")
-tp.seq_tabs.tabBarClicked.emit(tp.seq_tabs.currentIndex())
-pump()
-check(tp.tab_edit is not None, "clicking the open tab starts renaming")
-tp._tab_renamed(None, "", False)
-f2 = [sc for sc in tp.findChildren(__import__("PyQt6.QtGui", fromlist=["QShortcut"]).QShortcut)
-      if sc.key().toString() == "F2"]
-check(len(f2) == 1, "F2 shortcut on the timeline")
+check(pr().seq_name == "Main Cut", "Sequence menu renames")
+with patch.object(QInputDialog, "getText", return_value=("Nope", False)):
+    tp.rename_sequence(A)
+check(pr().seq_name == "Main Cut", "cancel keeps name")
 
 # ================= markers
 s.set_playhead(1.0)
