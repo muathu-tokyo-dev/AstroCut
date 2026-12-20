@@ -753,6 +753,11 @@ class Renderer:
         # playback (MainWindow sets these while playing forward): one GPU decode-ahead stream per clip
         self.streaming = False
         self.stream_w = PREVIEW_DECODE_W
+        self.cut_scheduler = os.getenv("ASTROCUT_CUT_SCHEDULER", "1") != "0"
+        self.cut_time = None
+        self._prepared = set()
+        self.stream_events = []
+        self._deadline = 0.
         self.stream_wait = 0.04          # s to wait for a stream's frame before showing its previous one
         self.streams: dict = {}          # clip id -> playback.StreamReader
         self.stream_hits = 0             # frames served by streams / by the seeking readers (playback)
@@ -857,10 +862,58 @@ class Renderer:
             self.streams[clip.id] = s
         return s
 
-    def preroll(self, project: Project, t: float, horizon: float = 1.5):
+    def _prepare_cuts(self, project, t, horizon, speed):
+        if speed <= 0 or project.settings.get("sdr709"):
+            self.stop_streams()
+            return
+        if self.cut_time is not None and (t < self.cut_time or t-self.cut_time > 1.5):
+            self.stop_streams()
+        self.cut_time = t
+        running, upcoming = set(), []
+        for c in project.clips:
+            if c.kind != "video" or not c.enabled or not playback.streamable(c):
+                continue
+            tr = project.track(c.track_id)
+            if tr is not None and tr.hidden:
+                continue
+            vs, ve = visible_span(project, c)
+            if vs <= t < ve:
+                running.add(c.id)
+            elif t < vs <= t + horizon * speed:
+                upcoming.append((vs, c))
+        # Reserve the active layers first. Speculative readers have a separate
+        # upper bound so a rapid series of edits cannot spawn dozens of FFmpegs.
+        remaining = max(0, min(128 << 20, self.budget.limit - self.budget.total))
+        reserve = (playback.AHEAD+1)*3*self.stream_w*round(self.stream_w*9/16)
+        remaining = max(0, remaining-len(running)*reserve)
+        wanted = {}
+        for start, c in sorted(upcoming, key=lambda item: item[0]):
+            m = project.media.get(c.path)
+            if not m or m.offline or media_missing(c.path):
+                continue
+            width, height = playback.out_size(m.width, m.height, self.stream_w)
+            size = width*height*3*(playback.AHEAD+1)
+            if size > remaining or len(wanted) >= max(1, 5-len(running)):
+                break
+            remaining -= size
+            wanted[c.id] = (start, c)
+        for cid, stream in list(self.streams.items()):
+            if cid not in running and cid not in wanted and (
+                    cid in self._prepared or time.monotonic()-stream.used > .5):
+                self.streams.pop(cid).close()
+        self._prepared = set(wanted)
+        for start, c in wanted.values():
+            stream = self._stream(project, c)
+            if stream.proc is None and not stream.eof:
+                stream.start(self.source_time(project, c, start))
+
+    def preroll(self, project: Project, t: float, horizon: float = 1.5, speed: float = 1.):
         """While playing: start the streams of clips beginning within `horizon` seconds, so a cut does not
         wait for a decoder to start; close streams not used for a while."""
         if not self.streaming or self.export:
+            return
+        if self.cut_scheduler:
+            self._prepare_cuts(project, t, horizon, speed)
             return
         soon = set()
         for c in project.clips:
@@ -896,7 +949,7 @@ class Renderer:
                     continue
                 s = self._stream(project, c)
                 st = self.source_time(project, c, t)
-                if s.proc is None or abs(st - (s.t0 + max(0, s.last_idx) / s.fps)) > 0.5:
+                if s.proc is None or (s.delivered and abs(st - (s.t0 + max(0, s.last_idx) / s.fps)) > 0.5):
                     s.start(st)
                 m = project.media.get(c.path)
                 big = bool(m and m.width * m.height > 2560 * 1440)
@@ -908,6 +961,8 @@ class Renderer:
         return ready
 
     def stop_streams(self):
+        self._prepared.clear()
+        self.cut_time = None
         for s in self.streams.values():
             s.close()
         self.streams.clear()
@@ -1090,6 +1145,8 @@ class Renderer:
         self.boxes = {}
         if not self._depth:
             self._out = (W, H)
+            self._deadline = time.monotonic()+self.stream_wait
+            self.stream_events = []
         layers, matte_layers = self._layers(project, t)
         frame_readers = self._prefetch(project, layers + [pair for group in matte_layers.values() for pair in group], t)
         mattes = {}
@@ -1300,11 +1357,15 @@ class Renderer:
         """A playing clip's frame from its decode-ahead stream; while the stream is still starting, from the
         seeking reader (so playback starts at once)."""
         s = self._stream(project, c)
-        frame = s.frame_at(st, self.stream_wait)
-        if frame is None:
+        wait = max(0., self._deadline-time.monotonic()) if self.cut_scheduler else self.stream_wait
+        frame = s.frame_at(st, wait)
+        missing = frame is None or s.missing
+        self.stream_events.append(dict(clip=c.id, time=st, queued=s.ahead(), first=s.first_latency,
+                                       waited=s.waited, allowed=wait, missing=missing, eof=s.eof))
+        if missing:
             self.stream_misses += 1
-            r = self._reader(project, c, slot)
-            frame = r.frame_at(st)
+            if frame is None and (not self.cut_scheduler or s.eof):
+                frame = self._reader(project, c, slot).frame_at(st)
         else:
             self.stream_hits += 1
         out[c.id] = _Fixed(frame)

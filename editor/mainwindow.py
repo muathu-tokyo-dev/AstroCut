@@ -2869,6 +2869,8 @@ class MainWindow(QMainWindow):
         H = max(2, int(pr.height * sc) // 2 * 2)
         t = self.s.playhead
         # playing forward: GPU decode-ahead streams (playback.py); paused / scrubbing / J-K-L back: seeking readers
+        if self.renderer.streaming and self.shuttle <= 0:
+            self.renderer.stop_streams()
         self.renderer.streaming = self.playing and self.shuttle > 0
         dragging, released = self._dragging(), self._release_seek
         self._release_seek = False
@@ -3185,7 +3187,7 @@ class MainWindow(QMainWindow):
             self.renderer.stream_w = max(320, min(960, self._render_size(True)[0]))
             self.previews.refresh()
             if playback_frame(pr, self.s.playhead) not in self.previews.valid:
-                self.renderer.warm(pr, self.s.playhead)
+                self.renderer.warm(pr, self.s.playhead, timeout=.35 if self.renderer.cut_scheduler else 0.)
         self.playing = True
         self.clip_mixer.playing = True
         self.play_t0 = self.s.playhead
@@ -3222,7 +3224,7 @@ class MainWindow(QMainWindow):
             self.s.set_playhead(min(dur, end))
             return
         if self.renderer.streaming and playback_frame(pr, t) not in self.previews.valid:
-            self.renderer.preroll(pr, t)
+            self.renderer.preroll(pr, t, speed=self.shuttle)
         if t >= dur or (self.shuttle < 0 and t <= 0):
             self.stop()
             self.s.set_playhead(min(max(t, 0.0), dur))

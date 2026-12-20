@@ -16,6 +16,7 @@ Measured on an Intel Iris Xe laptop (i7-1165G7), preview size 960 px:
 from __future__ import annotations
 
 import os
+import math
 import subprocess
 import threading
 import time
@@ -116,6 +117,8 @@ class StreamReader:
         self.cond = threading.Condition()
         self.frames: deque = deque()            # (index, frame) decoded and not yet shown
         self.t0 = 0.0                           # source time of frame index 0 of the running decoder
+        self.missing = False
+        self.waited = 0.0
         self.gen = 0                            # bumped at every (re)start: old threads stop
         self.proc = None
         self.eof = False
@@ -136,7 +139,9 @@ class StreamReader:
             self.gen += 1
             gen = self.gen
             self.frames.clear()
-            self.t0 = max(0.0, t)
+            # Seek at or immediately before the boundary of the containing frame.
+            self.t0 = max(0, math.floor(t*self.fps+1e-6))/self.fps
+            self.first_latency = self.last = None
             self.eof = False
             self.delivered = False
             self.last_idx = -1
@@ -144,7 +149,7 @@ class StreamReader:
         self.started_at = time.monotonic()
         hw = hw_args()
         self.hw = bool(hw)
-        cmd = [fu.FFMPEG, "-v", "error", "-nostdin", *hw, "-ss", f"{self.t0:.4f}", "-i", self.path,
+        cmd = [fu.FFMPEG, "-v", "error", "-nostdin", *hw, "-ss", f"{int(self.t0*1_000_000)/1_000_000:.6f}", "-i", self.path,
                "-an", "-sn", "-dn", "-vf", f"scale={self.w}:{self.h}:flags=bilinear", "-pix_fmt", "bgr24",
                "-f", "rawvideo", "-"]
         try:
@@ -200,13 +205,13 @@ class StreamReader:
         self.used = time.monotonic()
         with self.cond:
             started = self.proc is not None or self.eof
-            k = int(round((t - self.t0) * self.fps))
+            k = math.floor((t - self.t0)*self.fps+1e-6)
             head = self.frames[-1][0] if self.frames else self.last_idx
             delivered = self.delivered
         # restart: not running, the playhead went back, or it is far ahead of a decoder that is already
         # running (a decoder still starting is never restarted for being behind: that loop never caught up
         # with 4K files, whose decoder needs ~0.9 s to start)
-        if not started or k < self.last_idx or k < -1 or (delivered and k > head + RESTART_AHEAD_S * self.fps):
+        if not started or k < self.last_idx or k < 0 or (delivered and k > head + RESTART_AHEAD_S * self.fps):
             self.start(t)
             k = 0
         deadline = time.monotonic() + max(0.0, wait)
@@ -221,6 +226,8 @@ class StreamReader:
                 if left <= 0:
                     break
                 self.cond.wait(left)
+            self.waited = time.monotonic() - self.used
+            self.missing = self.last_idx != k
             if not self.delivered and self.last_idx < 0:
                 return None                         # still starting: the caller shows another reader's frame
             return self.last
