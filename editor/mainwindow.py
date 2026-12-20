@@ -992,6 +992,8 @@ class MainWindow(QMainWindow):
             act(m, option + "…", lambda checked=False, opt=option: clip_tools.modify(self, opt))
         from .track_matte import configure as configure_matte
         act(m, "Track Matte Key…", lambda: configure_matte(self))
+        from . import cfr
+        act(m, "Create CFR Copy…", lambda: cfr.command(self))
         act(m, "Scene Edit Detection…", self.scene_detection_dialog)
         vo = m.addMenu("Video Options")
         act(vo, "Frame Hold Options…", self.frame_hold_dialog)

@@ -100,7 +100,8 @@ def restore(s,c):
         raise ValueError("Link the original media before restoring.")
     c.path=prior["path"]
     c.in_point+=prior["offset"]
-    c.lumetri=prior["lumetri"]
+    if not prior.get("cfr"):
+        c.lumetri=prior["lumetri"]
     c.unrendered={}
     s.structure()
 
@@ -110,6 +111,17 @@ def command(win,clip,undo):
     videos=[c for c in ([clip] if clip else s.selected_clips()) if c.kind=="video"]
     title="Restore Unrendered" if undo else "Render and Replace"
     try:
+        if undo:
+            copies=[c for c in ([clip] if clip else s.selected_clips()) if c.unrendered.get("cfr")]
+            if copies:
+                if any(s.track_locked(c.track_id) or c.unrendered["path"] not in s.project.media
+                       or not os.path.isfile(c.unrendered["path"]) for c in copies):
+                    raise ValueError("Unlock tracks and link original media first.")
+                for c in copies:
+                    c.path=c.unrendered["path"]
+                    c.unrendered={}
+                s.structure()
+                return
         if len(videos)!=1:
             raise ValueError("Select one video clip.")
         c=videos[0]
