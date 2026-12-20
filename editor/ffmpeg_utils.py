@@ -163,7 +163,7 @@ def probe(path: str) -> MediaInfo:
                               if key.lower() == "timecode" and value), "")
         info.vcodec = str(v.get("codec_name", "") or "")
         info.video_format = {key: v[key] for key in ("sample_aspect_ratio","field_order","color_range",
-                             "color_space","color_primaries","color_transfer") if v.get(key)}
+                             "color_space","color_primaries","color_transfer","profile","bits_per_raw_sample") if v.get(key)}
     if v is not None:
         info.width, info.height = int(v.get("width", 0)), int(v.get("height", 0))
         info.fps = _rate(v.get("avg_frame_rate")) or _rate(v.get("r_frame_rate")) or 30.0
@@ -869,6 +869,7 @@ FORMATS = {
 }
 
 
+last_video_encoder = ("Unknown", "")
 _ENCODERS: list[str] | None = None
 HW_ENCODERS = ("h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_amf", "hevc_amf")
 

@@ -1744,7 +1744,9 @@ class ProgramMonitor(QWidget):
         a = m.addAction("Hardware Decoding (GPU)", self._toggle_hw)
         a.setCheckable(True)
         a.setChecked(playback.hw_enabled())
-        a.setToolTip("Decode video on the graphics card (smoother 4K / HEVC playback, faster seeking)")
+        a.setToolTip("Request hardware decoding when supported. Check Playback Diagnostics for details.")
+        from . import playback_diagnostics
+        m.addAction("Playback Diagnostics…", lambda: playback_diagnostics.show(self.ctl))
         from .. import seekproxy
         a = m.addAction("Scrub with Seek Proxies", lambda: seekproxy.set_enabled(not seekproxy.enabled()))
         a.setCheckable(True)

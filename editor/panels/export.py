@@ -294,6 +294,9 @@ class ExportJob(QThread):
                 with open(err_path, "rb") as f:
                     err = f.read().decode("utf-8", "ignore")
                 raise RuntimeError("FFmpeg error:\n" + err[-1000:])
+        if "-c:v" in cmd:
+            from datetime import datetime, timezone
+            fu.last_video_encoder = (cmd[cmd.index("-c:v")+1], datetime.now(timezone.utc).isoformat(timespec="seconds"))
         if plan.cache:
             self.preview_report = plan.cache.summary()
 
