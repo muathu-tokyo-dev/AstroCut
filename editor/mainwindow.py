@@ -1788,6 +1788,8 @@ class MainWindow(QMainWindow):
                 return
             self.queue.cancel_all()
         if self._confirm_discard():
+            if hasattr(self, "meter_dialog"):
+                self.meter_dialog.shutdown()
             self.stop()
             self.autosave.stop()
             self._wait_autosave()
@@ -3471,13 +3473,12 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "YouTube Chapters", "Copied. Paste this into your video description:\n\n" + txt)
 
     def measure_loudness(self):
-        out = os.path.join(self.tmp, "loud.wav")
-        args = fu.build_audio_mix_command(self.s.project, out, self.tmp)
-        self.statusBar().showMessage("Measuring loudness…")
-        r = fu.run(args)
-        v = fu.measure_loudness(out) if r.returncode == 0 else None
-        self.essential_sound.lufs.setText(f"{v:.1f} LUFS" if v is not None else "Measurement failed")
-        self.statusBar().clearMessage()
+        from .panels.loudness import LoudnessDialog
+        if not hasattr(self, "meter_dialog"):
+            self.meter_dialog = LoudnessDialog(self.s, self.essential_sound.lufs, self)
+        self.meter_dialog.show()
+        self.meter_dialog.raise_()
+        self.meter_dialog.measure()
 
     def show_shortcuts(self):
         dlg = shortcuts.ShortcutsDialog(self.shortcut_reg, self)

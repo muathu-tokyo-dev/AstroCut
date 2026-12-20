@@ -292,7 +292,7 @@ class EssentialSound(QScrollArea):
         b = QPushButton("Measure Loudness (LUFS)")
         b.clicked.connect(self.ctl.measure_loudness)
         v.addWidget(b)
-        tip = QLabel("YouTube normalizes to about −14 LUFS. Enable “Normalize to −14 LUFS” when exporting.")
+        tip = QLabel("Measurement and warning limits do not change export normalization.")
         tip.setWordWrap(True)
         tip.setObjectName("Dim")
         v.addWidget(tip)
