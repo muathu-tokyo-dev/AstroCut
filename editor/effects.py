@@ -215,6 +215,23 @@ EFFECT_DEFS["curve_lut"] = {
         *({"key": "curve_" + channel, "label": channel.title(), "kind": "curve", "default": None}
           for channel in ("red", "green", "blue"))]}
 _INFO["curve_lut"] = ("Apply a .cube LUT followed by master and channel curves.", ("grade", "color"))
+EFFECT_DEFS["channel_blur"] = {
+    "name": "Channel Blur", "cat": "Blur & Sharpen",
+    "params": [_num(ch, ch.title()+" Blurriness", 0, 250, 12. if ch == "red" else 0., 1., 1)
+               for ch in ("red", "green", "blue", "alpha")] +
+              [{"key": "repeat_edges", "label": "Repeat Edge Pixels", "kind": "bool", "default": True}]}
+EFFECT_DEFS["alpha_adjust"] = {
+    "name": "Alpha Adjust", "cat": "Channel",
+    "params": [_num("opacity", "Opacity", 0., 100., 100., 1., 1, " %"),
+               {"key": "invert", "label": "Invert Alpha", "kind": "bool", "default": False}]}
+EFFECT_DEFS["asc_cdl"] = {
+    "name": "ASC CDL", "cat": "Color Correction",
+    "params": [_num(kind+"_"+ch, kind.title()+" "+ch.title(), lo, hi, default, .01, 3)
+               for kind, lo, hi, default in (("slope", 0., 4., 1.), ("offset", -1., 1., 0.), ("power", .01, 4., 1.))
+               for ch in ("red", "green", "blue")] + [_num("saturation", "Saturation", 0., 4., 1., .01, 3)]}
+_INFO.update(channel_blur=("Blur red, green, blue and alpha independently.", ("rgb", "soften", "color")),
+             alpha_adjust=("Control opacity or invert the alpha channel before later effects.", ("opacity", "invert")),
+             asc_cdl=("Balance RGB slope, offset, power and saturation in SDR.", ("grade", "sop", "cdl", "color")))
 for _k, _d in EFFECT_DEFS.items():
     _d.setdefault("version", 1)
     _d["desc"], _d["keywords"] = _INFO.get(_k, ("", ()))
@@ -274,6 +291,8 @@ def blur_pad(clip, tk: float, k: float) -> int:
     for e in active(clip):
         if e["type"] == "gaussian_blur":
             pad += int(math.ceil(3 * resolved_params(clip, e, tk)["blurriness"] * k / 2))
+        elif e["type"] == "channel_blur":
+            pad += int(math.ceil(1.5 * resolved_params(clip, e, tk)["alpha"] * k))
         elif e["type"] == "drop_shadow":
             p = resolved_params(clip, e, tk)
             pad += int(math.ceil((p["distance"] + 1.5 * p["softness"]) * k))
@@ -778,7 +797,44 @@ def curve_lut(a, p, k):
     return _premul(result, alpha)
 
 
-PROCESS = {"curve_lut": curve_lut, "gaussian_blur": gaussian_blur, "sharpen": sharpen, "crop": crop, "mirror": mirror,
+def channel_blur(a, p, k):
+    border = cv2.BORDER_REPLICATE if p["repeat_edges"] else cv2.BORDER_CONSTANT
+    out = a.copy()
+    for i, ch in enumerate(("blue", "green", "red", "alpha")):
+        radius = p[ch] * k / 2
+        if radius >= .3:
+            out[..., i] = _blur(a[..., i], radius, radius, border)
+    np.minimum(out[..., :3], out[..., 3:4], out=out[..., :3])
+    return out
+
+
+def alpha_adjust(a, p, k):
+    amount = np.clip(p["opacity"]/100., 0., 1.)
+    if not p["invert"]:
+        return a if amount == 1 else cv2.convertScaleAbs(a, alpha=float(amount))
+    rgb, alpha = _unpremul(a)
+    return _premul(rgb, (1.-alpha)*amount)
+
+
+def asc_cdl(a, p, k):
+    # Per-channel code-value lookups before saturation, keeping straight
+    # colours in float until the final premultiplication.
+    values = np.arange(256, dtype=np.float32)/255.
+    curves = []
+    for ch in ("blue", "green", "red"):
+        v = values*p["slope_"+ch]+p["offset_"+ch]
+        curves.append(np.clip(v, 0., 1.)**p["power_"+ch])
+    table = np.stack(curves, axis=1).reshape(256, 1, 3)
+    rgb, alpha = _unpremul(a)
+    graded = cv2.LUT((rgb+.5).astype(np.uint8), table)
+    if p["saturation"] != 1.:
+        y = (.0722*graded[..., 0]+.7152*graded[..., 1]+.2126*graded[..., 2])[..., None]
+        graded = y+(graded-y)*p["saturation"]
+    return _premul(np.clip(graded, 0., 1.)*255., alpha)
+
+
+PROCESS = {"channel_blur": channel_blur, "alpha_adjust": alpha_adjust, "asc_cdl": asc_cdl,
+           "curve_lut": curve_lut, "gaussian_blur": gaussian_blur, "sharpen": sharpen, "crop": crop, "mirror": mirror,
            "lens_distortion": lens_distortion, "black_white": black_white, "tint": tint,
            "transform": transform, "ultra_key": ultra_key, "warp_stabilizer": lambda a, p, k: a, "brightness_contrast": brightness_contrast, "invert": invert,
            "mosaic": mosaic, "posterize": posterize, "find_edges": find_edges, "noise": noise,

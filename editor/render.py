@@ -3,6 +3,7 @@ Dùng chung cho màn hình Program và khi xuất video, nên xem trước và t
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 import weakref
 import os
 import time
@@ -472,7 +473,7 @@ def _smooth(p):
 
 
 class Mods:
-    __slots__ = ("opacity", "overlay", "overlay_color", "dx", "dy", "scale", "wipe", "matte", "pieces", "film")
+    __slots__ = ("opacity", "overlay", "overlay_color", "dx", "dy", "scale", "wipe", "matte", "pieces", "film", "additive")
 
     def __init__(self):
         self.opacity = 1.0
@@ -484,11 +485,12 @@ class Mods:
         self.wipe = None   # (from, to) theo tỉ lệ chiều ngang
         self.matte = None  # callable(W, H, k) -> (alpha HxW float, border HxW float | None, border BGR): drawn offscreen
         self.pieces = None # [(QRectF in frame px, dx px, dy px)]: the layer drawn once per piece, moved and clipped
+        self.additive = None
         self.film = None   # Film Dissolve: the layer's weight, blended with what is below in linear light
 
     @property
     def offscreen(self) -> bool:
-        return self.matte is not None or self.film is not None
+        return self.matte is not None or self.film is not None or self.additive is not None
 
     @property
     def moved(self) -> bool:
@@ -574,6 +576,50 @@ def _iris_sdf(shape, prm, s):
     return sdf
 
 
+def _angle_phase(W, H, kind, cx, cy, reverse, blades):
+    x, y = _grid(W, H)
+    angle = np.arctan2(x-W*cx/100, H*cy/100-y)
+    if reverse:
+        angle = -angle
+    phase = abs(angle)/np.pi if kind == "radial_wipe" else np.mod(angle/(2*np.pi), 1.)
+    if kind == "pinwheel":
+        phase = np.mod(phase*blades, 1.)
+    phase.flags.writeable = False
+    return phase
+
+
+# A single immutable angle field up to 1080p, never decoded media.
+_angle_cache = lru_cache(maxsize=1)(_angle_phase)
+
+
+def _pattern_sdf(kind, prm, s):
+    def sdf(W, H):
+        x, y = _grid(W, H)
+        n = int(round(prm.get("bands", 1)))
+        reverse = prm["reverse"]
+        if kind in ("iris_diamond", "iris_cross"):
+            cx, cy = prm["center_x"] * W / 100, prm["center_y"] * H / 100
+            u, v = np.abs(x-cx) / max(cx, W-cx), np.abs(y-cy) / max(cy, H-cy)
+            phase = (u+v)*.5 if kind == "iris_diamond" else np.minimum(u, v)
+        elif kind in ("barn_doors", "venetian"):
+            u = y/H if prm["orientation"] == "horizontal" else x/W
+            phase = np.abs(2*u-1) if kind == "barn_doors" else np.mod(u*n, 1.)
+        else:
+            col, row = np.floor(x*n/W).astype(np.int32), np.floor(y*n/W).astype(np.int32)
+            if kind == "checker_wipe":
+                phase = ((col+row)%2 + np.mod(x*n/W, 1.))*.5
+            else:
+                # A fixed permutation keeps every revealed tile stable across seeks.
+                rows = math.ceil(H*n/W)
+                order = np.random.default_rng(int(prm["seed"])).permutation(rows*n)
+                phase = (order.reshape(rows,n)[row,col].astype(np.float32)+.5)/(rows*n)
+        if reverse:
+            phase = 1.-phase
+        distance = (phase-s) * (max(W,H) if kind != "random_blocks" else W*H)
+        return np.broadcast_to(distance, (H,W))
+    return sdf
+
+
 def _split_sdf(orientation, s):
     """The incoming layer in the gap the two halves of the outgoing one leave."""
     def sdf(W, H):
@@ -594,10 +640,28 @@ _LIN = ((np.arange(256, dtype=np.float32) / 255.0) ** 2.2).astype(np.float32)   
 _GAM = np.clip(((np.arange(4096, dtype=np.float32) / 4095.0) ** (1 / 2.2)) * 255 + 0.5, 0, 255).astype(np.uint8)
 
 
+@lru_cache(maxsize=2)
+def _film_table(progress):
+    # One 64 KiB table per weight. Preserve the original float32 order
+    # and 12-bit gamma quantisation for every possible byte pair.
+    w = np.float32(progress)
+    mixed = _LIN[:, None]*(1-w) + _LIN[None, :]*w
+    return _GAM[np.clip(mixed*4095+.5, 0, 4095).astype(np.int32)].reshape(-1)
+
+
 def composite_offscreen(arr: np.ndarray, layer: np.ndarray, mods: "Mods", W: int, H: int, k: float) -> None:
     """Put a layer drawn into its own image onto the canvas (both premultiplied BGRA uint8, in place):
     through the transition's matte (+ border), or as a Film Dissolve blended in linear light."""
+    if getattr(mods, "additive", None) is not None:
+        v = mods.additive
+        cv2.addWeighted(arr, min(1., 2*(1-v)), layer, min(1., 2*v), 0., dst=arr)
+        return
     if mods.film is not None:
+        if cv2.extractChannel(layer, 3).min() == 255 and cv2.extractChannel(arr, 3).min() == 255:
+            # uint16 pair index for each channel, alpha is fully opaque.
+            indices = cv2.addWeighted(arr, 256., layer, 1., 0., dtype=cv2.CV_16U)
+            arr[:] = _film_table(mods.film)[indices]
+            return
         la = layer.astype(np.float32) / 255.0
         base = arr.astype(np.float32) / 255.0
         w = la[..., 3:4] * float(mods.film)
@@ -678,18 +742,26 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
                 m.opacity *= p
             elif not paired:
                 m.opacity *= 1 - p
+        elif kind == "additive":
+            if paired and role == "in":
+                m.additive = p
+            elif not paired:
+                m.opacity *= p if role == "in" else 1-p
+        elif kind in ("iris_cross", "iris_diamond", "barn_doors", "venetian", "checker_wipe", "random_blocks"):
+            sdf = _pattern_sdf(kind, prm, s)
+            if role == "in":
+                m.matte = _sdf_matte(sdf, prm)
+            elif not paired:
+                m.matte = _sdf_matte(lambda W,H: -sdf(W,H), prm)
         elif kind == "film_dissolve":
             if role == "in":
                 m.film = p if m.film is None else m.film * p
             elif not paired:
                 m.opacity *= 1 - p
-        elif kind in ("clock_wipe", "radial_wipe"):
+        elif kind in ("clock_wipe", "radial_wipe", "pinwheel"):
             def angular(W, H):
-                x, y = _grid(W, H)
-                theta = np.arctan2(x-W*prm["center_x"]/100, H*prm["center_y"]/100-y)
-                if prm["reverse"]:
-                    theta = -theta
-                phase = abs(theta)/np.pi if kind == "radial_wipe" else np.mod(theta/(2*np.pi),1.)
+                args = W, H, kind, prm["center_x"], prm["center_y"], prm["reverse"], round(prm.get("bands", 1))
+                phase = _angle_cache(*args) if W*H <= 1920*1080 else _angle_phase(*args)
                 return (phase - s)*max(W,H)
             if role == "in":
                 m.matte = _sdf_matte(angular, prm)
@@ -1776,7 +1848,7 @@ class Renderer:
         if mods.overlay > 0.001:
             col = QColor(mods.overlay_color)
             col.setAlphaF(min(1.0, mods.overlay))
-            if c.kind in ("video", "image"):
+            if c.kind in ("video", "image", "nest", "bars", "leader"):
                 p.fillRect(target, col)
         self.boxes[c.id] = p.transform().map(QPolygonF(target))
         p.restore()

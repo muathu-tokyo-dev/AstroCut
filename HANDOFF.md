@@ -12,15 +12,15 @@ Codex và Claude Code dùng [RTK](.claude/skills/rtk/SKILL.md) xuyên suốt. Gi
 
 Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp mỗi phiên) — đọc ở đó, không chép lại đây. Quy trình phiên/compact/bàn giao: skill `/astrocut-workflow`. FFmpeg 9.1 (winget), `ffmpeg_utils._find` tự tìm.
 
-## 3. Trạng thái (20/12/2026)
+## 3. Trạng thái (21/12/2026)
+
+**Sau P-160** — Đã sửa đích thả Video Transition, kiểm 23 chuyển cảnh và 30 video effect. Qua 24 bài chọn lọc và 180/180 hồi quy. Một lượt Checker Wipe thiếu mẫu paint, chưa rõ nguyên nhân. Kiểm thêm giật lúc mở lần đầu.
 
 **P-158–160** — P-157 từng vẽ 8 ảnh trễ. Sau sửa, bốn cặp d46ba72 → 1678b7d đúng 9.600/9.600 mã, gap p95 tối đa 19,53 ms. Tua ấm giảm 35,7–72,0%. CPU chưa giảm 10% mọi nhóm, tua nguội master chậm hơn trong một lượt lịch sử. Qua 26 bài và 178/178 hồi quy.
 
 **P-144–157** — Giảm vẽ Timeline và sao chép ảnh Program. Phát 1× từ 50 fps có thể giữ decoder qua điểm cắt liên tục. Tua ấm dùng lại raster và khung đúng từ worker rảnh. Qua 8 bài OpenCV, 23 bài tích hợp và 178/178 hồi quy, REG_SAME. P-93 một lần lệch video giải mã, không tái hiện sau 5 lần và toàn bộ.
 
 **P-141, P-143** — Thanh zoom hết chiều ngang dưới header, chọn chỉ viền xanh. Kéo tab đến cạnh để chia hai Timeline. Thả clip sang bên kia để sao chép, Ctrl để chèn. Đổi tên trong Project hoặc Sequence. Hàng dưới thu còn 32 px.
-
-**P-142** — Phát 1× bám mốc khung hình. Thử CPU 1080p60 có tiếng, nguồn và proxy có mã riêng, đầu và sau tua. Giữ kiểm tra riêng trên thiết bị thật.
 
 **P-121–137** — Tua H.264 bằng PyAV cho AVC phù hợp, lỗi quay lại OpenCV. ASTROCUT_AVC_SEEK=0 tắt ở reader mới. Program nhận reader từ worker. 172/172 hồi quy và REG_SAME.
 
@@ -46,7 +46,7 @@ Kiểm thao tác kéo và nhịp phát bằng thiết bị thật khi có quyề
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 178 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 180 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

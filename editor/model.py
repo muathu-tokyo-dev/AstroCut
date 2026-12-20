@@ -322,6 +322,14 @@ TRANSITIONS = {
     "slide": "Slide",
     "split": "Split",
     "band_wipe": "Band Wipe",
+    "additive": "Additive Dissolve",
+    "iris_diamond": "Iris Diamond",
+    "iris_cross": "Iris Cross",
+    "barn_doors": "Barn Doors",
+    "venetian": "Venetian Blinds",
+    "checker_wipe": "Checker Wipe",
+    "random_blocks": "Random Blocks",
+    "pinwheel": "Pinwheel",
 }
 
 # Parameters of a video transition, stored in trans_in / trans_out["params"] (missing = default; the defaults
@@ -352,6 +360,20 @@ TRANSITION_PARAMS = {
                    "choices": [("left", "Horizontal"), ("top", "Vertical")]}] + _EDGE,
     "iris_round": _CENTER + _EDGE + [_REVERSE],
     "iris_box": _CENTER + _EDGE + [_REVERSE],
+    "iris_diamond": _CENTER + _EDGE + [_REVERSE],
+    "iris_cross": _CENTER + _EDGE + [_REVERSE],
+    "barn_doors": [{"key": "orientation", "label": "Orientation", "kind": "choice", "default": "vertical",
+                    "choices": [("vertical", "Vertical"), ("horizontal", "Horizontal")]}] + _EDGE + [_REVERSE],
+    "venetian": [{"key": "bands", "label": "Blinds", "kind": "num", "default": 12, "lo": 2, "hi": 80},
+                 {"key": "orientation", "label": "Orientation", "kind": "choice", "default": "vertical",
+                  "choices": [("vertical", "Vertical"), ("horizontal", "Horizontal")]}] + _EDGE + [_REVERSE],
+    "checker_wipe": [{"key": "bands", "label": "Columns", "kind": "num", "default": 12, "lo": 2, "hi": 80}]
+                    + _EDGE + [_REVERSE],
+    "random_blocks": [{"key": "bands", "label": "Columns", "kind": "num", "default": 24, "lo": 2, "hi": 120},
+                      {"key": "seed", "label": "Seed", "kind": "num", "default": 1, "lo": 0, "hi": 9999}]
+                     + [_REVERSE],
+    "pinwheel": [{"key": "bands", "label": "Blades", "kind": "num", "default": 4, "lo": 2, "hi": 16}]
+                + _CENTER + _EDGE + [_REVERSE],
     "split": [{"key": "orientation", "label": "Orientation", "kind": "choice", "default": "vertical",
                "choices": [("vertical", "Vertical"), ("horizontal", "Horizontal")]}] + _EDGE[1:],
 }

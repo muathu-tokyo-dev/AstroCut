@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (178 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (180 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -17,6 +17,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 - Cả bộ mất hơn 10 phút: chạy nền, **không sửa code khi đang chạy**, đọc kết quả trước khi commit. Nhiều người/agent chạy song song thì mỗi người một `<SCR>` riêng.
 - Ngoài `run_all.sh`: `mic_test.py` thử **micro thật** — chỉ chạy khi người dùng cho phép (đã đạt 17/12/2026). `shot.py`: công cụ chụp màn hình, không phải test.
 
+- Sau P-160 chạy p161_test và p162_test qua run_all.sh với cùng CPU guard. Xem out/p161/report.json để phân biệt ảnh tại giữa điểm cắt với các lần paint khi thực sự phát. Bài dùng video đỏ và xanh 320×180 ở 30 fps. Xem out/p162/film.json để so riêng thời gian hòa trộn với công thức tham chiếu ở 960×540. Chạy thêm f1_test, t1_test, c1_test, ui4_test và p25_test khi sửa transition.
 - P-158–160 so bốn cặp AB BA AB BA tuần tự với cùng script và SHA-256 tệp mẫu. Đếm mã đúng trong cửa sổ, không tính ảnh cũ hoặc ngoài cửa sổ. Báo cả khoảng lớn nhất, lệch PCM giả, CPU tiến trình, RAM, lần thiếu và mã sai. Tính trung vị bốn tỷ lệ B/A rồi trừ một. Giữ cả log thất bại, không gộp P-85 lịch sử vào cặp. Trên d46ba72 và 1678b7d, 16/16 cửa sổ một lớp tại B đạt ≥ 99,5% mã đúng, gap p95 ≤ 20 ms, lệch PCM p95 ≤ 16,67 ms và không sai mã.
 - P-144–160 dùng cùng môi trường CPU offscreen và INI riêng qua run_all.sh. Chạy p142_test p151_test p150_test với ASTROCUT_P145=1, ASTROCUT_60_BENCH=1. ASTROCUT_60_DATA trỏ bộ P-142 1080p60, ASTROCUT_P151_DATA trỏ bộ P-85 30 fps. Mỗi bộ gồm a.mp4 và proxy.mp4 có mã khung và bit proxy. Không trộn hai bộ. P-145 thêm waveform, 720 khung từ đầu và 240 từ khung 1171 mỗi nguồn, 480 khung qua 6 đoạn. Kiểm cả missing, wrong, over_two, drift95_ms, thời gian khởi động và CPU Python. P-151 đo đến hết paint, 8 đích đã giải mã, 96 lượt quay lại và 96 lượt lặp mỗi nhóm. Đối chiếu SHA-256 raster giữa các phiên bản.
 - P-150 chạy 1.000 clip khi bật ASTROCUT_P145, kiểm số đo và cờ continuous, offset, dissolve, speed, disabled ở timings.json giữa hai bản. Chế độ hồi quy mặc định 180 clip kiểm trực tiếp cả 5 cờ. P-154 kiểm tuổi thọ bộ đệm, LRU, đích cũ, waveform, giới hạn giải mã trước, thay đổi dưới một pixel và hiển thị sau khi decoder lỡ hạn. Từ P-159, chi phí render_program ở 60 fps bao gồm paint đồng bộ nên không so như thời gian dựng thuần. P-86, P-100 chủ động tạo cache miss để thật sự kiểm nhánh lỗi. Chạy thêm với ASTROCUT_AVC_SEEK=0 để kiểm OpenCV. Chạy lại P-85 với ASTROCUT_P118_DATA trỏ bộ 30 fps để đo nguội và phát dài.
@@ -133,6 +134,8 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p143 | Kéo tab bốn hướng, đổi tỷ lệ, gộp, kéo cặp A/V từ cả khung chưa có focus, track khóa, Undo/Redo, lưu mở lại. |
 | | p150 | Chi phí chuẩn bị và chọn lớp khi có nhiều clip, điều kiện dùng lại decoder qua điểm cắt. |
 | | p151 | Tua ấm trực tiếp và khi thả chuột, lặp hoặc quay lại khung khác, xác nhận ảnh và reader. |
+| | p161 | Thả Video Transition lên audio liên kết, clip ngắn, track khóa, so Program với export và chạy timer qua 23 chuyển cảnh. |
+| | p162 | 30 video effect, tắt/mở, RGB, alpha, keyframe và 65.536 cặp giá trị cho Film Dissolve. |
 | | p154 | Vòng đời ảnh xem trước, giới hạn bộ nhớ, cache worker và pixel waveform. |
 | | p142 | Khoảng cách giữa hình mới, mã hình thật và bit proxy, tiếng 48 kHz giả lập, phát đầu và sau tua. |
 | | p133 | Nguồn 30000/1001, BT.709, GOP ngắn, 4K và codec khác qua điều kiện chọn, kiểm fallback khi thiếu frame. |

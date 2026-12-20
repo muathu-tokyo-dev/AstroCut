@@ -110,12 +110,12 @@ def spans(pr, files=None):
             key = clip_key(pr, c, files, {pr.seq_id}) if files is not None else None
             add(a, b, clip_cost(c), key, 1)
             if c.trans_in:
-                add(a, min(b, a + c.trans_in["dur"]), 3, (c.id, "in", c.trans_in, bool(prev)), 0)
+                add(a, min(b, a + c.trans_in["dur"]), 3, (c.id, "in", c.trans_in, bool(prev), 2), 0)
             if nxt and nxt.trans_in:
                 x = c.end - transition_lead(nxt.trans_in)
-                add(max(a, x), b, 3, (c.id, "pair", nxt.trans_in), 0)
+                add(max(a, x), b, 3, (c.id, "pair", nxt.trans_in, 2), 0)
             elif c.trans_out:
-                add(max(a, b - c.trans_out["dur"]), b, 3, (c.id, "out", c.trans_out), 0)
+                add(max(a, b - c.trans_out["dur"]), b, 3, (c.id, "out", c.trans_out, 2), 0)
     active = set()
     cost = layers = 0
     cuts = sorted(events)
