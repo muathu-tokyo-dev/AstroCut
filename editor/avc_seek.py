@@ -9,13 +9,16 @@ import os
 from concurrent.futures import CancelledError
 
 
-def eligible(media, path):
-    if not media or path != media.path or getattr(media, "vcodec", "") != "h264":
+def eligible(media, path, *, scrub_proxy=None):
+    if not media:
+        return False
+    proxy = bool(path and path != media.path and path in (getattr(media, "proxy", ""), scrub_proxy))
+    if not proxy and (path != media.path or getattr(media, "vcodec", "") != "h264"):
         return False
     fmt = media.video_format
     return (os.getenv("ASTROCUT_AVC_SEEK", "1") != "0"
             and os.path.splitext(path)[1].lower() in (".mp4", ".mov", ".m4v")
-            and 960 < media.width and media.width*media.height <= 2560*1440
+            and (proxy or 960 < media.width and media.width*media.height <= 2560*1440)
             and fmt.get("field_order") == "progressive" and not media.native_fps
             and not (fmt.get("rate_mismatch") or fmt.get("vfr")))
 
@@ -60,7 +63,8 @@ class AvcSeek:
             rate = stream.average_rate
             if (context.name != "h264" or context.codec_tag != "avc1"
                     or not config or len(config) < 7 or config[0] != 1 or config[4] & 3 != 3
-                    or context.pix_fmt != "yuv420p" or not context.has_b_frames
+                    or context.pix_fmt != "yuv420p"
+                    or (not context.has_b_frames and context.width > 960)
                     or context.width*context.height > 2560*1440
                     or not rate or rate != stream.base_rate or abs(float(rate)-fps) > .001
                     or stream.start_time != 0 or not stream.frames or not stream.duration):
@@ -72,7 +76,9 @@ class AvcSeek:
             self.fps = float(rate)
             self.stream = stream
             context.thread_type = "FRAME"
-            context.thread_count = min(8, os.cpu_count() or 1)
+            # A short proxy GOP without reordering needs no frame queue.
+            self.low_delay = not context.has_b_frames
+            context.thread_count = 1 if self.low_delay else min(8, os.cpu_count() or 1)
             self.index = 0
         except Exception:
             self.release()

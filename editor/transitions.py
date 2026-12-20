@@ -15,6 +15,15 @@ from .model import AUDIO_TRANSITIONS, TRANSITIONS, transition_lead
 VERSION = 1
 
 
+def video_edge(project, clip, attr):
+    """The Clip End control also represents a cut stored on the next clip."""
+    if attr == "trans_out" and not clip.trans_out:
+        nxt = project.neighbors(clip)[1]
+        if nxt and nxt.kind not in ("audio", "adjust"):
+            return nxt.trans_in
+    return getattr(clip, attr)
+
+
 def video_target(project, clip, at_start, duration=1.0):
     """Resolve a drop or shortcut to the one clip that owns this edit."""
     if clip.kind == "audio":

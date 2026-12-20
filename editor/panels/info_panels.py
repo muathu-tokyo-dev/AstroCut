@@ -311,7 +311,16 @@ class InfoPanel(QWidget):
         self._sig = None
         for sig in (session.changed, session.projectReset, session.selectionChanged):
             sig.connect(self.reload)
-        session.playheadChanged.connect(lambda _: self.reload())
+        session.playheadChanged.connect(self._position_changed)
+        self.reload()
+
+    def _position_changed(self, *_):
+        # A tab hidden behind another dock must not rebuild rich text per frame.
+        if self.isVisible() and not self.visibleRegion().isEmpty():
+            self.reload()
+
+    def showEvent(self, event):
+        super().showEvent(event)
         self.reload()
 
     def html(self) -> str:
@@ -385,6 +394,7 @@ class InfoPanel(QWidget):
             self.view.setHtml(h)
 
     def text(self) -> str:
+        self.reload()
         return self.view.toPlainText()
 
 

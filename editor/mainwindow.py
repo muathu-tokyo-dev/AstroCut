@@ -2504,7 +2504,9 @@ class MainWindow(QMainWindow):
                 if continuous(prev, tgt) and k in ("cross", "film_dissolve", "wipe", "clock_wipe",
                                                   "radial_wipe", "band_wipe", "iris_round", "iris_box",
                                                   "iris_cross", "iris_diamond", "barn_doors", "pinwheel",
-                                                  "venetian", "checker_wipe", "random_blocks"):
+                                                  "venetian", "checker_wipe", "random_blocks", "checkerboard",
+                                                  "inset", "paint_splatter", "random_wipe", "spiral_boxes",
+                                                  "wedge_wipe", "zigzag_blocks"):
                     note = "Both sides use the same source frames. Trim one side or use a motion transition."
             if self.s.project.track(tgt.track_id).hidden or not tgt.enabled:
                 note = "The transition is on a hidden track or disabled clip. Enable it to see the preview."
@@ -2563,7 +2565,8 @@ class MainWindow(QMainWindow):
         if tgt.id not in self.s.selected:
             self.s.select([tgt.id])
         self.s.commit()
-        self.effect_controls.rebuild()
+        if not key.startswith("trans:"):
+            self.effect_controls.rebuild()
         if note:
             self.statusBar().showMessage(note, 8000)
         elif key.startswith("trans:") and self.s.project.transition_short(tgt):
@@ -2636,7 +2639,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"{name}: none of the selected clips takes {kind}.", 5000)
             return
         self.s.commit()
-        self.effect_controls.rebuild()
+        if not key.startswith("trans:"):
+            self.effect_controls.rebuild()
         msg = f"Applied {name} to {done} clip{'s' if done != 1 else ''}"
         if skipped:
             msg += f"; skipped {skipped} that can't take it"
@@ -3280,6 +3284,8 @@ class MainWindow(QMainWindow):
                 self.renderer.warm(pr, self.s.playhead, timeout=.35 if self.renderer.cut_scheduler else 0.,
                                    bridge=self.shuttle == 1. and not self.trim.review,
                                    take_seek=self._seeks.take_avc)
+                if self.renderer.cut_scheduler and self.shuttle == 1. and not self.trim.review:
+                    self.renderer.preroll(pr, self.s.playhead, speed=self.shuttle)
         self.playing = True
         self.clip_mixer.playing = True
         self.play_t0 = self.s.playhead

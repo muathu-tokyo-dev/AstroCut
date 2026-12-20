@@ -1,7 +1,7 @@
 """Effect Controls: thuộc tính bên trái, một timeline keyframe chung bên phải (như Premiere)."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, QMimeData, QObject, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QSignalBlocker, QEvent, QMimeData, QObject, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QActionGroup, QColor, QDrag, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                              QFormLayout, QFrame, QGridLayout, QHBoxLayout,
@@ -16,6 +16,7 @@ from ..effects import EFFECT_DEFS, fx_attr
 from ..model import (BLEND_MODES, CURVE_MODES, INTERPOLATIONS, MASK_DEFAULT, POS_ATTRS, SPATIAL_MODES, TRANSITIONS,
                      Clip, key_infl, key_interp, key_tangent, keys_velocity)
 from ..session import Session
+from ..transitions import video_edge, video_target
 from ..widgets import ScrubSpin, Section
 
 FX_MIME = "application/x-astrocut-fx"     # an effect section header dragged to reorder the stack
@@ -1330,6 +1331,7 @@ class EffectControls(QWidget):
         session.projectReset.connect(lambda: None if session.restoring else self._on_selection())
         session.structureChanged.connect(self.rebuild)
         session.changed.connect(self.refresh)
+        session.changed.connect(self.sync_transitions)
         session.playheadChanged.connect(lambda _: self.refresh())
         self.rebuild()
 
@@ -1527,6 +1529,18 @@ class EffectControls(QWidget):
         return False
 
     # ------------------------------------------------ dựng
+    def sync_transitions(self, *_):
+        # A transition changes two existing editors, not the layout. Keep
+        # focus and avoid a deferred deletion of the entire linked A/V page.
+        c = self.s.primary()
+        if c is None or c is not getattr(self, "_transition_clip", None):
+            return
+        for attr, combo, spin in self._transition_inputs:
+            value = video_edge(self.s.project, c, attr)
+            with QSignalBlocker(combo), QSignalBlocker(spin):
+                combo.setCurrentIndex(max(0, combo.findData(value["type"] if value else None)))
+                spin.setValue(value["dur"] if value else 1.)
+
     def rebuild(self):
         c = self.s.primary()
         # A structure signal may be followed immediately by a selection signal for the same clip.
@@ -1539,6 +1553,8 @@ class EffectControls(QWidget):
             self.view_changed()
             return
         self._built_page = key
+        self._transition_inputs = []
+        self._transition_clip = c
         self._building = True
         outer = self.left_layout
         # everything sits on one page widget: moving that single widget out (instead of every section,
@@ -1667,21 +1683,45 @@ class EffectControls(QWidget):
                 cb.addItem("None", None)
                 for k, n in TRANSITIONS.items():
                     cb.addItem(n, k)
-                cur = getattr(c, attr)
+                cur = video_edge(self.s.project, c, attr)
                 cb.setCurrentIndex(max(0, cb.findData(cur["type"] if cur else None)))
                 sp = QDoubleSpinBox()
-                sp.setRange(0.1, 10)
+                sp.setRange(.001, 600)
+                sp.setDecimals(3)
                 sp.setSingleStep(0.25)
                 sp.setSuffix(" s")
                 sp.setValue(cur["dur"] if cur else 1.0)
                 sp.setKeyboardTracking(False)
 
+                self._transition_inputs.append((attr, cb, sp))
+
                 def on(_=None, attr=attr, cb=cb, sp=sp):
                     k = cb.currentData()
+                    changed = False
                     for cc in self.s.selected_clips():
-                        if cc.kind != "audio":
-                            setattr(cc, attr, dict(getattr(cc, attr) or {}, type=k, dur=sp.value()) if k else None)
-                    self.s.live()
+                        if cc.kind == "audio":
+                            continue
+                        target = video_target(self.s.project, cc, attr == "trans_in", sp.value())
+                        if not target:
+                            continue
+                        owner, at_start, label, _, length = target
+                        side = "trans_in" if at_start else "trans_out"
+                        if attr == "trans_out" and cc.trans_out:
+                            # Preserve a legacy one-sided fade at a touching cut.
+                            owner, side, label = cc, attr, "Clip end"
+                            length = min(sp.value(), cc.duration)
+                        old = getattr(owner, side)
+                        if old and old.get("type") == k:
+                            value = dict(old, dur=length)
+                        else:
+                            value = dict(type=k, dur=length) if k else None
+                        if label == "Between clips":
+                            self.s.project.neighbors(owner)[0].trans_out = None
+                        setattr(owner, side, value)
+                        changed = True
+                    if changed:
+                        self.s.commit()
+                    self.sync_transitions()
                 cb.currentIndexChanged.connect(on)
                 sp.valueChanged.connect(on)
                 g.addWidget(cb, i, 1)
