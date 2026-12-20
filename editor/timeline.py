@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import copy
 import math
+from bisect import bisect_left, bisect_right
 
 import numpy as np
 from PyQt6.QtCore import QEvent, QPointF, QRect, QTimer, QRectF, QSize, Qt, QUrl, pyqtSignal
@@ -296,6 +297,7 @@ class TimelineCanvas(QWidget):
         self.sync_badges = {}
         self.show_duplicates = self.show_through = False
         self.duplicate_bars,self.through_edges = {},{}
+        self._paint_index = {}
         session.changed.connect(self.refresh_intervals)
         session.projectReset.connect(self.refresh_intervals)
         session.projectReset.connect(self.update_height)
@@ -307,6 +309,7 @@ class TimelineCanvas(QWidget):
         session.projectReset.connect(lambda: self.set_gap(None))
         self._sel_drawn = None      # the selection the clips were last painted with
         session.playheadChanged.connect(self._on_playhead)
+        self._index_rows()
         self._ph_t = None           # where the playhead was last drawn (time)
 
     @property
@@ -940,10 +943,11 @@ class TimelineCanvas(QWidget):
         for tr, ty, h in self.rows():
             if ty > ey1 or ty + h < ey0:
                 continue
-            cl = pr.clips_on(tr.id)      # clips being moved on top: they overwrite what they cover
+            cl = self._paint_range(tr, max(HEADER_W-4, ex0), ex1)
             if self.trim_monitor and self.trim_monitor.pending:
                 cl = [self.trim_monitor.shown(c) for c in cl]
-            for c in [x for x in cl if x.id not in dragged] + [x for x in cl if x.id in dragged]:
+            ordered = sorted(cl, key=lambda c: c.id in dragged) if dragged else cl
+            for c in ordered:
                 ext = ((c.trans_in or {}).get("dur", 0) + (c.trans_out or {}).get("dur", 0)) * self.pps
                 if self.x_of(c.end) + ext < ex0 or self.x_of(c.start) - ext > ex1:
                     continue
@@ -993,8 +997,9 @@ class TimelineCanvas(QWidget):
                         p.drawText(tag, Qt.AlignmentFlag.AlignCenter, label)
         p.restore()
         self._paint_mix_band(p, W)
-        self._paint_headers(p)
-        self._paint_mix_header(p)
+        if ex0 <= HEADER_W:
+            self._paint_headers(p)
+            self._paint_mix_header(p)
         vy = self.ruler_y()
         p.save()
         p.translate(0, vy)          # the ruler stays at the top while the tracks scroll
@@ -1038,7 +1043,7 @@ class TimelineCanvas(QWidget):
             p.drawLine(QPointF(a, vy + RULER_H), QPointF(a, H))
             p.drawLine(QPointF(b, vy + RULER_H), QPointF(b, H))
         # đầu phát
-        x = self.x_of(self.s.playhead)
+        x = math.floor(self.x_of(self.s.playhead))
         if x >= HEADER_W:
             p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             p.setPen(QPen(QColor(theme.PLAYHEAD), 1))
@@ -1257,7 +1262,33 @@ class TimelineCanvas(QWidget):
             p.fillRect(QRectF(x0, area.y() + row * (rh + 1), max(1.0, x1 - x0 - 1), rh), col)
         p.restore()
 
+    def _index_rows(self):
+        # Prefix maxima also cover long clips underneath a shorter overlap.
+        rows = {}
+        for c in self.pr.clips:
+            rows.setdefault(c.track_id, []).append(c)
+        self._paint_index = {}
+        for key, clips in rows.items():
+            clips.sort(key=lambda c: c.start)
+            starts, ends, lead = [], [], 0.
+            for c in clips:
+                starts.append(c.start)
+                ends.append(max(ends[-1] if ends else c.end, c.end+(c.trans_out or {}).get("dur", 0)))
+                lead = max(lead, (c.trans_in or {}).get("dur", 0), c.audio_fade_in)
+            self._paint_index[key] = starts, ends, lead, clips
+
+    def _paint_range(self, tr, x0, x1):
+        if (self._drag and self._drag.get("mode") not in ("playhead", "pan")) or (
+                self.trim_monitor and self.trim_monitor.pending):
+            return self.pr.clips_on(tr.id)
+        row = self._paint_index.get(tr.id)
+        if not row:
+            return ()
+        starts, ends, lead, clips = row
+        return clips[bisect_left(ends, self.t_of(x0)):bisect_right(starts, self.t_of(x1)+lead)]
+
     def refresh_intervals(self):
+        self._index_rows()
         from .avsync import badges
         self.sync_badges=badges(self.pr)
         if self.show_duplicates or self.show_through:
@@ -1376,7 +1407,8 @@ class TimelineCanvas(QWidget):
         if handles:
             x0 = max(x0, handles["in"].right() + 3)
         if fx and r.width() > 34:               # "fx" at the right end of the name bar: effects applied
-            fr = QRectF(x_end - 16, r.y() + 2.5, 16, min(12.0, name_h - 4))
+            badge_h = max(1., min(12., name_h-4))
+            fr = QRectF(x_end-16, r.y()+(name_h-badge_h)/2, 16, badge_h)
             p.fillRect(fr, QColor(232, 196, 46))
             p.setPen(QColor(25, 25, 25))
             fb = QFont("Times New Roman")
@@ -1540,7 +1572,7 @@ class TimelineCanvas(QWidget):
     def _paint_wave(self, p, c, wave, wr: QRectF):
         x0 = max(wr.left(), HEADER_W)
         x1 = min(wr.right(), self.width())
-        if x1 <= x0 or wr.height() < 6:
+        if int(x1) <= int(x0) or wr.height() < 6:
             return
         xs = np.arange(int(x0), int(x1), 1, dtype=np.float64)
         edges_x = np.append(xs, xs[-1] + 1)
