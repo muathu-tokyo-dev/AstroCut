@@ -14,11 +14,11 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (19/12/2026)
 
+**P-76** (`p76_test`). Huy hiệu lệch frame, Move và Slip Into Sync. 140/140 REG_SAME.
+
 **P-75** (`p75_test`). Timeline đánh dấu lặp và Join Through Edits. 139/139 REG_SAME.
 
-**P-74** (`p74_test`). Use Proxies xuất bản duyệt, giữ audio gốc. 138/138 REG_SAME.
-
-**P-73** (`p73_test`). Create CFR Copy giữ nguồn để Restore. 137/137 REG_SAME.
+**P-73–P-74** CFR có Restore. Use Proxies xuất bản duyệt với audio gốc.
 
 **P-69–P-72** Duplicate giữ matte và transcript. Save nguyên tử, queue kiểm SHA-256, đo PTS.
 
@@ -57,14 +57,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi đã xong đến P-75. Tiếp P-76. Nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P69-P84.md.
+Hàng đợi đã xong đến P-76. Tiếp P-77. Nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P69-P84.md.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 139 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 140 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

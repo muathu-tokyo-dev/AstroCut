@@ -686,6 +686,7 @@ class Clip:
     radius: float = 0.0
     unrendered: dict = field(default_factory=dict)
     track_matte: dict = field(default_factory=dict)
+    sync_origin: float | None = None
 
     @property
     def end(self) -> float:

@@ -119,6 +119,11 @@ def synchronize(s, clips, mode, ref, index=0, *, delta=None):
             raise ValueError("Synchronization would overwrite another clip.")
     for c, t in zip(clips, starts):
         c.start = t
+    from .avsync import mark
+    for link in {c.link_id for c in clips if c.link_id}:
+        pair=[c for c in pr.clips if c.link_id==link]
+        if all(c in clips for c in pair):
+            mark(pair)
     s.structure()
 
 

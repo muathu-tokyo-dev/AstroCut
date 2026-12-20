@@ -78,7 +78,7 @@ def compatible(s,a,b):
         return False
     if a.kind=="audio":
         plain=Clip("audio",a.track_id,a.start,a.duration,id=a.id,path=a.path,in_point=a.in_point,
-                   stream=a.stream,link_id=a.link_id,label=a.label,gain=a.gain,volume=a.volume,
+                   stream=a.stream,link_id=a.link_id,sync_origin=a.sync_origin,label=a.label,gain=a.gain,volume=a.volume,
                    pan=a.pan,muted=a.muted,enabled=a.enabled,color_label=a.color_label)
         if a!=plain:
             return False

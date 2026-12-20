@@ -1222,6 +1222,9 @@ class Session(QObject):
                              in_point=in_point if m.kind != "image" else 0.0, link_id=link))
         for k, a_tr in enumerate(ats):
             made.append(Clip("audio", a_tr.id, t, dur, path=path, in_point=in_point, link_id=link, stream=k))
+        if link:
+            from .avsync import mark
+            mark(made)
         pr.clips += made
         return made
 
@@ -2043,11 +2046,14 @@ class Session(QObject):
         lid = new_id()
         for c in clips:
             c.link_id = lid
+        from .avsync import mark
+        mark(clips)
         self.commit()
 
     def unlink_selected(self):
         for c in self.selected_clips():
             c.link_id = ""
+            c.sync_origin = None
         self.commit()
 
     # ------------------------------------------------ group / subclip / nest (Clip menu)

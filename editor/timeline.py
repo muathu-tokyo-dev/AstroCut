@@ -292,6 +292,7 @@ class TimelineCanvas(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.DefaultContextMenu)
+        self.sync_badges = {}
         self.show_duplicates = self.show_through = False
         self.duplicate_bars,self.through_edges = {},{}
         session.changed.connect(self.refresh_intervals)
@@ -1256,6 +1257,8 @@ class TimelineCanvas(QWidget):
         p.restore()
 
     def refresh_intervals(self):
+        from .avsync import badges
+        self.sync_badges=badges(self.pr)
         if self.show_duplicates or self.show_through:
             from .through import index
             self.duplicate_bars,self.through_edges=index(self.pr)
@@ -1430,6 +1433,14 @@ class TimelineCanvas(QWidget):
         if self.show_duplicates:
             for lo,hi,_,_ in self.duplicate_bars.get(c.id,()):
                 p.fillRect(QRectF(self.x_of(lo),r.bottom()-4,max(1,(hi-lo)*self.pps),3),QColor("#9734d9"))
+        if c.id in self.sync_badges:
+            p.save()
+            p.setClipRect(r,Qt.ClipOperation.IntersectClip)
+            badge=QRectF(r.left()+3,r.top()+2,44,15)
+            p.fillRect(badge,QColor("#9c2934"))
+            p.setPen(QColor("white"))
+            p.drawText(badge,Qt.AlignmentFlag.AlignCenter,f"{self.sync_badges[c.id]:+d}")
+            p.restore()
         if self.show_through and c.id in self.through_edges:
             p.fillRect(QRectF(r.left()-3,r.center().y()-2,7,4),QColor("#52f4e8"))
         he = self._hover_edge
@@ -2542,7 +2553,13 @@ class TimelineCanvas(QWidget):
             m.addSeparator()
         # Premiere's clip menu order: edit, enable / link / nest, label, speed, audio, video options, media, info
         media = c.kind in ("video", "audio", "image") and c.path in self.pr.media
-        from . import through
+        from . import through,avsync
+        if c.link_id and c.kind in ("audio","video"):
+            modes=["Set Sync Point"]
+            if c.id in self.sync_badges:
+                modes.extend(("Move Into Sync","Slip Into Sync"))
+            for mode in modes:
+                m.addAction(mode,lambda checked=False,k=mode: avsync.command(self,c,k))
         if self.show_duplicates:
             target=through.other(self.pr,c,self.t_of(pos.x()))
             if target:
