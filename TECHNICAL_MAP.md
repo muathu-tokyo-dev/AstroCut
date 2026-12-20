@@ -31,6 +31,7 @@
 
 ## 4. Hình: render, playback, hiệu ứng
 
+- **P-92** — `p92_test` đo resize riêng ở nhánh blit, gradient, kích thước lẻ và alpha. UMat CPU chỉ nằm trong test, không dùng thay đổi mặc định cho sản phẩm.
 - **P-91** — `StreamReader._take` chờ theo deadline. Luồng đọc báo mã thoát lỗi, pipe, thiếu byte hoặc hết sớm. Khóa cấu hình theo file, fps, raster, cờ và FFmpeg trong reader. Không tự chuyển giữa file xuất. OpenCV giữ H.264 CPU, đổi file làm mất hiệu lực ghi nhớ lỗi.
 - **P-90** — `editor/panels/playback_diagnostics.py` tách Decode, Image Processing, Encode. Thông tin build lấy trong worker có hủy và timeout, chỉ khi bấm nút. Cờ FFmpeg không chứng minh dùng GPU. Format gồm codec, profile, bit depth, kích thước, version. Encode lấy từ lệnh video đã hoàn thành, không ghi đường dẫn.
 - **P-89** — `AudioSync.observe` lưu tối đa 256 mốc thời gian, vị trí mẫu 48 kHz và lệch. Phát 1× chỉnh live hoặc player nếu ba lần liên tiếp lệch cùng chiều quá một frame, tối đa 350 ms/lần, cách nhau ≥500 ms. Pending, mất đầu ra và shuttle giữ clock vận chuyển. LiveMix chỉ tăng con trỏ theo số frame đã ghi, reset hàng đợi khi dừng. Không đổi offset clip.
