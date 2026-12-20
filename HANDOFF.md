@@ -14,6 +14,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (20/12/2026)
 
+**P-89** — Đồng bộ PCM theo clock phát đơn điệu. Bù có giới hạn, xóa mẫu cũ khi stop. 153/153, REG_SAME.
+
 **P-88** — Preroll theo tải, chung hạn chờ và lấy khung chứa thời điểm phát. ASTROCUT_CUT_SCHEDULER=0 khôi phục lịch cũ. 152/152, REG_SAME.
 
 **P-87** — Cache CvReader dùng chung hạn mức 256 MiB. Khung còn tham chiếu giữ nguyên. 151/151, REG_SAME.
@@ -57,14 +59,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-P-89 theo AstroCut-Roadmap-P85-P100.md. Xác định clock và đo đồng bộ với sink giả. P-88 tăng thời gian khởi động trên mẫu ba camera nhỏ, cần kiểm lại cuối đợt.
+P-90 theo AstroCut-Roadmap-P85-P100.md. Tách chẩn đoán decode, xử lý hình và encode. Tự động chỉ dùng bộ giả và CPU.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 152 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 153 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

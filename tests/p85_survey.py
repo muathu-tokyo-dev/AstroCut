@@ -60,8 +60,8 @@ class Sink:
     def start(self):
         return self
 
-    def stop(self):
-        pass
+    def reset(self):
+        self.frames = 0
 
     def bytesFree(self):
         return SR*4

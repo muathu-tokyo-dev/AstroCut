@@ -313,8 +313,9 @@ class LiveMix(QObject):
         self.running = False
         self._feed.stop()
         if self._sink:
-            self._sink.stop()
+            self._sink.reset()  # discard queued samples on stop, loop and direction changes
         self._dev = None
+        self._cursor = 0
 
     def seek(self, t: float):
         if self.running:
@@ -322,7 +323,7 @@ class LiveMix(QObject):
             self.start(self.project, t)
 
     def has_output(self) -> bool:
-        return bool(self._sink)
+        return bool(self._sink) and self._dev is not None
 
     def release(self):
         """Stop and delete every stem file (window closing)."""
@@ -352,5 +353,5 @@ class LiveMix(QObject):
         if (gl, gr) != (1.0, 1.0):
             blk[:, 0] *= gl
             blk[:, 1] *= gr
-        self._cursor += frames
-        self._dev.write((np.clip(blk, -1, 1) * 32767).astype(np.int16).tobytes())
+        accepted = self._dev.write((np.clip(blk, -1, 1) * 32767).astype(np.int16).tobytes())
+        self._cursor += min(frames, max(0, accepted)//4)

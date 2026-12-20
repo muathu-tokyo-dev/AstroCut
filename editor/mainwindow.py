@@ -38,6 +38,7 @@ from . import livemix
 from .livemix import LiveMix
 from .render import Renderer
 from .monitor_seek import LatestSeek
+from .audio_sync import AudioSync
 from .session import Session
 from .preview import playback_frame
 from .timeline import TOOLS, TimelinePanel, fmt_tc
@@ -86,6 +87,7 @@ class MainWindow(QMainWindow):
         self.shuttle = 1.0
         self.play_t0 = 0.0
         self.clock = QElapsedTimer()
+        self.audio_sync = AudioSync()
         self.play_timer = QTimer(self)
         self.play_timer.setInterval(15)
         self.play_timer.timeout.connect(self._tick)
@@ -3157,6 +3159,7 @@ class MainWindow(QMainWindow):
             self.player.play()
 
     def _sync_audio_mode(self):
+        self.audio_sync.reset()
         self._audio_pending = False
         self.audition.stop()
         if self.shuttle != 1.:
@@ -3180,6 +3183,7 @@ class MainWindow(QMainWindow):
             self.player.pause()
 
     def _begin(self, with_audio, pending=False):
+        self.audio_sync.reset()
         if self.shuttle > 0:
             # GPU decode-ahead streams: start them now and let the clock start when their first frames are in
             pr = self.s.project
@@ -3205,9 +3209,29 @@ class MainWindow(QMainWindow):
     def _now(self):
         return max(0.0, self.play_t0 + self.clock.elapsed() / 1000.0 * self.shuttle)
 
+    def _align_audio(self, t):
+        heard, mode = None, "silent"
+        if self.shuttle != 1.:
+            mode = "shuttle"
+        elif self._live_on and self.live.running:
+            mode = "live" if self.live.has_output() else "no output"
+            if mode == "live":
+                heard = self.live.position()
+        elif self._use_audio:
+            mode = "pending"
+            if not self._audio_pending and self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+                heard, mode = self.player.position()/1000, "player"
+        seek = self.audio_sync.observe(time.monotonic(), t, heard, self.s.project.clock.fps, mode)
+        if seek is not None:
+            if mode == "live":
+                self.live.seek(seek)
+            else:
+                self.player.setPosition(round(seek*1000))
+
     def _tick(self):
         t = self._now()
         if self.trim.review and t >= self.trim.review[1]:
+            self.audio_sync.reset()
             t = self.play_t0 = self.trim.review[0]
             self.clock.restart()
             if self._live_on:
@@ -3229,13 +3253,8 @@ class MainWindow(QMainWindow):
             self.stop()
             self.s.set_playhead(min(max(t, 0.0), dur))
             return
-        if self._use_audio and not self._audio_pending and \
-                self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
-            if abs(self.player.position() / 1000 - t) > 0.25:
-                self.player.setPosition(int(t * 1000))
+        self._align_audio(t)
         if self._live_on and self.live.running:
-            if self.live.has_output() and abs(self.live.position() - t) > 0.25:
-                self.live.seek(t)
             l, r = self.live.levels(pr, t, METER_RATE)
             self.meter.set_levels(l, r)
             self.mixer.master.set_levels(l, r)
@@ -3257,6 +3276,7 @@ class MainWindow(QMainWindow):
         self.render_program()
 
     def stop(self):
+        self.audio_sync.reset()
         self._seeks.cancel()
         self._release_seek = False
         self.audition.stop()
