@@ -330,6 +330,18 @@ TRANSITIONS = {
     "checker_wipe": "Checker Wipe",
     "random_blocks": "Random Blocks",
     "pinwheel": "Pinwheel",
+    "checkerboard": "CheckerBoard",
+    "inset": "Inset",
+    "paint_splatter": "Paint Splatter",
+    "random_wipe": "Random Wipe",
+    "spiral_boxes": "Spiral Boxes",
+    "wedge_wipe": "Wedge Wipe",
+    "zigzag_blocks": "Zig-Zag Blocks",
+    "band_slide": "Band Slide",
+    "center_split": "Center Split",
+    "whip": "Whip",
+    "cross_zoom": "Cross Zoom",
+    "non_additive": "Non-Additive Dissolve",
 }
 
 # Parameters of a video transition, stored in trans_in / trans_out["params"] (missing = default; the defaults
@@ -345,7 +357,25 @@ _CENTER = [{"key": "center_x", "label": "Center X", "kind": "num", "default": 50
            {"key": "center_y", "label": "Center Y", "kind": "num", "default": 50.0, "lo": 0.0, "hi": 100.0,
             "suffix": " %"}]
 _REVERSE = {"key": "reverse", "label": "Reverse", "kind": "bool", "default": False}
+_TILES = [{"key": "bands", "label": "Bands", "kind": "num", "default": 12, "lo": 2, "hi": 48}]
+_SEED = {"key": "seed", "label": "Seed", "kind": "num", "default": 1, "lo": 0, "hi": 9999}
+_CORNER = {"key": "corner", "label": "Corner", "kind": "choice", "default": "tl",
+           "choices": [("tl", "Top Left"), ("tr", "Top Right"), ("bl", "Bottom Left"), ("br", "Bottom Right")]}
+_DIRECTION = {"key": "direction", "label": "Direction", "kind": "choice", "default": "right", "choices": _FROM}
+_AXIS = {"key": "orientation", "label": "Orientation", "kind": "choice", "default": "vertical",
+         "choices": [("vertical", "Vertical"), ("horizontal", "Horizontal")]}
 TRANSITION_PARAMS = {
+    "checkerboard": _TILES + _EDGE + [_REVERSE],
+    "inset": [_CORNER] + _EDGE + [_REVERSE],
+    "paint_splatter": _TILES + [_SEED] + _EDGE + [_REVERSE],
+    "random_wipe": _TILES + [_SEED] + _EDGE + [_REVERSE],
+    "spiral_boxes": _TILES + _EDGE + [_REVERSE],
+    "wedge_wipe": [_DIRECTION] + _EDGE + [_REVERSE],
+    "zigzag_blocks": _TILES + _EDGE + [_REVERSE],
+    "band_slide": _TILES + [_AXIS],
+    "center_split": [_AXIS],
+    "whip": [_DIRECTION],
+    "cross_zoom": _CENTER + [{"key": "amount", "label": "Zoom", "kind": "num", "default": 75, "lo": 0, "hi": 300, "suffix": " %"}],
     "dip_color": [{"key": "color", "label": "Color", "kind": "color", "default": "#000000"}],
     "zoom": _CENTER,
     "clock_wipe": _CENTER + _EDGE + [_REVERSE],

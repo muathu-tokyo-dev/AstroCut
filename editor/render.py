@@ -122,7 +122,11 @@ class CvReader:
         return self._decode_at(idx, t)
 
     def _decode_at(self, idx, t):
-        if idx < self.next_idx or idx > self.next_idx + int(self.fps * 2):
+        # Do not walk up to two seconds of a short-GOP proxy, or decode
+        # disposable frames on a new AVC reader's first random access.
+        forward = 8 if self.avc and self.cap.low_delay else int(self.fps * 2)
+        if (idx < self.next_idx or idx > self.next_idx + forward
+                or self.avc and self.next_idx == 0 and idx > 1):
             start = idx
             if idx < self.next_idx <= idx + self.fps * 2:      # a short jump back: fill the frames before it
                 start = max(0, idx - self.BACK_FILL)
@@ -473,7 +477,7 @@ def _smooth(p):
 
 
 class Mods:
-    __slots__ = ("opacity", "overlay", "overlay_color", "dx", "dy", "scale", "wipe", "matte", "pieces", "film", "additive")
+    __slots__ = ("opacity", "overlay", "overlay_color", "dx", "dy", "scale", "wipe", "matte", "pieces", "film", "additive", "non_additive")
 
     def __init__(self):
         self.opacity = 1.0
@@ -486,11 +490,12 @@ class Mods:
         self.matte = None  # callable(W, H, k) -> (alpha HxW float, border HxW float | None, border BGR): drawn offscreen
         self.pieces = None # [(QRectF in frame px, dx px, dy px)]: the layer drawn once per piece, moved and clipped
         self.additive = None
+        self.non_additive = None
         self.film = None   # Film Dissolve: the layer's weight, blended with what is below in linear light
 
     @property
     def offscreen(self) -> bool:
-        return self.matte is not None or self.film is not None or self.additive is not None
+        return self.matte is not None or self.film is not None or self.additive is not None or self.non_additive is not None
 
     @property
     def moved(self) -> bool:
@@ -592,6 +597,87 @@ def _angle_phase(W, H, kind, cx, cy, reverse, blades):
 _angle_cache = lru_cache(maxsize=1)(_angle_phase)
 
 
+_REVEALS = ("checkerboard", "inset", "paint_splatter", "random_wipe", "spiral_boxes", "wedge_wipe",
+            "zigzag_blocks")
+
+
+def _reveal_phase(W, H, kind, n, seed, corner, direction):
+    """Immutable reveal time per pixel, independent of playback order and duration."""
+    x, y = _grid(W, H)
+    u, v = x/W, y/H
+    if kind == "inset":
+        phase = np.maximum(1-u if corner.endswith("r") else u, 1-v if corner.startswith("b") else v)
+    elif kind == "wedge_wipe":
+        if direction in ("top", "bottom"):
+            u, v = v, u
+        if direction in ("right", "bottom"):
+            u = 1-u
+        phase = .5*u + np.abs(v-.5)
+    elif kind == "random_wipe":
+        delays = np.random.default_rng(seed).random(n, dtype=np.float32)
+        phase = .55*u + .45*delays[(v*n).astype(np.int32)]
+    else:
+        rows = max(1, round(H*n/W))
+        col, row = (u*n).astype(np.int32), (v*rows).astype(np.int32)
+        dx = np.abs(np.mod(u*n, 1.)-.5)
+        dy = np.abs(np.mod(v*rows, 1.)-.5)
+        if kind == "checkerboard":
+            phase = ((col+row) % 2).astype(np.float32)*.5 + np.maximum(dx, dy)
+        elif kind == "paint_splatter":
+            # Overlapping radii in jittered cells. Visit only a small ROI per drop.
+            rng = np.random.default_rng(seed)
+            phase = np.ones((H, W), np.float32)
+            for j in range(rows):
+                for i in range(n):
+                    a, b, delay = rng.random(3)
+                    cx, cy = i+.25+.5*a, j+.25+.5*b
+                    xx = slice(max(0, int((cx-1.1)*W/n)), math.ceil((cx+1.1)*W/n))
+                    yy = slice(max(0, int((cy-1.1)*H/rows)), math.ceil((cy+1.1)*H/rows))
+                    dist = np.hypot(u[:, xx]*n-float(cx), v[yy]*rows-float(cy))
+                    np.minimum(phase[yy, xx], float(.64*delay)+.33*dist, out=phase[yy, xx])
+        else:
+            order = np.arange(rows*n, dtype=np.float32).reshape(rows, n)
+            if kind == "spiral_boxes":
+                view, index = order, 0
+                while view.size:
+                    count = view.shape[1]
+                    view[0] = np.arange(index, index+count)
+                    index += count
+                    view = np.rot90(view[1:])
+            else:
+                order[1::2] = order[1::2, ::-1].copy()
+            phase = (order[row, col] + np.maximum(dx, dy)*2)/(n*rows)
+    phase = .01 + .98*phase
+    phase.flags.writeable = False
+    return phase
+
+
+_reveal_cache = lru_cache(maxsize=2)(_reveal_phase)
+
+
+def _reveal_sdf(kind, prm, progress):
+    def sdf(W, H):
+        build = _reveal_cache if W*H <= 1920*1080 else _reveal_phase
+        phase = build(W, H, kind, round(prm.get("bands", 1)), int(prm.get("seed", 0)),
+                      prm.get("corner"), prm.get("direction"))
+        if prm["reverse"]:
+            return ((1-progress)-phase)*max(W, H)
+        return (phase-progress)*max(W, H)
+    return sdf
+
+
+def _band_pieces(orientation, offset, W, H, count):
+    horizontal = orientation == "horizontal"
+    length = H if horizontal else W
+    for i in range(count):
+        a, b = round(i*length/count), round((i+1)*length/count)
+        d = offset if i % 2 else -offset
+        if horizontal:
+            yield QRectF(0, a, W, b-a), d*W, 0.
+        else:
+            yield QRectF(a, 0, b-a, H), 0., d*H
+
+
 def _pattern_sdf(kind, prm, s):
     def sdf(W, H):
         x, y = _grid(W, H)
@@ -652,6 +738,12 @@ def _film_table(progress):
 def composite_offscreen(arr: np.ndarray, layer: np.ndarray, mods: "Mods", W: int, H: int, k: float) -> None:
     """Put a layer drawn into its own image onto the canvas (both premultiplied BGRA uint8, in place):
     through the transition's matte (+ border), or as a Film Dissolve blended in linear light."""
+    if getattr(mods, "non_additive", None) is not None:
+        v = mods.non_additive
+        alpha = cv2.addWeighted(cv2.extractChannel(arr, 3), 1-v, cv2.extractChannel(layer, 3), v, 0.)
+        cv2.max(cv2.convertScaleAbs(arr, alpha=1-v), cv2.convertScaleAbs(layer, alpha=v), dst=arr)
+        cv2.insertChannel(alpha, arr, 3)
+        return
     if getattr(mods, "additive", None) is not None:
         v = mods.additive
         cv2.addWeighted(arr, min(1., 2*(1-v)), layer, min(1., 2*v), 0., dst=arr)
@@ -678,14 +770,15 @@ def composite_offscreen(arr: np.ndarray, layer: np.ndarray, mods: "Mods", W: int
     # Work in strips to keep the float buffers in cache. Most rows have no border.
     color = np.array([col[0] / 255, col[1] / 255, col[2] / 255, 1.0], np.float32)
     # On opaque footage, only the feather and border need float arithmetic.
-    if W*H >= 262144 and layer[...,3].min() == 255:
+    if W*H >= 262144 and cv2.extractChannel(layer, 3).min() == 255:
         edge = (alpha > 0) & (alpha < 1)
         if border is not None:
             edge |= border > 0
-        if np.count_nonzero(edge) < W*H//6:
+        count = cv2.countNonZero(edge.view(np.uint8))
+        if count < W*H//6:
             cv2.copyTo(layer, ((alpha == 1) & ~edge).view(np.uint8), arr)
-            yy, xx = np.nonzero(edge)
-            if yy.size:
+            if count:
+                xx, yy = cv2.findNonZero(edge.view(np.uint8)).reshape(-1, 2).T
                 a = alpha[yy,xx,None]
                 la = layer[yy,xx].astype(np.float32) / 255.
                 base = arr[yy,xx].astype(np.float32) / 255.
@@ -742,13 +835,14 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
                 m.opacity *= p
             elif not paired:
                 m.opacity *= 1 - p
-        elif kind == "additive":
+        elif kind in ("additive", "non_additive"):
             if paired and role == "in":
-                m.additive = p
+                setattr(m, kind, p)
             elif not paired:
                 m.opacity *= p if role == "in" else 1-p
-        elif kind in ("iris_cross", "iris_diamond", "barn_doors", "venetian", "checker_wipe", "random_blocks"):
-            sdf = _pattern_sdf(kind, prm, s)
+        elif kind in _REVEALS or kind in ("iris_cross", "iris_diamond", "barn_doors", "venetian",
+                                          "checker_wipe", "random_blocks"):
+            sdf = _reveal_sdf(kind, prm, s) if kind in _REVEALS else _pattern_sdf(kind, prm, s)
             if role == "in":
                 m.matte = _sdf_matte(sdf, prm)
             elif not paired:
@@ -784,6 +878,13 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
                 m.matte = _sdf_matte(_split_sdf(prm["orientation"], s), prm)
             else:
                 m.pieces = ("split", prm["orientation"], s)
+        elif kind in ("band_slide", "center_split"):
+            if role == "in" or not paired:
+                offset = 1-s if role == "in" else s
+                if kind == "center_split":
+                    m.pieces = ("split", prm["orientation"], offset)
+                else:
+                    m.pieces = ("bands", prm["orientation"], offset, round(prm["bands"]))
         elif kind == "slide":
             vx, vy = _DIRS.get(prm["direction"], (1.0, 0.0))
             if role == "in":
@@ -808,7 +909,9 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
                         m.overlay = max(m.overlay, p * 2)
             else:
                 m.overlay = max(m.overlay, 1 - p if role == "in" else p)
-        elif kind == "push":
+        elif kind in ("push", "whip"):
+            if kind == "whip":
+                s = _smooth(_smooth(s))
             vx, vy = _DIRS.get(prm["direction"], (1.0, 0.0))
             f = (1 - s) if role == "in" else -s
             m.dx += vx * f
@@ -818,8 +921,12 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
                 m.wipe = (0.0, _smooth(p))
             elif not paired:
                 m.wipe = (_smooth(p), 1.0)
-        elif kind == "zoom":
-            if role == "in":
+        elif kind in ("zoom", "cross_zoom"):
+            if kind == "cross_zoom":
+                m.scale *= 1 + (s if role == "out" else 1-s)*prm["amount"]/100
+                if role == "in" or not paired:
+                    m.opacity *= s if role == "in" else 1-s
+            elif role == "in":
                 m.scale *= 0.6 + 0.4 * _smooth(p)
                 m.opacity *= p
             else:
@@ -1006,7 +1113,8 @@ class Renderer:
                            export_hw(m) if path == clip.path else [])
         else:
             try:
-                r = CvReader(path, fps, PREVIEW_DECODE_W, self.budget, avc=avc_seek.eligible(m, path))
+                avc = avc_seek.eligible(m, path, scrub_proxy=self.seek_proxies.get(clip.path))
+                r = CvReader(path, fps, PREVIEW_DECODE_W, self.budget, avc=avc)
             except Exception:
                 r = PipeReader(path, w, h, fps, PREVIEW_DECODE_W)
         if not self.export:
@@ -1436,7 +1544,7 @@ class Renderer:
                 continue
             path = self._preview_path(c, m, scrub)
             target = Target.make(c.id, path, m.fps, self.source_time(project, c, t), PREVIEW_DECODE_W,
-                                 avc=avc_seek.eligible(m, path))
+                                 avc=avc_seek.eligible(m, path, scrub_proxy=self.seek_proxies.get(c.path)))
             if target:
                 targets.append(target)
         return tuple(targets)
@@ -1815,8 +1923,11 @@ class Renderer:
         w, h = (img.width() - 2 * pad) * fit, (img.height() - 2 * pad) * fit
         pf = pad * fit
         pieces = [(None, 0.0, 0.0)]
-        if mods.pieces is not None:                  # Split: the layer in two halves moving apart
-            pieces = _split_pieces(mods.pieces[1], mods.pieces[2], W, H)
+        if mods.pieces is not None:
+            if mods.pieces[0] == "bands":
+                pieces = _band_pieces(mods.pieces[1], mods.pieces[2], W, H, mods.pieces[3])
+            else:
+                pieces = _split_pieces(mods.pieces[1], mods.pieces[2], W, H)
         for clip_r, pdx, pdy in pieces:
             p.save()
             if clip_r is not None:

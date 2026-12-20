@@ -232,6 +232,54 @@ EFFECT_DEFS["asc_cdl"] = {
 _INFO.update(channel_blur=("Blur red, green, blue and alpha independently.", ("rgb", "soften", "color")),
              alpha_adjust=("Control opacity or invert the alpha channel before later effects.", ("opacity", "invert")),
              asc_cdl=("Balance RGB slope, offset, power and saturation in SDR.", ("grade", "sop", "cdl", "color")))
+EFFECT_DEFS.update({
+    "fast_box_blur": {"name": "Fast Box Blur", "cat": "Blur & Sharpen",
+                      "params": [_num("radius", "Blur Radius", 0, 200, 6, 1, 1, " px"),
+                                 _num("passes", "Iterations", 1, 4, 2, 1, 0)]},
+    "focus_blur": {"name": "Focus Blur", "cat": "Blur & Sharpen",
+                   "params": [_num("radius", "Blur Radius", 0, 150, 12, 1, 1, " px"),
+                              _num("center", "Center Y", 0, 100, 50, 1, 1, " %"),
+                              _num("band", "Focus Width", 0, 100, 20, 1, 1, " %"),
+                              _num("falloff", "Falloff", 0, 100, 25, 1, 1, " %")]},
+    "replicate": {"name": "Replicate", "cat": "Stylize",
+                  "params": [_num("count", "Count", 1, 16, 3, 1, 0)]},
+    "threshold": {"name": "Threshold", "cat": "Stylize",
+                  "params": [_num("level", "Level", 0, 255, 128, 1, 0)]},
+    "solarize": {"name": "Solarize", "cat": "Stylize",
+                 "params": [_num("level", "Threshold", 0, 255, 160, 1, 0)]},
+    "exposure": {"name": "Exposure", "cat": "Color Correction",
+                 "params": [_num("stops", "Exposure", -8, 8, .5, .1, 2, " EV"),
+                            _num("offset", "Offset", -1, 1, 0, .01, 3)]},
+    "gamma": {"name": "Gamma Correction", "cat": "Image Control",
+              "params": [_num("gamma", "Gamma", .1, 5, 1.3, .05, 2)]},
+    "rgb_split": {"name": "RGB Split", "cat": "Channel",
+                  "params": [_num("x", "Horizontal", -250, 250, 6, 1, 1, " px"),
+                             _num("y", "Vertical", -250, 250, 0, 1, 1, " px")]},
+    "channel_mixer": {"name": "Channel Mixer", "cat": "Color Correction",
+                      "params": [_num(o+i, out+" from "+src, -200, 200, 100 if o == i else 0, 1, 1, " %")
+                                 for o, out in zip("rgb", ("Red", "Green", "Blue"))
+                                 for i, src in zip("rgb", ("Red", "Green", "Blue"))]},
+    "edge_feather": {"name": "Edge Feather", "cat": "Transform",
+                     "params": [_num("width", "Amount", 0, 500, 20, 1, 1, " px")]},
+    "linear_wipe": {"name": "Linear Wipe", "cat": "Transform",
+                    "params": [_num("completion", "Transition Completion", 0, 100, 50, 1, 1, " %"),
+                               _num("angle", "Wipe Angle", -360, 360, 90, 1, 1, "°"),
+                               _num("feather", "Feather", 0, 500, 15, 1, 1, " px")]},
+})
+_INFO.update({
+    "fast_box_blur": ("Smooth pixels with repeated square averages.", ("blur", "soften")),
+    "focus_blur": ("Keep a horizontal band sharp with a gradual blur above and below.", ("tilt shift", "focus")),
+    "replicate": ("Repeat the frame in a square grid.", ("tile", "repeat")),
+    "threshold": ("Separate shadows and highlights into black and white.", ("binary", "luma")),
+    "solarize": ("Invert channels above a chosen threshold.", ("negative", "film")),
+    "exposure": ("Adjust exposure in stops and offset in linear light.", ("light", "brightness")),
+    "gamma": ("Lift or darken midtones while holding black and white.", ("tone", "midtone")),
+    "rgb_split": ("Offset red and blue in opposite directions.", ("channel offset", "glitch")),
+    "channel_mixer": ("Mix the red, green and blue inputs into each output channel.", ("rgb", "matrix")),
+    "edge_feather": ("Fade the edges of the frame into transparency.", ("matte", "alpha")),
+    "linear_wipe": ("Animate a soft edge to reveal the layer below.", ("angle", "alpha", "transition")),
+})
+
 for _k, _d in EFFECT_DEFS.items():
     _d.setdefault("version", 1)
     _d["desc"], _d["keywords"] = _INFO.get(_k, ("", ()))
@@ -595,7 +643,7 @@ def drop_shadow(a, p, k):
 
 def _opaque(a) -> bool:
     """Every pixel fully opaque (most video layers): premultiplied = straight, so 8-bit fast paths apply."""
-    return bool(a[..., 3].min() == 255)
+    return bool(cv2.extractChannel(a, 3).min() == 255)
 
 
 def _with_alpha(a, matte_u8):
@@ -833,7 +881,117 @@ def asc_cdl(a, p, k):
     return _premul(np.clip(graded, 0., 1.)*255., alpha)
 
 
-PROCESS = {"channel_blur": channel_blur, "alpha_adjust": alpha_adjust, "asc_cdl": asc_cdl,
+def fast_box_blur(a, p, k):
+    size = 2*round(min(200, max(0, p["radius"]))*k)+1
+    if size > 1:
+        for _ in range(min(4, max(1, round(p["passes"])))):
+            a = cv2.blur(a, (size, size), borderType=cv2.BORDER_REPLICATE)
+    return a
+
+
+def focus_blur(a, p, k):
+    h, w = a.shape[:2]
+    dist = np.abs((np.arange(h, dtype=np.float32)+.5)*(100/h)-p["center"])
+    ramp = np.clip((dist-p["band"]*.5)/max(.001, p["falloff"]), 0., 1.)
+    weights = np.broadcast_to(ramp[:, None], (h, w)).copy()
+    blurred = fast_box_blur(a, {"radius": p["radius"], "passes": 2}, k)
+    return cv2.blendLinear(a, blurred, 1-weights, weights)
+
+
+def replicate(a, p, k):
+    h, w = a.shape[:2]
+    n = min(16, w, h, max(1, round(p["count"])))
+    if n == 1:
+        return a
+    tile = cv2.resize(a, (w//n, h//n), interpolation=cv2.INTER_AREA)
+    tiled = cv2.repeat(tile, n, n)
+    return tiled if tiled.shape == a.shape else cv2.resize(tiled, (w, h))
+
+
+def threshold(a, p, k):
+    lum = cv2.cvtColor(a, cv2.COLOR_BGRA2GRAY)
+    alpha = cv2.extractChannel(a, 3)
+    mono = np.where(lum >= alpha*(p["level"]/255.), alpha, 0).astype(np.uint8)
+    return cv2.merge((mono, mono, mono, alpha))
+
+
+def _tone(a, values):
+    table = np.clip(values+.5, 0, 255).astype(np.uint8)
+    if _opaque(a):
+        result = cv2.LUT(a, table)
+        if table[255] != 255:
+            cv2.insertChannel(cv2.extractChannel(a, 3), result, 3)
+        return result
+    rgb, al = _unpremul(a)
+    return _premul(table[(rgb+.5).astype(np.uint8)], al)
+
+
+def solarize(a, p, k):
+    x = np.arange(256, dtype=np.float32)
+    return _tone(a, np.where(x > p["level"], 255-x, x))
+
+
+def exposure(a, p, k):
+    x = np.arange(256, dtype=np.float32)/255
+    light = x**2.2 * 2**min(8., max(-8., p["stops"])) + p["offset"]
+    return _tone(a, 255*np.clip(light, 0, 1)**(1/2.2))
+
+
+def gamma(a, p, k):
+    x = np.arange(256, dtype=np.float32)/255
+    return _tone(a, 255*x**(1/max(.1, p["gamma"])))
+
+
+def rgb_split(a, p, k):
+    h, w = a.shape[:2]
+    dx, dy = p["x"]*k, p["y"]*k
+    channels = list(cv2.split(a))
+    for i, direction in ((0, -1), (2, 1)):
+        matrix = np.array([[1., 0., dx*direction], [0., 1., dy*direction]], np.float32)
+        shifted = cv2.warpAffine(channels[i], matrix, (w, h), borderMode=cv2.BORDER_REPLICATE)
+        channels[i] = cv2.min(shifted, channels[3])
+    return cv2.merge(channels)
+
+
+def channel_mixer(a, p, k):
+    matrix = np.eye(4, dtype=np.float32)
+    matrix[:3, :3] = [[p[o+i]/100 for i in "bgr"] for o in "bgr"]
+    mixed = cv2.transform(a, matrix)
+    if not _opaque(a):
+        np.minimum(mixed[..., :3], a[..., 3:], out=mixed[..., :3])
+    return mixed
+
+
+def edge_feather(a, p, k):
+    width = p["width"]*k
+    if width <= 0:
+        return a
+    h, w = a.shape[:2]
+    x, y = np.arange(w, dtype=np.float32)+.5, np.arange(h, dtype=np.float32)+.5
+    dist = np.minimum(np.minimum(x, w-x), np.minimum(y, h-y)[:, None])
+    return _with_alpha(a, np.minimum(255., dist*(255/width)+.5).astype(np.uint8))
+
+
+def linear_wipe(a, p, k):
+    t = p["completion"]/100
+    if t <= 0 or t >= 1:
+        return a if t <= 0 else np.zeros_like(a)
+    h, w = a.shape[:2]
+    angle = math.radians(p["angle"])
+    dx, dy = math.sin(angle), -math.cos(angle)
+    soft = max(1., p["feather"]*k)
+    x = (np.arange(w, dtype=np.float32)+.5-w/2)*dx
+    y = (np.arange(h, dtype=np.float32)+.5-h/2)*dy
+    edge = (t-.5)*(w*abs(dx)+h*abs(dy)+soft)
+    mask = np.clip((x+y[:, None]-edge)*(255/soft)+128, 0, 255).astype(np.uint8)
+    return _with_alpha(a, mask)
+
+
+PROCESS = {"fast_box_blur": fast_box_blur, "focus_blur": focus_blur, "replicate": replicate,
+           "threshold": threshold, "solarize": solarize, "exposure": exposure,
+           "gamma": gamma, "rgb_split": rgb_split, "channel_mixer": channel_mixer,
+           "edge_feather": edge_feather, "linear_wipe": linear_wipe,
+           "channel_blur": channel_blur, "alpha_adjust": alpha_adjust, "asc_cdl": asc_cdl,
            "curve_lut": curve_lut, "gaussian_blur": gaussian_blur, "sharpen": sharpen, "crop": crop, "mirror": mirror,
            "lens_distortion": lens_distortion, "black_white": black_white, "tint": tint,
            "transform": transform, "ultra_key": ultra_key, "warp_stabilizer": lambda a, p, k: a, "brightness_contrast": brightness_contrast, "invert": invert,
