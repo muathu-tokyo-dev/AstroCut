@@ -69,6 +69,9 @@ class FramePlan:
         self.rw, self.rh, _ = es.render_size(pr.width, pr.height, self.crop, W, H, self.mode, mrq)
         fx = st.get("effects") or {}
         self.fx = fx
+        self.reference = es.reference_track(fx)
+        if self.reference is not None and self.reference not in {tr.id for tr in pr.tracks_of("video")}:
+            raise ValueError("Choose a valid reference video track for source overlays.")
         self.lut = (fx.get("lut") or {}) if (fx.get("lut") or {}).get("on") else None
         self.overlays = any((fx.get(k) or {}).get("on") for k in ("image", "name", "timecode"))
         self.ctx = {"seq_name": pr.seq_name, "out_name": os.path.basename(st.get("out", "")), "clock": pr.clock,
@@ -102,6 +105,8 @@ class FramePlan:
             img = QImage(W, H, QImage.Format.Format_ARGB32 if self.keep_alpha else QImage.Format.Format_RGB32)
             view = image_view(img)
             view[:] = out
+            if self.reference is not None:
+                self.ctx["labels"] = es.source_labels(pr, rend, self.reference, t)
             es.draw_effects(img, self.fx, self.ctx, t)
             out = np.array(view)
             if not self.keep_alpha:

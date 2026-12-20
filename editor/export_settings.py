@@ -189,8 +189,58 @@ def anchor(pos: str, box_w: float, box_h: float, W: int, H: int, dx: float, dy: 
     return x + dx, y + dy
 
 
+def reference_track(fx):
+    name, tc = fx.get("name") or {}, fx.get("timecode") or {}
+    if name.get("on") and name.get("format") in ("file", "camera"):
+        return name.get("track") or ""
+    if tc.get("on") and tc.get("source") == "source":
+        return tc.get("track") or ""
+    return None
+
+
+def source_labels(pr, renderer, track, t, visited=(), camera=""):
+    """At a transition use the editorial cut, ignoring handles. Never expose source directories."""
+    from . import multicam
+    from .timecode import source_clock
+    from dataclasses import replace
+
+    if not pr or pr.seq_id in visited:
+        return {}
+    tracks = [tr for tr in pr.tracks_of("video") if not tr.hidden and (track is None or tr.id == track)]
+    c = next((c for tr in tracks for c in pr.clips if c.track_id == tr.id and c.enabled
+              and c.start <= t < c.end and c.kind in ("video", "image", "nest")), None)
+    if c is None:
+        return {}
+    if c.kind == "nest":
+        if c.camera:
+            number = multicam.angle_number(pr, c)
+            if not number:
+                return {}
+            tid = multicam.cameras(pr, c)[number - 1]
+            camera = multicam.camera_name(pr, c, tid, number)
+        return source_labels(renderer._nest(pr, c), renderer, None, c.src_time(t),
+                             (*visited, pr.seq_id), camera)
+    def basename(s):
+        return s.replace("\\", "/").split("/")[-1]
+    labels = {"file": basename(c.path), "camera": basename(c.angle_name or camera or "No Camera")}
+    m = pr.media.get(c.path)
+    labels["source"] = "No TC"
+    if m and m.timecode and c.kind == "video":
+        clock = source_clock(replace(m, fps=m.native_fps) if m.native_fps else m)
+        try:
+            clock.parse_label(m.timecode)
+        except ValueError:
+            return labels
+        index = int(renderer.source_time(pr, c, t) * clock.fps + 1e-4)
+        labels["source"] = clock.label(clock.start + index)
+    return labels
+
+
 def overlay_text(kind: str, ov: dict, ctx: dict, t: float) -> str:
-    if kind == "name":
+    field = ov.get("format") if kind == "name" else ov.get("source")
+    if field in ("file", "camera", "source"):
+        base = ctx.get("labels", {}).get(field, "Gap")
+    elif kind == "name":
         base = ctx.get("out_name", "") if ov.get("format") == "output" else ctx.get("seq_name", "")
     else:
         clock = ctx.get("clock")

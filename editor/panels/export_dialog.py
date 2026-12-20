@@ -596,6 +596,14 @@ class ExportDialog(QDialog):
             h.addStretch(1)
             return h, x, y
 
+        self.reference = QComboBox()
+        for i, tr in enumerate(reversed(self.pr.tracks_of("video")), 1):
+            self.reference.addItem(f"V{i} · {tr.name}", tr.id)
+        self.reference.setToolTip("Source overlays follow the edit point and the original media, including proxy reviews. "
+                                  "Hidden tracks and gaps show Gap. Missing source timecode shows No TC.")
+        row = QFormLayout()
+        row.addRow("Reference Track:", self.reference)
+        v.addLayout(row)
         self.fx = {}
         s = Section("Lumetri Look/LUT", checkable=True)
         lut_row = QHBoxLayout()
@@ -641,6 +649,8 @@ class ExportDialog(QDialog):
         self.name_format = QComboBox()
         self.name_format.addItem("Sequence Name", "sequence")
         self.name_format.addItem("Output File Name", "output")
+        self.name_format.addItem("Source File Name", "file")
+        self.name_format.addItem("Camera Name", "camera")
         s.form.addRow("Format:", self.name_format)
         self.name_pos = pos_combo("Top Left")
         s.form.addRow("Position:", self.name_pos)
@@ -659,6 +669,7 @@ class ExportDialog(QDialog):
         self.tc_source = QComboBox()
         self.tc_source.addItem("Sequence Timecode", "sequence")
         self.tc_source.addItem("Generate Timecode", "generate")
+        self.tc_source.addItem("Source Timecode", "source")
         s.form.addRow("Time Source:", self.tc_source)
         self.tc_prefix = QLineEdit()
         s.form.addRow("Prefix:", self.tc_prefix)
@@ -710,7 +721,7 @@ class ExportDialog(QDialog):
                     self.name_dy, self.name_size, self.name_opacity, self.tc_dx, self.tc_dy, self.tc_size,
                     self.tc_opacity, self.lim_min, self.lim_max, self.loud_target):
             wdg.valueChanged.connect(self._changed)
-        for wdg in (self.img_pos, self.name_format, self.name_pos, self.tc_source, self.tc_pos, self.lim_method):
+        for wdg in (self.reference, self.img_pos, self.name_format, self.name_pos, self.tc_source, self.tc_pos, self.lim_method):
             wdg.currentIndexChanged.connect(self._changed)
 
     # ---- Video tab
@@ -1011,11 +1022,11 @@ class ExportDialog(QDialog):
                        "path": self.img_path.text().strip(), "position": self.img_pos.currentText(),
                        "offset": (self.img_dx.value(), self.img_dy.value()), "size": self.img_size.value(),
                        "opacity": self.img_opacity.value()}
-        fx["name"] = {"on": self.fx["name"].on(), "prefix": self.name_prefix.text(), "suffix": self.name_suffix.text(),
+        fx["name"] = {"track": self.reference.currentData(), "on": self.fx["name"].on(), "prefix": self.name_prefix.text(), "suffix": self.name_suffix.text(),
                       "format": self.name_format.currentData(), "position": self.name_pos.currentText(),
                       "offset": (self.name_dx.value(), self.name_dy.value()), "size": self.name_size.value(),
                       "opacity": self.name_opacity.value()}
-        fx["timecode"] = {"on": self.fx["timecode"].on(), "source": self.tc_source.currentData(),
+        fx["timecode"] = {"track": self.reference.currentData(), "on": self.fx["timecode"].on(), "source": self.tc_source.currentData(),
                           "prefix": self.tc_prefix.text(), "position": self.tc_pos.currentText(),
                           "offset": (self.tc_dx.value(), self.tc_dy.value()), "size": self.tc_size.value(),
                           "opacity": self.tc_opacity.value()}
@@ -1185,6 +1196,9 @@ class ExportDialog(QDialog):
         self._enable()
 
     def _set_effects(self, fx: dict):
+        track = es.reference_track(fx)
+        if track is not None:
+            self.reference.setCurrentIndex(self.reference.findData(track))
         def put(sec, d, setters):
             self.fx[sec].check.setChecked(bool(d.get("on")))
             for key, fn in setters:
@@ -1323,6 +1337,8 @@ class ExportDialog(QDialog):
         self._update()
 
     def _enable(self):
+        self.reference.setEnabled(self.name_format.currentData() in ("file", "camera")
+                                  or self.tc_source.currentData() == "source")
         mode = self.captions.currentData()
         split = self.split_srt.isChecked() and mode != "none"
         self.split_srt.setEnabled(mode != "none")
@@ -1665,9 +1681,13 @@ class ExportDialog(QDialog):
                 self.preview.crop = self.crop if self.crop_tool.isChecked() else None
             else:
                 W, H = st["size"]
-                k = min(1.0, 960 / max(W, H))
+                k = 1.0 if es.reference_track(st["effects"]) is not None else min(1.0, 960 / max(W, H))
                 w, h = max(2, int(W * k)), max(2, int(H * k))
-                plan = FramePlan(pr, dict(st, mrq=False), w, h)
+                if es.reference_track(st["effects"]) == "":
+                    self.preview.img = QImage()
+                    self.preview.update()
+                    return
+                plan = FramePlan(pr, st if k == 1 else dict(st, mrq=False), w, h)
                 arr = plan.picture(self.rend, self.t)
                 from .export import _qimage
                 self.preview.img = _qimage(arr).copy()
@@ -1754,6 +1774,9 @@ class ExportDialog(QDialog):
                 != QMessageBox.StandardButton.Yes:
             return None
         st = self.collect()
+        if es.reference_track(st["effects"]) is not None and not self.reference.currentData():
+            QMessageBox.warning(self, "Source Overlay", "Select a reference video track.")
+            return None
         if st["use_proxies"]:
             from .media_links import review_sources
             try:

@@ -14,11 +14,11 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (20/12/2026)
 
-**P-79** (`p79_test`). Check Captions theo track và khoảng xuất. 143/143, rc=0, REG_SAME, FAILED SCRIPTS: 0. e2e 90 frame H.264/AAC.
+**P-80** (`p80_test`). Timecode, tên nguồn và camera trên bản duyệt. 144/144, rc=0, REG_SAME, FAILED SCRIPTS: 0. e2e 90 frame H.264/AAC.
 
 **P-76–P-77** Move và Slip Into Sync, Flatten Multi-Camera trên bản sao.
 
-**Từ P-78** Chọn track caption theo ID và xuất nhiều SRT.
+**Từ P-78** Chọn track caption theo ID và xuất nhiều SRT. Check Captions theo track và khoảng xuất.
 
 **P-69–P-75** Duplicate giữ matte và transcript, lưu nguyên tử, queue kiểm SHA-256, PTS, CFR, proxy, Join Through Edits.
 
@@ -49,14 +49,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi đã xong đến P-79. P-80 đối chiếu Renderer.source_time, source_clock, overlay_text và FramePlan. Nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P69-P84.md.
+Hàng đợi đã xong đến P-80. P-81 đọc LumetriPanel.color_match và color.match_curves, giữ chế độ cũ. Nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P69-P84.md.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 143 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 144 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới
