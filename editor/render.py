@@ -17,7 +17,7 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter, QPolygonF, QTransform
 
 from . import ffmpeg_utils as fu
-from . import graphics, playback, synthetic
+from . import graphics, playback, synthetic, frame_budget
 from .color import apply_lumetri, is_identity
 from .model import Clip, Project, media_missing, transition_lead, transition_params
 
@@ -55,7 +55,9 @@ class CvReader:
     CACHE = 24
     BACK_FILL = CACHE - 1
 
-    def __init__(self, path: str, fps: float, max_w: int | None):
+    def __init__(self, path: str, fps: float, max_w: int | None, budget=None):
+        self.budget = budget or frame_budget.shared
+        self.owner = self.budget.register(self)
         self.cap, self.hw = playback.hw_capture(cv_path(path))
         if not self.cap.isOpened():
             raise IOError("OpenCV could not open")
@@ -74,10 +76,7 @@ class CvReader:
         if self.max_w and frame.shape[1] > self.max_w:
             h = int(frame.shape[0] * self.max_w / frame.shape[1])
             frame = cv2.resize(frame, (self.max_w, h), interpolation=cv2.INTER_AREA)
-        self.cache[self.next_idx] = frame
-        self.cache.move_to_end(self.next_idx)
-        while len(self.cache) > self.CACHE:
-            self.cache.popitem(last=False)
+        self.budget.put(self, self.next_idx, frame)
         self.next_idx += 1
         return frame
 
@@ -85,7 +84,7 @@ class CvReader:
         idx = max(0, int(t * self.fps + 1e-4))
         if idx == self.last_idx:
             return self.last
-        hit = self.cache.get(idx)
+        hit = self.budget.get(self, idx)
         if hit is not None:
             self.last, self.last_idx = hit, idx
             return hit
@@ -93,8 +92,9 @@ class CvReader:
             start = idx
             if idx < self.next_idx <= idx + self.fps * 2:      # a short jump back: fill the frames before it
                 start = max(0, idx - self.BACK_FILL)
-                while start < idx and start in self.cache:
-                    start += 1
+                with self.budget.lock:
+                    while start < idx and start in self.cache:
+                        start += 1
             self.cap.set(cv2.CAP_PROP_POS_FRAMES, start)
             self.next_idx = start
             while self.next_idx < idx:
@@ -110,7 +110,11 @@ class CvReader:
         return self.last
 
     def close(self):
-        self.cache.clear()
+        with self.budget.lock:
+            self.budget.release(self.owner)
+            self.cache.clear()
+            self.last = None
+            self.last_idx = -1
         self.cap.release()
 
 
@@ -727,7 +731,8 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
 
 
 class Renderer:
-    def __init__(self, export: bool = False):
+    def __init__(self, export: bool = False, budget=None):
+        self.budget = budget or frame_budget.shared
         self.export = export
         self.use_proxy = False
         self.review_paths = {}  # export-only, approved by media_links.review_sources
@@ -759,6 +764,7 @@ class Renderer:
             r.close()
         self.readers.clear()
         self._used.clear()
+        self._nests.clear()
         self.images.clear()
         self.lumetri_images.clear()
 
@@ -781,14 +787,28 @@ class Renderer:
                 path = sp
         return path
 
+    @staticmethod
+    def _signature(path, width):
+        try:
+            info = os.stat(path)
+            return path, width, info.st_size, info.st_mtime_ns, info.st_ino
+        except (ValueError, OSError):
+            return path, width, None
+
     def _open_reader(self, project, clip, slot, path, m):
         from . import video_format as vf
         managed = m is not None and vf.enabled(project)
         key = clip.id if self.export else (path if not slot else f"{path}#{slot}")
         if managed:
             key = f"sdr:{clip.path}:{slot}:{clip.id}:{m.field_mode}:{m.video_format}"
+        if not managed and clip.reverse and clip.hold < 0:
+            key = f"rev:{clip.id}"
         self._used[key] = time.monotonic()
         r = self.readers.get(key)
+        signature = None if self.export else self._signature(path, PREVIEW_DECODE_W)
+        if r is not None and not self.export and getattr(r, "_signature", None) != signature:
+            self.readers.pop(key).close()
+            r = None
         if r is not None:
             self.readers.move_to_end(key)
             return r
@@ -797,20 +817,17 @@ class Renderer:
         if managed:
             r = vf.reader(m)
         elif clip.reverse and clip.hold < 0:      # backwards: its own chunked reader (per clip)
-            key = f"rev:{clip.id}"
-            r = self.readers.get(key)
-            if r is None:
-                r = self.readers[key] = ReverseReader(path, w, h, fps, None if self.export else PREVIEW_DECODE_W)
-            self._used[key] = time.monotonic()
-            return r
+            r = ReverseReader(path, w, h, fps, None if self.export else PREVIEW_DECODE_W)
         elif self.export:      # decoded at the size it is shown at (a picture-in-picture needs far fewer pixels)
             r = PipeReader(path, w, h, project.fps * clip.speed, self._shown_width(project, clip, w, h),
                            export_hw(m) if path == clip.path else [])
         else:
             try:
-                r = CvReader(path, fps, PREVIEW_DECODE_W)
+                r = CvReader(path, fps, PREVIEW_DECODE_W, self.budget)
             except Exception:
                 r = PipeReader(path, w, h, fps, PREVIEW_DECODE_W)
+        if not self.export:
+            r._signature = signature
         self.readers[key] = r
         limit = 64 if self.export else 16
         while len(self.readers) > limit:
@@ -895,6 +912,11 @@ class Renderer:
             s.close()
         self.streams.clear()
 
+    def cache_stats(self):
+        # Nested sequences render recursively through these same readers.
+        return dict(readers=len(self.readers), nests=len(self._nests),
+                    **self.budget.snapshot(list(self.readers.values())))
+
     def close_idle(self, age: float = 10.0) -> int:
         """Close the decoders not used for `age` seconds: an open decoder locks its file on Windows, so the
         user could not move, rename or delete a file the project once showed."""
@@ -963,13 +985,19 @@ class Renderer:
         for tag, k in (("a", k0), ("b", k0 + 1)):
             key = f"{tag}:{c.id}"
             r = self.readers.get(key)
+            path = self._stream_path(project, c) if not self.export else self.review_paths.get(c.path, c.path)
+            signature = None if self.export else (self._signature(path, frame.shape[1]), c.reverse)
+            if r is not None and not self.export and getattr(r, "_signature", None) != signature:
+                self.readers.pop(key).close()
+                r = None
             if r is None:
-                path = self._stream_path(project, c) if not self.export else self.review_paths.get(c.path, c.path)
                 w0, h0 = (m.width, m.height) if m else (frame.shape[1], frame.shape[0])
                 mw = None if self.export else frame.shape[1]
                 r = self.readers[key] = (ReverseReader(path, w0, h0, fps, mw) if c.reverse else
                                          PipeReader(path, w0, h0, fps, mw, export_hw(m) if path==c.path else []) if self.export else
-                                         CvReader(path, fps, mw))
+                                         CvReader(path, fps, mw, self.budget))
+                if not self.export:
+                    r._signature = signature
             self._used[key] = time.monotonic()
             out.append(r.frame_at((k + 0.01) / fps))
         a, b = out

@@ -14,6 +14,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (20/12/2026)
 
+**P-87** — Cache CvReader dùng chung hạn mức 256 MiB. Khung còn tham chiếu giữ nguyên. 151/151, REG_SAME.
+
 **P-86** — Kéo playhead với worker riêng cho Source và Program. Thả tại cut chốt theo Paused Resolution. 150/150, REG_SAME.
 
 **P-85** — Đo tới ảnh Program đã vẽ, runner CPU. 149/149, REG_SAME, e2e H.264/AAC 90 khung. Gốc 318654f, 4 lượt × 60 đích, trung vị p95 nguội Full 344,7 ms, proxy 27,0 ms. Không sửa đường phát ở mốc này.
@@ -53,14 +55,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-P-87 theo AstroCut-Roadmap-P85-P100.md. Đo RAM reader và giới hạn cache theo byte. Đường phát vẫn có thể sớm 1 khung khi làm tròn thời gian. Dùng run_all.sh để cô lập thiết bị.
+P-88 theo AstroCut-Roadmap-P85-P100.md. Đo preroll khi cắt và áp hạn chờ chung. Giữ kiểm tra ca sớm một khung của đường stream.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 150 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 151 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới
