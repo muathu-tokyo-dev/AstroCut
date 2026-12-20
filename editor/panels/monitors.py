@@ -17,6 +17,7 @@ from .guides import AddGuideDialog, Guides
 from ..recent import settings
 from ..model import MediaInfo
 from ..render import CvReader, PipeReader, np_to_qimage
+from ..monitor_seek import LatestSeek, Target
 
 SCRUB_SETTLE_MS = 200       # Source monitor: no new frame asked for this long = scrubbing stopped (see seekproxy.py)
 SEEK_PROXY_DELAY_MS = 3000  # a clip open this long gets its seek proxy (not at once: making it locks the file)
@@ -331,6 +332,7 @@ class SourceMonitor(QWidget):
         super().__init__()
         self.setAcceptDrops(True)
         self.assets = assets
+        self.seeks = LatestSeek(self)
         self.media: MediaInfo | None = None
         self.reader = None
         self.scrub_reader = None        # the seek proxy's reader (seekproxy.py): used while scrubbing
@@ -386,6 +388,7 @@ class SourceMonitor(QWidget):
         self.source_mode = None
         self.tc.formatChanged.connect(self._source_format)
         self.scrub.seek.connect(self.cue)
+        self.scrub.released.connect(lambda: self._show(released=True))
         v.addWidget(self.scrub)
         v.addWidget(self.scrub.bar)
         self.scrub.marks.connect(self.set_marks)
@@ -537,7 +540,38 @@ class SourceMonitor(QWidget):
         self.source_mode = mode
         self._show()
 
-    def _show(self):
+    def _target(self, dragging):
+        m = self.media
+        path = self.assets.seek_proxies.get(m.path) if dragging and self.assets else None
+        if not path or not os.path.isfile(path):
+            path = m.path
+        return Target.make("source", path, m.fps, self.t * (m.fps / m.native_fps if m.native_fps else 1.), 1280)
+
+    def _show(self, *, released=False):
+        self.seeks.cancel()
+        dragging = self.scrub.drag == "seek"
+        if self.reader is not None and not self.playing and not self.managed and (dragging or released):
+            self._settle.stop()
+            m, t = self.media, self.t
+            target = self._target(dragging)
+            if target:
+                self.scrub.set_state(self._dur(), t, self.in_pt, self.out_pt, m.markers, m.fps)
+
+                def ready(frames):
+                    if self.media is not m or self.t != t or self.playing:
+                        return
+                    if target != self._target(dragging):
+                        self._show(released=released)
+                        return
+                    self.scrubbing = target.path != m.path
+                    self._shown_at, self._shown_t = time.monotonic(), t
+                    frame = frames["source"] if frames else self.reader.frame_at(target.seconds)
+                    if frame is not None:
+                        self.view.image = np_to_qimage(frame).copy()
+                        self._show_time()
+
+                self.seeks.submit([target], ready)
+                return
         if self.reader is not None:
             # frames asked in quick succession while paused (dragging the playhead) = scrubbing: from the seek
             # proxy when there is one; once it stops (_settle) the frame comes from the original again
@@ -554,6 +588,9 @@ class SourceMonitor(QWidget):
             f = r.frame_at(self.t * (self.media.fps / self.media.native_fps if self.media.native_fps else 1.))
             if f is not None:
                 self.view.image = np_to_qimage(f.copy())
+        self._show_time()
+
+    def _show_time(self):
         clock = source_clock(self.media, self.source_mode)
         fps = clock.fps
         self.tc.display(clock, self.t)
@@ -606,6 +643,7 @@ class SourceMonitor(QWidget):
             self._run(rate)
 
     def _run(self, rate):
+        self.seeks.cancel()
         direction = 1 if rate > 0 else -1
         self.starting.emit()
         self.rate = rate
@@ -630,6 +668,7 @@ class SourceMonitor(QWidget):
         self.timer.start()
 
     def stop(self):
+        self.seeks.cancel()
         if getattr(self,"audition",None):
             self.audition.stop()
         if self.playing:

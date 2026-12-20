@@ -31,6 +31,7 @@
 
 ## 4. Hình: render, playback, hiệu ứng
 
+- **P-86** — `editor/monitor_seek.py` dùng LatestSeek và Target bất biến. Một việc chạy và một đích chờ mỗi monitor. QTimer lấy kết quả trên GUI. Renderer.seek_targets chọn video ở lớp ngoài, reader riêng đóng sau decode. Luồng xuất, reverse, nội suy, SDR quản lý màu, nest và Program Compare giữ đường đồng bộ. Xác minh lại file, vị trí, sequence và lịch sử trước khi dựng. Không gửi QWidget cho worker.
 - **P-85** — Trong `tests/manual/p85_test.py`, Window ghi mã yêu cầu và sequence, time monotonic ns, khoảng chờ, decode hoặc chờ stream, raster và kết thúc paintEvent. Đồng hồ nhị phân 12 bit trên ảnh tổng hợp, ô 14 đánh dấu proxy. Ca 119/120 kiểm thêm ảnh grab của widget. Khi phát, _tick vừa đặt playhead (đặt timer) vừa gọi render trực tiếp. Nhiều render có thể chỉ ứng với một paint. StreamReader.frame_at làm tròn, playback_frame lấy phần nguyên. Tách bước bỏ qua, ảnh sai, gộp và kết quả bị loại. Không suy ra độ trễ màn hình, VRAM hay khả năng GPU từ offscreen.
 
 - `Renderer.render`: dựng danh sách layer; `_covers()` = layer trên cùng phủ kín khung (video cùng tỉ lệ không biến đổi/opacity 1/blend Normal, color, bars, leader) → bỏ layer dưới; `_prefetch()` giải mã các layer song song (ThreadPoolExecutor ≤ 4); nhiều clip cùng file chồng nhau dùng decoder riêng (khóa `path#slot`); `stats = {"layers", "decoded"}`. `_draw_clip`: hiệu ứng → mask → Motion; nest render `transparent=True`, letterbox khi khác tỉ lệ. Đường tắt tô màu chỉ khi clip không biến đổi.

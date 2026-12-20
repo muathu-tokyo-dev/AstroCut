@@ -81,6 +81,7 @@ class Timecode(QLabel):
             dx = e.globalPosition().x() - self.origin[0]
             if abs(dx) >= 3 or self.dragged:
                 self.dragged = True
+                self.ruler.drag = "seek"
                 t = self.origin[1] + round(dx) / self.ruler.fps
                 self.ruler.seek.emit(min(self.ruler.duration, max(0., t)))
 
@@ -91,10 +92,14 @@ class Timecode(QLabel):
             self.field.show()
             self.field.setFocus()
             self.field.selectAll()
+        if self.origin and self.dragged:
+            self.ruler.drag = None
+            self.ruler.released.emit()
         self.origin = None
 
 
 class Scrubber(QWidget):
+    released = pyqtSignal()
     seek = pyqtSignal(float)
     marks = pyqtSignal(float, float)
 
@@ -213,7 +218,10 @@ class Scrubber(QWidget):
     def mouseReleaseEvent(self, e):
         if self.drag in ("in", "out") and self.initial != (self.in_pt, self.out_pt):
             self.marks.emit(self.in_pt, self.out_pt)
+        seek = self.drag == "seek"
         self.drag = None
+        if seek:
+            self.released.emit()
 
     def contextMenuEvent(self, e):
         m = QMenu(self)

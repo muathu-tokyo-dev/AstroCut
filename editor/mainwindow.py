@@ -37,6 +37,7 @@ from . import transcript as tx
 from . import livemix
 from .livemix import LiveMix
 from .render import Renderer
+from .monitor_seek import LatestSeek
 from .session import Session
 from .preview import playback_frame
 from .timeline import TOOLS, TimelinePanel, fmt_tc
@@ -107,6 +108,8 @@ class MainWindow(QMainWindow):
         self.stemsReady.connect(self._on_stems_ready)
         self.transcribeDone.connect(self._on_transcribed)
 
+        self._seeks = LatestSeek(self)
+        self._release_seek = False
         self._render_timer = QTimer(self)
         self._render_timer.setSingleShot(True)
         self._render_timer.setInterval(0)
@@ -234,6 +237,8 @@ class MainWindow(QMainWindow):
         self.timeline_panel.tc.formatChanged.connect(self._time_format)
         self.program.tc.formatChanged.connect(self._time_format)
         self.timeline = self.timeline_panel.canvas
+        self.timeline.scrubFinished.connect(self._finish_seek)
+        self.program.scrub.released.connect(self._finish_seek)
         self.timeline.scrubbed.connect(lambda rate: self.audition.start(rate,scrub=True))
         self.timeline.previews = self.previews
         self.effect_controls = EffectControls(s, self)
@@ -1279,12 +1284,14 @@ class MainWindow(QMainWindow):
     def _sync_timecode(self):
         pr, t = self.s.project, self.s.playhead
         clock, duration = pr.clock, pr.duration()
-        self.program.tc.display(clock, t)
+        if not self._dragging() and not self._release_seek:
+            self.program.tc.display(clock, t)
         self.timeline_panel.tc.display(clock, t)
         self.program.dur.setText(clock.show(range_duration(duration, pr.in_point, pr.out_point), duration=True))
         self.program.scrub.set_state(duration, t, pr.in_point, pr.out_point, pr.markers, clock.fps)
 
     def _on_reset(self):
+        self.source.seeks.cancel()
         self._sync_timecode()
         self.stop()
         pr = self.s.project
@@ -1327,7 +1334,17 @@ class MainWindow(QMainWindow):
             self.timeline.ensure_visible(t)
         self.request_render()
 
+    def _dragging(self):
+        return (self.program.scrub.drag == "seek" or
+                (self.timeline._drag or {}).get("mode") == "playhead")
+
+    def _finish_seek(self):
+        self._settle.stop()
+        self._release_seek = True
+        self.request_render()
+
     def request_render(self):
+        self._seeks.cancel()
         if not self._render_timer.isActive():
             self._render_timer.start()
 
@@ -1791,6 +1808,10 @@ class MainWindow(QMainWindow):
             if hasattr(self, "meter_dialog"):
                 self.meter_dialog.shutdown()
             self.stop()
+            self._seeks.close()
+            self.source.seeks.close()
+            self._render_timer.stop()
+            self._settle.stop()
             self.autosave.stop()
             self._wait_autosave()
             self.player.setSource(QUrl())
@@ -2830,6 +2851,11 @@ class MainWindow(QMainWindow):
         return max(2, int(pr.width * sc) // 2 * 2), max(2, int(pr.height * sc) // 2 * 2)
 
     def render_program(self):
+        self._seeks.cancel()
+        if not self._seeks.closed:
+            self._render_program()
+
+    def _render_program(self, prepared=None):
         pr = self.s.project
         sc = min(1.0, 960 / max(pr.width, pr.height)) * self.program.scale(True) if self.playing else \
             min(1.0, 1280 / max(pr.width, pr.height)) * self.program.scale(False)
@@ -2844,21 +2870,50 @@ class MainWindow(QMainWindow):
         t = self.s.playhead
         # playing forward: GPU decode-ahead streams (playback.py); paused / scrubbing / J-K-L back: seeking readers
         self.renderer.streaming = self.playing and self.shuttle > 0
+        dragging, released = self._dragging(), self._release_seek
+        self._release_seek = False
+        if (prepared is None and not self.playing and (dragging or released)
+                and not self.program.view.compare):
+            self._settle.stop()
+            targets = self.renderer.seek_targets(pr, t, dragging)
+            if targets:
+                def signature():
+                    return (self.s.project.seq_id, self.s.playhead, self.s.history.index,
+                            len(self.s.history.states), self.renderer.use_proxy,
+                            self._render_size(False), self.program.view.zoom, self._dragging())
+
+                key = signature()
+
+                def ready(frames):
+                    if self.playing or self.s.project is not pr or key != signature():
+                        return
+                    if targets != self.renderer.seek_targets(pr, t, dragging):
+                        self._finish_seek()
+                        return
+                    self._render_program(frames or {})
+
+                self._seeks.submit(targets, ready)
+                return
         now = time.monotonic()
         scrub = (not self.playing and now - self._paused_at < SETTLE_MS / 1000 + 0.05
                  and abs(t - self._paused_t) * pr.fps > 1.5)
         self._paused_at, self._paused_t = (now, t) if not self.playing else (0.0, -1.0)
+        if prepared is not None or released or dragging:
+            scrub = dragging
         self.renderer.scrubbing = scrub
-        if scrub:
+        if scrub and not dragging:
             self._settle.start()
         if self.renderer.streaming:
             self.renderer.stream_w = max(320, min(960, W))
+        self.renderer.seek_frames = prepared or {}
         try:
             cached = self.previews.read(t, W, H) if self.playing and not self.trim.active else None
             img, arr = cached if cached is not None else self.renderer.render(pr, t, W, H)
         except Exception as ex:
             self.statusBar().showMessage(f"Preview error: {ex}", 4000)
             return
+        finally:
+            self.renderer.seek_frames = {}
         view = self.program.view
         view.aspect = pr.width / max(1, pr.height)
         view.image = img
@@ -2887,6 +2942,8 @@ class MainWindow(QMainWindow):
         self.last_frame = arr.copy()
         self.scopes.set_frame(self.last_frame)
         self._sync_timecode()
+        if dragging:
+            self.program.tc.display(pr.clock, t)
 
     def seek(self, t):
         rate = 1 if t>=self.s.playhead else -1
@@ -3198,6 +3255,8 @@ class MainWindow(QMainWindow):
         self.render_program()
 
     def stop(self):
+        self._seeks.cancel()
+        self._release_seek = False
         self.audition.stop()
         self.preview_end = None
         if self.trim.motion.isActive():

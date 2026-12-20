@@ -741,6 +741,7 @@ class Renderer:
         self.boxes: dict[str, QPolygonF] = {}
         self._nests: dict = {}      # nest clip id -> (its nested dict, Project built from it)
         self._depth = 0
+        self.seek_frames = {}  # GUI-only, valid for a single non-nested preview render
         self._frame_readers: dict = {}   # clip id -> decoder for the frame being rendered
         self._pool = None                # decodes the video layers of a frame in parallel
         self.stats = {"layers": 0, "decoded": 0}     # last frame: layers drawn, videos decoded
@@ -767,13 +768,20 @@ class Renderer:
         `slot` > 0 = another decoder of the same file, for clips of one file shown at the same time (stacked):
         sharing one would seek back and forth on every frame."""
         m = project.media.get(clip.path)
+        path = self._preview_path(clip, m, self.scrubbing)
+        return self._open_reader(project, clip, slot, path, m)
+
+    def _preview_path(self, clip, m, scrub):
         path = self.review_paths.get(clip.path, clip.path)
         if not self.export and self.use_proxy and m and m.proxy and os.path.exists(m.proxy):
             path = m.proxy
-        elif not self.export and self.scrubbing and self.seek_proxies.get(clip.path):
+        elif not self.export and scrub and self.seek_proxies.get(clip.path):
             sp = self.seek_proxies[clip.path]
             if os.path.exists(sp):
                 path = sp
+        return path
+
+    def _open_reader(self, project, clip, slot, path, m):
         from . import video_format as vf
         managed = m is not None and vf.enabled(project)
         key = clip.id if self.export else (path if not slot else f"{path}#{slot}")
@@ -1009,10 +1017,7 @@ class Renderer:
                 polygon[i] = QPointF(pt.x()*W/raster, pt.y())
         return image, image_view(image)
 
-    def _render_raster(self, project, t, W, H, transparent):
-        self.boxes = {}
-        if not self._depth:
-            self._out = (W, H)
+    def _layers(self, project, t):
         from . import track_matte
         matte_ids = track_matte.sources(project)
         matte_layers = {tid:[] for tid in matte_ids}
@@ -1032,6 +1037,32 @@ class Renderer:
             if self._covers(project, layers[i][0], layers[i][1], t):
                 layers = layers[i:]
                 break
+        return layers, matte_layers
+
+    def seek_targets(self, project, t, scrub):
+        from . import video_format
+        from .monitor_seek import Target
+        if self.export or video_format.enabled(project):
+            return ()
+        layers, matte = self._layers(project, t)
+        targets = []
+        for c, _ in layers + [pair for group in matte.values() for pair in group]:
+            m = project.media.get(c.path)
+            if (c.kind != "video" or c.reverse or c.interp != "sampling" or not m or m.offline
+                    or media_missing(c.path)):
+                continue
+            path = self._preview_path(c, m, scrub)
+            target = Target.make(c.id, path, m.fps, self.source_time(project, c, t), PREVIEW_DECODE_W)
+            if target:
+                targets.append(target)
+        return tuple(targets)
+
+    def _render_raster(self, project, t, W, H, transparent):
+        from . import track_matte
+        self.boxes = {}
+        if not self._depth:
+            self._out = (W, H)
+        layers, matte_layers = self._layers(project, t)
         frame_readers = self._prefetch(project, layers + [pair for group in matte_layers.values() for pair in group], t)
         mattes = {}
         saved = self._frame_readers
@@ -1208,6 +1239,9 @@ class Renderer:
         out = {}
         for c, _ in layers:
             if c.kind != "video" or (getattr(project.media.get(c.path), "offline", False) or media_missing(c.path)):
+                continue
+            if not self.export and not self._depth and c.id in self.seek_frames:
+                out[c.id] = _Fixed(self.seek_frames[c.id])
                 continue
             slot = slots.get(c.path, 0)
             slots[c.path] = slot + 1

@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (149 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (150 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -121,6 +121,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p81 | 12/12 cặp giảm MAE ít nhất 20%, trung bình 18,46 → 1,55. Mean/std cùng vùng 0,97 và tốt hơn ở 7 cặp. Kiểm clipping, Undo, Cancel, alpha, vùng phẳng, chữ ký preview và MP4. |
 | | p82 | PCM mono, stereo và 5.1 so FFmpeg loudnorm, tối đa 0,04 LU và 0,05 dBTP. True peak AAC thấp hơn PCM 1,10 dBTP trên mẫu. Xung từng kênh, đoạn ngắn, im lặng, submix, automation, hủy và chuyển sequence. |
 | | p83 | MP4 60 frame, audio 96.000 sample, SHA-256, mở lại, hủy, JSON không đường dẫn, thay SRT và tệp đồng kích thước, hỏng giữa MP4, cắt WAV, GIF đổi độ trễ, thay khi đo. |
+| | p86 | 200 yêu cầu, đổi sequence, thả tại cut ở 1/2, so ảnh hai monitor, đảo thứ tự hoàn tất, fallback và đóng. Xem out/p86/seek-trace.json. |
 | | p85 | Tiêm 119 tại 120, xác minh paint, ID, yêu cầu gộp, khôi phục và replay. baseline.json và survey.json trong chế độ dài. |
 | | p84 | Bốn ca A–D ghi out/p84/acceptance.json. 5 MP4, 1.740 frame, 120 xung hai bus, chuyển gói cùng máy. Chạy riêng p84_test với ASTROCUT_P84_4K=1 trong scratch mới để thử 24 frame 3840×2160 phần mềm, bỏ biến khi chạy cả bộ. |
 | | p36 | Monitor: Playback / Paused Resolution riêng (dừng thì vẽ lại theo Paused, nhớ qua lần mở), chỉ báo dropped frames (đếm, vàng, tooltip, click/lần phát sau reset; Source cũng có), rulers + guides (kéo từ ruler, di chuyển, kéo ra ngoài để xóa, Lock, Clear, Undo/Redo, không có trong ảnh render), đổi resolution/proxy giữ playhead và timecode. Đo tay: `tests/manual/bench_playback.py <repo> <scratch> [giây]` (không nằm trong run_all) |

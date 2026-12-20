@@ -266,6 +266,7 @@ class TimelineCanvas(QWidget):
     trim_monitor = None
     previews = None
     scrubbed = pyqtSignal(int)
+    scrubFinished = pyqtSignal()
     clipDoubleClicked = pyqtSignal(str)
     requestSpeedDialog = pyqtSignal()
     viewChanged = pyqtSignal()
@@ -2215,6 +2216,8 @@ class TimelineCanvas(QWidget):
         if d and d["mode"] == "transition":
             self.transitions.finish(d)
             return
+        if d and d["mode"] == "playhead":
+            self.scrubFinished.emit()
         if not d or d["mode"] in ("pan", "playhead"):
             return
         if d["mode"] == "marquee":
