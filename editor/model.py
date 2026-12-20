@@ -1236,6 +1236,7 @@ class Project:
     # made, media is dropped into the Timeline or a clip lands in it
     no_seq: bool = False
     collected: bool = False
+    caption_limits: dict = field(default_factory=dict)
 
     # ------------------------------------------------ sequences
     def _metas(self) -> list:
@@ -1651,6 +1652,7 @@ class Project:
             "bins": list(self.bins), "subclips": _plain(self.subclips),
             "freeform": _plain(self.freeform), "synthetics": _plain(self.synthetics),
             **({"no_seq": True} if self.no_seq else {}),
+            **({"caption_limits": _plain(self.caption_limits)} if self.caption_limits else {}),
             **({"collected": True} if self.collected else {}),
         }
 
@@ -1690,6 +1692,7 @@ class Project:
         p.synthetics = cp(d.get("synthetics", []))
         p.no_seq = bool(d.get("no_seq", False))
         p.collected = bool(d.get("collected", False))
+        p.caption_limits = cp(d.get("caption_limits", {}))
         if d.get("version", 1) < 2 and not d.get("sequences"):
             p._migrate_v1(d)
         p._migrate_nests()

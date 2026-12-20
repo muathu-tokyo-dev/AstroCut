@@ -453,7 +453,8 @@ class CaptionsPanel(QWidget):
         row.addStretch(1)
         v.addLayout(row)
         row = QHBoxLayout()
-        for title, fn in (("Split at Playhead", self.split), ("Merge Next", self.merge)):
+        for title, fn in (("Split at Playhead", self.split), ("Merge Next", self.merge),
+                          ("Check Captions…", self.check_captions)):
             button = QPushButton(title)
             button.clicked.connect(fn)
             row.addWidget(button)
@@ -509,6 +510,15 @@ class CaptionsPanel(QWidget):
         session.changed.connect(self._maybe_reload)
         self._count = -1
         self.reload()
+
+    def check_captions(self):
+        from .caption_check import CaptionCheck
+        dialog = CaptionCheck(self.s, self)
+        cue = self.current()
+        if cue:
+            dialog.track.setCurrentIndex(dialog.track.findData([cue.track_id]))
+        dialog.exec()
+        dialog.deleteLater()
 
     def captions(self) -> list[Clip]:
         ids = {t.id for t in self.s.project.tracks_of("caption")}

@@ -943,7 +943,24 @@ class ExportDialog(QDialog):
         note.setStyleSheet("color: #9a9a9a;")
         v.addWidget(note)
         self.captions.currentIndexChanged.connect(self._changed)
+        check = QPushButton("Check Captions…")
+        check.clicked.connect(self.check_captions)
+        check.setEnabled(has and hasattr(self.parent(), "s"))
+        v.insertWidget(0, check)
         self.srt = self.captions          # compatibility name
+
+    def check_captions(self):
+        from .caption_check import CaptionCheck
+        st = self.collect()
+        ids = [key for key, _ in st["caption_files"]]
+        if st["caption_track"]:
+            ids.append(st["caption_track"])
+        dialog = CaptionCheck(self.parent().s, self, selection=list(dict.fromkeys(ids)),
+                              span=st["range"], jump=self._seek)
+        dialog.exec()
+        dialog.deleteLater()
+        self.view_pr = Project.from_dict(self.pr.to_dict())
+        self._refresh()
 
     def _tab_publish(self, v):
         lab = QLabel("Publishing to online services is not available in AstroCut.\n"
