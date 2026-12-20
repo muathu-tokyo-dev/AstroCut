@@ -730,6 +730,7 @@ class Renderer:
     def __init__(self, export: bool = False):
         self.export = export
         self.use_proxy = False
+        self.review_paths = {}  # export-only, approved by media_links.review_sources
         # seek proxies (seekproxy.py): original path -> proxy, used by the preview while `scrubbing`
         self.seek_proxies: dict[str, str] = {}
         self.scrubbing = False
@@ -766,7 +767,7 @@ class Renderer:
         `slot` > 0 = another decoder of the same file, for clips of one file shown at the same time (stacked):
         sharing one would seek back and forth on every frame."""
         m = project.media.get(clip.path)
-        path = clip.path
+        path = self.review_paths.get(clip.path, clip.path)
         if not self.export and self.use_proxy and m and m.proxy and os.path.exists(m.proxy):
             path = m.proxy
         elif not self.export and self.scrubbing and self.seek_proxies.get(clip.path):
@@ -796,7 +797,7 @@ class Renderer:
             return r
         elif self.export:      # decoded at the size it is shown at (a picture-in-picture needs far fewer pixels)
             r = PipeReader(path, w, h, project.fps * clip.speed, self._shown_width(project, clip, w, h),
-                           export_hw(m))
+                           export_hw(m) if path == clip.path else [])
         else:
             try:
                 r = CvReader(path, fps, PREVIEW_DECODE_W)
@@ -955,11 +956,11 @@ class Renderer:
             key = f"{tag}:{c.id}"
             r = self.readers.get(key)
             if r is None:
-                path = self._stream_path(project, c) if not self.export else c.path
+                path = self._stream_path(project, c) if not self.export else self.review_paths.get(c.path, c.path)
                 w0, h0 = (m.width, m.height) if m else (frame.shape[1], frame.shape[0])
                 mw = None if self.export else frame.shape[1]
                 r = self.readers[key] = (ReverseReader(path, w0, h0, fps, mw) if c.reverse else
-                                         PipeReader(path, w0, h0, fps, mw, export_hw(m)) if self.export else
+                                         PipeReader(path, w0, h0, fps, mw, export_hw(m) if path==c.path else []) if self.export else
                                          CvReader(path, fps, mw))
             self._used[key] = time.monotonic()
             out.append(r.frame_at((k + 0.01) / fps))

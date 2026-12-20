@@ -25,6 +25,8 @@ def signature(pr):
 
 
 def reason(pr, st, size):
+    if st.get("use_proxies"):
+        return "Proxy review requires fresh frames"
     if tuple(size) != (pr.width, pr.height):
         return "Output size differs"
     if abs((st.get("fps") or pr.clock.fps)-pr.clock.fps)>1e-6:

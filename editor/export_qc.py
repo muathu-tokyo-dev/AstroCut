@@ -45,6 +45,8 @@ def inspect_streams(st, probe):
     def compare(name, expected, actual):
         rows.append((name, str(expected), str(actual), "Pass" if expected == actual else "Fail"))
 
+    if st.get("use_proxies"):
+        rows.append(("Export settings", "Proxy Review", "Original audio" if audio else "Video only", "Pass"))
     duration_row("Duration", probe.get("format", {}).get("duration"))
     for name, wanted, found in (("Video", video, vs), ("Audio", audio, sound)):
         compare(name + " streams", int(wanted), len(found))

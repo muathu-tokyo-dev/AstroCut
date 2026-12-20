@@ -305,7 +305,7 @@ def hide_captions(pr):
 def source_paths(pr) -> set[str]:
     """Every media file the project reads (all sequences), case-folded absolute paths."""
     found = set()
-    for path in list(pr.media.keys()):
+    for path in list(pr.media.keys()) + [m.proxy for m in pr.media.values() if m.proxy]:
         if path and not str(path).startswith("syn:"):
             found.add(os.path.abspath(path).casefold())
     for c in pr.clips:

@@ -48,6 +48,9 @@ def inspect_links(project, pairs, proxy, *, mixed=False, assignments=None):
                 issues.append("duration")
             if abs(m.width/max(1,m.height)-info.width/max(1,info.height)) > .02:
                 issues.append("aspect ratio")
+            from ..video_format import source_par
+            if proxy and abs(source_par(m)-source_par(info))>.001:
+                issues.append("pixel aspect ratio")
             if not proxy and (m.width,m.height) != (info.width,info.height):
                 issues.append("full resolution")
             if m.timecode and info.timecode and m.timecode != info.timecode:
@@ -63,6 +66,44 @@ def inspect_links(project, pairs, proxy, *, mixed=False, assignments=None):
     if len({row[0] for row in plan}) != len(plan):
         raise ValueError("Select each source only once.")
     return plan
+
+
+def review_sources(project, check=True):
+    """Return explicitly attached picture paths. Audio always uses the full-resolution project."""
+    from ..video_format import enabled
+    seen=set()
+    proxies={}
+    lines=[]
+    def visit(pr):
+        if pr.seq_id in seen:
+            return
+        seen.add(pr.seq_id)
+        for c in pr.clips:
+            if not c.enabled:
+                continue
+            if c.seq_ref:
+                sub=pr.nest_project(c)
+                if sub:
+                    visit(sub)
+                continue
+            if c.kind not in ("video","audio","image") or not c.path or c.path.startswith("syn:"):
+                continue
+            m=project.media.get(c.path)
+            if check and (not m or m.offline or not os.path.isfile(c.path)):
+                raise ValueError("Proxy review requires linked originals for audio and fallback.\n"+c.path)
+            kind="Original"
+            if c.kind=="video" and m and m.proxy:
+                if check and enabled(pr):
+                    raise ValueError("Use full resolution for managed SDR sequences.")
+                proxies[c.path]=m.proxy
+                kind="Proxy"
+            lines.append(f"{pr.seq_name} · {c.start:.3f}s · {kind} {c.kind} · {proxies[c.path] if kind=='Proxy' else c.path}")
+    visit(project)
+    if check:
+        if not proxies:
+            raise ValueError("Attach a video proxy before exporting a proxy review.")
+        inspect_links(project,list(proxies.items()),True)
+    return proxies,lines
 
 
 def apply_links(s, plan, proxy):

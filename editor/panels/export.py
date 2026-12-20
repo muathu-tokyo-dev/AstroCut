@@ -147,6 +147,12 @@ class ExportJob(QThread):
                     raise ValueError("\n".join(changes))
             video = fmt in es.VIDEO_FORMATS and st.get("video", True) is not False
             audio = fmt in es.AUDIO_ONLY or (fmt != "gif" and st.get("audio", True))
+            self.review_paths = {}
+            if st.get("use_proxies"):
+                from .media_links import review_sources
+                if not video:
+                    raise ValueError("Proxy review requires video.")
+                self.review_paths, _ = review_sources(pr)
             if not video and not audio:
                 raise RuntimeError("Nothing to export: turn on Export Video or Export Audio.")
             wav = os.path.join(work, "mix.wav") if audio else ""
@@ -238,6 +244,7 @@ class ExportJob(QThread):
             proc = fu.popen_in(cmd, max(16 << 20, W * H * 4 * 3), stderr=errf, stdout=subprocess.DEVNULL,
                                cwd=work)
             rend = Renderer(export=True)
+            rend.review_paths = self.review_paths
             t_start = time.time()
             label = f"Pass {k + 1} of {len(passes)} • " if len(passes) > 1 else ""
             try:
@@ -587,7 +594,8 @@ class ExportQueue(QScrollArea):
         rl = QVBoxLayout(row)
         rl.setContentsMargins(10, 8, 10, 8)
         top = QHBoxLayout()
-        name = QLabel(f"<b>{os.path.basename(settings['out'])}</b>")
+        label = "Proxy Review · " if settings.get("use_proxies") else ""
+        name = QLabel(f"<b>{label}{os.path.basename(settings['out'])}</b>")
         top.addWidget(name, 1)
         cancel = QToolButton()
         cancel.setText("✕")
@@ -655,7 +663,7 @@ class ExportQueue(QScrollArea):
                     info_note = ""
                 settings["out"] = msg
                 job.st["out"] = msg
-                name.setText(f"<b>{os.path.basename(msg)}</b>")
+                name.setText(f"<b>{label}{os.path.basename(msg)}</b>")
                 qc.path = os.path.abspath(msg)
                 qc.settings["out"] = qc.path
                 bar.setValue(1000)

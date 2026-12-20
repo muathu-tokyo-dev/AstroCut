@@ -544,7 +544,10 @@ class ExportDialog(QDialog):
         self.interp.setToolTip("Used when the export frame rate differs from the sequence frame rate.")
         ti.addWidget(self.interp)
         ti.addStretch(1)
-        g.addLayout(ti, 3, 0, 1, 2)
+        g.addLayout(ti, 3, 0)
+        self.use_proxies = QCheckBox("Use Proxies")
+        g.addWidget(self.use_proxies, 3, 1)
+        self.use_proxies.toggled.connect(self._update)
         v.addLayout(g)
         self.est_label = QLabel()
         v.addWidget(self.est_label)
@@ -993,7 +996,9 @@ class ExportDialog(QDialog):
         mode = self.rate_mode.currentData()
         if hw and mode == "vbr2":
             mode = "vbr1"
-        st = {"preview_file": self.preview_file if self.use_previews.isChecked() and self.use_previews.isEnabled() else "",
+        review = video and self.use_proxies.isChecked()
+        st = {"use_proxies": review,
+              "preview_file": self.preview_file if not review and self.use_previews.isChecked() and self.use_previews.isEnabled() else "",
               "out": self.out_path, "format": fmt, "size": self._size(), "fps": self._fps(), "range": self._range(),
               "crf": 19, "preset": "medium", "hw": hw or "", "video": video, "audio": sound,
               "abitrate": self.abitrate.currentData(), "arate": self.arate.currentData(),
@@ -1514,6 +1519,7 @@ class ExportDialog(QDialog):
         fps = exact_rate(st["fps"])
         clk = self.pr.clock
         from ..export_previews import reason
+        self.use_proxies.setEnabled(st["video"])
         why = reason(self.pr, st, (W,H))
         self.use_previews.setEnabled(bool(self.preview_file and st.get("video") and not why))
         self.use_previews.setToolTip(why or "Use matching full-size frames from Sequence > Render Export Previews.")
@@ -1555,6 +1561,8 @@ class ExportDialog(QDialog):
                f"{self.pr.width}x{self.pr.height} ({ratio}), {_rate_text(self.pr.rate)} fps, {fields}, "
                f"{clk.show(self.pr.duration(), duration=True)}",
                f"{int(self.pr.settings.get('sample_rate', 48000))} Hz, Stereo"]
+        if st["use_proxies"]:
+            out.append("Proxy Review · Original audio" if st["audio"] else "Proxy Review · No audio")
         self._summary_lines = ("Output: " + "\n".join(out), "Source: " + "\n".join(src))
         esc = lambda s: s.replace("&", "&amp;").replace("<", "&lt;")
 
@@ -1589,6 +1597,10 @@ class ExportDialog(QDialog):
         source = self.view_tabs.currentIndex() == 0
         st = self.collect()
         pr = self.view_pr
+        proxy = bool(not source and st["use_proxies"])
+        if self.rend.use_proxy != proxy:
+            self.rend.clear()
+            self.rend.use_proxy = proxy
         for tr in pr.tracks:
             if tr.kind == "caption":
                 tr.hidden = (not source) and st["captions"] != "burn"
@@ -1685,6 +1697,20 @@ class ExportDialog(QDialog):
                 != QMessageBox.StandardButton.Yes:
             return None
         st = self.collect()
+        if st["use_proxies"]:
+            from .media_links import review_sources
+            try:
+                _,lines = review_sources(self.pr)
+            except Exception as exc:
+                QMessageBox.warning(self,"Proxy Review",str(exc))
+                return None
+            note = "Original audio only." if st["audio"] else "Audio disabled."
+            box = QMessageBox(QMessageBox.Icon.Information,"Proxy Review",
+                              note+" Check Details for picture sources. Continue?",
+                              QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,self)
+            box.setDetailedText("\n".join(lines))
+            if box.exec()!=QMessageBox.StandardButton.Yes:
+                return None
         if st.get("channels") == 6 and st["format"] == "mp3":
             QMessageBox.warning(self, "Export", "MP3 supports mono or stereo only.")
             return None

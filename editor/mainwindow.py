@@ -3370,7 +3370,7 @@ class MainWindow(QMainWindow):
         if off:
             names = sorted({c.path for c in off})
             if any(getattr(self.s.project.media.get(c.path), "proxy", "") for c in off):
-                names.insert(0, "Full resolution missing. Attached proxies are not used for export.")
+                names.insert(0, "Full resolution missing. Attached proxies cannot replace missing originals. Relink before proxy review.")
             r = QMessageBox.question(self, "Export Media",
                                      f"{len(off)} clip{'s' if len(off) != 1 else ''} in this sequence "
                                      f"{'are' if len(off) != 1 else 'is'} Media Offline (file moved or deleted):\n\n"
