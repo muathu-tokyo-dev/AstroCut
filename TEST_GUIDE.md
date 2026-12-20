@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (158 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (159 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -121,6 +121,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p81 | 12/12 cặp giảm MAE ít nhất 20%, trung bình 18,46 → 1,55. Mean/std cùng vùng 0,97 và tốt hơn ở 7 cặp. Kiểm clipping, Undo, Cancel, alpha, vùng phẳng, chữ ký preview và MP4. |
 | | p82 | PCM mono, stereo và 5.1 so FFmpeg loudnorm, tối đa 0,04 LU và 0,05 dBTP. True peak AAC thấp hơn PCM 1,10 dBTP trên mẫu. Xung từng kênh, đoạn ngắn, im lặng, submix, automation, hủy và chuyển sequence. |
 | | p83 | MP4 60 frame, audio 96.000 sample, SHA-256, mở lại, hủy, JSON không đường dẫn, thay SRT và tệp đồng kích thước, hỏng giữa MP4, cắt WAV, GIF đổi độ trễ, thay khi đo. |
+| | p95 | Kéo vạch ngang bằng QTest trong Graphics và Editing, 6 cấu hình E, mở lại, reset, overflow. out/p95/layout.json. |
 | | p94 | Clock giả, ba góc, pause, zoom và proxy. ASTROCUT_P94_BENCH=1 đo 4 cặp, out/p94/quality-trace.csv. |
 | | p93 | Lỗi trước/sau ghi, Cancel, encoder chỉ định, cũ, 10 bit, QC 30 khung, PCM, VI/EN và khôi phục queue. |
 | | p92 | 128 raster. Đặt ASTROCUT_P92_DATA tới thư mục out của lượt khảo sát P-85 để chạy 4 cặp B/C, out/p92/backend.json. |

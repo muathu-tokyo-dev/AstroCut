@@ -6,6 +6,85 @@ from PyQt6.QtWidgets import QApplication, QDockWidget, QMenu, QTabBar, QToolButt
 from . import theme
 
 
+class RowDivider(QWidget):
+    """Move both dock areas together when the window has no central widget."""
+
+    def __init__(self, host):
+        super().__init__(host)
+        self.host = host
+        self.origin = None
+        self.setObjectName("RowDivider")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.setCursor(Qt.CursorShape.SplitVCursor)
+        self.setAccessibleName("Resize monitor and timeline rows")
+        self.hide()
+
+    def sync(self):
+        tl = self.host.docks["timeline"]
+        top = self.host.docks["program"]
+        gap = theme.DOCK_GAP
+        if self.origin is not None:
+            self.move(0, tl.y()-gap)
+            return
+        # Leave floating panels, maximized panels and custom stacks to Qt.
+        if (tl.isFloating() or top.isFloating() or tl.visibleRegion().isEmpty()
+                or top.visibleRegion().isEmpty() or self.host._maximized_state is not None
+                or self.host.dockWidgetArea(tl) != Qt.DockWidgetArea.BottomDockWidgetArea
+                or self.host.dockWidgetArea(top) not in (Qt.DockWidgetArea.LeftDockWidgetArea,
+                                                         Qt.DockWidgetArea.RightDockWidgetArea)
+                or tl.y()-top.geometry().bottom()-1 != gap):
+            self.hide()
+            return
+        self.setGeometry(0, tl.y()-gap, self.host.width(), gap)
+        self.show()
+        self.raise_()
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return super().mousePressEvent(event)
+        top, tl = self.host.docks["program"], self.host.docks["timeline"]
+        self.origin = (event.globalPosition().y(), top.height(), tl.height())
+
+    def mouseMoveEvent(self, event):
+        if self.origin is None:
+            return
+        y, upper, lower = self.origin
+        self.resize_rows(upper, lower, round(event.globalPosition().y()-y))
+
+    def collapse(self):
+        top, tl = self.host.docks["program"], self.host.docks["timeline"]
+        if not top.isFloating() and not top.isHidden():
+            self.resize_rows(top.height(), tl.height(), tl.height())
+
+    def resize_rows(self, upper, lower, dy):
+        top, tl = self.host.docks["program"], self.host.docks["timeline"]
+        dy = min(lower-max(1, tl.minimumSizeHint().height()), max(1-upper, dy))
+        # Both left and right areas constrain the upper row. Qt retains the
+        # larger of their old heights when the request names only one area.
+        area = self.host.dockWidgetArea(top)
+        opposite = (Qt.DockWidgetArea.LeftDockWidgetArea if area == Qt.DockWidgetArea.RightDockWidgetArea
+                    else Qt.DockWidgetArea.RightDockWidgetArea)
+        other = next((d for d in self.host.docks.values() if not d.isFloating() and not d.isHidden()
+                      and self.host.dockWidgetArea(d) == opposite and d.geometry().bottom() == top.geometry().bottom()
+                      and d.x() >= 0), None)
+        docks, heights = [top, tl], [upper+dy, lower-dy]
+        if other is not None:
+            docks.append(other)
+            heights.append(upper+dy)
+        self.host.resizeDocks(docks, heights, Qt.Orientation.Vertical)
+        self.host.layout().activate()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.mouseMoveEvent(event)
+            self.origin = None
+            self.host.chrome.refresh.start(0)
+
+    def hideEvent(self, event):
+        self.origin = None
+        super().hideEvent(event)
+
+
 class PanelChrome(QWidget):
     """Draw over the dock and its sibling tab bar without changing their layout."""
 
@@ -15,6 +94,7 @@ class PanelChrome(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
         self.hide()
         self.host = window
+        self.divider = RowDivider(window)
         self.active = None
         self.refresh = QTimer(self)
         self.refresh.setSingleShot(True)
@@ -59,11 +139,12 @@ class PanelChrome(QWidget):
     def resizeEvent(self, event):
         # Moving the focus border must never invalidate the underlying video
         # or the entire timeline. Leave the interior outside the widget mask.
-        self.setMask(QRegion(self.rect()) - QRegion(self.rect().adjusted(2, 2, -2, -2)))
+        edge = theme.FOCUS_EDGE
+        self.setMask(QRegion(self.rect()) - QRegion(self.rect().adjusted(edge, edge, -edge, -edge)))
 
     def paintEvent(self, event):
         p = QPainter(self)
-        p.setPen(QPen(QColor(theme.ACCENT), 2))
+        p.setPen(QPen(QColor(theme.ACCENT), theme.FOCUS_EDGE))
         p.drawRect(self.rect().adjusted(1, 1, -1, -1))
         p.end()
 
@@ -76,7 +157,7 @@ class PanelChrome(QWidget):
                     b = QToolButton(bar)
                     b.setObjectName("DockTabMenu")
                     b.setFixedSize(18, 16)
-                    b.setIcon(theme.icon("menu", 14, theme.TEXT_DIM))
+                    b.setIcon(theme.icon("menu", theme.PANEL_ICON, theme.TEXT_DIM))
                     b.setToolTip("Panel menu")
                     b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
                     b.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -108,7 +189,8 @@ class PanelChrome(QWidget):
             menu.aboutToShow.connect(lambda bar=bar, menu=menu: self.fill_overflow(bar, menu))
             b.setMenu(menu)
         over = bar.sizeHint().width() > bar.width() + 1
-        b.setGeometry(bar.width() - 20, 0, 20, bar.height())
+        width = min(theme.TAB_OVERFLOW, bar.width())
+        b.setGeometry(bar.width() - width, 0, width, bar.height())
         b.setVisible(over)
         if over:
             b.raise_()
@@ -130,6 +212,7 @@ class PanelChrome(QWidget):
             self.host.focus_panel(dock)
 
     def sync(self):
+        self.divider.sync()
         docks = {d.windowTitle(): d for d in self.host.docks.values() if d.isVisible() and not d.isFloating()}
         tabs = {}
         for bar in self.host.findChildren(QTabBar, options=Qt.FindChildOption.FindDirectChildrenOnly):

@@ -14,6 +14,8 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (20/12/2026)
 
+**P-95** — Kéo vạch ngang thu Project và Timeline còn dải tab 32 px logic, kéo lên phục hồi cả hai. Đã kiểm Graphics và Editing, lưu, mở lại và reset. 159/159, REG_SAME.
+
 **P-94** — Program > cờ lê > Adaptive Playback, tắt mặc định. Giữ Paused Resolution và zoom. 158/158, REG_SAME.
 
 **P-93** — Auto thử lại một lần bằng CPU ở tệp tạm mới khi encoder tương thích gặp lỗi. Queue giữ lịch sử. 157/157, REG_SAME.
@@ -23,14 +25,6 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 **P-91** — FFmpeg stream lỗi thử CPU một lần tại đích hiện tại, phân biệt EOF và báo lỗi theo nguồn. 155/155, REG_SAME.
 
 **P-90** — Program > cờ lê > Playback Diagnostics. Dò build theo yêu cầu, tách tên, thử và sử dụng. 154/154, REG_SAME.
-
-**P-89** — Đồng bộ PCM theo clock phát đơn điệu. Bù có giới hạn, xóa mẫu cũ khi stop. 153/153, REG_SAME.
-
-**P-88** — Preroll theo tải, chung hạn chờ và lấy khung chứa thời điểm phát. ASTROCUT_CUT_SCHEDULER=0 khôi phục lịch cũ. 152/152, REG_SAME.
-
-**P-87** — Cache CvReader dùng chung hạn mức 256 MiB. Khung còn tham chiếu giữ nguyên. 151/151, REG_SAME.
-
-**P-86** — Kéo playhead với worker riêng cho Source và Program. Thả tại cut chốt theo Paused Resolution. 150/150, REG_SAME.
 
 **P-85–89** Đo hình, worker kéo, LRU 256 MiB, preroll và đồng bộ PCM. P-85 gốc p95 Full 344,7 ms, proxy 27,0 ms. P-88 ba camera nhỏ mở chậm hơn. Giữ ASTROCUT_CUT_SCHEDULER=0 để đối chứng. Luôn chạy qua run_all.sh cho Qt giả và CPU.
 
@@ -49,16 +43,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-P-95 theo AstroCut-Roadmap-P85-P100.md. Chỉnh bố cục Editing và kiểm vạch ngang.
+P-96 theo AstroCut-Roadmap-P85-P100.md. Điều khiển Source và Program.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
-
-P-95 theo yêu cầu người dùng ngày 20/12, cho kéo vạch ngang sát mép dưới để thu gọn cả Project và Timeline trong Graphics và Editing. Kiểm kéo ngược và lưu/mở lại. Ảnh Screenshot 2026-12-20 142235.png.
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 158 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 159 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

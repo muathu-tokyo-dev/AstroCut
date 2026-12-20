@@ -199,7 +199,7 @@ class MainWindow(QMainWindow):
         menu_btn = QToolButton()
         menu_btn.setObjectName("PanelMenu")
         menu_btn.setToolTip("Panel menu")
-        menu_btn.setIcon(theme.icon("menu", 14, "#a8a8a8"))
+        menu_btn.setIcon(theme.icon("menu", theme.PANEL_ICON, "#a8a8a8"))
         menu_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         pm = QMenu(menu_btn)
         pm.aboutToShow.connect(lambda pm=pm, d=d: self.fill_panel_menu(pm, d))
@@ -355,7 +355,7 @@ class MainWindow(QMainWindow):
         exp.clicked.connect(self.export_video)
         right.addWidget(exp)
         bl.addSpacing(home.sizeHint().width())
-        bar.setFixedHeight(36)
+        bar.setFixedHeight(theme.WORKSPACE_HEIGHT)
         bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._ws_bar = bar
 
@@ -525,6 +525,8 @@ class MainWindow(QMainWindow):
         both = bool(self.BOTTOM_LEFT.get(name) and self.BOTTOM_LEFT.get(old))
         if keep and self.dockWidgetArea(D["timeline"]) == B and not D["timeline"].isFloating():
             self._keep_bottom(keep, both)
+        key = "session/collapsed/" if session else "collapsed/"
+        self._restore_collapsed = restored and self.settings.value(key+name, False, type=bool)
         self._layout_request = (name, keep, both, restored)
         self._settle_layout.start(0)
 
@@ -538,10 +540,12 @@ class MainWindow(QMainWindow):
         if self.dockWidgetArea(tl) == Qt.DockWidgetArea.BottomDockWidgetArea:
             if keep:
                 self._keep_bottom(keep, both)
-            elif name == "Editing" and not restored:
+            elif self._restore_collapsed:
+                self.chrome.divider.collapse()
+            elif name in ("Editing", "Graphics") and not restored:
                 program = self.docks["program"]
-                available = max(2, self.height() - program.y() - 5)
-                bottom = int(available * 0.44)
+                available = max(2, self.height() - program.y() - theme.DOCK_GAP)
+                bottom = int(available * (0.44 if name == "Editing" else 0.42))
                 self.resizeDocks([program, tl], [available - bottom, bottom], Qt.Orientation.Vertical)
                 self._keep_bottom((bottom, 0), False)
         graphics = self.docks["graphics"]
@@ -595,6 +599,8 @@ class MainWindow(QMainWindow):
             return
         self.settings.setValue("customWorkspaces",[n for n in self.custom_names() if n != cur])
         self.settings.remove("layouts/"+cur)
+        self.settings.remove("collapsed/"+cur)
+        self.settings.remove("session/collapsed/"+cur)
         self.settings.remove("windowGeometry/"+cur)
         self.settings.remove("graphicWidth/"+cur)
         self.settings.remove("activeTabs/"+cur)
@@ -606,6 +612,7 @@ class MainWindow(QMainWindow):
         name = self.settings.value("workspace", "Editing")
         state = self._maximized_state if self._maximized_state is not None else self.saveState(1)
         self.settings.setValue("session/layout/" + name, state)
+        self.settings.setValue("session/collapsed/"+name, self._row_collapsed())
         self.settings.setValue("session/visible/" + name, [k for k, d in self.docks.items() if not d.isHidden()])
         self.settings.setValue("session/geometry", self.saveGeometry())
         self.settings.sync()
@@ -637,10 +644,15 @@ class MainWindow(QMainWindow):
                 dock.resize(dock.size().boundedTo(screen.size()))
                 dock.move(screen.topLeft()+QPoint(12,32))
 
+    def _row_collapsed(self):
+        row = self._bottom_row()
+        return bool(row and row[0] <= self.docks["timeline"].minimumSizeHint().height()+1)
+
     def save_layout(self):
         name = self.settings.value("workspace", "Editing")
         state = self._maximized_state if self._maximized_state is not None else self.saveState(1)
         self.settings.setValue("layouts/" + name, state)
+        self.settings.setValue("collapsed/"+name, self._row_collapsed())
         self.settings.remove("session/layout/" + name)
         if name in self.custom_names():
             self.settings.setValue("windowGeometry/"+name,self.saveGeometry())
@@ -654,6 +666,7 @@ class MainWindow(QMainWindow):
         if name not in WORKSPACES:
             return self.set_workspace("Editing",reset=True)
         self.settings.remove("layouts/" + name)
+        self.settings.remove("collapsed/"+name)
         self.set_workspace(name, reset=True)
 
     def _fill_ws_menu(self, m: QMenu):

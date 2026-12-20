@@ -7,6 +7,15 @@ import tempfile
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF
 
+# Logical pixels. Qt applies the display scale exactly once.
+WORKSPACE_HEIGHT = 36
+DOCK_GAP = 5
+FOCUS_EDGE = 2
+PANEL_ICON = 14
+TAB_OVERFLOW = 22
+TAB_PAD = 5
+PANEL_ROW = 24
+
 # ------------------------------------------------------------------ palette
 GUTTER = "#161616"       # space between panels
 PANEL = "#232323"
@@ -113,8 +122,9 @@ def _build_style() -> str:
 * {{ font-family: '{UI_FONT}'; font-size: {UI_SIZE}px; color: {TEXT}; }}
 QMainWindow {{ background: {GUTTER}; }}
 QWidget {{ background: {PANEL}; }}
-QMainWindow::separator {{ background: {GUTTER}; width: 5px; height: 5px; }}
-QMainWindow::separator:hover {{ background: #406584; }}
+QMainWindow::separator {{ background: {GUTTER}; width: {DOCK_GAP}px; height: {DOCK_GAP}px; }}
+#RowDivider {{ background: {GUTTER}; }}
+#RowDivider:hover, QMainWindow::separator:hover {{ background: #406584; }}
 QDockWidget {{ border: none; }}
 QDockWidget > QWidget {{ background: {PANEL}; border: none; }}
 QLabel {{ background: transparent; }}
@@ -123,13 +133,14 @@ QLabel {{ background: transparent; }}
 QTabBar {{ background: {PANEL}; qproperty-drawBase: 0; }}
 QMainWindow > QTabBar {{ qproperty-elideMode: ElideNone; qproperty-usesScrollButtons: true; }}
 /* the scroll arrows give way to the >> menu (PanelChrome._overflow), which sits in the room they keep */
-QMainWindow > QTabBar::scroller {{ width: 20px; }}
+QMainWindow > QTabBar::scroller {{ width: {TAB_OVERFLOW}px; }}
 QMainWindow > QTabBar QToolButton#ScrollLeftButton, QMainWindow > QTabBar QToolButton#ScrollRightButton {{ max-width: 0px; }}
 QToolButton#DockTabOverflow {{ background: {PANEL}; color: {TEXT_DIM}; border: none; font-weight: bold; }}
 QToolButton#DockTabOverflow:hover {{ color: {TEXT_BRIGHT}; background: {HOVER}; }}
 QToolButton#DockTabOverflow::menu-indicator {{ image: none; width: 0; }}
 QTabBar QToolButton {{ background: {PANEL}; border: none; padding: 0; }}
-QTabBar::tab {{ background: {PANEL}; color: {TEXT_DIM}; padding: 5px 8px 4px;
+QTabBar::tab:disabled {{ color: {DISABLED}; }}
+QTabBar::tab {{ background: {PANEL}; color: {TEXT_DIM}; padding: {TAB_PAD}px 8px 4px;
                border: none; border-bottom: 2px solid transparent; }}
 QTabBar::tab:selected {{ background: {PANEL}; color: {TEXT_BRIGHT}; border-bottom: 2px solid #d8d8d8; }}
 QTabBar::tab:hover:!selected {{ color: {TEXT_BRIGHT}; background: {HOVER}; }}

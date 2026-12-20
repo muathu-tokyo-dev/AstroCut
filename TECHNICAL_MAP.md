@@ -31,6 +31,7 @@
 
 ## 4. Hình: render, playback, hiệu ứng
 
+- **P-95** — `RowDivider` trong `PanelChrome` đổi chiều cao đồng thời bên trái, phải và dưới bằng resizeDocks vì không có central widget. Lưu trạng thái thu gọn riêng theo workspace và phiên, tránh Qt nới 32 thành 55 khi restore.
 - **P-94** — `AdaptivePlayback` theo dõi clock Program 1×. Hai cửa sổ 1 s mất ≥2 bước mỗi cửa sổ hạ một bậc, năm cửa sổ sạch nâng lại. Hủy khi gián đoạn. `ProgramMonitor.scale` giữ trần thủ công.
 - **P-93** — `ExportJob` sao chép cấu hình và dự án. `_can_retry` chỉ nhận Auto H.264/HEVC 8-bit yuv420p một lượt. `ExportQueue` lưu attempts và timings, giữ job cũ.
 - **P-92** — `p92_test` đo resize riêng ở nhánh blit, gradient, kích thước lẻ và alpha. UMat CPU chỉ nằm trong test, không dùng thay đổi mặc định cho sản phẩm.
