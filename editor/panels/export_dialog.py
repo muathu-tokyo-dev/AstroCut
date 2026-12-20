@@ -805,9 +805,11 @@ class ExportDialog(QDialog):
         s = Section("Encoding Settings")
         self.hw = QComboBox()
         encs = [e for e in fu.available_encoders() if e.startswith("h264_")]
-        if encs:              # like Premiere: hardware encoding when the computer has it
-            self.hw.addItem("Hardware Encoding", encs[0])
+        self.hw.addItem("Auto", encs[0] if encs else "")
+        for encoder in encs:
+            self.hw.addItem("Hardware Encoding (" + encoder.split("_")[-1].upper() + ")", "exact:"+encoder)
         self.hw.addItem("Software Encoding", "")
+        self.hw.setToolTip("Auto may retry a failed hardware encode once using software.")
         s.form.addRow("Performance:", self.hw)
         self.enc_section = s
         v.addWidget(s)
@@ -1040,13 +1042,17 @@ class ExportDialog(QDialog):
         video = fmt in es.VIDEO_FORMATS and self.video.isChecked()
         sound = fmt in es.AUDIO_ONLY or (fmt != "gif" and self.audio.isChecked())
         hw = self.hw.currentData() if fmt in es.BITRATE_FORMATS else ""
+        auto = self.hw.currentText() == "Auto" and fmt in es.BITRATE_FORMATS
+        hw = (hw or "").removeprefix("exact:")
         if hw and fmt == "mp4_hevc":
             hw = hw.replace("h264", "hevc")
+            if auto and hw not in fu.available_encoders():
+                hw = ""
         mode = self.rate_mode.currentData()
         if hw and mode == "vbr2":
             mode = "vbr1"
         review = video and self.use_proxies.isChecked()
-        st = {"use_proxies": review,
+        st = {"use_proxies": review, "encoder_mode": "auto" if auto else "explicit",
               "preview_file": self.preview_file if not review and self.use_previews.isChecked() and self.use_previews.isEnabled() else "",
               "out": self.out_path, "format": fmt, "size": self._size(), "fps": self._fps(), "range": self._range(),
               "crf": 19, "preset": "medium", "hw": hw or "", "video": video, "audio": sound,
@@ -1090,7 +1096,7 @@ class ExportDialog(QDialog):
     # ------------------------------------------------------------------ presets
     def preset_values(self, with_effects: bool = True) -> dict:
         st = self.collect()
-        keys = ("rate", "profile", "level", "keyint", "abitrate", "arate", "channels", "bits", "prores", "hw",
+        keys = ("rate", "profile", "level", "keyint", "abitrate", "arate", "channels", "bits", "prores", "hw", "encoder_mode",
                 "captions", "scaling", "mrq", "interp")
         vals = {k: st[k] for k in keys if k in st}
         vals["size"] = None if self.size_match.isChecked() else list(st["size"])
@@ -1176,6 +1182,16 @@ class ExportDialog(QDialog):
                                ("scaling", self.scaling), ("interp", self.interp), ("hw", self.hw)):
                 if key in vals:
                     i = combo.findData(vals[key])
+                    if key == "hw":
+                        if vals.get("encoder_mode") == "auto":
+                            i = 0
+                        elif vals[key]:
+                            i = combo.findData("exact:"+str(vals[key]).replace("hevc_", "h264_"))
+                            if i < 0:
+                                combo.addItem("Hardware Encoding (Unavailable)", "exact:"+str(vals[key]))
+                                i = combo.count()-1
+                        else:
+                            i = combo.findText("Software Encoding")
                     if i >= 0:
                         combo.setCurrentIndex(i)
             if "mrq" in vals:
@@ -1606,6 +1622,8 @@ class ExportDialog(QDialog):
             enc = ""
             if fmt in es.BITRATE_FORMATS:
                 enc = ", Hardware Encoding" if st["hw"] else ", Software Encoding"
+                if st.get("encoder_mode") == "auto":
+                    enc += " (Auto)"
             shown = (min(W, 640), int(H * min(W, 640) / max(1, W))) if fmt == "gif" else (W, H)
             out.append(f"{shown[0]}x{shown[1]} ({ratio}), {_rate_text(15 if fmt == 'gif' else fps)} fps, {fields}{enc}, "
                        f"{clk.show(dur, duration=True)}")

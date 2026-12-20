@@ -116,15 +116,21 @@ class FramePlan:
         return out
 
 
+class EncoderFailure(RuntimeError):
+    """Only failures at the encoder boundary qualify for a software retry."""
+
+
 class ExportJob(QThread):
     progress = pyqtSignal(float, str)
     done = pyqtSignal(bool, str)
 
     def __init__(self, project_dict: dict, settings: dict):
         super().__init__()
-        self.pd = project_dict
+        self.pd = deepcopy(project_dict)
         self.preview_report = ""
-        self.st = settings
+        self.st = deepcopy(settings)
+        self.attempts = []
+        self.timings = {}
         self.cancelled = False
 
     def cancel(self):
@@ -140,8 +146,9 @@ class ExportJob(QThread):
         return o
 
     def run(self):
-        st = self.st
-        pr = Project.from_dict(self.pd)
+        st = deepcopy(self.st)
+        pr = Project.from_dict(deepcopy(self.pd))
+        started = time.monotonic()
         work = tempfiles.make("export")
         final = st["out"]
         fmt = st["format"]
@@ -179,6 +186,7 @@ class ExportJob(QThread):
                     raise RuntimeError("Audio mix error:\n" + r.stderr.decode("utf-8", "ignore")[-800:])
                 if self.cancelled:
                     raise InterruptedError()
+            self.timings["prepare"] = time.monotonic()-started
             opts = self._opts(st, video)
             if not video:
                 self.progress.emit(0.5, "Encoding audio…")
@@ -189,7 +197,37 @@ class ExportJob(QThread):
             else:
                 if not legacy and captions != "burn":
                     es.hide_captions(pr)
-                self._encode(pr, st, fmt, a, b, wav, tmp, work, opts)
+                for attempt in range(2):
+                    if self.cancelled:
+                        raise InterruptedError()
+                    active = dict(st, hw="") if attempt else st
+                    backend = active.get("hw") or {"mp4_h264":"libx264", "mp4_hevc":"libx265",
+                                                   "mov_prores":"prores_ks"}.get(fmt, fmt)
+                    row = dict(backend=backend, status="failed", previews=0, seconds=0.)
+                    self.attempts.append(row)
+                    before = time.monotonic()
+                    try:
+                        self._encode(pr, active, fmt, a, b, wav, tmp, work, deepcopy(opts))
+                        row["status"] = "encoded"
+                        break
+                    except (EncoderFailure, BrokenPipeError) as ex:
+                        if self.cancelled:
+                            row["status"] = "cancelled"
+                            raise InterruptedError() from ex
+                        if not active.get("hw"):
+                            raise
+                        if not self._can_retry(active):
+                            raise EncoderFailure(f"{backend} failed. Retry or choose Software Encoding.\n{ex}") from ex
+                        self.progress.emit(0., f"{backend} failed. Retrying from the start in software…")
+                        es.discard(tmp)
+                        tmp = es.temp_output(final)
+                        pairs[0] = (tmp, final)
+                    except InterruptedError:
+                        row["status"] = "cancelled"
+                        raise
+                    finally:
+                        row["seconds"] = time.monotonic()-before
+            finish_start = time.monotonic()
             for path, items in sidecars:
                 temp = es.temp_output(path)
                 pairs.append((temp, path))
@@ -198,6 +236,7 @@ class ExportJob(QThread):
             if self.cancelled:
                 raise InterruptedError()
             dests = es.finalize(pairs, bool(st.get("replace")), srt=store.sidecar(st))
+            self.timings.update(finalize=time.monotonic()-finish_start, total=time.monotonic()-started)
             if self.preview_report:
                 self.progress.emit(1., self.preview_report)
             self.done.emit(True, dests[0])
@@ -210,6 +249,20 @@ class ExportJob(QThread):
         finally:
             es.discard(*(p for p, _ in pairs))          # never the destination: it is only touched by finalize
             tempfiles.remove(work)
+
+    @staticmethod
+    def _can_retry(st):
+        codec = {"mp4_h264": "h264_", "mp4_hevc": "hevc_"}.get(st["format"])
+        return (st.get("encoder_mode") == "auto" and codec and st.get("hw") in fu.HW_ENCODERS
+                and st["hw"].startswith(codec) and st.get("bit_depth", 8) == 8
+                and st.get("pix_fmt", "yuv420p") == "yuv420p"
+                and (not st.get("rate") or st["rate"][0] != "vbr2"))
+
+    def encoder_summary(self):
+        if not self.attempts:
+            return ""
+        return " · " + " → ".join(f"{r['backend']} ({r['status']}, {r['seconds']:.2f}s, "
+                                   f"{r['previews']} previews)" for r in self.attempts)
 
     def _encode(self, pr, st, fmt, a, b, wav, tmp, work, opts):
         W, H = st["size"]
@@ -293,12 +346,16 @@ class ExportJob(QThread):
             if code != 0:
                 with open(err_path, "rb") as f:
                     err = f.read().decode("utf-8", "ignore")
-                raise RuntimeError("FFmpeg error:\n" + err[-1000:])
+                if any(reason in err.lower() for reason in ("no space left", "permission denied", "disk full")):
+                    raise RuntimeError("Output error:\n" + err[-1000:])
+                raise EncoderFailure("FFmpeg error:\n" + err[-1000:])
         if "-c:v" in cmd:
             from datetime import datetime, timezone
             fu.last_video_encoder = (cmd[cmd.index("-c:v")+1], datetime.now(timezone.utc).isoformat(timespec="seconds"))
         if plan.cache:
             self.preview_report = plan.cache.summary()
+            if self.attempts:
+                self.attempts[-1]["previews"] = plan.cache.used
 
 
 QC_COLORS = {"Pass": "#70cf97", "Warn": "#ffc361", "Fail": "#ff8585"}
@@ -665,7 +722,7 @@ class ExportQueue(QScrollArea):
         job.retire("Requeued",save=False)
         self.add(project,settings,verified=scanned)
 
-    def add(self, project: Project, settings: dict, finished_out: str = "", *, restored=None, verified=None):
+    def add(self, project: Project, settings: dict, finished_out: str = "", *, restored=None, verified=None, completed=None):
         """Queue an export. finished_out: an export already written (the dialog's Export button): the row
         only shows it and runs Quality Check."""
         settings=deepcopy(settings)
@@ -708,6 +765,13 @@ class ExportQueue(QScrollArea):
         rl.addWidget(qc)
         self.v.insertWidget(self.v.count() - 1, row)
         job = ExportJob(deepcopy(project.to_dict()), settings)
+        if completed is not None:
+            job.attempts = deepcopy(completed.attempts)
+            job.timings = dict(completed.timings)
+            job.preview_report = completed.preview_report
+        elif restored:
+            job.attempts = restored.get("attempts", [])
+            job.timings = restored.get("timings", {})
         job.state = "Waiting"
         job.stamp = None
         job.report_rows = []
@@ -762,7 +826,7 @@ class ExportQueue(QScrollArea):
                 qc.path = os.path.abspath(msg)
                 qc.settings["out"] = qc.path
                 bar.setValue(1000)
-                info.setText("✔ Done" + info_note + (" · " + job.preview_report if job.preview_report else ""))
+                info.setText("✔ Done" + info_note + job.encoder_summary() + (" · " + job.preview_report if job.preview_report else ""))
                 qc.show()
                 job.stamp=store.version(msg)
                 self.exported.emit(dict(settings))
@@ -802,7 +866,7 @@ class ExportQueue(QScrollArea):
             cancel.setEnabled(False)
             job.state=restored["state"]
             tools.setVisible(job.state in ("Waiting","Interrupted","Failed"))
-            info.setText(job.state)
+            info.setText(job.state + job.encoder_summary())
             if job.state=="Done":
                 job.stamp=restored.get("stamp")
                 bar.setValue(1000)

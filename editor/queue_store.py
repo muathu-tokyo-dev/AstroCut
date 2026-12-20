@@ -29,6 +29,7 @@ def snapshot(job):
     return dict(project=job.pd, settings={k:v for k,v in job.st.items() if k!="replace"},
                 state=job.state, stamp=job.stamp, report=job.report_rows, sources=job.sources,
                 verify_runs=getattr(job, "verify_runs", []), job_id=getattr(job, "job_id", None),
+                attempts=getattr(job, "attempts", []), timings=getattr(job, "timings", {}),
                 quick_versions=getattr(job, "quick_versions", None))
 
 
@@ -55,6 +56,11 @@ def load(path, rejected=None):
 
 def restore_entry(entry,version):
     st=entry["settings"]
+    for row in entry.get("attempts", []):
+        if (not isinstance(row["backend"], str) or row["status"] not in ("failed","encoded","cancelled")
+                or not isinstance(row.get("seconds", 0), (float, int)) or not isinstance(row["previews"], int)):
+            raise ValueError("Invalid encoder record")
+        row.setdefault("seconds", 0.)
     if version==1:
         entry["sources"]=None
     if entry.get("sources") is not None and not isinstance(entry["sources"],dict):

@@ -3510,7 +3510,7 @@ class MainWindow(QMainWindow):
         job = ExportJob(project.to_dict(), settings)
         ok, msg = EncodingDialog(job, project.seq_name, self).run()
         if ok:
-            self.queue.add(project, settings, finished_out=msg)
+            self.queue.add(project, settings, finished_out=msg, completed=job)
             self.statusBar().showMessage(f"Export complete: {os.path.basename(msg)}", 6000)
         elif msg == "Cancelled":
             self.statusBar().showMessage("Export cancelled", 5000)
