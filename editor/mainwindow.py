@@ -3291,10 +3291,13 @@ class MainWindow(QMainWindow):
             self.timeline_panel.sync_scroll()
         adaptive = self.program.adaptive
         if adaptive.enabled:
+            previous = adaptive.level, adaptive.reason
             if self.shuttle == 1. and not self.trim.review:
                 adaptive.sample(self.clock.elapsed()/1000., int(t * pr.clock.fps + 1e-6))
             else:
                 adaptive.reset(self.program.quality.currentIndex(), "Shuttle or loop")
+            if previous != (adaptive.level, adaptive.reason):
+                self.program.update_quality_tip()
         if abs(self.shuttle) == 1.0:           # real time: frames skipped between two ticks were dropped
             self.program.dropped.frame(int(t * pr.clock.fps + 1e-6), 1 if self.shuttle > 0 else -1)
         else:
@@ -3328,6 +3331,7 @@ class MainWindow(QMainWindow):
         self.renderer.stop_streams()
         self.program.set_playing(False)
         self.program.adaptive.reset(self.program.quality.currentIndex())
+        self.program.update_quality_tip()
         self.meter.reset()
         self.mixer.master.reset()
         self.mixer.playback_stopped()

@@ -31,6 +31,7 @@
 
 ## 4. Hình: render, playback, hiệu ứng
 
+- **P-96** — `Transport.arrange` chọn theo độ ưu tiên rồi mới đặt theo thứ tự người dùng. `ProgramMonitor.update_quality_tip` phản ánh mức hiệu lực. Zoom có trong menu khi thiếu chỗ.
 - **P-95** — `RowDivider` trong `PanelChrome` đổi chiều cao đồng thời bên trái, phải và dưới bằng resizeDocks vì không có central widget. Lưu trạng thái thu gọn riêng theo workspace và phiên, tránh Qt nới 32 thành 55 khi restore.
 - **P-94** — `AdaptivePlayback` theo dõi clock Program 1×. Hai cửa sổ 1 s mất ≥2 bước mỗi cửa sổ hạ một bậc, năm cửa sổ sạch nâng lại. Hủy khi gián đoạn. `ProgramMonitor.scale` giữ trần thủ công.
 - **P-93** — `ExportJob` sao chép cấu hình và dự án. `_can_retry` chỉ nhận Auto H.264/HEVC 8-bit yuv420p một lượt. `ExportQueue` lưu attempts và timings, giữ job cũ.

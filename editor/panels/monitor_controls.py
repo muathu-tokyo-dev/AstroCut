@@ -270,34 +270,43 @@ class Transport(QWidget):
         width = self.width()
         self.plus.setGeometry(width - 29, 3, 26, 28)
         self.more.setGeometry(width - 56, 3, 26, 28)
-        positions = {}
-        x = 0
-        prev = None
-        for key in self.order:
-            if prev is not None and self.groups[prev] != self.groups[key]:
-                x += 8
-            positions[key] = x
-            x += self.buttons[key].width() + 1
-            prev = key
-        overflow = x > width - 34
+        def place(keys):
+            positions = {}
+            x, prev = 0, None
+            for key in self.order:
+                if key not in keys:
+                    continue
+                if prev is not None and self.groups[prev] != self.groups[key]:
+                    x += 8
+                positions[key] = x
+                x += self.buttons[key].width()+1
+                prev = key
+            return positions, x
+
+        positions, used = place(self.buttons)
+        overflow = used > width-34
         self.more.setVisible(overflow)
-        start = max(3, min((width-x)//2, width-31-x))
-        self.hidden_keys = []
+        if overflow:
+            # Select by importance, then lay out in the user's original order.
+            positions, used = {}, 0
+            for key in dict.fromkeys(["play", "step_back", "step_fwd", "in", "out", *self.order]):
+                if key in self.order:
+                    trial, length = place(set(positions) | {key})
+                    if length <= width-60:
+                        positions, used = trial, length
+        start = max(3, min((width-used)//2, width-(57 if overflow else 31)-used))
+        self.hidden_keys = [key for key in self.order if key not in positions]
         for key, btn in self.buttons.items():
             btn.setVisible(key in positions)
-        for key, pos in positions.items():
-            btn = self.buttons[key]
-            if overflow and start + pos + btn.width() > width - 57:
-                self.hidden_keys.append(key)
-                btn.hide()
-            else:
-                btn.move(start + pos, 2)
+            if key in positions:
+                btn.move(start+positions[key], 2)
 
     def overflow(self):
         menu = QMenu(self)
         for k in self.hidden_keys:
             b = self.buttons[k]
             a = menu.addAction(b.icon(), b.toolTip(), b.click)
+            a.setEnabled(b.isEnabled())
             a.setCheckable(b.isCheckable())
             a.setChecked(b.isChecked())
         menu.exec(self.more.mapToGlobal(self.more.rect().bottomLeft()))

@@ -107,6 +107,15 @@ def _zoom_combo(view) -> QComboBox:
     return cb
 
 
+def _compact_zoom(monitor, menu):
+    if monitor.zoom.isHidden():
+        zoom = menu.addMenu("Zoom Level")
+        for i in range(monitor.zoom.count()):
+            a = zoom.addAction(monitor.zoom.itemText(i), lambda i=i: monitor.zoom.setCurrentIndex(i))
+            a.setCheckable(True)
+            a.setChecked(i == monitor.zoom.currentIndex())
+
+
 class FrameView(QWidget):
     """Khung hiển thị hình, giữ đúng tỉ lệ khung. zoom 0 = Fit, otherwise a factor of the frame size."""
 
@@ -412,9 +421,15 @@ class SourceMonitor(QWidget):
         self.btn_play = btns["play"]
         v.addWidget(self.transport)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.dur.setVisible(self.width() >= 452 + (0 if self.stream.isHidden() else 102))
+        self.zoom.setVisible(self.width() >= 338 + (0 if self.stream.isHidden() else 102))
+
     def _fill_settings(self):
         m = self.settings_menu
         m.clear()
+        _compact_zoom(self, m)
         a = m.addAction("Safe Margins", self.btn_safe.click)
         a.setCheckable(True)
         a.setChecked(self.btn_safe.isChecked())
@@ -1621,6 +1636,8 @@ class ProgramMonitor(QWidget):
         self.adaptive = AdaptivePlayback()
         self.adaptive.reset(self.quality.currentIndex())
         self.quality.currentIndexChanged.connect(self.adaptive.reset)
+        self.quality.currentIndexChanged.connect(self.update_quality_tip)
+        self.update_quality_tip()
         self.dropped = DroppedFrames("program")
         self.proxy = QToolButton()
         self.proxy.setObjectName("Toggle")
@@ -1715,6 +1732,13 @@ class ProgramMonitor(QWidget):
         self.ctl.renderer.clear()          # reopen the decoders the new way
         self.ctl.request_render()
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # These options also live in Settings. Keep timecode and wrench visible.
+        for control, limit in ((self.dur, 580), (self.proxy, 472), (self.mc, 416),
+                               (self.quality, 360), (self.zoom, 268)):
+            control.setVisible(self.width() >= limit)
+
     def _fill_settings(self):
         """The wrench menu: playback resolution and the monitor's view options."""
         m = self.settings_menu
@@ -1725,6 +1749,7 @@ class ProgramMonitor(QWidget):
                 a = res.addAction(combo.itemText(i), lambda i=i, c=combo: c.setCurrentIndex(i))
                 a.setCheckable(True)
                 a.setChecked(i == combo.currentIndex())
+        _compact_zoom(self, m)
         auto = m.addAction("Adaptive Playback")
         auto.setCheckable(True)
         auto.setChecked(self.adaptive.enabled)
@@ -1832,6 +1857,14 @@ class ProgramMonitor(QWidget):
     def set_adaptive(self, enabled):
         self.adaptive.enabled = enabled
         self.adaptive.reset(self.quality.currentIndex())
+        self.update_quality_tip()
+
+    def update_quality_tip(self):
+        label = "Adaptive Playback" if self.adaptive.enabled else "Playback Resolution"
+        tip = f"{label} · {self.quality_status()}"
+        self.quality.setToolTip(tip)
+        if hasattr(self, "wrench"):
+            self.wrench.setToolTip("Settings · " + tip)
 
     def quality_status(self):
         return f"Effective playback: {RESOLUTIONS[self.adaptive.level]} · {self.adaptive.reason}"
