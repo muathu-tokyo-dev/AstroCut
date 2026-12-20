@@ -14,7 +14,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (20/12/2026)
 
-**P-158–159** — Quá hạn giải mã 60 fps từng đưa 8 ảnh cũ vào Program ở lượt 3B. Tăng đệm có giới hạn, giữ ưu tiên thường cho FFmpeg, đồng hồ ns, vẽ Program đồng bộ và đếm lần trễ. Qua 26 bài chọn lọc và 178/178 hồi quy. Đo lại bốn cặp trước khi kết luận.
+**P-158–160** — P-157 từng vẽ 8 ảnh trễ. Sau sửa, bốn cặp d46ba72 → 1678b7d đúng 9.600/9.600 mã, gap p95 tối đa 19,53 ms. Tua ấm giảm 35,7–72,0%. CPU chưa giảm 10% mọi nhóm, tua nguội master chậm hơn trong một lượt lịch sử. Qua 26 bài và 178/178 hồi quy.
 
 **P-144–157** — Giảm vẽ Timeline và sao chép ảnh Program. Phát 1× từ 50 fps có thể giữ decoder qua điểm cắt liên tục. Tua ấm dùng lại raster và khung đúng từ worker rảnh. Qua 8 bài OpenCV, 23 bài tích hợp và 178/178 hồi quy, REG_SAME. P-93 một lần lệch video giải mã, không tái hiện sau 5 lần và toàn bộ.
 
