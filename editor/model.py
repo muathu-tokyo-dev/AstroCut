@@ -687,6 +687,7 @@ class Clip:
     unrendered: dict = field(default_factory=dict)
     track_matte: dict = field(default_factory=dict)
     sync_origin: float | None = None
+    angle_name: str = ""
 
     @property
     def end(self) -> float:

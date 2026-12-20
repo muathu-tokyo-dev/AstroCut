@@ -980,6 +980,8 @@ class MainWindow(QMainWindow):
         act(m, "Ungroup", s.ungroup_selected, "Ctrl+Shift+G")
         act(m, "Nest…", self.nest)
         act(m, "Un-nest", lambda: s.unnest())
+        from . import flatten
+        act(m, "Flatten Multi-Camera…", lambda: flatten.command(self))
         act(m, "Make Subsequence", lambda: s.make_subsequence(), "Shift+U")
         m.addSeparator()
         act(m, "Remove Attributes…", self.remove_attributes_dialog)

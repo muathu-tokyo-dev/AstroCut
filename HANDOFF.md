@@ -12,19 +12,15 @@ Codex và Claude Code dùng [RTK](.claude/skills/rtk/SKILL.md) xuyên suốt. Gi
 
 Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp mỗi phiên) — đọc ở đó, không chép lại đây. Quy trình phiên/compact/bàn giao: skill `/astrocut-workflow`. FFmpeg 9.1 (winget), `ffmpeg_utils._find` tự tìm.
 
-## 3. Trạng thái (19/12/2026)
+## 3. Trạng thái (20/12/2026)
 
-**P-76** (`p76_test`). Huy hiệu lệch frame, Move và Slip Into Sync. 140/140 REG_SAME.
+**P-77** (`p77_test`). Flatten Multi-Camera trên bản sao. 141/141, REG_SAME, FAILED SCRIPTS: 0. k6_test đạt khi chạy lại.
 
-**P-75** (`p75_test`). Timeline đánh dấu lặp và Join Through Edits. 139/139 REG_SAME.
+**P-76** Move và Slip Into Sync.
 
-**P-73–P-74** CFR có Restore. Use Proxies xuất bản duyệt với audio gốc.
+**P-69–P-75** Duplicate giữ matte và transcript, lưu nguyên tử, queue kiểm SHA-256, PTS, CFR, proxy, Join Through Edits.
 
-**P-69–P-72** Duplicate giữ matte và transcript. Save nguyên tử, queue kiểm SHA-256, đo PTS.
-
-**P-65–P-68** Shuttle, Protect, queue khôi phục. QC 8 MP4, 25 mốc trùng cùng máy.
-
-**P-63–P-64** Track Matte Key theo ID, transcript giữ sửa tay khi trim/ripple rõ nguồn.
+**P-63–P-68** Matte theo ID, transcript giữ sửa tay, shuttle, Protect, queue khôi phục. QC 8 MP4 cùng máy.
 
 **P-60–P-62** Phím tắt theo panel, Scene Edit Detection chạy nền, nhóm Graphic và Alt chọn con.
 
@@ -57,14 +53,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi đã xong đến P-76. Tiếp P-77. Nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P69-P84.md.
+Hàng đợi đã xong đến P-77. P-78 xem caption_cues, ExportDialog, ExportJob và export_srt trước khi tách track theo ID. Nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P69-P84.md.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 140 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 141 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới
