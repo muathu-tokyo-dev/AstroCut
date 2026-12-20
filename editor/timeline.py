@@ -292,6 +292,10 @@ class TimelineCanvas(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.DefaultContextMenu)
+        self.show_duplicates = self.show_through = False
+        self.duplicate_bars,self.through_edges = {},{}
+        session.changed.connect(self.refresh_intervals)
+        session.projectReset.connect(self.refresh_intervals)
         session.projectReset.connect(self.update_height)
         session.structureChanged.connect(self.update_height)
         for sig in (session.changed, session.toolChanged):
@@ -1251,6 +1255,13 @@ class TimelineCanvas(QWidget):
             p.fillRect(QRectF(x0, area.y() + row * (rh + 1), max(1.0, x1 - x0 - 1), rh), col)
         p.restore()
 
+    def refresh_intervals(self):
+        if self.show_duplicates or self.show_through:
+            from .through import index
+            self.duplicate_bars,self.through_edges=index(self.pr)
+        else:
+            self.duplicate_bars,self.through_edges={},{}
+
     def _paint_clip(self, p: QPainter, c: Clip, tr: Track, ty, h, selected: bool):
         r = self.clip_rect(c, ty, h)
         if r.right() < HEADER_W or r.left() > self.width():
@@ -1416,6 +1427,11 @@ class TimelineCanvas(QWidget):
         p.setPen(QPen(QColor(255, 255, 255), 1.4) if selected else QPen(QColor(0, 0, 0, 150), 1))
         p.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        if self.show_duplicates:
+            for lo,hi,_,_ in self.duplicate_bars.get(c.id,()):
+                p.fillRect(QRectF(self.x_of(lo),r.bottom()-4,max(1,(hi-lo)*self.pps),3),QColor("#9734d9"))
+        if self.show_through and c.id in self.through_edges:
+            p.fillRect(QRectF(r.left()-3,r.center().y()-2,7,4),QColor("#52f4e8"))
         he = self._hover_edge
         if he is not None and he[0] == c.id and self._drag is None:     # trim handle under the mouse: a bracket
             col_h = QColor(theme.ACCENT_2)
@@ -1771,6 +1787,16 @@ class TimelineCanvas(QWidget):
                     tip += "<br>" + mk["comment"].replace("\n", "<br>")
                 QToolTip.showText(e.globalPos(), tip + "<br><i>Double-click to edit • right-click for color</i>", self)
                 return True
+            if self.show_duplicates or self.show_through:
+                c,r,_=self.clip_at(pos)
+                if c and self.show_through and c.id in self.through_edges and pos.x()<r.left()+6:
+                    QToolTip.showText(e.globalPos(),"Through Edit · Join requires scanned CFR and matching edits.",self)
+                    return True
+                if c and self.show_duplicates:
+                    for lo,hi,a,b in self.duplicate_bars.get(c.id,()):
+                        if lo<=self.t_of(pos.x())<hi:
+                            QToolTip.showText(e.globalPos(),f"Duplicate source frames {a}–{b-1} · Right-click to navigate",self)
+                            return True
             QToolTip.hideText()
             e.ignore()
             return True
@@ -2516,6 +2542,20 @@ class TimelineCanvas(QWidget):
             m.addSeparator()
         # Premiere's clip menu order: edit, enable / link / nest, label, speed, audio, video options, media, info
         media = c.kind in ("video", "audio", "image") and c.path in self.pr.media
+        from . import through
+        if self.show_duplicates:
+            target=through.other(self.pr,c,self.t_of(pos.x()))
+            if target:
+                m.addAction("Go to Duplicate Frame", lambda: (self.s.select([target[0].id]),self.s.set_playhead(target[1])))
+        if c.kind in ("video","audio"):
+            pair=next(((a,c) for a in self.pr.clips if through.continuous(a,c)),None)
+            if not pair:
+                pair=next(((c,b) for b in self.pr.clips if through.continuous(c,b)),None)
+            if pair:
+                left,right=pair
+                action=m.addAction("Join Through Edits",lambda: through.join(self.s,left.id,right.id))
+                action.setEnabled(bool(through.plan(self.s,left,right)))
+                action.setToolTip("Scan Frame Timing in Properties first. Only matching 1× CFR edits can be joined.")
         m.addAction("Cut (Ctrl+X)", self.s.cut_selection)
         m.addAction("Copy (Ctrl+C)", self.s.copy_selection)
         m.addAction("Paste Attributes (Ctrl+Alt+V)", self.s.paste_attributes)
@@ -3298,6 +3338,15 @@ class TimelinePanel(QWidget):
         m = QMenu(self)
         m.addAction("Start Time…", self.start_time)
         m.addSeparator()
+        for name,attr in (("Show Duplicate Frame Markers","show_duplicates"),("Show Through Edits","show_through")):
+            item=m.addAction(name)
+            item.setCheckable(True)
+            item.setChecked(getattr(self.canvas,attr))
+            def toggle(value,key=attr):
+                setattr(self.canvas,key,value)
+                self.canvas.refresh_intervals()
+                self.canvas.update()
+            item.toggled.connect(toggle)
         a = m.addAction("Show Video Thumbnails")
         a.setCheckable(True)
         a.setChecked(self.canvas.assets.show_thumbs)

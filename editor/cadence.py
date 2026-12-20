@@ -35,6 +35,10 @@ def stamp(path):
     return (os.path.abspath(path), stat.st_size, stat.st_mtime_ns, stat.st_ino)
 
 
+def constant(path):
+    return _cache.get(stamp(path),"").startswith("Constant")
+
+
 def scan(path,worker):
     try:
         if worker.cancelled:
