@@ -14,9 +14,11 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (20/12/2026)
 
+**P-118–120** — Đối chứng b84bd3a với 4ac93b5. Bốn cặp AB, BA, AB, BA. Tua đúng 1.920/1.920 đích mỗi bên. Bản mới Play trả về 9.28 ms, có hình chuyển động đúng đầu sau 51.71 ms ở mẫu A. Proxy ấm Full -36.18%, 1/2 -8.98%. Master Full nguội -0.17% theo cặp. Kiểm thử chức năng P-119 hoàn tất trước khi đo bản đã chốt. Đã xác minh lại hai panel, nguồn cũ, 2 bản xuất, 168/168 script và REG_SAME. Gói riêng AstroCut-Transfer-P120 lưu dữ liệu ngoài repo.
+
 **P-101–117** — Tua và phát. Source và Program giữ một reader trong worker khi kéo. Program có thể dùng lại ảnh dừng đơn giản và dùng reader tuần tự trong lúc FFmpeg khởi động. Danh sách Project dùng lại nhãn timecode theo đồng hồ bất biến. Đã qua 17/17 chọn lọc, 10/10 sau sửa và 168/168 hồi quy, REG_SAME, FAILED SCRIPTS bằng 0. Phần cứng thật vẫn chờ.
 
-**P-100** — Đạt luồng tổng hợp, master và review đúng 240/240 mã khung và góc. Bốn cặp P-85 so với P-100 không chứng minh cải thiện seek nguội Full (+2,43%). Phát 1× không bỏ bước, khởi động tăng 9,36 → 105,11 ms. 164/164, REG_SAME.
+**P-100** — Mốc đối chứng trước tối ưu. Giữ gói và dữ liệu P-85.
 
 **P-96–99** — Monitor hẹp, chỉ mục Timeline, lọc Project, Effect Controls và Export vừa màn hình thấp.
 
@@ -24,7 +26,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 **P-90–94** Tách chẩn đoán ba backend, dự phòng decode CPU. Auto xuất lại từ đầu nếu tương thích. Adaptive Playback tắt mặc định. Đã kiểm CPU, lỗi giả, chưa thử GPU thật.
 
-**P-85–89** Đo hình, worker kéo, LRU 256 MiB, preroll và đồng bộ PCM. P-85 gốc p95 Full 344,7 ms, proxy 27,0 ms. P-88 ba camera nhỏ mở chậm hơn. Giữ ASTROCUT_CUT_SCHEDULER=0 để đối chứng. Luôn chạy qua run_all.sh cho Qt giả và CPU.
+**P-85–89** — Đo mã hình, LRU 256 MiB, preroll, đồng bộ PCM. Giữ ASTROCUT_CUT_SCHEDULER=0 để đối chứng. Luôn dùng run_all.sh.
 
 **Đến P-84** Đã chốt roadmap phần mềm cũ. Đối chiếu bằng chứng trong gói AstroCut-Transfer-P84-P100 và mục tương ứng trong TECHNICAL_MAP.
 
@@ -41,7 +43,7 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-P-118–120 đo lại bốn cặp đối chứng với P-100, chốt số liệu và gói riêng tư. Đo Play trả về và thời gian tới hình đúng đầu tiên riêng.
+Đã chốt P-101–120. Ưu tiên lần tới là chi phí giải mã từ khung khóa khi tua xa GOP dài. Xem CvReader.frame_at và p101_test trước. Kiểm trên máy và thiết bị thật khi được phép.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 

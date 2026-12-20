@@ -31,6 +31,7 @@
 
 ## 4. Hình: render, playback, hiệu ứng
 
+- **P-118–120** — p85_test có chế độ dùng tệp dài cố định. Thời gian từ trước play() đến khi trả về, đến paint đúng đầu và đến paint đúng đầu có target > 0 là ba đại lượng khác nhau. Kiểm tra ảnh và bit proxy, không chỉ dựa vào số bước bị bỏ. Tách lượt nguội xóa reader khỏi lượt ấm lặp đích. Đối chiếu bằng trung vị tỷ lệ từng cặp và lưu cả hai thứ tự.
 - **P-116–117** — `_catalog_time` giữ tối đa 1.024 nhãn theo FrameClock bất biến, giây và cờ duration. List đông bỏ tạo bản sao dữ liệu thẻ khi Icon và Freeform đã được hoãn. Không cache sự tồn tại của media ở đây. Đỉnh RAM FFmpeg ở P-117 thuộc từng tiến trình giải mã riêng.
 - **P-111–115** — `Renderer._ready_reader` chỉ nối hình cho lớp đơn phát 1× có reader tuần tự khớp đúng tệp, tốc độ, khung và vị trí kế. Trúng cache khi lùi có thể không tuần tự. Loại trên 1440p theo diện tích và lệch fps khi thăm dò. Cờ rate_mismatch là dấu hiệu nghi ngờ, không chứng minh CFR. `_bridge_frame` chuyển sang pipe khi hàng đợi tới đúng đích hoặc hết 0,5 s. Không áp dụng cho export. Tick bỏ timer dựng trùng do set_playhead. Không đổi clock âm thanh.
 - **P-108–110** — `Renderer.repeat_preview` mượn ảnh Program và bản sao scope trong đúng một lần dựng hình dừng. Vẫn xét lại lớp, đường dẫn, hiệu ứng và đọc reader. Chỉ dùng lại nếu ảnh gốc cùng đối tượng qua weakref, cacheKey và kích thước khớp, một lớp video phủ kín không chỉnh màu. Mảng image_view không sở hữu QImage, phải giữ ảnh sống đến hết phép đọc.
