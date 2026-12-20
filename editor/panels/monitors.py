@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMenu, QSizePolicy,
                              QStyle)
 
 from .. import theme
-from .monitor_controls import DroppedFrames, Scrubber, Timecode, Transport, range_duration
+from .monitor_controls import AdaptivePlayback, DroppedFrames, Scrubber, Timecode, Transport, range_duration
 from .guides import AddGuideDialog, Guides
 from ..recent import settings
 from ..model import MediaInfo
@@ -1618,6 +1618,9 @@ class ProgramMonitor(QWidget):
         self.paused_quality.setCurrentIndex(min(len(RESOLUTIONS) - 1, st.value("program/pausedRes", 0, type=int)))
         self.quality.currentIndexChanged.connect(lambda i: settings().setValue("program/playbackRes", i))
         self.paused_quality.currentIndexChanged.connect(lambda i: settings().setValue("program/pausedRes", i))
+        self.adaptive = AdaptivePlayback()
+        self.adaptive.reset(self.quality.currentIndex())
+        self.quality.currentIndexChanged.connect(self.adaptive.reset)
         self.dropped = DroppedFrames("program")
         self.proxy = QToolButton()
         self.proxy.setObjectName("Toggle")
@@ -1722,6 +1725,11 @@ class ProgramMonitor(QWidget):
                 a = res.addAction(combo.itemText(i), lambda i=i, c=combo: c.setCurrentIndex(i))
                 a.setCheckable(True)
                 a.setChecked(i == combo.currentIndex())
+        auto = m.addAction("Adaptive Playback")
+        auto.setCheckable(True)
+        auto.setChecked(self.adaptive.enabled)
+        auto.toggled.connect(self.set_adaptive)
+        m.addAction(self.quality_status()).setEnabled(False)
         m.addSeparator()
         a = m.addAction("Show Dropped Frame Indicator", lambda: self.dropped.set_enabled(not self.dropped.enabled()))
         a.setCheckable(True)
@@ -1818,8 +1826,15 @@ class ProgramMonitor(QWidget):
 
     def scale(self, playing: bool = True) -> float:
         """Playback Resolution while playing, Paused Resolution when stopped."""
-        combo = self.quality if playing else self.paused_quality
-        return 1.0 / (2 ** combo.currentIndex())
+        level = self.adaptive.level if playing else self.paused_quality.currentIndex()
+        return 1.0 / (2 ** level)
+
+    def set_adaptive(self, enabled):
+        self.adaptive.enabled = enabled
+        self.adaptive.reset(self.quality.currentIndex())
+
+    def quality_status(self):
+        return f"Effective playback: {RESOLUTIONS[self.adaptive.level]} · {self.adaptive.reason}"
 
     def add_guide(self, values=None):
         """Add Guide… (``values`` = (orientation, position px) skips the dialog)."""

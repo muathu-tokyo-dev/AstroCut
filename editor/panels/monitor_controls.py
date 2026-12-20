@@ -337,6 +337,49 @@ class Transport(QWidget):
         dlg.deleteLater()
 
 
+class AdaptivePlayback:
+    """Session-local quality. Measure forward real-time playback only."""
+
+    def __init__(self):
+        self.enabled = False
+        self.reset(0)
+
+    def reset(self, ceiling, reason="Manual setting"):
+        self.level = self.ceiling = ceiling
+        self.reason = reason
+        self.start = self.last = self.index = None
+        self.busy = self.stable = self.skipped = 0
+
+    def sample(self, now, index):
+        if not self.enabled:
+            return
+        if self.last is not None and (now < self.last or now-self.last > .5 or index < self.index):
+            self.reset(self.ceiling, "Discontinuous clock")
+        if self.start is None:
+            self.start = now
+            self.first = index
+        else:
+            self.skipped += max(0, index-self.index-1)
+        self.last, self.index = now, index
+        if now-self.start < 1.:
+            return
+        if index == self.first:
+            self.reset(self.ceiling, "No frame progress")
+            return
+        self.first = index
+        self.busy = self.busy+1 if self.skipped >= 2 else 0
+        self.stable = self.stable+1 if self.skipped == 0 else 0
+        if self.busy >= 2:
+            self.level = min(3, self.level+1)
+            self.reason = "Dropped frames for two seconds"
+            self.busy = 0
+        elif self.stable >= 5:
+            self.level = max(self.ceiling, self.level-1)
+            self.reason = "Stable for five seconds"
+            self.stable = 0
+        self.start, self.skipped = now, 0
+
+
 class DroppedFrames(QToolButton):
     """Premiere's dropped frame indicator: a small light under the monitor, green while playback keeps up, yellow
     once frames were skipped; the tooltip gives the count. It starts again with each playback (or a click)."""

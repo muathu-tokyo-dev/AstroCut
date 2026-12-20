@@ -31,6 +31,7 @@
 
 ## 4. Hình: render, playback, hiệu ứng
 
+- **P-94** — `AdaptivePlayback` theo dõi clock Program 1×. Hai cửa sổ 1 s mất ≥2 bước mỗi cửa sổ hạ một bậc, năm cửa sổ sạch nâng lại. Hủy khi gián đoạn. `ProgramMonitor.scale` giữ trần thủ công.
 - **P-93** — `ExportJob` sao chép cấu hình và dự án. `_can_retry` chỉ nhận Auto H.264/HEVC 8-bit yuv420p một lượt. `ExportQueue` lưu attempts và timings, giữ job cũ.
 - **P-92** — `p92_test` đo resize riêng ở nhánh blit, gradient, kích thước lẻ và alpha. UMat CPU chỉ nằm trong test, không dùng thay đổi mặc định cho sản phẩm.
 - **P-91** — `StreamReader._take` chờ theo deadline. Luồng đọc báo mã thoát lỗi, pipe, thiếu byte hoặc hết sớm. Khóa cấu hình theo file, fps, raster, cờ và FFmpeg trong reader. Không tự chuyển giữa file xuất. OpenCV giữ H.264 CPU, đổi file làm mất hiệu lực ghi nhớ lỗi.

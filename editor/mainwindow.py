@@ -3190,6 +3190,7 @@ class MainWindow(QMainWindow):
             self.player.pause()
 
     def _begin(self, with_audio, pending=False):
+        self.program.adaptive.reset(self.program.quality.currentIndex())
         self.audio_sync.reset()
         if self.shuttle > 0:
             # GPU decode-ahead streams: start them now and let the clock start when their first frames are in
@@ -3275,6 +3276,12 @@ class MainWindow(QMainWindow):
         if tl.x_of(t) > tl.width() - 40:
             tl.offset = t - 0.05 * tl.visible_seconds()
             self.timeline_panel.sync_scroll()
+        adaptive = self.program.adaptive
+        if adaptive.enabled:
+            if self.shuttle == 1. and not self.trim.review:
+                adaptive.sample(self.clock.elapsed()/1000., int(t * pr.clock.fps + 1e-6))
+            else:
+                adaptive.reset(self.program.quality.currentIndex(), "Shuttle or loop")
         if abs(self.shuttle) == 1.0:           # real time: frames skipped between two ticks were dropped
             self.program.dropped.frame(int(t * pr.clock.fps + 1e-6), 1 if self.shuttle > 0 else -1)
         else:
@@ -3307,6 +3314,7 @@ class MainWindow(QMainWindow):
         self.renderer.streaming = False
         self.renderer.stop_streams()
         self.program.set_playing(False)
+        self.program.adaptive.reset(self.program.quality.currentIndex())
         self.meter.reset()
         self.mixer.master.reset()
         self.mixer.playback_stopped()
