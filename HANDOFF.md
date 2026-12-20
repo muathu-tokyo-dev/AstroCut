@@ -14,13 +14,13 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (20/12/2026)
 
-**P-144–157** — Giảm vẽ Timeline và sao chép ảnh Program. Phát 1× từ 50 fps có thể giữ decoder qua điểm cắt liên tục. Tua ấm dùng lại raster và khung đúng từ worker rảnh. Qua 8 bài OpenCV, 23 bài tích hợp và 178/178 hồi quy, REG_SAME. P-93 một lần lệch video giải mã, không tái hiện sau 5 lần và toàn bộ. Tiếp P-158 đối chứng với d46ba72.
+**P-158–159** — Quá hạn giải mã 60 fps từng đưa 8 ảnh cũ vào Program ở lượt 3B. Tăng đệm có giới hạn, giữ ưu tiên thường cho FFmpeg, đồng hồ ns, vẽ Program đồng bộ và đếm lần trễ. Qua 26 bài chọn lọc và 178/178 hồi quy. Đo lại bốn cặp trước khi kết luận.
+
+**P-144–157** — Giảm vẽ Timeline và sao chép ảnh Program. Phát 1× từ 50 fps có thể giữ decoder qua điểm cắt liên tục. Tua ấm dùng lại raster và khung đúng từ worker rảnh. Qua 8 bài OpenCV, 23 bài tích hợp và 178/178 hồi quy, REG_SAME. P-93 một lần lệch video giải mã, không tái hiện sau 5 lần và toàn bộ.
 
 **P-141, P-143** — Thanh zoom hết chiều ngang dưới header, chọn chỉ viền xanh. Kéo tab đến cạnh để chia hai Timeline. Thả clip sang bên kia để sao chép, Ctrl để chèn. Đổi tên trong Project hoặc Sequence. Hàng dưới thu còn 32 px.
 
 **P-142** — Phát 1× bám mốc khung hình. Thử CPU 1080p60 có tiếng, nguồn và proxy có mã riêng, đầu và sau tua. Giữ kiểm tra riêng trên thiết bị thật.
-
-**P-138–140** — Bốn cặp AB/BA từ 98151a5 đến 8e5af08, mỗi bên đúng 1.920 đích. p95 nguội master giảm 27,10% Full và 22,37% 1/2. Tua lặp master chậm thêm 0,72–1,10 ms. Playback 30 fps ở B thiếu một mã trong 7.200, không vẽ sai.
 
 **P-121–137** — Tua H.264 bằng PyAV cho AVC phù hợp, lỗi quay lại OpenCV. ASTROCUT_AVC_SEEK=0 tắt ở reader mới. Program nhận reader từ worker. 172/172 hồi quy và REG_SAME.
 

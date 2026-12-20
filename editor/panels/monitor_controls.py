@@ -418,6 +418,10 @@ class DroppedFrames(QToolButton):
         self.last = None
         self._show()
 
+    def missed(self):
+        self.count += 1
+        self._show()
+
     def frame(self, index: int, direction: int = 1):
         """A playback tick showing frame ``index``: frames jumped over since the last tick are dropped ones."""
         if self.last is not None:

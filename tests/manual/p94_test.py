@@ -70,6 +70,9 @@ for mode in (False, True):
     clock = w.clock
 
     class Schedule:
+        def nsecsElapsed(self):
+            return self.elapsed() * 1_000_000
+
         def elapsed(self):
             return round(n*1000/30)
 

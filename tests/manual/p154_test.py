@@ -122,6 +122,37 @@ for scale in (.72, 47., 1200.):
     assert np.array_equal(*samples), scale
 print("PASS dirty region matches full wave at three scales")
 (out/"memory.json").write_text(json.dumps(stats, indent=2))
+# A late 60 Hz decoder must not publish an older raster as a new frame.
+from editor.playback import ahead_limit, AHEAD
+assert ahead_limit(30, 960*540*3) == AHEAD
+assert ahead_limit(60, 960*540*3) == 16
+assert ahead_limit(60, 1920*1080*3) == AHEAD
+with patch.object(canvas, "update") as update:
+    canvas.pps = 1.
+    canvas._ph_t = .1
+    canvas._on_playhead(.2)
+    assert not update.called
+    canvas._on_playhead(1.2)
+    assert update.call_count == 1
+pr.fps = 60
+w.playing = True
+w.shuttle = 1.
+prior = w.program.view.image
+previous = w.last_frame
+assert prior is not None
+w.program.dropped.reset()
+r.stream_events = [dict(late=True, failure="")]
+fresh = QImage(640, 360, QImage.Format.Format_RGB32)
+fresh.fill(0)
+with patch.object(w.previews, "read", return_value=None), patch.object(
+        r, "render", return_value=(fresh, image_view(fresh))):
+    w.render_program()
+    assert w.program.view.image is prior and w.last_frame is previous and w.program.dropped.count == 1
+    r.stream_events[0]["late"] = False
+    w.render_program()
+    assert w.program.view.image is fresh and w.program.dropped.count == 1
+w.playing = r.streaming = False
+print("PASS bounded queues, subpixel motion, stale presentation and recovery")
 w.s.dirty = False
 w.close()
 print("FAILS: 0")

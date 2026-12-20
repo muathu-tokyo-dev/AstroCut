@@ -1020,11 +1020,10 @@ class Renderer:
                 vs, ve = visible_span(project, c, finders[c.track_id](c))
             if vs <= t < ve:
                 running.add(c.id)
-                if reuse:
-                    candidates.append(c)
+                candidates.append(c)
             elif t < vs <= until:
                 upcoming.append((vs, c))
-        for c in candidates:
+        for c in candidates if reuse else ():
             prev = ends.get((c.track_id, c.start))
             if prev and prev.id not in running and self._continue_stream(project, prev, c):
                 self.streams[c.id] = self.streams.pop(prev.id)
@@ -1032,8 +1031,12 @@ class Renderer:
         # Reserve the active layers first. Speculative readers have a separate
         # upper bound so a rapid series of edits cannot spawn dozens of FFmpegs.
         remaining = max(0, min(128 << 20, self.budget.limit - self.budget.total))
-        reserve = (playback.AHEAD+1)*3*self.stream_w*round(self.stream_w*9/16)
-        remaining = max(0, remaining-len(running)*reserve)
+        for c in candidates:
+            m = project.media.get(c.path)
+            if m:
+                w, h = playback.out_size(m.width, m.height, self.stream_w)
+                size = w*h*3
+                remaining = max(0, remaining-size*(playback.ahead_limit(m.fps or 30, size)+1))
         wanted = {}
         for start, c in sorted(upcoming, key=lambda item: item[0]):
             prev = ends.get((c.track_id, c.start))
@@ -1043,7 +1046,8 @@ class Renderer:
             if not m or m.offline or media_missing(c.path):
                 continue
             width, height = playback.out_size(m.width, m.height, self.stream_w)
-            size = width*height*3*(playback.AHEAD+1)
+            size = width*height*3
+            size *= playback.ahead_limit(m.fps or 30, size)+1
             if size > remaining or len(wanted) >= max(1, 5-len(running)):
                 break
             remaining -= size
@@ -1110,7 +1114,7 @@ class Renderer:
         # Hand off when its queue includes the requested frame, not before.
         with stream.cond:
             target = idx - round(stream.t0*r.fps)
-            # A long seek can take longer than the entire six-frame queue.
+            # A long seek can take longer than the entire decode queue.
             # Release stale entries so the producer can catch the playhead.
             if stream.frames and stream.frames[-1][0] < target and not stream.eof:
                 stream.frames.clear()
@@ -1631,10 +1635,15 @@ class Renderer:
                                            failure=s.failure, fallback=s.fallback))
             out[c.id] = _Fixed(frame)
             return
+        # A stale result would block subsequent deadlines and stamp old pixels
+        # with a new timecode. Limit the wait after the stream has started.
+        if self.cut_scheduler and project.clock.fps >= 50 and s.delivered and 50 <= s.fps <= 60.1 and not s.eof:
+            wait = min(wait, .75 / s.fps)
         frame = s.frame_at(st, wait)
         missing = frame is None or s.missing
         self.stream_events.append(dict(clip=c.id, time=st, queued=s.ahead(), first=s.first_latency,
                                        waited=s.waited, allowed=wait, missing=missing, eof=s.eof,
+                                        late=missing and s.delivered and not s.eof and not s.failure,
                                        failure=s.failure, fallback=s.fallback))
         if missing:
             self.stream_misses += 1

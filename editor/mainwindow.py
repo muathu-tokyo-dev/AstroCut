@@ -2939,7 +2939,13 @@ class MainWindow(QMainWindow):
         finally:
             self.renderer.repeat_preview = None
             self.renderer.seek_frames = {}
-        if self.renderer.streaming:
+        if self.renderer.streaming and cached is None:
+            # Keep the previous presentation intact when a running decoder
+            # missed the deadline. Never publish a mixed-time composite.
+            if self.shuttle == 1. and 50 <= pr.clock.fps <= 60.1 and any(
+                    event.get("late") for event in self.renderer.stream_events):
+                self.program.dropped.missed()
+                return
             for event in self.renderer.stream_events:
                 if event["failure"]:
                     failed = pr.clip(event["clip"])
@@ -2968,7 +2974,11 @@ class MainWindow(QMainWindow):
                     self.renderer.render(pr, t, W, H)    # restore hit boxes for the current frame
                 except Exception:
                     view.ref_image = None
-        view.update()
+        if self.playing and self.shuttle == 1. and 50 <= pr.clock.fps <= 60.1 and view.isVisible():
+            # Deliver Program before another timer can overwrite its image.
+            view.repaint()
+        else:
+            view.update()
         if fs is not None and fs.isVisible():
             fs.update()
         if arr is not self.last_frame:
@@ -3265,7 +3275,7 @@ class MainWindow(QMainWindow):
         self.play_timer.start(delay)
 
     def _now(self):
-        return max(0.0, self.play_t0 + self.clock.elapsed() / 1000.0 * self.shuttle)
+        return max(0.0, self.play_t0 + self.clock.nsecsElapsed() / 1e9 * self.shuttle)
 
     def _align_audio(self, t):
         heard, mode = None, "silent"

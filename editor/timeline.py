@@ -903,11 +903,17 @@ class TimelineCanvas(QWidget):
         """Only the strips under the old and the new playhead are repainted (a full repaint of a long
         timeline costs tens of ms, and the playhead moves every frame while playing)."""
         H = self.height()
-        for tt in (self._ph_t, t):
-            if tt is not None:
-                x = int(self.x_of(tt))
-                self.update(QRect(x - 9, 0, 19, H))
+        old = math.floor(self.x_of(self._ph_t)) if self._ph_t is not None else None
+        x = math.floor(self.x_of(t))
         self._ph_t = t
+        if old == x:
+            return
+        if old is not None and abs(old - x) < 19:
+            self.update(QRect(min(old, x) - 9, 0, 19 + abs(old - x), H))
+        else:
+            if old is not None:
+                self.update(QRect(old - 9, 0, 19, H))
+            self.update(QRect(x - 9, 0, 19, H))
 
     # ------------------------------------------------ vẽ
     def paintEvent(self, e):

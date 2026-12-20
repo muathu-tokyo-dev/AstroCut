@@ -114,6 +114,13 @@ def out_size(w: int, h: int, max_w: int) -> tuple[int, int]:
     return max_w, max(2, int(h * max_w / w))
 
 
+def ahead_limit(fps, size):
+    """Cover a short scheduling stall at 50/60 Hz, bounded by 24 MiB per queue."""
+    if 50 <= fps <= 60.1:
+        return max(AHEAD, min(16, (24 << 20) // max(1, size)))
+    return AHEAD
+
+
 class StreamReader:
     """Sequential decoder for playback (see the module doc). ``frame_at(t, wait)`` returns the frame at
     source time t, or None while the decoder is still starting (the caller shows another reader's frame)."""
@@ -123,6 +130,7 @@ class StreamReader:
         self.fps = fps if fps and fps > 1 else 30.0
         self.w, self.h = out_size(w, h, max_w)
         self.size = self.w * self.h * 3
+        self.capacity = ahead_limit(self.fps, self.size)
         self.cond = threading.Condition()
         self.frames: deque = deque()            # (index, frame) decoded and not yet shown
         self.t0 = 0.0                           # source time of frame index 0 of the running decoder
@@ -175,11 +183,9 @@ class StreamReader:
         cmd = [fu.FFMPEG, "-v", "error", "-nostdin", *hw, *threads, "-ss", f"{int(self.t0*1_000_000)/1_000_000:.6f}", "-i", self.path,
                "-an", "-sn", "-dn", "-vf", f"scale={self.w}:{self.h}:flags=bilinear", "-pix_fmt", "bgr24",
                "-f", "rawvideo", "-"]
-        # On Windows an AVC long-GOP seek can compete with both the GUI
-        # and the already-running bridge decoder. Yield CPU to those threads.
+        # Keep normal priority throughout playback so a busy system cannot
+        # starve the decoder once the short startup bridge is gone.
         flags = fu.NO_WINDOW
-        if os.name == "nt" and threads:
-            flags |= subprocess.BELOW_NORMAL_PRIORITY_CLASS
         try:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                                     creationflags=flags, bufsize=self.size * 2)
@@ -214,7 +220,7 @@ class StreamReader:
                 break
             frame = np.frombuffer(buf, np.uint8).reshape(self.h, self.w, 3)
             with self.cond:
-                while len(self.frames) >= AHEAD and self.gen == gen:
+                while len(self.frames) >= self.capacity and self.gen == gen:
                     self.cond.wait(0.2)
                 if self.gen != gen:
                     return
