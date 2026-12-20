@@ -52,6 +52,15 @@ def asdict(obj) -> dict:
     names = _FIELD_NAMES.get(type(obj))
     if names is None:
         names = _FIELD_NAMES[type(obj)] = tuple(f.name for f in fields(obj))
+    # Fast path for ordinary Clip/Track instances. Preserve field order and exclude
+    # transient attributes even on objects reconstructed from older snapshots.
+    values = getattr(obj, "__dict__", None)
+    if values is not None and tuple(values) == names:
+        data = values.copy()
+        for name, value in values.items():
+            if type(value) not in _ATOMS:
+                data[name] = _plain(value)
+        return data
     return {n: _plain(getattr(obj, n)) for n in names}
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".flv", ".wmv", ".mts", ".ts", ".3gp", ".mxf"}

@@ -508,12 +508,15 @@ class Session(QObject):
                 if data.get(patch) in tracks:
                     data[patch] = tracks[data[patch]]
             # Local effect IDs must still match fx keyframes and mixer automation.
-            groups, links = {}, {}
+            groups, links, clip_ids = {}, {}, {}
             for clip in data.get("clips", []):
                 if clip.get("track_id") not in tracks:
                     return []
-                clip["id"] = new_id()
+                clip_ids[clip["id"]] = clip["id"] = new_id()
                 clip["track_id"] = tracks[clip["track_id"]]
+                matte = clip.get("track_matte") or {}
+                if matte.get("track") in tracks:
+                    matte["track"] = tracks[matte["track"]]
                 if clip.get("follow_track"):
                     clip["follow_track"] = tracks.get(clip["follow_track"], "")
                 for field, mapping in (("group_id", groups), ("link_id", links)):
@@ -522,6 +525,15 @@ class Session(QObject):
                         if old not in mapping:
                             mapping[old] = new_id()
                         clip[field] = mapping[old]
+            # Translate the stored snapshot, not current content: a stale edit must stay stale.
+            signature = data.get("transcript_source", {}).get("signature", [])
+            if signature and all(isinstance(row, dict) for row in signature):
+                for row in signature:
+                    if row.get("track") in tracks:
+                        row["track"] = tracks[row["track"]]
+                    if row.get("id") in clip_ids:
+                        row["id"] = clip_ids[row["id"]]
+                signature.sort(key=lambda row: (row.get("start",0), row.get("id","")))
             if "camera_layout" in meta:
                 layout = meta["camera_layout"]
                 meta = {**meta, "camera_layout": {
@@ -1616,6 +1628,14 @@ class Session(QObject):
         if not items:
             self.message.emit("Paste: the destination tracks are locked", 3000)
             return
+        for d, tr in items:
+            matte = d.get("track_matte") or {}
+            if matte and (tr == "missing" or tr.id != d["track_id"] or
+                          not pr.track(matte.get("track")) or
+                          any(x["track_id"] == matte["track"] and dest.get(x["track_id"]) != pr.track(matte["track"])
+                              for x in self.clipboard)):
+                self.message.emit("Paste on the original tracks or remove Track Matte Key first.", 5000)
+                return
         dur = max(d["start"] + d["duration"] for d, _ in items)
         if insert:
             self.ripple_insert_space(t, dur, {tr.id for _, tr in items if tr != "missing"})
@@ -2098,6 +2118,12 @@ class Session(QObject):
         t1 = max(c.end for c in clips)
         used = {c.track_id for c in clips}
         ids = {c.id for c in clips}
+        for c in pr.clips:
+            matte = c.track_matte.get("track")
+            if matte and (c.id in ids or matte in used):
+                if c.id not in ids or matte not in used or any(x.id not in ids for x in pr.clips_on(matte)):
+                    self.message.emit("Nest the keyed clips and their entire matte track together.",5000)
+                    return None
         tracks = [asdict(t) for t in pr.tracks if t.id in used]
         # One source track can keep its processing on the parent. For several,
         # preserve every child strip and route the mix to a clean parent track.
@@ -2150,6 +2176,9 @@ class Session(QObject):
             self.message.emit("Set the nested clip's speed to 100% (no Time Remapping) before un-nesting.", 5000)
             return []
         sub = pr.nest_project(nest)
+        if not sub or nest.track_matte or any(c.track_matte for c in sub.clips):
+            self.message.emit("Check the nested sequence and remove Track Matte Key before unnesting.",5000)
+            return []
         a, b = nest.in_point, nest.in_point + nest.duration
         shift = nest.start - a
         pr.clips = [c for c in pr.clips if c.id != nest.id and not (
