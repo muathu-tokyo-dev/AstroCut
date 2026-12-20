@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import os
 import subprocess
+import uuid
 import time
 
 import numpy as np
@@ -15,6 +16,7 @@ from PyQt6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QApplication, QHeader
 
 from .. import export_settings as es
 from .. import queue_store as store
+from ..output_verify import FullCheck, versions
 from copy import deepcopy
 from PyQt6.QtWidgets import QMessageBox
 from .. import ffmpeg_utils as fu
@@ -365,8 +367,10 @@ class QCControls(QWidget):
         self.path = os.path.abspath(settings["out"])
         self.settings["out"] = self.path
         self.worker = self.dialog = None
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        container = QVBoxLayout(self)
+        container.setContentsMargins(0, 0, 0, 0)
+        layout = QHBoxLayout()
+        container.addLayout(layout)
         self.report = QPushButton()
         self.report.setToolTip("View Export Quality Report")
         self.report.clicked.connect(self.show_report)
@@ -381,6 +385,72 @@ class QCControls(QWidget):
         folder = QPushButton("Open Folder")
         folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(self.path))))
         layout.addWidget(folder)
+        self.full = QPushButton("Verify Full Output")
+        self.full.clicked.connect(self.verify)
+        self.history = QPushButton("QC History")
+        self.history.clicked.connect(self.show_history)
+        self.history.setEnabled(False)
+        more = QHBoxLayout()
+        more.addWidget(self.full)
+        more.addWidget(self.history)
+        more.addStretch()
+        container.addLayout(more)
+        from PyQt6.QtCore import QTimer
+        self.watch = QTimer(self)
+        self.watch.setInterval(1500)
+        self.watch.timeout.connect(self.invalidate)
+
+    def invalidate(self):
+        if self.job.quick_versions and self.job.quick_versions != versions(self.settings):
+            self.report.hide()
+            self.job.report_rows = []
+            self.job.quick_versions = None
+            self.note.setText("Output changed. Run QC again.")
+            if self.dialog:
+                self.dialog.close()
+            self.watch.stop()
+
+    def show_history(self):
+        from .verification import VerificationHistory
+        dialog = VerificationHistory(self.job, self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def verify(self):
+        if self.worker:
+            if isinstance(self.worker, FullCheck):
+                self.worker.cancel()
+                if self.worker in self.queue.pending:
+                    self.queue.pending.remove(self.worker)
+                    self.finish_full([])
+            return
+        job = self.job
+        baseline = next((r["files"] for r in reversed(job.verify_runs) if r["status"] == "Pass"), None)
+        self.worker = FullCheck(self.settings, job.pd, job.job_id, baseline)
+        job.verify_runs.append(deepcopy(self.worker.report))  # interruption leaves Incomplete
+        self.queue.persist()
+        self.run_button.setEnabled(False)
+        self.full.setText("Cancel Verification")
+        self.note.setText("Verification queued")
+        self.worker.progress.connect(self.note.setText)
+        self.worker.completed.connect(self.finish_full)
+        self.queue.enqueue(self.worker)
+
+    def finish_full(self, rows):
+        result = self.worker.report
+        self.job.verify_runs[-1] = result
+        if result["status"] == "Fail":
+            self.job.report_rows = []
+            self.report.hide()
+            self.watch.stop()
+        self.worker = None
+        self.full.setText("Verify Full Output")
+        self.history.setEnabled(True)
+        self.run_button.setEnabled(True)
+        self.invalidate()
+        self.note.setText("Verification recorded · See QC History" if result["status"] == "Pass"
+                          else "Verification · " + result["status"])
+        self.queue.persist()
 
     def toggle(self):
         if self.worker:
@@ -396,6 +466,9 @@ class QCControls(QWidget):
             self.dialog.close()
             self.dialog = None
         self.report.hide()
+        self.full.setEnabled(False)
+        self.watch.stop()
+        self.job.quick_versions = versions(self.settings)
         self.note.setText("QC queued")
         self.run_button.setText("Stop QC")
         self.job.state = "Checking"
@@ -408,7 +481,8 @@ class QCControls(QWidget):
         self.queue.enqueue(self.worker, automatic)
 
     def complete(self, rows):
-        valid = self.job.stamp == store.version(self.path)
+        self.full.setEnabled(True)
+        valid = self.job.stamp == store.version(self.path) and self.job.quick_versions == versions(self.settings)
         if not valid:
             rows = []
         self.job.state = "Done"
@@ -420,14 +494,15 @@ class QCControls(QWidget):
         self.run_button.setText("Recheck" if rows else "Run QC")
         if rows:
             self.result = max((r[3] for r in rows), key=("Pass", "Warn", "Fail").index)
-            label = QC_LABELS[self.result]
+            self.watch.start()
+            label = QC_LABELS[self.result] + " · Quick"
             self.report.setText(label)
             self.report.setStyleSheet(f"color:{QC_COLORS[self.result]}")
             self.report.show()
             self.queue.status.emit(f"{label}: {os.path.basename(self.path)}")
 
     def show_report(self):
-        if store.version(self.path) != self.job.stamp:
+        if store.version(self.path) != self.job.stamp or self.job.quick_versions != versions(self.settings):
             self.report.hide()
             self.note.setText("Output changed. Run QC again.")
             return
@@ -636,6 +711,10 @@ class ExportQueue(QScrollArea):
         job.sources = restored.get("sources") if restored else verified
         job.row,job.info,job.qc = row,info,qc
         qc.job = job
+        job.job_id = (restored or {}).get("job_id") or uuid.uuid4().hex
+        job.verify_runs = (restored or {}).get("verify_runs", [])
+        job.quick_versions = (restored or {}).get("quick_versions")
+        qc.history.setEnabled(bool(job.verify_runs))
         tools = QWidget()
         actions = QHBoxLayout(tools)
         actions.setContentsMargins(0,0,0,0)
@@ -724,9 +803,11 @@ class ExportQueue(QScrollArea):
             if job.state=="Done":
                 job.stamp=restored.get("stamp")
                 bar.setValue(1000)
+                qc.show()
                 if job.stamp and store.version(qc.path)==job.stamp:
-                    qc.show()
-                    if restored.get("report"):
+                    if job.quick_versions is None and not store.sidecar(settings):
+                        job.quick_versions = [job.stamp]
+                    if restored.get("report") and job.quick_versions == versions(settings):
                         qc.complete(restored["report"])
                 else:
                     info.setText("Done · Output changed or missing")

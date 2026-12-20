@@ -27,7 +27,9 @@ def version(path):
 
 def snapshot(job):
     return dict(project=job.pd, settings={k:v for k,v in job.st.items() if k!="replace"},
-                state=job.state, stamp=job.stamp, report=job.report_rows, sources=job.sources)
+                state=job.state, stamp=job.stamp, report=job.report_rows, sources=job.sources,
+                verify_runs=getattr(job, "verify_runs", []), job_id=getattr(job, "job_id", None),
+                quick_versions=getattr(job, "quick_versions", None))
 
 
 def save(path,jobs):
@@ -59,6 +61,12 @@ def restore_entry(entry,version):
         raise ValueError("Invalid dependencies")
     if any(len(row)!=4 or row[3] not in ("Pass","Warn","Fail") for row in entry.get("report",[])):
         raise ValueError("Invalid QC")
+    for report in entry.get("verify_runs", []):
+        if (report["status"] not in ("Pass", "Fail", "Incomplete") or
+                not all(isinstance(report[k], str) for k in ("run", "utc")) or
+                any(len(row) != 4 or not all(isinstance(x, str) for x in row) for row in report["rows"]) or
+                any(not {"name", "sha256", "version"} <= f.keys() for f in report["files"])):
+            raise ValueError("Invalid full verification record")
     sidecar(st)
     st.pop("replace",None)
     st.pop("preview_file",None)
