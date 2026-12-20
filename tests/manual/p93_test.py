@@ -117,7 +117,11 @@ for case in ("before", "partial", "explicit", "cancel", "legacy", "incompatible"
     if case == "before":
         first = video, pcm, captures[-1]
     else:
-        assert first == (video, pcm, captures[-1])
+        assert first[2] == captures[-1], (case, "raster", [i for i, item in enumerate(captures[-1])
+                                                          if item != first[2][i]])
+        assert first[1] == pcm, (case, "PCM")
+        assert first[0] == video, (case, "decoded video", hashlib.sha256(first[0]).hexdigest(),
+                                   hashlib.sha256(video).hexdigest())
     qc = FullCheck(job.st, job.pd, case)
     qc.run()
     assert qc.report["status"] == "Pass", qc.report

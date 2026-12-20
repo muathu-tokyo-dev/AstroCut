@@ -775,6 +775,63 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
     return True, m
 
 
+class _ScopeImage:
+    """Keep an implicitly shared Qt buffer alive for NumPy, even after the
+    monitor replaces its image. NumPy holds this owner as ndarray.base.
+    A writer on the Qt side detaches from our private QImage handle.
+    """
+    def __init__(self, image):
+        self.image = QImage(image)
+        self.__array_interface__ = {
+            "version": 3, "typestr": "|u1", "shape": (image.height(), image.width(), 4),
+            "strides": (image.bytesPerLine(), 4, 1), "data": (int(self.image.constBits()), True),
+        }
+
+
+def scope_pixels(image, pixels):
+    """Only borrow a known, fully painted RGB32 Qt allocation."""
+    if (image.format() == QImage.Format.Format_RGB32
+            and pixels.shape == (image.height(), image.width(), 4)
+            and pixels.dtype == np.uint8 and pixels.strides == (image.bytesPerLine(), 4, 1)
+            and pixels.ctypes.data == int(image.constBits())):
+        return np.asarray(_ScopeImage(image))
+    return pixels.copy()
+
+
+class _PreviewRaster:
+    def __init__(self, raw, image):
+        self.source = weakref.ref(raw)
+        self.image = QImage(image)
+        self.nbytes = image.sizeInBytes()
+
+
+class _PreviewFrames:
+    """Short return seeks only. Charge each raster to the decode LRU.
+    No strong references to source frames or decoders.
+    """
+    CACHE = 12
+
+    def __init__(self, budget):
+        self.budget = budget
+        self.cache = OrderedDict()
+        self.owner = budget.register(self)
+
+    def clear(self):
+        with self.budget.lock:
+            self.budget.release(self.owner)
+            self.cache.clear()
+
+    def remember(self, raw, image):
+        if image.sizeInBytes() <= min(4 << 20, self.budget.limit // self.CACHE):
+            key = id(raw), image.width(), image.height()
+            self.budget.put(self, key, _PreviewRaster(raw, image))
+
+    def recall(self, raw, width, height):
+        hit = self.budget.get(self, (id(raw), width, height))
+        if hit is not None and hit.source() is raw:
+            return QImage(hit.image)
+
+
 class Renderer:
     def __init__(self, export: bool = False, budget=None):
         self.budget = budget or frame_budget.shared
@@ -807,7 +864,8 @@ class Renderer:
         self.stream_wait = 0.04          # s to wait for a stream's frame before showing its previous one
         self.streams: dict = {}          # clip id -> playback.StreamReader
         self.stream_hits = 0             # frames served by streams / by the seeking readers (playback)
-        self.repeat_preview = None  # borrowed (monitor image, independent scope pixels) during one render
+        self.repeat_preview = None  # borrowed (monitor image, scope pixels) during one render
+        self._preview_frames = _PreviewFrames(self.budget)
         self.stream_misses = 0
 
     def clear(self):
@@ -819,6 +877,7 @@ class Renderer:
         self._nests.clear()
         self.images.clear()
         self.lumetri_images.clear()
+        self._preview_frames.clear()
 
     # ------------------------------------------------ nguồn hình
     def _reader(self, project: Project, clip: Clip, slot: int = 0):
@@ -913,6 +972,22 @@ class Renderer:
             self.streams[clip.id] = s
         return s
 
+    def _continue_stream(self, project, previous, clip):
+        """A razor cut in the same 1x source need not open a second FFmpeg.
+        Keep independent streams for any transition, retime or discontinuity.
+        """
+        if (previous is None or previous.path != clip.path or previous.trans_out or clip.trans_in
+                or previous.end != clip.start or previous.speed != 1. or clip.speed != 1.
+                or previous.remap != 1. or clip.remap != 1. or clip.id in self.streams
+                or abs(previous.in_point + previous.duration - clip.in_point) > 1e-9):
+            return False
+        stream = self.streams.get(previous.id)
+        m = project.media.get(clip.path)
+        return bool(stream and stream.proc is not None and not stream.failure and not stream.eof
+                    and stream.path == self._stream_path(project, clip) and m and not m.offline
+                    and not m.native_fps and stream.fps == m.fps
+                    and not (m.video_format.get("rate_mismatch") or m.video_format.get("vfr")))
+
     def _prepare_cuts(self, project, t, horizon, speed):
         if speed <= 0 or project.settings.get("sdr709"):
             self.stop_streams()
@@ -921,17 +996,39 @@ class Renderer:
             self.stop_streams()
         self.cut_time = t
         running, upcoming = set(), []
+        # Only incoming transitions can extend the visible spans. Most
+        # clips are outside the playback window and need no neighbor lookup.
+        margin = max((c.trans_in.get("dur", 0.) for c in project.clips if c.trans_in), default=0.)
+        until = t + horizon * speed
+        finders, ends = {}, {}
+        candidates = []
+        reuse = speed == 1. and project.clock.fps >= 50
         for c in project.clips:
             if c.kind != "video" or not c.enabled or not playback.streamable(c):
+                continue
+            if reuse and c.id in self.streams:
+                ends[c.track_id, c.end] = c
+            if c.start > until + margin or c.end + margin <= t:
                 continue
             tr = project.track(c.track_id)
             if tr is not None and tr.hidden:
                 continue
-            vs, ve = visible_span(project, c)
+            vs, ve = c.start, c.end
+            if margin:
+                if c.track_id not in finders:
+                    finders[c.track_id] = project.neighbor_finder(c.track_id)
+                vs, ve = visible_span(project, c, finders[c.track_id](c))
             if vs <= t < ve:
                 running.add(c.id)
-            elif t < vs <= t + horizon * speed:
+                if reuse:
+                    candidates.append(c)
+            elif t < vs <= until:
                 upcoming.append((vs, c))
+        for c in candidates:
+            prev = ends.get((c.track_id, c.start))
+            if prev and prev.id not in running and self._continue_stream(project, prev, c):
+                self.streams[c.id] = self.streams.pop(prev.id)
+                ends[c.track_id, c.end] = c
         # Reserve the active layers first. Speculative readers have a separate
         # upper bound so a rapid series of edits cannot spawn dozens of FFmpegs.
         remaining = max(0, min(128 << 20, self.budget.limit - self.budget.total))
@@ -939,6 +1036,9 @@ class Renderer:
         remaining = max(0, remaining-len(running)*reserve)
         wanted = {}
         for start, c in sorted(upcoming, key=lambda item: item[0]):
+            prev = ends.get((c.track_id, c.start))
+            if prev and prev.id in running and self._continue_stream(project, prev, c):
+                continue
             m = project.media.get(c.path)
             if not m or m.offline or media_missing(c.path):
                 continue
@@ -1090,7 +1190,7 @@ class Renderer:
     def cache_stats(self):
         # Nested sequences render recursively through these same readers.
         return dict(readers=len(self.readers), nests=len(self._nests),
-                    **self.budget.snapshot(list(self.readers.values())))
+                    **self.budget.snapshot([*self.readers.values(), self._preview_frames]))
 
     def close_idle(self, age: float = 10.0) -> int:
         """Close the decoders not used for `age` seconds: an open decoder locks its file on Windows, so the
@@ -1100,6 +1200,8 @@ class Renderer:
         for k in old:
             self.readers.pop(k).close()
             self._used.pop(k, None)
+        if old or age < 0:
+            self._preview_frames.clear()
         return len(old)
 
     def _image(self, path: str):
@@ -1228,11 +1330,13 @@ class Renderer:
         for tr in project.visual_tracks_bottom_up():
             if tr.hidden:
                 continue
-            find = project.neighbor_finder(tr.id)
-            for c in project.clips_on(tr.id):
-                if c.kind == "audio" or not c.enabled:
+            clips = project.clips_on(tr.id)
+            margin = max((c.trans_in.get("dur", 0.) for c in clips if c.trans_in), default=0.)
+            find = project.neighbor_finder(tr.id) if margin else None
+            for c in clips:
+                if c.kind == "audio" or not c.enabled or t < c.start-margin or t >= c.end+margin:
                     continue
-                visible, mods = transition_mods(project, c, t, find(c))
+                visible, mods = transition_mods(project, c, t, find(c) if find else (None, None))
                 if visible:
                     matte_layers.get(tr.id,layers).append((c, mods))
         # a full-frame opaque layer hides everything under it: those layers are not decoded or drawn
@@ -1275,17 +1379,20 @@ class Renderer:
         self._frame_readers = frame_readers
         self.stats = {"layers": len(layers), "decoded": len(frame_readers)}
         # Only the Program monitor opts in. The caller still owns the image and
-        # its independent scope copy. Re-evaluate layer eligibility and decode
+        # its scope pixels. Re-evaluate layer eligibility and decode
         # before considering a hit, including on identical time requests.
         raw = None
         if (self.repeat_preview is not None and not self.export and not self.streaming
                 and not transparent and not self._depth and len(layers) == 1):
             c, mods = layers[0]
             reader = frame_readers.get(c.id)
-            if (isinstance(reader, CvReader) and c.interp == "sampling"
-                    and is_identity(c.lumetri) and self._plain_full(project, c, mods, t)
-                    and reader.last_idx == int(self.source_time(project, c, t)*reader.fps + 1e-4)):
-                raw = reader.last
+            if (c.interp == "sampling" and is_identity(c.lumetri)
+                    and self._plain_full(project, c, mods, t)):
+                if (isinstance(reader, CvReader)
+                        and reader.last_idx == int(self.source_time(project, c, t)*reader.fps + 1e-4)):
+                    raw = reader.last
+                elif isinstance(reader, _Fixed) and c.id in self.seek_frames:
+                    raw = reader.frame
                 old, pixels = self.repeat_preview
                 if (raw is not None and old is not None and pixels is not None
                         and getattr(old, "_plain_key", None) == old.cacheKey()
@@ -1295,6 +1402,15 @@ class Renderer:
                     self._frame_readers = saved
                     self.stats["repeat"] = True
                     return old, pixels
+                if raw is not None:
+                    hit = self._preview_frames.recall(raw, W, H)
+                    if hit is not None:
+                        hit._plain_source = weakref.ref(raw)
+                        hit._plain_key = hit.cacheKey()
+                        self.boxes[c.id] = QPolygonF(QRectF(0, 0, W, H))
+                        self._frame_readers = saved
+                        self.stats["return"] = True
+                        return hit, np.asarray(_ScopeImage(hit))
         if transparent:     # a nested sequence: empty areas show the layers below it
             canvas = QImage(W, H, QImage.Format.Format_ARGB32_Premultiplied)
         else:
@@ -1305,6 +1421,14 @@ class Renderer:
         blit = (not transparent and layers and self._plain_full(project, layers[0][0], layers[0][1], t)
                 and self._blit(project, layers[0][0], t, arr, W, H))
         if blit:
+            if len(layers) == 1 and not self.export and not self._depth:
+                # Nothing remains to paint. No painter setup or output copy.
+                self._frame_readers = saved
+                if raw is not None:
+                    canvas._plain_source = weakref.ref(raw)
+                    canvas._plain_key = canvas.cacheKey()
+                    self._preview_frames.remember(raw, canvas)
+                return canvas, arr
             layers = layers[1:]
         else:
             canvas.fill(Qt.GlobalColor.transparent if transparent else QColor(0, 0, 0))
@@ -1375,9 +1499,6 @@ class Renderer:
         finally:
             self._frame_readers = saved
         p.end()
-        if blit and raw is not None:
-            canvas._plain_source = weakref.ref(raw)
-            canvas._plain_key = canvas.cacheKey()
         return canvas, arr
 
     def _isolated(self,project,c,t,tk,W,H,opacity,mods):

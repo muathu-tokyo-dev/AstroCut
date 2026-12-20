@@ -121,6 +121,8 @@ class FrameView(QWidget):
 
     def __init__(self):
         super().__init__()
+        # paint_base fills the entire surface, including the letterbox.
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.image: QImage | None = None
         self.aspect = 16 / 9
         self.native: tuple[int, int] | None = None   # frame size in pixels (sequence / media)

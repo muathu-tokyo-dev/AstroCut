@@ -33,8 +33,26 @@ class _Slot:
     """One decoder per serial executor. Close only after its final operation."""
     reader = key = None
 
+    @staticmethod
+    def signature(target):
+        return target.path, target.stamp, target.fps, target.width, target.avc, hw_enabled()
+
+    def cached(self, target):
+        # Called exclusively between completed work and idle retirement.
+        # Never open a file or advance a decoder from the UI thread.
+        r = self.reader
+        if r is None or self.key != self.signature(target):
+            return None
+        index = int(target.seconds*r.fps + .0001)
+        if index < 0:
+            return None
+        frame = r.last if index == r.last_idx else r.budget.get(r, index)
+        if frame is not None:
+            r.last, r.last_idx = frame, index
+        return frame
+
     def open(self, target):
-        key = target.path, target.stamp, target.fps, target.width, target.avc, hw_enabled()
+        key = self.signature(target)
         if self.key != key:
             self.clear()
             self.reader = CvReader(target.path, target.fps, target.width, avc=target.avc)
@@ -134,9 +152,20 @@ class LatestSeek:
     def submit(self, targets, present):
         if self.closed:
             return
+        targets = tuple(targets)
+        available = self.idle.isActive() and self.active is None and len(targets) == 1
         self.idle.stop()
         self.cancel()
-        self.pending = self.serial, tuple(targets), present
+        if available:
+            target, = targets
+            frame = self.slot.cached(target)
+            if frame is not None:
+                # Already on the owner thread with no in-flight request.
+                # The monitor still validates its live target before drawing.
+                self.idle.start()
+                present({target.key: frame})
+                return
+        self.pending = self.serial, targets, present
         if not self.active:
             self._start()
 

@@ -123,6 +123,12 @@ for _ in range(250):
         break
 assert not w._seeks.active and not w._seeks.pending and not w._render_timer.isActive()
 pm.scrub.drag = None
+# A warm release no longer submits a decode. Retire the completed worker
+# first so this fault test still exercises the failed-decode fallback.
+w._seeks.idle.stop()
+w._seeks._retire()
+w._seeks.tail.result(timeout=5)
+assert w._seeks.slot.reader is None
 with patch.object(monitor_seek,"decode",side_effect=OSError("decoder unavailable")) as fail:
     pm.scrub.released.emit()
     for _ in range(250):

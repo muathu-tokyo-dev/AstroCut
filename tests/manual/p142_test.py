@@ -23,7 +23,8 @@ from editor.panels.monitors import ProgramView
 from editor.playback import StreamReader
 from editor.theme import apply_theme
 
-long = bool(os.getenv("ASTROCUT_60_BENCH"))
+profile = os.getenv("ASTROCUT_P145") == "1"
+long = profile or bool(os.getenv("ASTROCUT_60_BENCH"))
 width, height, duration, span = (1920, 1080, 24, 240) if long else (640, 360, 6, 45)
 base = Path(os.getenv("ASTROCUT_60_DATA", out))
 src, proxy = (str(base / n) for n in ("a.mp4", "proxy.mp4"))
@@ -68,10 +69,12 @@ class Sink:
 
 
 def paint(view, event):
+    before = now()
     original(view, event)
     if view is not w.program.view or not w.playing or not w.live.running:
         return
     stamp = now()
+    timings["paint"].append((stamp-before)*1000)
     im = view.image
 
     def bit(i):
@@ -85,6 +88,11 @@ def paint(view, event):
         loop.quit()
 
 
+def launch(reader, t):
+    launches.append(t)
+    return start_stream(reader, t)
+
+
 def fetch(reader, *args, **kwargs):
     t = now()
     try:
@@ -93,9 +101,28 @@ def fetch(reader, *args, **kwargs):
         waits.append((now()-t)*1000)
 
 
+def measured(name, fn):
+    def call(*args, **kwargs):
+        t = now()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            if "w" in globals() and w.playing:
+                timings[name].append((now()-t)*1000)
+    return call
+
+
+from editor.timeline import TimelineCanvas, wave_key
+timings = {key: [] for key in ("tick", "render", "timeline", "paint", "timecode")}
 app = QApplication(sys.argv)
 apply_theme(app)
-w = MainWindow()
+class Window(MainWindow):
+    _tick = measured("tick", MainWindow._tick)
+    render_program = measured("render", MainWindow.render_program)
+    _sync_timecode = measured("timecode", MainWindow._sync_timecode)
+
+
+w = Window()
 w.resize(1600, 940)
 w.show()
 p = w.s.project
@@ -110,20 +137,39 @@ w.timeline.zoom_fit()
 QTest.qWait(350)
 assert p.clock.fps == 60
 original, decode = ProgramView.paintEvent, StreamReader.frame_at
+start_stream = StreamReader.start
+launches = []
 results = []
 loop = QEventLoop()
 timeout = QTimer()
 timeout.setSingleShot(True)
 timeout.timeout.connect(loop.quit)
-with patch.object(ProgramView, "paintEvent", paint), patch.object(StreamReader, "frame_at", fetch):
-    for use in (False, True):
-        for start in (0, 1171 if long else 271):
+with (patch.object(ProgramView, "paintEvent", paint), patch.object(StreamReader, "frame_at", fetch),
+      patch.object(StreamReader, "start", launch),
+      patch.object(TimelineCanvas, "paintEvent", measured("timeline", TimelineCanvas.paintEvent))):
+    if profile:
+        w.assets.waves[wave_key(src)] = np.linspace(.05, .9, duration*200)
+    for mode in (("master", "proxy", "cuts") if profile else ("master", "proxy")):
+        use = mode == "proxy"
+        if mode == "cuts":
+            # Six contiguous edits with unique clip IDs, preserving the source clock.
+            p.clips = [c for c in p.clips if c.kind == "audio"]
+            for n in range(6):
+                p.clips.append(Clip("video", p.tracks_of("video")[-1].id, n*1.5, 1.5,
+                                    path=src, in_point=n*1.5))
+            w.s.structure()
+        for start in ((0,) if mode == "cuts" else (0, 1171 if long else 271)):
+            if profile:
+                span = 480 if mode == "cuts" else (240 if start else 720)
             w._toggle_proxy(use)
             w.s.set_playhead(start/60)
             w.request_render()
             QTest.qWait(300)
             w._settle.stop()
             rows, waits = [], []
+            launches.clear()
+            for values in timings.values():
+                values.clear()
             w.shuttle = 1.
             started, cpu = now(), process_time()
             w.play()
@@ -146,13 +192,17 @@ with patch.object(ProgramView, "paintEvent", paint), patch.object(StreamReader, 
                          fetch95_ms=float(np.percentile(waits or [0], 95)), python_cores=cpu,
                          drift95_ms=float(np.percentile([abs(r["drift_ms"]) for r in rows], 95)),
                          audio=sink.sound)
+            stats.update(mode=mode, launches=len(launches), over_two=int(np.sum(gaps > 2000/60)))
+            for name, values in timings.items():
+                stats[name+"_p95"] = float(np.percentile(values or [0], 95))
+                stats[name+"_count"] = len(values)
             print(stats, flush=True)
-            results.append(dict(summary=stats, rows=rows, fetch_ms=waits))
+            results.append(dict(summary=stats, rows=rows, fetch_ms=waits, timings={k:v[:] for k,v in timings.items()}))
             (out/"trace.json").write_text(json.dumps(results, indent=2))
             QTest.qWait(100)
 w.s.dirty = False
 w.close()
 QTest.qWait(100)
 assert all(x["summary"]["audio"] and not x["summary"]["wrong"] and
-           x["summary"]["distinct"] >= span*.80 for x in results)
+           x["summary"]["distinct"] >= x["summary"]["expected"]*.80 for x in results)
 print("FAILS: 0")

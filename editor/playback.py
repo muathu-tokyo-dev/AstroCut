@@ -175,9 +175,14 @@ class StreamReader:
         cmd = [fu.FFMPEG, "-v", "error", "-nostdin", *hw, *threads, "-ss", f"{int(self.t0*1_000_000)/1_000_000:.6f}", "-i", self.path,
                "-an", "-sn", "-dn", "-vf", f"scale={self.w}:{self.h}:flags=bilinear", "-pix_fmt", "bgr24",
                "-f", "rawvideo", "-"]
+        # On Windows an AVC long-GOP seek can compete with both the GUI
+        # and the already-running bridge decoder. Yield CPU to those threads.
+        flags = fu.NO_WINDOW
+        if os.name == "nt" and threads:
+            flags |= subprocess.BELOW_NORMAL_PRIORITY_CLASS
         try:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                                    creationflags=fu.NO_WINDOW, bufsize=self.size * 2)
+                                    creationflags=flags, bufsize=self.size * 2)
         except OSError:
             with self.cond:
                 self.failure = "Decoder could not start"

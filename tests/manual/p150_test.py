@@ -1,0 +1,85 @@
+"""Large timeline scheduling and continuous vs discontinuous edits."""
+import json
+import os
+import sys
+from pathlib import Path
+from time import perf_counter
+from unittest.mock import patch
+
+import numpy as np
+from PyQt6.QtWidgets import QApplication
+
+assert os.getenv("ASTROCUT_CPU_RUNNER") == "1"
+out = Path(sys.argv[2])/"out/p150"
+out.mkdir()
+os.environ["ASTROCUT_SETTINGS"] = str(out/"guard.ini")
+from editor import ffmpeg_utils as fu
+from editor.model import Clip, Project
+from editor.playback import StreamReader
+from editor.render import Renderer, transition_mods
+
+app = QApplication(sys.argv)
+src = str(out.parent.parent/"sample.mp4")
+p = Project(width=1280, height=720, fps=60)
+p.media[src] = fu.probe(src)
+p.media[src].fps = 60
+tr = p.tracks_of("video")[-1]
+r = Renderer()
+r.streaming = True
+profile = os.getenv("ASTROCUT_P145") == "1"
+count = 1000 if profile else 180
+p.clips = [Clip("video", tr.id, i*.5, .5, path=src, in_point=(i%12)*.5) for i in range(count)]
+report = {}
+
+
+def start(s, time):
+    s.t0 = time
+    s.proc = object()
+    s.delivered = True
+
+
+def close(s):
+    s.proc = None
+
+
+with patch.object(StreamReader, "start", start), patch.object(StreamReader, "close", close):
+    for transitions in (False, True):
+        r.streaming = True
+        if transitions:
+            for c in p.clips[1::9]:
+                c.trans_in = {"type": "cross", "dur": .2}
+        costs = []
+        for i in range(12):
+            t = (i*9+1)*.5 - .05
+            begin = perf_counter()
+            r.preroll(p, t)
+            mid = perf_counter()
+            layers, _ = r._layers(p, t)
+            end = perf_counter()
+            costs.append([(mid-begin)*1000, (end-mid)*1000])
+            assert layers and all(transition_mods(p, c, t)[0] for c, _ in layers)
+            assert p.clips[i*9+1].id in {c.id for c, _ in layers} if transitions else len(layers) == 1
+        report[str(transitions)] = dict(clips=count, times=costs, median=np.median(costs, axis=0).tolist())
+        print("transitions", transitions, report[str(transitions)]["median"])
+        r.stop_streams()
+
+    # Same file and track. Only exact continuity at normal speed can share a decoder.
+    p.clips = p.clips[:2]
+    a, b = p.clips
+    for scenario in ("continuous", "offset", "dissolve", "speed", "disabled"):
+        a.enabled = scenario != "disabled"
+        b.in_point = .5 if scenario != "offset" else 1.
+        b.trans_in = {"type": "cross", "dur": .2} if scenario == "dissolve" else None
+        b.speed = .5 if scenario == "speed" else 1.
+        r.streaming = True
+        r.warm(p, 0., timeout=0)
+        first = r.streams.get(a.id)
+        r.preroll(p, .2)
+        r.preroll(p, .5)
+        same = first is not None and r.streams.get(b.id) is first
+        report[scenario] = same
+        if not profile:
+            assert same == (scenario == "continuous"), (scenario, same)
+        r.stop_streams()
+(out/"timings.json").write_text(json.dumps(report, indent=2))
+print("FAILS: 0")

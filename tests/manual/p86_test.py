@@ -99,7 +99,9 @@ def check_cut():
 
 
 try:
-    with patch.object(monitor_seek, "decode", slow):
+    # These scenarios exercise worker ordering and faults even on revisits.
+    with (patch.object(monitor_seek._Slot, "cached", return_value=None),
+          patch.object(monitor_seek, "decode", slow)):
         pm.scrub.drag = sm.scrub.drag = "seek"
         move(10)
         wait(lambda: w._seeks.active and sm.seeks.active and entered.is_set())
@@ -127,10 +129,11 @@ try:
             release()
             check_cut()
         # A failed worker falls back once to the normal synchronous path.
-        with patch.object(monitor_seek, "decode", side_effect=IOError("test")):
+        with patch.object(monitor_seek, "decode", side_effect=IOError("test")) as fault:
             pm.scrub.drag = sm.scrub.drag = "seek"
             move(60)
             release()
+            assert fault.called
             check_cut()
 
         # An old completion after a reset must not change the empty sequence.

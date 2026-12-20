@@ -37,7 +37,7 @@ from .panels.info_panels import HistoryPanel, InfoPanel, MarkersPanel
 from . import transcript as tx
 from . import livemix
 from .livemix import LiveMix
-from .render import Renderer
+from .render import Renderer, scope_pixels
 from .monitor_seek import LatestSeek
 from .audio_sync import AudioSync
 from .session import Session
@@ -1351,7 +1351,8 @@ class MainWindow(QMainWindow):
         self._sync_timecode()
         if not self.playing:
             self.timeline.ensure_visible(t)
-        self.request_render()
+        if not getattr(self, "_rendering_tick", False):
+            self.request_render()
 
     def _dragging(self):
         return (self.program.scrub.drag == "seek" or
@@ -2971,9 +2972,11 @@ class MainWindow(QMainWindow):
         if fs is not None and fs.isVisible():
             fs.update()
         if arr is not self.last_frame:
-            self.last_frame = arr.copy()
+            self.last_frame = scope_pixels(img, arr) if arr.flags.writeable else arr
         self.scopes.set_frame(self.last_frame)
-        self._sync_timecode()
+        # playheadChanged already synchronized the controls during _tick.
+        if not self.playing and (released or not self.renderer.stats.get("repeat")):
+            self._sync_timecode()
         if dragging:
             self.program.tc.display(pr.clock, t)
 
@@ -3336,8 +3339,12 @@ class MainWindow(QMainWindow):
             self.program.dropped.frame(int(t * pr.clock.fps + 1e-6), 1 if self.shuttle > 0 else -1)
         else:
             self.program.dropped.last = None
-        self.s.set_playhead(t)
-        # set_playhead schedules a paint, but this tick renders that position now.
+        self._rendering_tick = True
+        try:
+            self.s.set_playhead(t)
+        finally:
+            self._rendering_tick = False
+        # Render now, absorbing any earlier pending paint.
         self._render_timer.stop()
         self.render_program()
 

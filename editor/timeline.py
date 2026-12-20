@@ -277,6 +277,8 @@ class TimelineCanvas(QWidget):
         super().__init__(parent)
         self.s = session
         self.assets = assets
+        # paintEvent covers the full dirty region with an opaque background.
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.pps = 60.0
         self.offset = 0.0
         self._drag = None
@@ -956,7 +958,7 @@ class TimelineCanvas(QWidget):
                 ext = ((c.trans_in or {}).get("dur", 0) + (c.trans_out or {}).get("dur", 0)) * self.pps
                 if self.x_of(c.end) + ext < ex0 or self.x_of(c.start) - ext > ex1:
                     continue
-                self._paint_clip(p, c, tr, ty, h, c.id in sel)
+                self._paint_clip(p, c, tr, ty, h, c.id in sel, er)
             for c in cl:
                 if c.trans_in or c.trans_out or c.audio_fade_in or c.audio_fade_out:
                     self.transitions.paint(p, c, ty, h)
@@ -1008,7 +1010,7 @@ class TimelineCanvas(QWidget):
         vy = self.ruler_y()
         p.save()
         p.translate(0, vy)          # the ruler stays at the top while the tracks scroll
-        self._paint_ruler(p)
+        self._paint_ruler(p, er)
         p.restore()
         d = self._drag
         if d and d.get("moved") and "orig" in d and "clip" in d:
@@ -1073,7 +1075,7 @@ class TimelineCanvas(QWidget):
             self.previews.refresh()
         return self.previews.bars
 
-    def _paint_ruler(self, p: QPainter):
+    def _paint_ruler(self, p: QPainter, dirty=None):
         W = self.width()
         pr = self.pr
         p.fillRect(QRectF(0, 0, W, RULER_H), QColor(theme.PANEL))
@@ -1102,6 +1104,9 @@ class TimelineCanvas(QWidget):
         p.setFont(f)
         while t <= end_t:
             x = int(self.x_of(t)) + 0.5
+            if dirty is not None and (x > dirty.right()+2 or x+160 < dirty.left()):
+                t += minor
+                continue
             major = abs(t / step - round(t / step)) < 1e-6
             p.setPen(QColor(120, 120, 120) if major else QColor(72, 72, 72))
             p.drawLine(QPointF(x, RULER_ROW - (10 if major else 5)), QPointF(x, RULER_ROW - 1))
@@ -1302,7 +1307,7 @@ class TimelineCanvas(QWidget):
         else:
             self.duplicate_bars,self.through_edges={},{}
 
-    def _paint_clip(self, p: QPainter, c: Clip, tr: Track, ty, h, selected: bool):
+    def _paint_clip(self, p: QPainter, c: Clip, tr: Track, ty, h, selected: bool, dirty=None):
         r = self.clip_rect(c, ty, h)
         if r.right() < HEADER_W or r.left() > self.width():
             return
@@ -1370,7 +1375,7 @@ class TimelineCanvas(QWidget):
             if wave is None and c.path.startswith("syn:") and hasattr(self.assets, "request_generated"):
                 self.assets.request_generated(c.path)
             if wave is not None and len(wave):
-                self._paint_wave(p, c, wave, QRectF(r.x(), r.y() + name_h, r.width(), r.height() - name_h - 1))
+                self._paint_wave(p, c, wave, QRectF(r.x(), r.y() + name_h, r.width(), r.height() - name_h - 1), dirty)
         # chữ trong clip phụ đề / đồ họa
         dark_text = col.lightness() > 135
         text_col = QColor(18, 18, 18) if dark_text else QColor(244, 244, 244)
@@ -1574,9 +1579,16 @@ class TimelineCanvas(QWidget):
         self.update()
         return True
 
-    def _paint_wave(self, p, c, wave, wr: QRectF):
+    def _paint_wave(self, p, c, wave, wr: QRectF, dirty=None):
         x0 = max(wr.left(), HEADER_W)
         x1 = min(wr.right(), self.width())
+        # The playhead damages two narrow strips. Include adjacent samples to
+        # preserve line joins, keeping the original source-time origin.
+        if dirty is not None:
+            if wr.bottom() < dirty.top() or wr.top() > dirty.bottom():
+                return
+            x0 = max(x0, dirty.left()-3)
+            x1 = min(x1, dirty.right()+4)
         if int(x1) <= int(x0) or wr.height() < 6:
             return
         xs = np.arange(int(x0), int(x1), 1, dtype=np.float64)
