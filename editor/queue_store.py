@@ -12,7 +12,7 @@ def location():
 
 
 def sidecar(st):
-    return st.get("captions")=="sidecar" or ("captions" not in st and st.get("srt",False))
+    return es.caption_suffixes(st)
 
 
 def version(path):
@@ -59,6 +59,7 @@ def restore_entry(entry,version):
         raise ValueError("Invalid dependencies")
     if any(len(row)!=4 or row[3] not in ("Pass","Warn","Fail") for row in entry.get("report",[])):
         raise ValueError("Invalid QC")
+    sidecar(st)
     st.pop("replace",None)
     st.pop("preview_file",None)
     a,b=st["range"]
@@ -74,6 +75,10 @@ def review(project,st,used):
     from .panels.delivery import preflight
     from .color import load_cube
     errors=preflight(project)
+    try:
+        es.caption_plan(project, st)
+    except ValueError as exc:
+        errors.append(str(exc))
     fx=st.get("effects") or {}
     lut=fx.get("lut") or {}
     image=fx.get("image") or {}

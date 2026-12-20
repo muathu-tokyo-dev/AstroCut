@@ -917,6 +917,27 @@ class ExportDialog(QDialog):
         self.cap_format = QComboBox()
         self.cap_format.addItem("SubRip Subtitle Format (.srt)")
         s.form.addRow("File Format:", self.cap_format)
+        self.caption_track = QComboBox()
+        self.caption_rows = {}
+        tracks = es.caption_tracks(self.pr)
+        for key, label in tracks:
+            self.caption_track.addItem(label, key)
+        visible = next((k for k, _ in tracks if not self.pr.track(k).hidden), None)
+        self.caption_track.setCurrentIndex(self.caption_track.findData(visible) if visible else -1)
+        if not visible:
+            self.captions.setCurrentIndex(0)
+        s.form.addRow("Caption Track:", self.caption_track)
+        self.caption_track.currentIndexChanged.connect(self._changed)
+        self.split_srt = QCheckBox("Choose separate SRT files and suffixes")
+        self.split_srt.toggled.connect(self._changed)
+        s.form.addRow(self.split_srt)
+        for i, (key, label) in enumerate(tracks, 1):
+            check, suffix = QCheckBox(label), QLineEdit(f"C{i}")
+            check.setChecked(not self.pr.track(key).hidden)
+            check.toggled.connect(self._changed)
+            suffix.textChanged.connect(self._changed)
+            s.form.addRow(check, suffix)
+            self.caption_rows[key] = check, suffix
         v.addWidget(s)
         note = QLabel("" if has else "This sequence has no captions.")
         note.setStyleSheet("color: #9a9a9a;")
@@ -1008,7 +1029,16 @@ class ExportDialog(QDialog):
               "interp": self.interp.currentData(), "import": self.import_into.isChecked(),
               "metadata": dict(self.metadata), "comments": self.comments.text().strip(),
               "effects": self.effects(), "seq_name": self.pr.seq_name}
-        st["srt"] = st["captions"] == "sidecar"
+        caption_mode = st["captions"]
+        key = self.caption_track.currentData()
+        st["caption_track"] = key if caption_mode == "burn" else None
+        st["caption_files"] = []
+        if caption_mode != "none" and self.split_srt.isChecked():
+            st["caption_files"] = [[k, suffix.text().strip()] for k, (check, suffix) in self.caption_rows.items()
+                                   if check.isChecked()]
+        elif caption_mode == "sidecar":
+            st["caption_files"] = [[key, ""]]
+        st["srt"] = bool(st["caption_files"])
         if fmt in es.BITRATE_FORMATS:
             st["rate"] = (mode, float(self.target_val.value()), float(self.maxrate_val.value()))
             if not self.profile_match.isChecked():
@@ -1276,6 +1306,14 @@ class ExportDialog(QDialog):
         self._update()
 
     def _enable(self):
+        mode = self.captions.currentData()
+        split = self.split_srt.isChecked() and mode != "none"
+        self.split_srt.setEnabled(mode != "none")
+        self.caption_track.setEnabled(mode == "burn" or (mode == "sidecar" and not split))
+        for check, suffix in self.caption_rows.values():
+            check.setVisible(split)
+            suffix.setVisible(split)
+            suffix.setEnabled(check.isChecked())
         fmt = self.fmt.currentData()
         vid = fmt in es.VIDEO_FORMATS
         br = fmt in es.BITRATE_FORMATS
@@ -1601,9 +1639,6 @@ class ExportDialog(QDialog):
         if self.rend.use_proxy != proxy:
             self.rend.clear()
             self.rend.use_proxy = proxy
-        for tr in pr.tracks:
-            if tr.kind == "caption":
-                tr.hidden = (not source) and st["captions"] != "burn"
         try:
             if source:
                 k = min(1.0, 960 / max(1, pr.width))
@@ -1663,7 +1698,12 @@ class ExportDialog(QDialog):
                 QMessageBox.warning(self, "Export", "This file is used by the project as source media.\n"
                                     "Choose another name.")
                 return None
-            sidecar = st["captions"] == "sidecar" and bool(es.caption_cues(self.pr, *st["range"]))
+            try:
+                planned = es.caption_plan(self.pr, st)
+                sidecar = es.caption_suffixes(st) if planned else False
+            except ValueError as exc:
+                QMessageBox.warning(self, "Captions", str(exc))
+                return None
             hits = es.conflicts(out, sidecar, self.reserved)
             if not hits:
                 return st
@@ -1720,7 +1760,13 @@ class ExportDialog(QDialog):
         if b - a <= 0:
             return None
         os.makedirs(os.path.dirname(os.path.abspath(st["out"])) or ".", exist_ok=True)
-        return self._resolve(st)
+        resolved = self._resolve(st)
+        if resolved and self.split_srt.isChecked() and resolved["caption_files"]:
+            paths = es.sidecars(resolved["out"], es.caption_suffixes(resolved))
+            if QMessageBox.question(self, "Review Caption Files", "Export these files?\n" +
+                                    "\n".join([resolved["out"], *paths])) != QMessageBox.StandardButton.Yes:
+                return None
+        return resolved
 
     def _go(self):
         """Queue."""

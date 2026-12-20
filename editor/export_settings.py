@@ -281,11 +281,16 @@ def limiter_filter(lim: dict) -> str:
 
 
 # ------------------------------------------------------------------ captions
-def caption_cues(pr, a: float, b: float) -> list[tuple[float, float, str]]:
+def caption_tracks(pr):
+    return [(t.id, f"C{i} · {t.name}" + (" (hidden)" if t.hidden else ""))
+            for i, t in enumerate(pr.tracks_of("caption"), 1)]
+
+
+def caption_cues(pr, a: float, b: float, track_id=None) -> list[tuple[float, float, str]]:
     """Caption track cues for an export of [a, b): clipped to the range, then moved to start at 0. A cue that
     only touches an edge is dropped (Premiere exports what is seen inside In/Out)."""
     caps = sorted((c for c in pr.clips if c.enabled and pr.track(c.track_id) and pr.track(c.track_id).kind == "caption"
-                   and not pr.track(c.track_id).hidden), key=lambda c: c.start)
+                   and (not pr.track(c.track_id).hidden if track_id is None else c.track_id == track_id)), key=lambda c: c.start)
     out = []
     eps = 1e-6
     for c in caps:
@@ -293,6 +298,52 @@ def caption_cues(pr, a: float, b: float) -> list[tuple[float, float, str]]:
         if e - s > eps and (c.text or "").strip():
             out.append((s - a, e - a, c.text))
     return out
+
+
+def caption_suffixes(st):
+    """None/False for no SRT, True for legacy output or an ordered list of reviewed suffixes."""
+    if "caption_files" not in st:
+        return st.get("captions") == "sidecar" or ("captions" not in st and st.get("srt", False))
+    import re
+    suffixes = [suffix for _, suffix in st["caption_files"]]
+    if any(not re.fullmatch(r"[\w-]{0,48}", s) for s in suffixes):
+        raise ValueError("Use letters, digits, - or _ for caption suffixes (48 characters maximum).")
+    if len({s.casefold() for s in suffixes}) != len(suffixes):
+        raise ValueError("Each caption file needs a different suffix.")
+    return suffixes
+
+
+def sidecars(out, suffixes):
+    if not suffixes:
+        return []
+    stem = os.path.splitext(out)[0]
+    return [stem + ("." + s if s else "") + ".srt" for s in ([""] if suffixes is True else suffixes)]
+
+
+def caption_plan(pr, st):
+    """Resolve IDs and validate every destination before encoding. Explicit selection includes hidden tracks."""
+    mode = st.get("captions")
+    burn = st.get("caption_track") if mode == "burn" else None
+    files = st.get("caption_files")
+    suffixes = caption_suffixes(st)
+    ids = {t.id for t in pr.tracks_of("caption")}
+    if files is not None:
+        if mode == "burn" and burn not in ids or any(k not in ids for k, _ in files):
+            raise ValueError("Selected caption track is missing. Choose a track again.")
+        if mode == "sidecar" and not files:
+            raise ValueError("Choose a caption track for the sidecar.")
+    destinations = sidecars(st["out"], suffixes)
+    paths = [os.path.abspath(p).casefold() for p in [st["out"], *destinations]]
+    if len(set(paths)) != len(paths) or set(paths) & source_paths(pr):
+        raise ValueError("Output names must be distinct and cannot replace source media.")
+    result = []
+    for dest, (key, _) in zip(destinations, files if files is not None else [(None, "")]):
+        cues = caption_cues(pr, *st["range"], key)
+        if cues:
+            result.append((dest, cues))
+        elif files is not None:
+            raise ValueError("A selected caption track has no text within the export range.")
+    return result
 
 
 def hide_captions(pr):
@@ -318,14 +369,14 @@ def sidecar_path(out: str) -> str:
     return os.path.splitext(out)[0] + ".srt"
 
 
-def conflicts(out: str, srt: bool, reserved=()) -> list[str]:
+def conflicts(out: str, srt, reserved=()) -> list[str]:
     """Existing files (or queued outputs) an export to `out` would replace."""
-    paths = [out] + ([sidecar_path(out)] if srt else [])
+    paths = [out] + sidecars(out, srt)
     res = {os.path.abspath(r).casefold() for r in reserved}
     return [p for p in paths if os.path.exists(p) or os.path.abspath(p).casefold() in res]
 
 
-def next_free(out: str, srt: bool, reserved=()) -> str:
+def next_free(out: str, srt, reserved=()) -> str:
     """The first name_2, name_3 … whose video and sidecar are both free."""
     path = Path(out)
     i = 1
@@ -343,7 +394,7 @@ def temp_output(out: str) -> str:
     return os.path.join(d, f".{stem}.astrocut-{uuid.uuid4().hex[:8]}.part{ext}")
 
 
-def finalize(pairs: list[tuple[str, str]], replace: bool, srt: bool = False) -> list[str]:
+def finalize(pairs: list[tuple[str, str]], replace: bool, srt=False) -> list[str]:
     """Move finished temp files to their destinations as one unit. pairs: (temp, destination), the video
     first. Without `replace`, a destination that appeared meanwhile gets the next free name (the pair keeps
     matching names). With it, the old files are kept aside until every move succeeded, then deleted; any
@@ -352,15 +403,24 @@ def finalize(pairs: list[tuple[str, str]], replace: bool, srt: bool = False) -> 
         return []
     dests = [d for _, d in pairs]
     if not replace and any(os.path.exists(d) for d in dests):
-        video = next_free(dests[0], srt and len(pairs) > 1)
-        dests = [video] + [sidecar_path(video) for _ in pairs[1:]]
+        video = next_free(dests[0], srt if len(pairs) > 1 else False)
+        dests = [video] + (sidecars(video, srt) if len(pairs) > 1 else [])
     backups, moved = [], []
     try:
         for (tmp, _), dest in zip(pairs, dests):
             if os.path.isdir(dest):
                 raise OSError(f"A folder has the output's name: {dest}")
+            if not replace:
+                # Exclusive publication even if another writer races the conflict check.
+                if os.name == "nt":
+                    os.rename(tmp, dest)
+                else:
+                    os.link(tmp, dest)
+                    os.unlink(tmp)
+                moved.append((tmp, dest))
+                continue
             if os.path.exists(dest):
-                bak = temp_output(dest) + ".bak"
+                bak = temp_output(dest + ".bak")
                 os.replace(dest, bak)
                 backups.append((bak, dest))
             os.replace(tmp, dest)

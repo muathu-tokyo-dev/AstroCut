@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (141 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (142 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -112,6 +112,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p75 | Khoảng nửa mở, chồng 1 frame, hai thư mục, 1.500 clip, không lập lại chỉ mục khi vẽ, Razor và Join khớp raster và PCM, Undo/Redo. |
 | | p76 | Flash và xung 25, 29.97 DF ở ±1, ±12 frame, trim J/L, chặn va chạm, link cũ, Duplicate, Undo/Redo và save/load. |
 | | p77 | Dùng angle_media.py làm dữ liệu phụ trợ, không chạy riêng. Ba camera, tên và thứ tự tùy chỉnh, 120 frame mã hóa độc lập, cut 30/32/90, PCM master và follow, bus, gap, offline, Undo/Redo, mở lại. k6_test lần đầu 16,25 s, chạy lại 1,00 s và 1,02 s, chưa rõ nguyên nhân. |
+| | p78 | VI/EN trùng giờ và tên, đảo thứ tự, track ẩn và mất, In/Out, SRT riêng, burn so raster và video giải mã, trùng hậu tố, khóa SRT thứ hai, ảnh hai cỡ. |
 | | p36 | Monitor: Playback / Paused Resolution riêng (dừng thì vẽ lại theo Paused, nhớ qua lần mở), chỉ báo dropped frames (đếm, vàng, tooltip, click/lần phát sau reset; Source cũng có), rulers + guides (kéo từ ruler, di chuyển, kéo ra ngoài để xóa, Lock, Clear, Undo/Redo, không có trong ảnh render), đổi resolution/proxy giữ playhead và timecode. Đo tay: `tests/manual/bench_playback.py <repo> <scratch> [giây]` (không nằm trong run_all) |
 | | p35 | Phím theo panel: Ctrl+C/V tới Project / Effect Controls / Timeline theo focus, đổi tên bin và sửa caption thì Space/Delete chỉ gõ chữ, Shift+1..7, ` phóng to, J/K/L (K giữ + chạm L/J = 1 frame, K + L/J giữ = phát chậm, thả phím hoặc mất focus thì dừng, không auto-repeat), Keyboard Shortcuts: Reassign + Undo |
 | | p34 | Bố cục Editing: nút » và tooltip cho nhóm tab chật, lăn chuột đổi panel, thay đổi workspace được giữ khi chuyển/mở lại đến khi Reset to Saved Layout (Alt+Shift+0), rút/đổi màn hình đưa panel nổi và cửa sổ về vùng nhìn thấy, 1366×768 và 1920×1080 ở 100/125/150 % (màn hình ảo offscreen `configfile`) |

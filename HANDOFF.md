@@ -14,9 +14,9 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 3. Trạng thái (20/12/2026)
 
-**P-77** (`p77_test`). Flatten Multi-Camera trên bản sao. 141/141, REG_SAME, FAILED SCRIPTS: 0. k6_test đạt khi chạy lại.
+**P-78** (`p78_test`). Chọn track caption theo ID và xuất nhiều SRT. 142/142, rc=0, REG_SAME, FAILED SCRIPTS: 0. e2e 90 frame H.264/AAC.
 
-**P-76** Move và Slip Into Sync.
+**P-76–P-77** Move và Slip Into Sync, Flatten Multi-Camera trên bản sao.
 
 **P-69–P-75** Duplicate giữ matte và transcript, lưu nguyên tử, queue kiểm SHA-256, PTS, CFR, proxy, Join Through Edits.
 
@@ -53,14 +53,14 @@ Nằm trong [CLAUDE.md](CLAUDE.md) (mục *Never break*, Claude Code tự nạp 
 
 ## 5. Việc tiếp theo
 
-Hàng đợi đã xong đến P-77. P-78 xem caption_cues, ExportDialog, ExportJob và export_srt trước khi tách track theo ID. Nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P69-P84.md.
+Hàng đợi đã xong đến P-78. P-79 đọc CaptionsPanel, Session.commit và ExportDialog trước khi thêm Check Captions. Nghiệm thu thiết bị và ứng dụng đích sau. Roadmap C:/Users/imhyu/Documents/Codex/2026-12-19/c-file-c-users-imhyu-documents/outputs/AstroCut-Roadmap-P69-P84.md.
 
 **Tùy chọn cũ chưa được yêu cầu:** shuttle nhanh/ngược ở Source (hiện tắt tiếng), hiệu ứng Timecode, dạng sóng thật cho Bars and Tone — xem TECHNICAL_MAP §10. Tối ưu ghép layer trên GPU chỉ khi số đo cho thấy cần (A/B xen kẽ ≥ 4 vòng, laptop dao động ±10%).
 
 ## 6. Tài liệu
 
 - [TECHNICAL_MAP.md](TECHNICAL_MAP.md) — kiến trúc, module, ký hiệu quan trọng, bẫy Qt/Windows/FFmpeg. Đọc khi sửa code ở module tương ứng.
-- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 141 test theo chức năng. Đọc khi test/gỡ lỗi.
+- [TEST_GUIDE.md](TEST_GUIDE.md) — chạy test, viết test mới, danh mục 142 test theo chức năng. Đọc khi test/gỡ lỗi.
 - `README.md` — hướng dẫn người dùng (cài đặt, chạy).
 
 ## 7. Khi bắt đầu phiên mới

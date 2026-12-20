@@ -3256,19 +3256,39 @@ class MainWindow(QMainWindow):
         self.captions.reload()
         self.statusBar().showMessage(f"Added {n} captions to track {tr.name}", 5000)
 
-    def export_srt(self, p: str = ""):
-        caps = [c for c in self.captions.captions()
-                if c.enabled and not self.s.project.track(c.track_id).hidden]
-        if not caps:
-            QMessageBox.information(self, "Captions", "There are no captions on the caption track.")
+    def export_srt(self, p: str = "", track_id=None):
+        from . import export_settings as es
+        pr = self.s.project
+        tracks = es.caption_tracks(pr)
+        visible = [key for key, _ in tracks if not pr.track(key).hidden]
+        if p and track_id is None and len(visible) == 1:
+            track_id = visible[0]
+        if track_id is None and (len(tracks) > 1 or (tracks and not visible)):
+            choice, ok = QInputDialog.getItem(self, "Export Captions", "Caption Track",
+                                               [name for _, name in tracks], 0, False)
+            if not ok:
+                return
+            track_id = next(key for key, name in tracks if name == choice)
+        cues = es.caption_cues(pr, 0, pr.duration(), track_id)
+        if not cues:
+            QMessageBox.information(self, "Captions", "There are no captions on the selected track.")
             return
         if not p:
             base = os.path.splitext(self.s.path)[0] if self.s.path else os.path.expanduser("~/phude")
             p, _ = QFileDialog.getSaveFileName(self, "Export Captions", base + ".srt", "Captions (*.srt)")
         if p:
-            with open(p, "w", encoding="utf-8") as f:
-                f.write(make_srt([(c.start, c.end, c.text) for c in caps]))
-            self.statusBar().showMessage(f"Saved {p}", 4000)
+            temp = es.temp_output(p)
+            try:
+                if os.path.abspath(p).casefold() in es.source_paths(pr):
+                    raise ValueError("Cannot replace source media.")
+                with open(temp, "x", encoding="utf-8") as f:
+                    f.write(make_srt(cues))
+                es.finalize([(temp, p)], True)
+                self.statusBar().showMessage(f"Saved {p}", 4000)
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, "Export Captions", str(exc))
+            finally:
+                es.discard(temp)
 
     def transcribe(self, target="captions"):
         """Speech to Text. Always stores the word-timed transcript (Text panel); target "captions" also

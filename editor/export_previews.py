@@ -37,6 +37,8 @@ def reason(pr, st, size):
         return "Alpha output"
     if any(st.get("crop") or ()) or any(isinstance(v,dict) and v.get("on") for v in (st.get("effects") or {}).values()):
         return "Crop or output effects"
+    if st.get("caption_track"):
+        return "Selected caption track requires fresh frames"
     if st.get("captions")!="burn" and pr.tracks_of("caption"):
         return "Caption visibility differs"
     if abs(st.get("range",(0,))[0]*pr.clock.fps-preview.bounds(pr)[0])>1e-7:

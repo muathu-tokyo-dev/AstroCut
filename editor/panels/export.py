@@ -47,6 +47,12 @@ class FramePlan:
     """How one output picture is made from the sequence (shared by export and the dialog's preview)."""
 
     def __init__(self, pr: Project, st: dict, W: int, H: int):
+        if "caption_files" in st and pr.tracks_of("caption"):
+            from copy import copy
+            pr = copy(pr)
+            pr.tracks = [copy(t) if t.kind == "caption" else t for t in pr.tracks]
+            for tr in pr.tracks_of("caption"):
+                tr.hidden = st["captions"] != "burn" or tr.id != st.get("caption_track")
         self.pr, self.W, self.H = pr, W, H
         from ..export_previews import Reader
         self.cache = Reader(pr,st,(W,H)) if st.get("preview_file") else None
@@ -134,10 +140,11 @@ class ExportJob(QThread):
         fmt = st["format"]
         a, b = st["range"]
         tmp = es.temp_output(final)
-        tmp_srt = ""
+        pairs = [(tmp, final)]
         legacy = "captions" not in st          # Batch / older settings: captions drawn, .srt when asked
         captions = st.get("captions") or ("sidecar" if st.get("srt") else "none")
         try:
+            sidecars = es.caption_plan(pr, st)
             if getattr(self,"sources",None) is not None:
                 self.progress.emit(0.,"Verifying queued sources…")
                 now=store.fingerprints(store.dependencies(pr,st),lambda:self.cancelled)
@@ -176,16 +183,14 @@ class ExportJob(QThread):
                 if not legacy and captions != "burn":
                     es.hide_captions(pr)
                 self._encode(pr, st, fmt, a, b, wav, tmp, work, opts)
-            if captions in ("sidecar",) or (legacy and st.get("srt")):
-                items = es.caption_cues(pr if legacy else Project.from_dict(self.pd), a, b)
-                if items:
-                    tmp_srt = es.temp_output(es.sidecar_path(final))
-                    with open(tmp_srt, "w", encoding="utf-8") as f:
-                        f.write(make_srt(items))
+            for path, items in sidecars:
+                temp = es.temp_output(path)
+                pairs.append((temp, path))
+                with open(temp, "x", encoding="utf-8") as f:
+                    f.write(make_srt(items))
             if self.cancelled:
                 raise InterruptedError()
-            pairs = [(tmp, final)] + ([(tmp_srt, es.sidecar_path(final))] if tmp_srt else [])
-            dests = es.finalize(pairs, bool(st.get("replace")), srt=bool(tmp_srt))
+            dests = es.finalize(pairs, bool(st.get("replace")), srt=store.sidecar(st))
             if self.preview_report:
                 self.progress.emit(1., self.preview_report)
             self.done.emit(True, dests[0])
@@ -196,7 +201,7 @@ class ExportJob(QThread):
         except Exception as ex:
             self.done.emit(False, str(ex))
         finally:
-            es.discard(tmp, tmp_srt)          # never the destination: it is only touched by finalize
+            es.discard(*(p for p, _ in pairs))          # never the destination: it is only touched by finalize
             tempfiles.remove(work)
 
     def _encode(self, pr, st, fmt, a, b, wav, tmp, work, opts):
@@ -502,8 +507,8 @@ class ExportQueue(QScrollArea):
             if j is exclude:
                 continue
             paths.add(os.path.abspath(j.st["out"]).casefold())
-            if store.sidecar(j.st):
-                paths.add(os.path.abspath(es.sidecar_path(j.st["out"])).casefold())
+            for path in es.sidecars(j.st["out"], store.sidecar(j.st)):
+                paths.add(os.path.abspath(path).casefold())
         return paths
 
     def retry(self, job):
@@ -567,8 +572,9 @@ class ExportQueue(QScrollArea):
                     "\nCreate a new snapshot using these files?",defaultButton=QMessageBox.StandardButton.No
                     ) != QMessageBox.StandardButton.Yes:
                 return
+        out_list = "\n".join([out, *es.sidecars(out, store.sidecar(job.st))])
         if QMessageBox.question(self,"Review Export",
-                f"Restart from the beginning? Existing files will be kept.\n{project.seq_name}\n{out}") != QMessageBox.StandardButton.Yes:
+                f"Restart from the beginning? Existing files will be kept.\n{project.seq_name}\n{out_list}") != QMessageBox.StandardButton.Yes:
             return
         settings=deepcopy(job.st)
         settings["out"]=out
@@ -595,6 +601,8 @@ class ExportQueue(QScrollArea):
         rl.setContentsMargins(10, 8, 10, 8)
         top = QHBoxLayout()
         label = "Proxy Review · " if settings.get("use_proxies") else ""
+        if restored and "caption_files" not in settings and len(project.tracks_of("caption")) > 1:
+            label += "Legacy · visible captions combined · "
         name = QLabel(f"<b>{label}{os.path.basename(settings['out'])}</b>")
         top.addWidget(name, 1)
         cancel = QToolButton()
