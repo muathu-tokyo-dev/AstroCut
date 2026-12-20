@@ -31,6 +31,7 @@
 
 ## 4. Hình: render, playback, hiệu ứng
 
+- **P-98** — `Assets` giữ hai yêu cầu thumbnail đang chạy, thứ tự ưu tiên theo viewport và số thứ tự poster để loại kết quả cũ. `ProjectPanel` lập bảng theo khóa, trì hoãn tạo tile ở List View lớn. `mediaRenamed` tách đổi tên tại chỗ.
 - **P-97** — `TimelineCanvas._index_rows` lập chỉ mục theo track khi thay đổi, dùng prefix max và khoảng transition trong `_paint_range`. Giữ chung hình học `_header_buttons` khi vẽ và bấm.
 - **P-96** — `Transport.arrange` chọn theo độ ưu tiên rồi mới đặt theo thứ tự người dùng. `ProgramMonitor.update_quality_tip` phản ánh mức hiệu lực. Zoom có trong menu khi thiếu chỗ.
 - **P-95** — `RowDivider` trong `PanelChrome` đổi chiều cao đồng thời bên trái, phải và dưới bằng resizeDocks vì không có central widget. Lưu trạng thái thu gọn riêng theo workspace và phiên, tránh Qt nới 32 thành 55 khi restore.

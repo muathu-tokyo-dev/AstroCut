@@ -40,6 +40,7 @@ class Session(QObject):
     linkedSelectionChanged = pyqtSignal(bool)
     projectOpened = pyqtSignal()
     binMoved = pyqtSignal(str, str)
+    mediaRenamed = pyqtSignal(str)
     itemsChanged = pyqtSignal()          # a synthetic Project item was added or edited
 
     def __init__(self):

@@ -6,7 +6,7 @@
 
 ```bash
 # Git Bash, ở gốc repo
-bash tests/manual/run_all.sh <SCR>                     # cả bộ (161 script)
+bash tests/manual/run_all.sh <SCR>                     # cả bộ (162 script)
 bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
@@ -121,6 +121,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p81 | 12/12 cặp giảm MAE ít nhất 20%, trung bình 18,46 → 1,55. Mean/std cùng vùng 0,97 và tốt hơn ở 7 cặp. Kiểm clipping, Undo, Cancel, alpha, vùng phẳng, chữ ký preview và MP4. |
 | | p82 | PCM mono, stereo và 5.1 so FFmpeg loudnorm, tối đa 0,04 LU và 0,05 dBTP. True peak AAC thấp hơn PCM 1,10 dBTP trên mẫu. Xung từng kênh, đoạn ngắn, im lặng, submix, automation, hủy và chuyển sequence. |
 | | p83 | MP4 60 frame, audio 96.000 sample, SHA-256, mở lại, hủy, JSON không đường dẫn, thay SRT và tệp đồng kích thước, hỏng giữa MP4, cắt WAV, GIF đổi độ trễ, thay khi đo. |
+| | p98 | 5.000 dòng và 50 ảnh cùng tên, 20 truy vấn, kéo thả, poster đến muộn, hủy. ASTROCUT_P98_AB=1 đối chiếu d8b7657. |
 | | p97 | 1.000 clip, 8 track, 100 pan/zoom, kéo 3 frame tại 29,97 DF, Undo. ASTROCUT_P97_AB=1 cần lịch sử Git P-85. |
 | | p96 | Focus, JKL, Space, Step, timecode, thứ tự nút. ASTROCUT_P96_A trỏ master A P-85 để đo 60 paint. |
 | | p95 | Kéo vạch ngang bằng QTest trong Graphics và Editing, 6 cấu hình E, mở lại, reset, overflow. out/p95/layout.json. |

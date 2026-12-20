@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from collections import OrderedDict
 from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 
@@ -28,6 +29,7 @@ from ..timecode import source_clock
 from ..timeline import MEDIA_MIME, WAVE_RATE, fmt_tc, wave_key
 
 ROLE_LABEL = Qt.ItemDataRole.UserRole + 8
+ROLE_PROXY = Qt.ItemDataRole.UserRole + 9
 ROLE_PATH = Qt.ItemDataRole.UserRole
 ROLE_BIN = Qt.ItemDataRole.UserRole + 1
 ROLE_TIP = Qt.ItemDataRole.UserRole + 2
@@ -139,6 +141,12 @@ class _BadgeDelegate(QStyledItemDelegate):
                 painter.drawRoundedRect(bx, by, bw, bh, 3, 3)
                 for k, name in enumerate(names):
                     painter.drawPixmap(bx + 2 + k * g, by + 2, theme.icon(name, g, "#e8e8e8").pixmap(g, g))
+            proxy = index.data(ROLE_PROXY)
+            if proxy and not offline:
+                flag = QRect(thumb.right()-41, thumb.top()+6, 39, 16)
+                painter.fillRect(flag, QColor("#195783" if proxy == "Attached" else "#833628"))
+                painter.setPen(QColor(theme.TEXT_BRIGHT))
+                painter.drawText(flag, Qt.AlignmentFlag.AlignCenter, "Proxy" if proxy == "Attached" else "Lost")
             dur = index.data(ROLE_DUR) or ""
             if dur:
                 f = painter.font()
@@ -197,6 +205,7 @@ class Assets(QObject):
     """Ảnh thu nhỏ, dạng sóng âm, proxy — tạo ở luồng nền."""
     updated = pyqtSignal(str)
     _thumb = pyqtSignal(str, str, int)
+    _thumbFinished = pyqtSignal()
     _wave = pyqtSignal(str, int, object, int)
     _sprite = pyqtSignal(str, str, int)
     scrubReady = pyqtSignal(str)
@@ -213,6 +222,11 @@ class Assets(QObject):
         self.tmp = tempfiles.make("assets")
         self._started: set[str] = set()
         self._thumb.connect(self._on_thumb)
+        self._thumbFinished.connect(self._next_thumb)
+        self._tickets = {}
+        self._pending = OrderedDict()
+        self._running = 0
+        self._closed = False
         self._wave.connect(self._on_wave)
         self._generation = {}
         self._stamps = {}
@@ -228,6 +242,8 @@ class Assets(QObject):
 
     def shutdown(self):
         """Stop the background jobs and delete the thumbnails / waveform files (window closing)."""
+        self._closed = True
+        self._pending.clear()
         self.pool.shutdown(wait=False, cancel_futures=True)
         self.proxy_pool.shutdown(wait=False, cancel_futures=True)
         seekproxy.stop_all()
@@ -325,6 +341,8 @@ class Assets(QObject):
             if self._stamps.setdefault(path, sig) == sig:
                 continue
             self._stamps[path] = sig
+            self._tickets[path] = self._tickets.get(path, 0)+1
+            self._pending.pop(path, None)
             changed = True
             self._generation[path] = self._generation.get(path, 0) + 1
             for cache in (self.thumbs, self.scrub, self.seek_proxies):
@@ -339,6 +357,8 @@ class Assets(QObject):
         return changed
 
     def request(self, m: MediaInfo):
+        if self._closed:
+            return
         if m.path not in self._stamps:
             from ..preview import stamp
             self._stamps[m.path] = stamp(m.path)
@@ -351,7 +371,7 @@ class Assets(QObject):
                 self.thumbs[m.path] = pm.scaledToHeight(108, Qt.TransformationMode.SmoothTransformation)
                 self.updated.emit(m.path)
         elif m.kind == "video":
-            self.pool.submit(self._thumb_job, m.path, self.poster_time(m), self._generation.get(m.path, 0))
+            self._queue_thumb(m)
         for k in range(m.n_audio):
             self.pool.submit(self._wave_job, m.path, k, self._generation.get(m.path, 0))
 
@@ -363,12 +383,39 @@ class Assets(QObject):
         """Make the thumbnail again from the media's (new) poster frame."""
         if m.kind == "video":
             self._started.add(m.path)
-            self.pool.submit(self._thumb_job, m.path, self.poster_time(m), self._generation.get(m.path, 0))
+            self._queue_thumb(m)
 
-    def _thumb_job(self, path, at, generation):
-        out = os.path.join(self.tmp, f"{abs(hash(path))}_{int(at * 1000)}_{generation}.jpg")
-        if fu.thumbnail(path, out, at, width=320):
-            self._thumb.emit(path, out, generation)
+    def _queue_thumb(self, m):
+        if self._closed:
+            return
+        ticket = self._tickets.get(m.path, 0)+1
+        self._tickets[m.path] = ticket
+        self._pending[m.path] = self.poster_time(m), ticket
+        self._dispatch()
+
+    def prioritize(self, keys):
+        for path in reversed(keys):
+            if path in self._pending:
+                self._pending.move_to_end(path, last=False)
+
+    def _dispatch(self):
+        while not self._closed and self._running < 2 and self._pending:
+            path, (at, ticket) = self._pending.popitem(last=False)
+            self._running += 1
+            self.pool.submit(self._thumb_job, path, at, ticket)
+
+    def _next_thumb(self):
+        self._running -= 1
+        self._dispatch()
+
+    def _thumb_job(self, path, at, ticket):
+        out = os.path.join(self.tmp, f"{abs(hash(path))}_{int(at * 1000)}_{ticket}.jpg")
+        try:
+            if fu.thumbnail(path, out, at, width=320) and not self._closed:
+                self._thumb.emit(path, out, ticket)
+        finally:
+            if not self._closed:
+                self._thumbFinished.emit()
 
     def _on_wave(self, path, stream, data, generation):
         if generation == self._generation.get(path, 0):
@@ -381,8 +428,8 @@ class Assets(QObject):
         except Exception:
             pass
 
-    def _on_thumb(self, path, jpg, generation):
-        if generation != self._generation.get(path, 0):
+    def _on_thumb(self, path, jpg, ticket):
+        if self._closed or ticket != self._tickets.get(path):
             return
         pm = QPixmap(jpg)
         if not pm.isNull():
@@ -842,7 +889,7 @@ class ProjectPanel(QWidget):
         self.hover_scrub = str(st.value("project_hover_scrub", "true")).lower() not in ("false", "0")
         top = QWidget()
         tl = QHBoxLayout(top)
-        tl.setContentsMargins(6, 3, 6, 4)
+        tl.setContentsMargins(8, 3, 8, 4)
         self.count = QLabel("")
         self.count.setObjectName("Dim")
         self.search = QLineEdit()
@@ -853,7 +900,12 @@ class ProjectPanel(QWidget):
         self._search_act.setToolTip("Filter: show only one kind of item")
         self._search_act.triggered.connect(self._show_filter_menu)
         self.search.setMaximumWidth(260)
-        self.search.textChanged.connect(self.rebuild)
+        self.search.setMinimumHeight(theme.PANEL_ROW)
+        self._items_by_key = {}
+        self._filter_timer = QTimer(self)
+        self._filter_timer.setSingleShot(True)
+        self._filter_timer.timeout.connect(self.rebuild)
+        self.search.textChanged.connect(self._filter_changed)
         tl.addWidget(self.search, 1)
         self.search_bin_btn = QToolButton()
         self.search_bin_btn.setIcon(theme.icon("folder_search", 18))
@@ -882,6 +934,7 @@ class ProjectPanel(QWidget):
         self._scrubbing = None
         self._in_item_change = False
         self.tree = _Tree()
+        self.tree.setUniformRowHeights(True)
         self.tree.project = lambda: self.s.project
         self.tree.panel = self
         self.tree.setExpandsOnDoubleClick(False)       # double-click opens the bin, the arrow expands it
@@ -904,7 +957,7 @@ class ProjectPanel(QWidget):
         hdr.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         hdr.customContextMenuRequested.connect(self._header_menu)
         self.tree.setAlternatingRowColors(True)
-        self.tree.setIconSize(QSize(40, 24))
+        self.tree.setIconSize(QSize(40, theme.PANEL_ROW))
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setDragEnabled(True)
         self.tree.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
@@ -977,7 +1030,7 @@ class ProjectPanel(QWidget):
 
         bottom = QWidget()
         bl = QHBoxLayout(bottom)
-        bl.setContentsMargins(4, 2, 4, 2)
+        bl.setContentsMargins(6, 2, 6, 2)
         bl.setSpacing(2)
 
         def tb(ic, tip, fn, cls=QToolButton):
@@ -1048,7 +1101,14 @@ class ProjectPanel(QWidget):
         session.offlineChanged.connect(self._on_reset)
         session.mediaRemoved.connect(self.rebuild)
         session.itemsChanged.connect(self._on_sequences)       # (bins too; a rename typed in place: later)
+        session.mediaRenamed.connect(self._renamed)
         assets.updated.connect(self._refresh_icon)
+        self._priority = QTimer(self)
+        self._priority.setSingleShot(True)
+        self._priority.timeout.connect(self._prioritize_visible)
+        for view in (self.tree, self.grid, self.free):
+            view.verticalScrollBar().valueChanged.connect(lambda _: self._priority.start(15))
+        self.stack.currentChanged.connect(lambda _: self._priority.start(15))
         assets.scrubReady.connect(self._on_scrub_ready)
 
     def _media_added(self, media):
@@ -1079,6 +1139,8 @@ class ProjectPanel(QWidget):
         """List / Icon / Freeform View; the selection stays (by item)."""
         keys = self.selected_keys()
         self.stack.setCurrentIndex(view)
+        if view != VIEW_LIST and getattr(self, "_deferred_tiles", False):
+            self.rebuild()
         recent.settings().setValue("project_view", view)
         b = self.view_buttons.button(view)
         if b is not None:
@@ -1525,7 +1587,10 @@ class ProjectPanel(QWidget):
         else:
             return False
         self.s.commit()
-        QTimer.singleShot(0, self.s.itemsChanged.emit)
+        if m is not None:
+            QTimer.singleShot(0, lambda: self.s.mediaRenamed.emit(key))
+        else:
+            QTimer.singleShot(0, self.s.itemsChanged.emit)
         return True
 
     def _all_tree_items(self):
@@ -1754,8 +1819,33 @@ class ProjectPanel(QWidget):
             return "av" if m.has_audio else "video"
         return m.kind
 
+    def _filter_changed(self):
+        if len(self.s.project.media) >= 250:
+            self._filter_timer.start(90)
+        else:
+            self.rebuild()
+
+    def _prioritize_visible(self):
+        if not self.assets._pending or not self.isVisible():
+            return
+        view = self.stack.currentWidget()
+        viewport = view.viewport()
+        keys = []
+        for y in range(5, viewport.height(), 20):
+            for x in range(8, viewport.width(), 60):
+                item = view.itemAt(x,y)
+                if item is not None:
+                    key = item.data(0, ROLE_PATH) if view is self.tree else item.data(ROLE_PATH)
+                    m = self._real_media(key)[0] if key else None
+                    if m and m.path not in keys:
+                        keys.append(m.path)
+                if view is self.tree:
+                    break
+        self.assets.prioritize(keys)
+
     def rebuild(self):
         """Fill the List / Icon / Freeform views again (once at the end of a Session.batch)."""
+        self._filter_timer.stop()
         if self.s.batching:
             self._rebuild_pending = True
             return
@@ -1771,7 +1861,9 @@ class ProjectPanel(QWidget):
         view = self.stack.currentWidget()
         ci = view.currentItem()
         cur = (ci.data(0, ROLE_PATH) if view is self.tree else ci.data(ROLE_PATH)) if ci is not None else None
-        return {"sel": self.selected_keys(), "cur": cur,
+        first = view.itemAt(8, 2) if view is self.tree else None
+        anchor = first.data(0, ROLE_PATH) if first else None
+        return {"sel": self.selected_keys(), "cur": cur, "anchor": anchor,
                 "scroll": {id(v): (v.verticalScrollBar().value(), v.horizontalScrollBar().value())
                            for v in (self.tree, self.grid, self.free)}}
 
@@ -1793,6 +1885,9 @@ class ProjectPanel(QWidget):
             view.doItemsLayout()        # the scroll range now, not at the next paint (no jump to the top)
         vs, hs = keep["scroll"].get(id(view), (0, 0))
         view.verticalScrollBar().setValue(vs)
+        row = self._items_by_key.get(keep.get("anchor"))
+        if row and view is self.tree:
+            view.scrollToItem(row[0], QAbstractItemView.ScrollHint.PositionAtTop)
         view.horizontalScrollBar().setValue(hs)
         view.setAutoScroll(auto)
 
@@ -1825,6 +1920,7 @@ class ProjectPanel(QWidget):
         self._scrubbing = None
         sorting = self.tree.isSortingEnabled()
         self.tree.setSortingEnabled(False)
+        self._items_by_key.clear()
         self.tree.clear()
         self.grid.clear()
         self.free.clear()
@@ -1920,6 +2016,7 @@ class ProjectPanel(QWidget):
                                   ("Attached" if os.path.isfile(m.proxy) else "Missing")
                                   if getattr(m, "proxy", "") else "", getattr(m, "proxy", "")])
             it.setData(0, ROLE_PATH, key)
+            self._items_by_key[key] = [it]
             it.setData(0, ROLE_LABEL, theme.LABELS.get(pr.item_labels.get(key)))
             icon = self._icon(m)
             it.setIcon(0, icon)
@@ -1942,7 +2039,8 @@ class ProjectPanel(QWidget):
         order = [("bin", x) for x in sorted(tile_bins, key=lambda x: bin_leaf(x).lower())] + \
             [("item", r["key"]) for r in self._sorted_tiles([r for r in tile_rows])]
         placed = []
-        for what, k in order:
+        self._deferred_tiles = len(order) >= 250 and self.stack.currentWidget() is self.tree
+        for what, k in (() if self._deferred_tiles else order):
             for view in (self.grid, self.free):
                 if what == "bin":
                     g = QListWidgetItem(theme.icon("folder", 48, BIN_COLOR), f"{bin_leaf(k)}\n{n_text(k)}")
@@ -1959,11 +2057,13 @@ class ProjectPanel(QWidget):
                     g = QListWidgetItem(t["icon"], f"{t['name']}\n{'MEDIA OFFLINE' if t['off'] else t['dur']}")
                     if t["off"]:
                         g.setForeground(QColor(OFFLINE_TEXT))
+                    self._items_by_key[k].append(g)
                     g.setData(ROLE_PATH, k)
                     g.setData(ROLE_NAME, t["name"])
                     g.setData(ROLE_DUR, "MEDIA OFFLINE" if t["off"] else t["dur"])
                     g.setData(ROLE_LABEL, theme.LABELS.get(pr.item_labels.get(k)))
                     g.setData(ROLE_BADGE, self._badge(k, t["m"]))
+                    g.setData(ROLE_PROXY, self._items_by_key[k][0].text(12))
                     g.setData(ROLE_TIP, t["tip"])
                     g.setToolTip(t["tip"])
                 g.setFlags(g.flags() | Qt.ItemFlag.ItemIsEditable)
@@ -1977,6 +2077,7 @@ class ProjectPanel(QWidget):
         self._update_path()
         self._restore(keep)
         self.update_count()
+        self._priority.start(0)
 
     def _update_path(self):
         """Project file name, then the open bin's path ("› Footage › B-Roll", links back) and Navigate Up."""
@@ -2258,29 +2359,39 @@ class ProjectPanel(QWidget):
             except RuntimeError:
                 self._scrubbing = None
 
+    def _renamed(self, key):
+        if self.query_id or self.search.text() or self.stack.currentWidget() is not self.tree:
+            self.rebuild()
+            return
+        m = self.s.project.media.get(key)
+        row = self._items_by_key.get(key)
+        if not m or not row:
+            return
+        self._building = True
+        try:
+            it = row[0]
+            it.setText(0, m.display)
+            if not self.is_offline_key(key):
+                tip = m.display + "\n" + it.toolTip(0).partition("\n")[2]
+                it.setToolTip(0, tip)
+            self._deferred_tiles = True
+        finally:
+            self._building = False
+
     def _refresh_icon(self, path):
         m = self.s.project.media.get(path)
         if m is None:
             return
         ic = self._icon(m)
         keys = {path} | {"sub:" + x["id"] for x in self.s.project.subclips if x["path"] == path}
-        for view in (self.grid, self.free):
-            for i in range(view.count()):
-                if view.item(i).data(ROLE_PATH) in keys:
-                    view.item(i).setIcon(ic)
-        it = self.tree.invisibleRootItem()
-        stack = [it]
-        # setIcon fires itemChanged: without the guard a thumbnail arriving looked like a rename (an empty
-        # History step, the project marked edited, and playback stopped)
         was, self._building = self._building, True
         try:
-            while stack:
-                node = stack.pop()
-                for k in range(node.childCount()):
-                    ch = node.child(k)
-                    if ch.data(0, ROLE_PATH) in keys:
-                        ch.setIcon(0, ic)
-                    stack.append(ch)
+            for key in keys:
+                row = self._items_by_key.get(key)
+                if row:
+                    row[0].setIcon(0, ic)
+                    for tile in row[1:]:
+                        tile.setIcon(ic)
         finally:
             self._building = was
 
