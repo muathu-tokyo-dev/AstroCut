@@ -1269,7 +1269,7 @@ class EffectControls(QWidget):
         v.setSpacing(0)
         self.split = QSplitter(Qt.Orientation.Horizontal)
         self.split.setChildrenCollapsible(False)
-        self.split.setHandleWidth(4)
+        self.split.setHandleWidth(theme.DOCK_GAP)
         # top row: clip name | ruler
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
@@ -1305,6 +1305,7 @@ class EffectControls(QWidget):
         bl.addWidget(self.split)
         self.scroll.setWidget(self.body)
         self.scroll.verticalScrollBar().valueChanged.connect(lambda _: self.lanes.update())
+        self.scroll.horizontalScrollBar().valueChanged.connect(lambda _: self._sync())
         v.addWidget(self.scroll, 1)
         # zoom / scroll bar of the keyframe area (like the Timeline's): drag its ends to zoom in
         from ..timeline import ZoomScrollBar
@@ -1341,8 +1342,10 @@ class EffectControls(QWidget):
         self.rebuild()
 
     def _sync(self):
-        self.head.setMaximumWidth(max(1, self.left.width()))
-        self.zoom_left.setMaximumWidth(max(1, self.left.width()))
+        # Follow the actual lane origin even after horizontal scrolling.
+        start = max(1, self.lanes.mapTo(self, QPoint(0, 0)).x())
+        self.head.setMaximumWidth(start)
+        self.zoom_left.setMaximumWidth(start)
         self.lanes.update()
         self.ruler.update()
 
@@ -1607,6 +1610,8 @@ class EffectControls(QWidget):
             g = QGridLayout()
             g.setHorizontalSpacing(4)
             g.setVerticalSpacing(1)
+            g.setColumnMinimumWidth(0, 38)
+            g.setColumnMinimumWidth(1, 90)
             g.setColumnStretch(2, 1)
             sec = Section(title, key="ec." + (key or title), fx=True, right=right, layout=g)
             g.setContentsMargins(4, 2, 6, 6)
@@ -2136,7 +2141,7 @@ class EffectControls(QWidget):
         sw.setToolTip("Toggle animation")
         sw.setCheckable(True)
         sw.setChecked(c.animated(attr))
-        sw.setFixedSize(22, 22)
+        sw.setFixedSize(22, theme.PANEL_ROW)
         lead = QWidget()
         ll = QHBoxLayout(lead)
         ll.setContentsMargins(0, 0, 0, 0)
@@ -2151,6 +2156,7 @@ class EffectControls(QWidget):
         sp.setSuffix(suffix)
         sp.setKeyboardTracking(False)
         sp.setMinimumWidth(92)
+        sp.setMinimumHeight(theme.PANEL_ROW)
         v0 = c.value(attr, self.s.playhead)
         if isinstance(v0, list):     # Mask Path: the spin box only shows the point count
             arrow.setEnabled(False)
@@ -2173,7 +2179,7 @@ class EffectControls(QWidget):
         nav = QHBoxLayout()
         nav.setSpacing(0)
         for b in (prev, add, nxt):
-            b.setFixedSize(20, 20)
+            b.setFixedSize(20, theme.PANEL_ROW)
             nav.addWidget(b)
         navw = QWidget()
         navw.setLayout(nav)

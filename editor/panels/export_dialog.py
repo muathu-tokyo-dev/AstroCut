@@ -289,8 +289,9 @@ class ExportDialog(QDialog):
         self.t = max(0.0, min(playhead, max(0.0, d - 1e-3)))
         self.warnings = []
         self.setWindowTitle("Export Settings")
-        self.resize(1280, 820)
-        self.setMinimumSize(980, 640)
+        self.setMinimumSize(860, 450)
+        screen = self.screen().availableGeometry()
+        self.resize(max(860, min(1280, screen.width()-24)), max(450, min(820, screen.height()-56)))
         self._build(preview)
         from .delivery import preflight
         self.warnings = preflight(project)
@@ -358,7 +359,9 @@ class ExportDialog(QDialog):
         self.proportions.currentIndexChanged.connect(self._apply_proportions)
         sh.addWidget(self.proportions)
         sh.addStretch(1)
-        self.tools.addWidget(src)
+        crop_scroll = self._scroll(src)
+        crop_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tools.addWidget(crop_scroll)
         outt = QWidget()
         oh = QHBoxLayout(outt)
         oh.setContentsMargins(0, 0, 0, 0)
@@ -371,6 +374,9 @@ class ExportDialog(QDialog):
         oh.addStretch(1)
         self.tools.addWidget(outt)
         self.tools.setCurrentIndex(1)
+        self.tools.setFixedHeight(max(26, outt.sizeHint().height()))
+        self.view_tabs.currentChanged.connect(lambda i: self.tools.setFixedHeight(
+            src.sizeHint().height()+18 if i == 0 else max(26, outt.sizeHint().height())))
         v.addWidget(self.tools)
         self.preview = ExportPreview()
         self.preview.crop_dragged.connect(self._set_crop)
@@ -418,6 +424,28 @@ class ExportDialog(QDialog):
         v.addLayout(rr)
         return w
 
+    @staticmethod
+    def _scroll(widget):
+        area = QScrollArea()
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setWidgetResizable(True)
+        area.setWidget(widget)
+        return area
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_settings()
+
+    def _fit_settings(self):
+        if not hasattr(self, "options_scroll"):
+            return
+        # The page and the action bar remain available even on short screens.
+        h = self.height()
+        self.header_scroll.setFixedHeight(min(self.head_section.sizeHint().height()+4, max(201, h-385),
+                                              max(188, int(h*.49))))
+        self.options_scroll.setFixedHeight(min(self.options_scroll.widget().sizeHint().height()+4,
+                                               max(54, h-450)))
+
     def _build_right(self) -> QWidget:
         w = QWidget()
         w.setMinimumWidth(470)
@@ -455,6 +483,7 @@ class ExportDialog(QDialog):
         self.comments = QLineEdit()
         f.addRow("Comments:", self.comments)
         self.out_link = QLabel()
+        self.out_link.setWordWrap(True)
         self.out_link.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
         self.out_link.linkActivated.connect(lambda _: self._browse())
         self.out_link.setToolTip("Click to choose the file name and folder")
@@ -475,12 +504,18 @@ class ExportDialog(QDialog):
         self.summary.setStyleSheet("color: #b8b8b8;")
         self.summary_sec.form.addRow(self.summary)
         f.addRow(self.summary_sec)
-        v.addWidget(head)
+        self.summary.setMinimumWidth(1)
+        self.header_scroll = self._scroll(head)
+        v.addWidget(self.header_scroll)
         self.head_section = head
+        for sec in (head, self.summary_sec):
+            sec.twirl.clicked.connect(lambda: QTimer.singleShot(0, self._fit_settings))
         # ---- tabs
         self.tabs = QTabBar()
         self.tabs.setDrawBase(False)
         self.tabs.setExpanding(False)
+        self.tabs.setUsesScrollButtons(True)
+        self.tabs.setElideMode(Qt.TextElideMode.ElideNone)
         for n in ("Effects", "Video", "Audio", "Multiplexer", "Captions", "Publish"):
             self.tabs.addTab(n)
         v.addWidget(self.tabs)
@@ -548,7 +583,11 @@ class ExportDialog(QDialog):
         self.use_proxies = QCheckBox("Use Proxies")
         g.addWidget(self.use_proxies, 3, 1)
         self.use_proxies.toggled.connect(self._update)
-        v.addLayout(g)
+        options = QWidget()
+        g.setContentsMargins(0, 0, 0, 0)
+        options.setLayout(g)
+        self.options_scroll = self._scroll(options)
+        v.addWidget(self.options_scroll)
         self.est_label = QLabel()
         v.addWidget(self.est_label)
         btns = QHBoxLayout()
@@ -569,7 +608,7 @@ class ExportDialog(QDialog):
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
         for b in (self.queue_btn, self.export_btn, cancel):
-            b.setMinimumWidth(92)
+            b.setMinimumWidth(74)
             btns.addWidget(b)
         v.addLayout(btns)
         for wdg in (self.video, self.audio, self.mrq, self.alpha_only, self.set_tc):
@@ -1653,7 +1692,10 @@ class ExportDialog(QDialog):
         if st["use_proxies"]:
             out.append("Proxy Review · Original audio" if st["audio"] else "Proxy Review · No audio")
         self._summary_lines = ("Output: " + "\n".join(out), "Source: " + "\n".join(src))
-        esc = lambda s: s.replace("&", "&amp;").replace("<", "&lt;")
+        def esc(s):
+            # Break long Windows paths in the view only. Copy/queue uses the original.
+            return (s.replace("&", "&amp;").replace("<", "&lt;")
+                    .replace(chr(92), chr(92)+chr(8203)).replace("/", "/"+chr(8203)))
 
         def block(title, lines):
             return (f"<table cellspacing=0 cellpadding=0><tr><td valign=top style='padding-right:6px'>"
@@ -1676,6 +1718,7 @@ class ExportDialog(QDialog):
     def _refresh(self):
         self.tc.setText(self.pr.clock.show(self.t))
         self.ruler.set_state(*self._range(), self.t)
+        self._fit_settings()
         self._timer.start()
 
     def _render_preview(self):
