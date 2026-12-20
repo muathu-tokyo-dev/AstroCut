@@ -31,6 +31,8 @@
 
 ## 4. Hình: render, playback, hiệu ứng
 
+- **P-138** — Trên mẫu AVC 1080p30 GOP 240, p95 nguội Full 230,395 → 167,656 ms và 1/2 271,116 → 204,019 ms. Số mã riêng biệt khi phát có thể thấp hơn số khung trừ số bước bỏ vì Qt gộp yêu cầu. Đếm cả hai.
+
 - **P-121–137** — `editor/avc_seek.py` chọn đường CPU cho master MP4/MOV/M4V, h264 avc1 progressive 8-bit yuv420p có B-frame. Yêu cầu lưới PTS nguyên, gốc 0, đúng fps và độ dài. Quan sát IDR thực, từ chối gói hỏng hoặc nhịp bất thường. Chỉ bỏ gói trước PTS đích có một NAL 0x01 dài khớp, không có side data. Vẫn trả ảnh BGR đúng vị trí, resize và LRU do CvReader quản lý. `ASTROCUT_AVC_SEEK=0` để đối chứng. Lỗi mở/đọc đổi về OpenCV trong reader, CancelledError đóng slot và không chạy lại tác vụ cũ. Không dùng cho proxy, xuất, SDR quản lý màu hay nguồn lớn hơn 2560×1440 theo diện tích.
 - **P-130–132** — `LatestSeek.take_avc` chuyển độc quyền khi worker đã xong, chưa hết hạn rảnh và khớp chữ ký, vị trí lẫn khung tiếp theo. Tua xa có thể làm FFmpeg đến sau 500 ms. `Renderer._bridge_frame` bỏ các mục hàng đợi đã quá đích, đánh thức producer và cho reader tuần tự nối tối đa 2 giây. Đây là hạn chuyển luồng, không phải sleep.
 - **P-118–120** — p85_test có chế độ dùng tệp dài cố định. Thời gian từ trước play() đến khi trả về, đến paint đúng đầu và đến paint đúng đầu có target > 0 là ba đại lượng khác nhau. Kiểm tra ảnh và bit proxy, không chỉ dựa vào số bước bị bỏ. Tách lượt nguội xóa reader khỏi lượt ấm lặp đích. Đối chiếu bằng trung vị tỷ lệ từng cặp và lưu cả hai thứ tự.
