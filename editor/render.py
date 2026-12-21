@@ -1085,6 +1085,19 @@ class Renderer:
         except (ValueError, OSError):
             return path, width, None
 
+    @staticmethod
+    def _native_hd(project, w, h):
+        # Small SDR sequences: keep HD originals through grading and do one
+        # final resize in the compositor. An extra reader resize changes edges.
+        return (max(project.width, project.height) <= PREVIEW_DECODE_W
+                and max(w, h) <= 1920 and w > project.width)
+
+    @classmethod
+    def _decode_width(cls, project, m):
+        if m and cls._native_hd(project, m.width, m.height):
+            return m.width
+        return PREVIEW_DECODE_W
+
     def _open_reader(self, project, clip, slot, path, m):
         from . import video_format as vf
         managed = m is not None and vf.enabled(project)
@@ -1095,7 +1108,8 @@ class Renderer:
             key = f"rev:{clip.id}"
         self._used[key] = time.monotonic()
         r = self.readers.get(key)
-        signature = None if self.export else self._signature(path, PREVIEW_DECODE_W)
+        width = self._decode_width(project, m)
+        signature = None if self.export else self._signature(path, width)
         if r is not None and not self.export and getattr(r, "_signature", None) != signature:
             self.readers.pop(key).close()
             r = None
@@ -1114,9 +1128,9 @@ class Renderer:
         else:
             try:
                 avc = avc_seek.eligible(m, path, scrub_proxy=self.seek_proxies.get(clip.path))
-                r = CvReader(path, fps, PREVIEW_DECODE_W, self.budget, avc=avc)
+                r = CvReader(path, fps, width, self.budget, avc=avc)
             except Exception:
-                r = PipeReader(path, w, h, fps, PREVIEW_DECODE_W)
+                r = PipeReader(path, w, h, fps, width)
         if not self.export:
             r._signature = signature
         self.readers[key] = r
@@ -1543,7 +1557,7 @@ class Renderer:
                     or media_missing(c.path)):
                 continue
             path = self._preview_path(c, m, scrub)
-            target = Target.make(c.id, path, m.fps, self.source_time(project, c, t), PREVIEW_DECODE_W,
+            target = Target.make(c.id, path, m.fps, self.source_time(project, c, t), self._decode_width(project, m),
                                  avc=avc_seek.eligible(m, path, scrub_proxy=self.seek_proxies.get(c.path)))
             if target:
                 targets.append(target)
@@ -1701,7 +1715,8 @@ class Renderer:
         """Export: the widest the clip's picture is drawn in the output (largest Scale, keyframes too), so its
         decoder can make frames that size. None = full size (effects / masks / native size need the pixels)."""
         W, H = getattr(self, "_out", (0, 0))
-        if not W or not c.fit or effects.active(c) or c.mask or c.kind != "video":
+        if (not W or not c.fit or effects.active(c) or c.mask or c.kind != "video"
+                or self._native_hd(project, w, h)):
             return None
         scales = [c.scale] + [k[1] for k in c.keyframes.get("scale", [])]
         s = max(scales) if scales else 1.0

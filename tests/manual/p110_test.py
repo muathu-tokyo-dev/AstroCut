@@ -18,6 +18,24 @@ from editor.model import Clip
 from editor.theme import apply_theme
 
 app = QApplication(sys.argv)
+
+# A downscaled HD original must take the same sampling path in both renderers.
+from editor.session import Session
+sample = str(Path(sys.argv[2]) / "sample.mp4")
+small = Session()
+small.new_sequence("SDR", 640, 360, 30)
+small.import_files([sample])
+small.place_media(sample, 0.)
+preview, export = Renderer(), Renderer(export=True)
+try:
+    for n in (0, 15, 30):
+        q, a = preview.render(small.project, n/30, 640, 360)
+        r, b = export.render(small.project, n/30, 640, 360)
+        assert np.array_equal(a, b), n
+finally:
+    preview.clear()
+    export.clear()
+print("PASS downscaled HD preview matches pre-encode pixels")
 apply_theme(app)
 w = MainWindow()
 w.show()
