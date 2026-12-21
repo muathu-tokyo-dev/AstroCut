@@ -12,12 +12,12 @@ Bản tích hợp qua 181/181 bài chuẩn, REG_SAME, giải mã 90 khung H.264 
 
 **Giữ** dựng cơ bản, track liên kết, Keyframes, Nest, đồ họa, phụ đề, âm thanh PCM, lưu/phục hồi, H.264 và QC trong phạm vi đã thử. P-141/143 đã sửa thanh zoom, viền chọn, chia hai Timeline bằng kéo tab, sao chép nhóm A/V (Ctrl chèn), đổi tên ở Project hoặc Sequence. Hàng dưới co còn 32 px. Chia khung chỉ trong phiên. Chặn chuyển nhóm dùng Track Matte Key hoặc thiếu track.
 
-**Kết quả Giai đoạn 2** trên CPU Qt offscreen và PCM giả. B1, B5, B2, B4 đã đóng trong phạm vi thử. B3 còn thiếu đích thời gian. Không tự thêm giai đoạn.
+**Kết quả Giai đoạn 2** trên CPU Qt offscreen và PCM giả. Đã đóng cả năm mục trong phạm vi thử. B3 được duyệt tiếp sau 6d67591, xem thêm `unz/outputs/AstroCut-B3-15.4`. Không tự thêm giai đoạn.
 
 - B1. 6/6 ca đồng nhất thời lượng giữa hai ô và trình sửa, đổi loại giữ căn và Reverse. Dùng khung nguyên tối thiểu 1. Một frame có thể không có hình pha. Giữ đích thả liên kết P-161 và 35 loại. Hai nửa liên tục có thể giống hình.
 - B5. HD 1280×720 → 640×360 khớp trước nén 13/13 khung kết hợp và 3/3 clip đơn. Cùng cỡ khớp 13/13. Không ngoại suy 4K.
 - B2. 41 hiệu ứng hình. Exposure → Gaussian Blur → Gamma từ thiếu 162–198/240 đến 0/240 cả hai lượt. 6 cửa sổ ngắn và 5 dài đạt ngưỡng. Dài đúng 2.399/2.400, hụt 1 proxy. Chưa đo thiết bị thật.
-- B3. Tua trực tiếp lớp AVC đơn qua bộ hẹn giờ không giải mã nguội trên UI trong các phép đo. Tất cả mẫu đúng nguồn và raster. Đổi đích, Undo, đổi sequence đều loại ảnh cũ. 4 cặp trước khi giới hạn kích hoạt thấy p95 nguội **tăng** 13,98% Full, 5,31% ở 1/2 so với A. Tua lặp ấm giảm. Không coi đã đạt giảm 10%, không đổi ngưỡng, không tự chạy thêm vòng. Giữ lịch sử số đo P-180 tại d9102fb.
+- B3. So với 6d67591, trung vị bốn tỷ lệ p95 nguội đến hết paint giảm 17,10% Full và 11,75% ở 1/2. 1080p30 GOP 240, CPU, Qt offscreen, cache reader nguội. Tua lặp proxy tăng 2,35% và 4,22%. 3.840/3.840 ảnh khớp mã, nguồn và SHA-256. Đọc nguội trên worker, đổi đích, Undo và đổi sequence loại ảnh cũ. Không suy ra mức tăng so d9102fb hoặc trên thiết bị thật. Giữ kết quả cũ tại 6d67591.
 - B4. Sequence khóa ba tùy chọn chưa hỗ trợ và giữ giá trị cũ. Bộ dựng 8 bit/kênh.
 
 ## Quyết định giữ

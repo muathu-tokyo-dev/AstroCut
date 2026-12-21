@@ -52,7 +52,11 @@ class AvcSeek:
         self.frames = None
         self.cancel = None
         self.skipped = self.seeks = 0
+        # MP4 has an index. Avoid decoding a throwaway picture while FFmpeg
+        # probes the tracks. The actual decoder must still decode every
+        # requested picture, including non-reference frames.
         self.container = av.open(path, format="mov", options={
+            "skip_frame": "all",
             "threads": "1", "probesize": "8192", "analyzeduration": "1",
             "protocol_whitelist": "file", "enable_drefs": "0",
         })
@@ -63,7 +67,10 @@ class AvcSeek:
             rate = stream.average_rate
             if (context.name != "h264" or context.codec_tag != "avc1"
                     or not config or len(config) < 7 or config[0] != 1 or config[4] & 3 != 3
-                    or context.pix_fmt != "yuv420p"
+                    # A header-only probe can leave pix_fmt unknown. Check
+                    # the actual decoded format in _next before using it.
+                    or context.skip_frame != "DEFAULT"
+                    or context.pix_fmt not in (None, "yuv420p")
                     or (not context.has_b_frames and context.width > 960)
                     or context.width*context.height > 2560*1440
                     or not rate or rate != stream.base_rate or abs(float(rate)-fps) > .001
@@ -138,4 +145,9 @@ class AvcSeek:
         return True
 
     def read(self):
-        return True, self._next().to_ndarray(format="bgr24")
+        frame = self._next()
+        # A single HD still does not need a second full-size thread pool
+        # for the colour conversion while frame decoding is still in flight.
+        if self.cancel is not None and frame.width > 960:
+            return True, frame.to_ndarray(format="bgr24", threads=min(4, os.cpu_count() or 1))
+        return True, frame.to_ndarray(format="bgr24")

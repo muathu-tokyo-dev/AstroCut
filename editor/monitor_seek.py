@@ -1,10 +1,11 @@
 """Bounded, latest-only video seeks. Only scalar media data crosses into the worker."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from threading import Event
+from time import monotonic
 import os
 
-from PyQt6.QtCore import QObject, QTimer, Qt, pyqtSignal
+from PyQt6.QtCore import QAbstractEventDispatcher, QObject, QTimer, Qt, pyqtSignal
 
 from .render import CvReader
 from .playback import hw_enabled
@@ -19,14 +20,15 @@ class Target:
     width: int
     stamp: tuple
     avc: bool = False
+    proxy: bool = False
 
     @classmethod
-    def make(cls, key, path, fps, seconds, width, *, avc=False):
+    def make(cls, key, path, fps, seconds, width, *, avc=False, proxy=False):
         try:
             info = os.stat(path)
         except OSError:
             return None
-        return cls(key, path, fps, seconds, width, (info.st_size, info.st_mtime_ns, info.st_ino), avc)
+        return cls(key, path, fps, seconds, width, (info.st_size, info.st_mtime_ns, info.st_ino), avc, proxy)
 
 
 class _Slot:
@@ -127,6 +129,7 @@ class LatestSeek(QObject):
         self.timer.timeout.connect(self.collect)
         self.serial = self.discarded = 0
         self.active = self.pending = None
+        self._dispatcher = None
         self.closed = False
         owner.destroyed.connect(self.close)
 
@@ -188,7 +191,26 @@ class LatestSeek(QObject):
         self.tail = self.pool.submit(decode, self.batch)
         self.active = serial, self.tail, present
         self.timer.start()
+        if detach and not targets[0].proxy:
+            self._dispatcher = QAbstractEventDispatcher.instance()
+            self._last_wake = monotonic()
+            self._dispatcher.awake.connect(self._yield_busy)
         self.tail.add_done_callback(self._notify)
+
+    def _yield_busy(self):
+        # An idle Qt loop already sleeps. Only yield on back-to-back
+        # dispatches during a master seek, once per event batch.
+        now = monotonic()
+        gap = now - self._last_wake
+        if (gap < .00025 and self.active and self.active[0] == self.serial
+                and not self.active[1].done()):
+            wait((self.active[1],), timeout=.003)
+        self._last_wake = monotonic()
+
+    def _stop_yield(self):
+        if self._dispatcher is not None:
+            self._dispatcher.awake.disconnect(self._yield_busy)
+            self._dispatcher = None
 
     def _notify(self, _):
         if not self.closed:
@@ -197,6 +219,7 @@ class LatestSeek(QObject):
     def collect(self):
         if not self.active or not self.active[1].done():
             return
+        self._stop_yield()
         serial, future, present = self.active
         self.active = None
         self.timer.stop()
@@ -217,6 +240,7 @@ class LatestSeek(QObject):
     def close(self):
         if self.closed:
             return
+        self._stop_yield()
         self.closed = True
         self.cancel()
         self.active = None

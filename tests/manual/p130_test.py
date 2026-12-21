@@ -8,6 +8,7 @@ from time import perf_counter
 from unittest.mock import patch
 
 import numpy as np
+from PyQt6.QtCore import QTimer
 from PyQt6.QtGui import QImage
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
@@ -88,6 +89,15 @@ try:
         assert started.is_set()
         original_id = p.seq_id
         try:
+            # GUI work must still run while the cold decode is stalled.
+            assert w._seeks._dispatcher is not None
+            ticks = []
+            QTimer.singleShot(10, lambda: ticks.append(perf_counter()))
+            start = perf_counter()
+            while not ticks and perf_counter()-start < 1.:
+                app.processEvents()
+            assert ticks and not resume.is_set() and w._seeks.active
+            print("GUI timer during blocked direct seek (ms)", (ticks[0]-start)*1000)
             w.s.new_sequence("Fresh")
             assert w.s.project.seq_id != original_id
             w.s.set_playhead(.3)
@@ -96,6 +106,7 @@ try:
         while not drained() and perf_counter()<end+2:
             QTest.qWait(3)
         assert drained() and w._seeks.discarded and w.s.playhead == .3
+        assert w._seeks._dispatcher is None
         w.s.switch_sequence(original_id)
         QTest.qWait(120)
     print("PASS delayed direct seek cannot publish into another sequence")

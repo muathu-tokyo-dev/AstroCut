@@ -1584,7 +1584,8 @@ class Renderer:
                 continue
             path = self._preview_path(c, m, scrub)
             target = Target.make(c.id, path, m.fps, self.source_time(project, c, t), self._decode_width(project, m),
-                                 avc=avc_seek.eligible(m, path, scrub_proxy=self.seek_proxies.get(c.path)))
+                                 avc=avc_seek.eligible(m, path, scrub_proxy=self.seek_proxies.get(c.path)),
+                                 proxy=path != c.path)
             if target:
                 targets.append(target)
         return tuple(targets)
