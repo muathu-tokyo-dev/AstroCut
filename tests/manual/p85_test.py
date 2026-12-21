@@ -1,5 +1,6 @@
 """P-85. Frame-coded offscreen trace. Run through run_all.sh, never on hardware."""
 import ctypes
+import threading
 import hashlib
 import json
 import os
@@ -124,9 +125,15 @@ class Window(MainWindow):
             return super().render_program()
         r["render_start"] = now()
         super().render_program()
-        r.update(render_end=now(), raster=self.program.view.render_size)
+        if not self._seeks.active:
+            r.update(render_end=now(), raster=self.program.view.render_size)
         if self.s.project.seq_id != r["sequence"]:
             r["discarded"] = True
+
+    def _render_program(self, prepared=None):
+        super()._render_program(prepared)
+        if prepared is not None and self.active is not None:
+            self.active.update(render_end=now(), raster=self.program.view.render_size)
 
     def move_to(self, n):
         row = self.request(n)
@@ -163,6 +170,7 @@ def timed(fn):
         finally:
             if row is not None:
                 row["decode"].append([t, now()])
+                row.setdefault("threads", []).append(threading.current_thread().name)
     return call
 
 

@@ -32,7 +32,10 @@ class Window(MainWindow):
             return super()._render_program(prepared)
         row["begin"] = now()
         super()._render_program(prepared)
-        row["rendered"] = now()
+        if self._seeks.active:
+            row.pop("begin")
+        else:
+            row["rendered"] = now()
 
     def at(self, frame, phase):
         row = self.row = dict(target=frame, phase=phase, requested=now())

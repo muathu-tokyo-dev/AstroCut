@@ -69,6 +69,36 @@ def drained():
 
 
 try:
+    # A deferred direct seek must not enter the decoder on the GUI thread.
+    # Block a real request, change the sequence and confirm stale pixels cannot publish.
+    import threading
+    started, resume = threading.Event(), threading.Event()
+    original = ms.decode
+    def delayed(batch):
+        assert threading.current_thread() is not threading.main_thread()
+        started.set()
+        assert resume.wait(5.)
+        return original(batch)
+    with patch.object(ms, "decode", delayed):
+        w.renderer.clear()
+        w.s.set_playhead(2.)
+        end = perf_counter()+3
+        while not started.is_set() and perf_counter()<end:
+            QTest.qWait(3)
+        assert started.is_set()
+        original_id = p.seq_id
+        try:
+            w.s.new_sequence("Fresh")
+            assert w.s.project.seq_id != original_id
+            w.s.set_playhead(.3)
+        finally:
+            resume.set()
+        while not drained() and perf_counter()<end+2:
+            QTest.qWait(3)
+        assert drained() and w._seeks.discarded and w.s.playhead == .3
+        w.s.switch_sequence(original_id)
+        QTest.qWait(120)
+    print("PASS delayed direct seek cannot publish into another sequence")
     for target in (n-40, n-30, n):
         pm.scrub.drag = sm.scrub.drag = "seek"
         for pos in (1, n-15, n-10, target):

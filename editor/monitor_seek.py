@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from threading import Event
 import os
 
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import QObject, QTimer, Qt, pyqtSignal
 
 from .render import CvReader
 from .playback import hw_enabled
@@ -79,6 +79,10 @@ class _Batch(tuple):
 def decode(targets):
     result = {}
     slot = getattr(targets, "slot", None)
+    incoming = getattr(targets, "incoming", None)
+    if incoming is not None:
+        slot.clear()
+        slot.reader, slot.key = incoming, slot.signature(targets[0])
     for target in targets:
         if slot and targets.cancelled.is_set():
             return {}
@@ -102,10 +106,14 @@ def decode(targets):
     return result
 
 
-class LatestSeek:
-    """One active request, one replacement. Poll on the GUI thread, never post back from a worker."""
+class LatestSeek(QObject):
+    """One active request, one replacement. Notify via a queued signal and publish on the GUI thread."""
+
+    completed = pyqtSignal()
 
     def __init__(self, owner):
+        super().__init__()
+        self.completed.connect(self.collect, Qt.ConnectionType.QueuedConnection)
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="monitor-seek")
         self.slot = _Slot()
         self.tail = None
@@ -115,7 +123,7 @@ class LatestSeek:
         self.idle.setInterval(1500)
         self.idle.timeout.connect(self._retire)
         self.timer = QTimer(owner)
-        self.timer.setInterval(5)
+        self.timer.setInterval(100)  # safety net if Qt delivery is delayed
         self.timer.timeout.connect(self.collect)
         self.serial = self.discarded = 0
         self.active = self.pending = None
@@ -149,7 +157,7 @@ class LatestSeek:
         self.serial += 1
         self.pending = None
 
-    def submit(self, targets, present):
+    def submit(self, targets, present, *, detach=None):
         if self.closed:
             return
         targets = tuple(targets)
@@ -165,17 +173,26 @@ class LatestSeek:
                 self.idle.start()
                 present({target.key: frame})
                 return
-        self.pending = self.serial, targets, present
+        self.pending = self.serial, targets, present, detach
         if not self.active:
             self._start()
 
     def _start(self):
-        serial, targets, present = self.pending
+        serial, targets, present, detach = self.pending
         self.pending = None
         self.batch = _Batch(targets, self.slot)
+        # Move the idle UI decoder only when this request actually starts.
+        # A superseded pending request never takes ownership of a reader.
+        if detach:
+            self.batch.incoming = detach(targets[0])
         self.tail = self.pool.submit(decode, self.batch)
         self.active = serial, self.tail, present
         self.timer.start()
+        self.tail.add_done_callback(self._notify)
+
+    def _notify(self, _):
+        if not self.closed:
+            self.completed.emit()
 
     def collect(self):
         if not self.active or not self.active[1].done():

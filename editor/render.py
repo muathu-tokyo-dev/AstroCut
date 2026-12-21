@@ -1135,6 +1135,9 @@ class Renderer:
                 r = PipeReader(path, w, h, fps, width)
         if not self.export:
             r._signature = signature
+        return self._remember_reader(key, r)
+
+    def _remember_reader(self, key, r):
         self.readers[key] = r
         limit = 64 if self.export else 16
         while len(self.readers) > limit:
@@ -1585,6 +1588,32 @@ class Renderer:
             if target:
                 targets.append(target)
         return tuple(targets)
+
+    def direct_seek(self, targets):
+        """Only schedule a cold, single AVC layer. Warm hits stay synchronous."""
+        if len(targets) != 1 or not targets[0].avc:
+            return False
+        target = targets[0]
+        r = self.readers.get(target.path)
+        if not isinstance(r, CvReader) or r._signature != (target.path, target.width, *target.stamp):
+            return True
+        idx = max(0, int(target.seconds*r.fps + 1e-4))
+        return idx != r.last_idx and r.budget.get(r, idx) is None
+
+    def detach_reader(self, target):
+        r = self.readers.get(target.path)
+        if isinstance(r, CvReader) and r._signature == (target.path, target.width, *target.stamp):
+            self._used.pop(target.path, None)
+            return self.readers.pop(target.path)
+
+    def accept_reader(self, target, reader):
+        if reader is None:
+            return
+        old = self.readers.pop(target.path, None)
+        if old is not None:
+            old.close()
+        self._used[target.path] = time.monotonic()
+        self._remember_reader(target.path, reader)
 
     def _render_raster(self, project, t, W, H, transparent):
         from . import track_matte

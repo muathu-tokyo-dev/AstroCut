@@ -121,6 +121,7 @@ class MainWindow(QMainWindow):
         # scrubbing (frames asked in quick succession while paused) draws from seek proxies; once it stops,
         # the frame is drawn again from the original file
         self._paused_at, self._paused_t = 0.0, -1.0
+        self._pending_direct = False
         self._settle = QTimer(self)
         self._settle.setSingleShot(True)
         self._settle.setInterval(SETTLE_MS)
@@ -1352,6 +1353,7 @@ class MainWindow(QMainWindow):
         if not self.playing:
             self.timeline.ensure_visible(t)
         if not getattr(self, "_rendering_tick", False):
+            self._pending_direct = not self.playing and t != self._paused_t
             self.request_render()
 
     def _dragging(self):
@@ -2942,11 +2944,17 @@ class MainWindow(QMainWindow):
         self.renderer.streaming = self.playing and self.shuttle > 0
         dragging, released = self._dragging(), self._release_seek
         self._release_seek = False
-        if (prepared is None and not self.playing and (dragging or released)
+        # Deferred playhead changes can decode asynchronously. Explicit
+        # render_program() callers (frame grabs, trim, tests) need pixels now.
+        direct = (self._pending_direct and not (dragging or released)
+                  and self.sender() is self._render_timer)
+        # A repaint, first project draw or post-proxy settle is not a seek.
+        self._pending_direct = False
+        if (prepared is None and not self.playing and (dragging or released or direct)
                 and not self.program.view.compare):
-            self._settle.stop()
             targets = self.renderer.seek_targets(pr, t, dragging)
-            if targets:
+            if targets and (not direct or self.renderer.direct_seek(targets)):
+                self._settle.stop()
                 def signature():
                     return (self.s.project.seq_id, self.s.playhead, self.s.history.index,
                             len(self.s.history.states), self.renderer.use_proxy,
@@ -2960,9 +2968,16 @@ class MainWindow(QMainWindow):
                     if targets != self.renderer.seek_targets(pr, t, dragging):
                         self._finish_seek()
                         return
+                    if direct and frames:
+                        target = targets[0]
+                        sig = (target.path, target.width, *target.stamp)
+                        self.renderer.accept_reader(target, self._seeks.take_avc(sig, target.seconds))
                     self._render_program(frames or {})
 
-                self._seeks.submit(targets, ready)
+                if direct:
+                    self._seeks.submit(targets, ready, detach=self.renderer.detach_reader)
+                else:
+                    self._seeks.submit(targets, ready)
                 return
         now = time.monotonic()
         scrub = (not self.playing and now - self._paused_at < SETTLE_MS / 1000 + 0.05
