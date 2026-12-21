@@ -58,10 +58,19 @@ assert not fader.isEnabled() and pan.value() == 50 and "◆" in keys.text()
 count = s.history.index
 s.set_playhead(.5)
 assert round(fader.value()) == -25 and pan.value() == 25
+strip_row = mix.widget()
 s.set_playhead(2.)
+assert mix.widget() is strip_row and mix.controls[tr.id][1] is fader
+from unittest.mock import patch
+with patch.object(mix, "menu") as menu, patch.object(mix, "release") as release:
+    mix.headers[tr.id][1].click()
+    menu.assert_called_once_with(b, mix.headers[tr.id][1])
+    pan.editingFinished.emit()
+    release.assert_called_once_with(b, "pan", b.pan)
 assert mix.controls[tr.id][0] is b and mix.controls[tr.id][1].value() == -120
 s.set_playhead(4.)
 assert mix.controls[tr.id][0] is None
+assert mix.widget() is strip_row and not keys.text() and not mix.headers[tr.id][1].isEnabled()
 s.set_playhead(1.2)
 assert s.history.index == count
 print("PASS read, interpolate, exact cut and gap")

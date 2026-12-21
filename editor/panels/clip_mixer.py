@@ -19,6 +19,7 @@ class ClipMixer(QScrollArea):
         self.s = session
         self.live = live
         self.controls = {}
+        self.headers = {}
         self.modes = {}
         self.writes = {}
         self.playing = self.pending = False
@@ -56,6 +57,18 @@ class ClipMixer(QScrollArea):
             self.update_levels(t)
             return
         self.finish()
+        # Across a cut the tracks and send controls have not changed.
+        # Keep the widgets and their connections, retarget just the changed strips.
+        # A refresh, project switch or unfinished gesture needs a fresh row.
+        if (self.ids is not None and list(self.controls) == [tr.id for tr, _ in strips]
+                and not any(u[1].isSliderDown() or u[2].hasFocus() for u in self.controls.values())):
+            self.ids = ids
+            for tr, c in strips:
+                if self.controls[tr.id][0] is not c:
+                    self._bind(tr, c)
+            self.update_levels(t)
+            return
+        self.headers.clear()
         self.controls.clear()
         self.ids = ids
         row = QWidget()
@@ -68,11 +81,8 @@ class ClipMixer(QScrollArea):
             col.addWidget(title)
             label = QLabel()
             label.setFixedWidth(138)
-            label.setText(label.fontMetrics().elidedText(c.name, Qt.TextElideMode.ElideMiddle, 136)
-                          if c else "No Clip")
-            label.setToolTip(c.name if c else "")
             col.addWidget(label)
-            fx = QPushButton(f"fx   {len(c.audio_fx)} inserts" if c else "fx")
+            fx = QPushButton()
             col.addWidget(fx)
             pan = QDoubleSpinBox()
             pan.setRange(-100, 100)
@@ -105,15 +115,14 @@ class ClipMixer(QScrollArea):
             readout.setStyleSheet("color:#50acff")
             col.addWidget(readout)
             self.controls[tr.id] = c, fader, pan, mode, readout, meter, indicator
-            for widget in (fx, mode):
-                widget.setEnabled(bool(c and not tr.locked))
-            if c:
-                fx.clicked.connect(lambda checked=False, x=c, b=fx: self.menu(x,b))
-                fader.valueChanged.connect(lambda v, lab=readout: lab.setText(f"{v/10:+.1f} dB"))
-                fader.sliderMoved.connect(lambda v, x=c: self.adjust(x, "volume", self.gain(v)))
-                fader.sliderReleased.connect(lambda x=c, b=fader: self.release(x, "volume", self.gain(b.value())))
-                pan.valueChanged.connect(lambda v, x=c: self.adjust(x, "pan", v/100))
-                pan.editingFinished.connect(lambda x=c, b=pan: self.release(x, "pan", b.value()/100))
+            self.headers[tr.id] = label, fx
+            self._bind(tr, c)
+            fx.clicked.connect(lambda checked=False, tid=tr.id, b=fx: self._apply(tid, self.menu, b))
+            fader.valueChanged.connect(lambda v, lab=readout: lab.setText(f"{v/10:+.1f} dB"))
+            fader.sliderMoved.connect(lambda v, tid=tr.id: self._apply(tid, self.adjust, "volume", self.gain(v)))
+            fader.sliderReleased.connect(lambda tid=tr.id, b=fader: self._apply(tid, self.release, "volume", self.gain(b.value())))
+            pan.valueChanged.connect(lambda v, tid=tr.id: self._apply(tid, self.adjust, "pan", v/100))
+            pan.editingFinished.connect(lambda tid=tr.id, b=pan: self._apply(tid, self.release, "pan", b.value()/100))
             send = self.level("Send 1", tr, "send_db")
             col.addWidget(send)
         sub = QVBoxLayout()
@@ -124,6 +133,27 @@ class ClipMixer(QScrollArea):
         layout.addStretch()
         self.setWidget(row)
         self.update_levels(t)
+
+    def _apply(self, tid, action, *args):
+        strip = self.controls.get(tid)
+        if strip and strip[0] is not None:
+            action(strip[0], *args)
+
+    def _bind(self, tr, c):
+        label, fx = self.headers[tr.id]
+        _, fader, pan, mode, readout, meter, indicator = self.controls[tr.id]
+        self.controls[tr.id] = c, fader, pan, mode, readout, meter, indicator
+        label.setText(label.fontMetrics().elidedText(c.name, Qt.TextElideMode.ElideMiddle, 136)
+                      if c else "No Clip")
+        label.setToolTip(c.name if c else "")
+        fx.setText(f"fx   {len(c.audio_fx)} inserts" if c else "fx")
+        for widget in (fx, mode):
+            widget.setEnabled(bool(c and not tr.locked))
+        meter.reset()
+        if not c:
+            indicator.clear()
+            fader.setValue(0)
+            pan.setValue(0)
 
     @staticmethod
     def gain(value):
