@@ -168,6 +168,34 @@ check(s.project.clip(other.id).dereverb == 0.7, "Paste Attributes copies Reduce 
 p2 = Project.from_dict(s.project.to_dict())
 check(p2.clip(clip.id).dereverb == 0.7 and p2.clip(clip.id).dyn_limit == -3.0, "save / load")
 
+# Paste Attributes must not read default audio fields from a linked
+# video clip or silently reset the picture when audio was clicked.
+from editor.model import new_id
+tr = s.project.tracks_of("video")[-1]
+c.link_id, other.link_id = new_id(), new_id()
+sample = os.path.join(scratch, "sample.mp4")
+va = Clip("video", tr.id, 0., 1., path=sample, link_id=c.link_id, opacity=.72)
+vb = Clip("video", tr.id, 3., 1., path=sample, link_id=other.link_id, opacity=.89)
+s.project.clips.extend([va, vb])
+c.volume, c.pan, other.volume, other.pan = .33, .2, .82, -.5
+other.toggle_animation("volume", 3.)
+other.set_value("volume", 3.4, .42)
+s.structure()
+for primary in (va, c):
+    s.select([primary.id], linked=True)
+    s.copy_selection()
+    s.select([vb.id], linked=True)
+    s.paste_attributes()
+    def pair():
+        audio = s.project.clip(other.id)
+        return (s.project.clip(vb.id).opacity, audio.volume, audio.pan, "volume" in audio.keyframes)
+    check(pair()==(.72,.33,.2,False), "linked paste by kind")
+    s.undo()
+    check(pair()==(.89,.82,-.5,True), "restore linked automation")
+    s.redo()
+    check(pair()==(.72,.33,.2,False), "redo linked paste")
+    s.undo()
+
 # ---------------- Source Monitor stream picker
 multi = os.path.join(out, "multi_audio.mp4")
 if not os.path.exists(multi):

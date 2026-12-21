@@ -2077,16 +2077,28 @@ class Session(QObject):
     def paste_attributes(self):
         if not self.clipboard:
             return
-        src = self.clipboard[-1]
+        # A linked selection carries both a picture and its sound.
+        # Every Clip has default fields of both kinds, so using just
+        # the clicked clip would silently reset the other component.
+        sources = {item["kind"] == "audio": item for item in self.clipboard}
         vis = ("scale", "rotation", "opacity", "pos_x", "pos_y", "anchor_x", "anchor_y", "blend", "mask", "lumetri",
                "effects", "keyframes")
         aud = ("volume", "pan", "role", "denoise", "enhance", "duck", "duck_amount", "dehum", "deess", "reverb",
                "rumble", "dereverb", "dyn_gate", "dyn_comp", "dyn_limit",
                "reverb_type", "eq")
         for c in self.selected_clips():
+            src = sources.get(c.kind == "audio")
+            if not src or self.track_locked(c.track_id):
+                continue
             for k in (aud if c.kind == "audio" else vis):
                 if k in src:
                     setattr(c, k, copy.deepcopy(src[k]))
+            if c.kind == "audio":
+                for k in ("volume", "pan"):
+                    if k in src["keyframes"]:
+                        c.keyframes[k] = copy.deepcopy(src["keyframes"][k])
+                    else:
+                        c.keyframes.pop(k, None)
         self.commit()
 
     # ------------------------------------------------ liên kết
