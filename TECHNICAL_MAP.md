@@ -2,6 +2,12 @@
 
 Đọc khi việc cần hiểu sâu một module. Luôn mở mã nguồn thật trước khi sửa; tài liệu này chỉ chỉ đường. Bối cảnh: [HANDOFF.md](HANDOFF.md). Test: [TEST_GUIDE.md](TEST_GUIDE.md).
 
+### Thay đổi sau R6
+
+- TimelineCanvas.set_zoom đặt playhead tại 1/3 vùng clip, chặn đầu ở 0. Chọn khoảng, Fit và tay nắm vẫn có neo riêng.
+- J/L tăng tốc. StreamReader giảm số ảnh trước scale, giữ chỉ số theo stride. Khi chờ hình đầu, MainWindow giữ hình đã vẽ. Phân biệt EOF, lỗi, clip trống và đen do nội dung.
+- CvReader.backward dùng _Backfill với hai cửa sổ 48 ảnh, thứ tự FIFO, cùng FrameBudget. Đọc riêng trên worker, chờ cửa sổ đầu trước khi chạy clock, dùng reader thường nếu cache bị loại. Chỉ áp dụng cho preview lùi, không đổi export.
+
 ## 1. Kiến trúc
 
 - `main.py` → `editor/app.py` (`AppController`) chuyển giữa `home.py` (màn hình Home) và `mainwindow.py`. `recent.py`: dự án gần đây, cache thumbnail, `settings()` (mọi QSettings đi qua đây).
@@ -147,8 +153,8 @@
 - **P-62** (`p62_test`) LayerTree dựng từ group và parents. Clip.graphic_groups lưu tên, khóa, ẩn kế thừa. Thu gọn chỉ ở UI. Program chọn nhóm, Alt chọn riêng. Duplicate sao chép sâu và cấp ID mới.
 - **P-63** (`p63_test`) Clip.track_matte và track_matte.py. Sau Motion/Opacity trong raster sequence, nhân BGRA premultiplied trước blend. Track nguồn chỉ cấp matte, ẩn hoặc trống cho 0 trước Reverse. Chặn chuỗi matte, adjustment và xóa nguồn. Preview tính cả ID trong nest.
 - **P-64** (`p64_test`) transcript.sources lưu track, source clock và digest nest. reconcile trước History.push ánh xạ trung điểm từ, ưu tiên audio. Trường hợp mơ hồ giữ bản cũ và hiện đoạn Review Changes. Edit Word không đổi caption. Bản cũ thiếu nguồn cần duyệt.
-- **P-65** (`p65_test`) Sequence > Stereo Audition bật riêng shuttle, scrub, giữ pitch. shuttle.Shuttle điều phối QProcess FFmpeg theo clock hình và generation, reset sink khi đổi hướng. Source và Program stereo, bỏ qua surround ở Program. 1× bình thường giữ LiveMix/player. Chưa nghe trên thiết bị thật.
-- **P-66** (`p66_test`) Effect Controls > Mask có ±1 frame nguồn, Both và Protect. mask.protected lưu mốc nguồn. tracking.track so đỉnh riêng biệt và khớp ngược. MainWindow chặn vượt key, chỉ ghi sau khi cả hai hướng xong. Hủy hoặc clip đổi bỏ kết quả. Không hỗ trợ reverse, hold, remap.
+- **P-65** (`p65_test`) Sequence > Stereo Audition mặc định có tiếng shuttle và giữ pitch, scrub tắt. Tôn trọng lựa chọn đã lưu. J/L tăng 1 → 2 → 3 → 4 → 8×. Program giới hạn đồ thị nghe thử theo đoạn nếu không có trạng thái FX cần giữ. shuttle.Shuttle điều phối QProcess FFmpeg theo clock hình và generation, reset sink khi đổi hướng. Source và Program stereo, bỏ qua surround ở Program. 1× bình thường giữ LiveMix/player. Chưa nghe trên thiết bị thật.
+- **P-66** (`p66_test`) Effect Controls > Draw Mask trong Opacity và từng hiệu ứng có hỗ trợ mask. Track Object có ±1 frame nguồn, Both và Protect. Khóa theo mask: hoặc fx:<id>:mask: qua mask_target. mask.protected lưu mốc nguồn. tracking.track so đỉnh riêng biệt và khớp ngược. MainWindow chặn vượt key, chỉ ghi sau khi cả hai hướng xong. Hủy hoặc clip đổi bỏ kết quả. Không hỗ trợ reverse, hold, remap.
 - **P-67** (`p67_test`) queue_store và ExportQueue dùng recovery.atomic ghi queue.json (ban đầu v1) trong LocalAppData/AstroCut, test dùng cạnh INI. Pause Queue giữ mục chờ. Khi mở lại chỉ duyệt từng job, bỏ replace và preview tạm, kiểm preflight, LUT, đích video và SRT. QC gắn với metadata file, không băm toàn video. Hàng đợi hỏng được giữ nguyên, phiên đó chỉ chạy trong RAM.
 - **P-68** (`p68_test`) PipeReader._start cắt thời điểm seek xuống microgiây trước FFmpeg. Làm tròn 29/30 lên 0,9667 giây khiến mất frame 29. p68_test kiểm mã nhị phân từng frame xuất, chuyển camera, hai bus, caption, LUT, phục hồi và mở gói cùng máy. P-50 giữ nguyên làm đối chứng.
 - **P-69** (`p69_test`) Session.duplicate_sequences thay ID clip, track trong signature rồi sắp lại, giữ stale và seq_ref. Chặn Paste/Nest/Unnest không bảo toàn matte. model.asdict sao chép nhanh khi đúng tên và thứ tự field, r3 đo lại sau khi dưới 1,5×.

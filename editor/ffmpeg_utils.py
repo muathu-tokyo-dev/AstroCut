@@ -610,7 +610,7 @@ def _lanes(g: _Graph, items: list, base: str) -> list[str]:
 
 def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start: float = 0.0,
                             end: float | None = None, loudnorm: float | None = None,
-                            monitor_solo=None, sources: str = "auto", channels=2) -> list[str]:
+                            monitor_solo=None, sources: str = "auto", channels=2, *, audition=False) -> list[str]:
     """The FFmpeg command that renders the sequence's sound to a WAV. sources: "inputs" (one -i per file),
     "movie" (files opened inside the filter script) or "auto" (inputs unless the command line gets too
     long for Windows)."""
@@ -621,13 +621,13 @@ def build_audio_mix_command(project: Project, out_wav: str, work_dir: str, start
         raise ValueError("Enable Sequence > 5.1 Routing first.")
     if sources != "auto":
         return _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, sources == "movie")
-    cmd = _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, False)
+    cmd = _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, False, audition)
     if len(subprocess.list2cmdline(cmd)) > CMDLINE_MAX:
-        cmd = _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, True)
+        cmd = _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, True, audition)
     return cmd
 
 
-def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, movie) -> list[str]:
+def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, movie, audition=False) -> list[str]:
     total = max(project.duration(), 0.1)
     end = total if end is None else end
     g = _Graph(movie)
@@ -674,6 +674,37 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
         resolved.append(c)
     clips = resolved
     plan = audio_fade_plan(project, clips)
+    if audition and not any(c.duck or c.seq_ref or c.audio_fx or sound.clip_filters(c)
+                            or sound.track_filters(getattr(c, "_tr", None) or project.track(c.track_id))
+                            for c in clips):
+        # Keep transition handles. Only trim the input directly for plain clips
+        # with no local automation or stateful processing. Bus times stay absolute.
+        window = []
+        for c in clips:
+            pl = plan[id(c)]
+            if c.end + pl["post"] <= start or c.start - pl["pre"] >= end:
+                continue
+            if (not c.reverse and c.speed == 1 and not c.keyframes and not pl["pre"]
+                    and not pl["post"] and not pl["fin"] and not pl["fout"]
+                    and not getattr(project.media.get(c.path), "native_fps", 0)):
+                c = copy.copy(c)
+                plan[id(c)] = pl
+                left, right = max(start, c.start), min(end, c.end)
+                c.in_point += left-c.start
+                c.start, c.duration = left, right-left
+            window.append(c)
+        clips = window
+        # Do not synthesize minutes of silence before a late audition.
+        # Absolute bus automation still needs its original time base.
+        if start > 0 and not project.mix_keys and not any(
+                sound.track_auto(tr, key) for tr in project.tracks_of("audio") for key in ("volume", "pan")
+        ) and all(c.start >= start and not any(plan[id(c)].values()) for c in clips):
+            for i, original in enumerate(clips):
+                clipped = copy.copy(original)
+                clipped.start -= start
+                plan[id(clipped)] = plan[id(original)]
+                clips[i] = clipped
+            start, end = 0., end-start
     # a file used by several clips is opened once and split: ffmpeg can stall when the same file is opened
     # twice with different input seeks and both streams meet in one amix
     spans: dict = {}

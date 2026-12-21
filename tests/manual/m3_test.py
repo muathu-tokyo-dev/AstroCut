@@ -102,15 +102,17 @@ check(abs(pr.clip(vB.id).start - 4.0) < 1e-6, "undo restores")
 
 # --- Zoom tool
 s.set_tool("zoom")
+s.set_playhead(4.)
 cv.set_zoom(40, anchor_x=tl.HEADER_W)
 pump()
 x = cv.x_of(6.0)
 click(cv, x, row_y(vB.track_id))
 pump()
-check(abs(cv.pps - 80) < 1e-6 and abs(cv.t_of(x) - 6.0) < 0.02, f"zoom click doubles pps around the click ({cv.pps:.0f})")
+check(abs(cv.pps - 80) < 1e-6 and abs(cv.offset-max(0.,4.-cv.visible_seconds()/3))<.01,
+      f"zoom click doubles pps and follows playhead ({cv.pps:.0f})")
 click(cv, x, row_y(vB.track_id), mods=Qt.KeyboardModifier.AltModifier)
 pump()
-check(abs(cv.pps - 40) < 1e-6, f"Alt+click zooms out ({cv.pps:.0f})")
+check(abs(cv.pps - 40) < 1e-6 and abs(cv.offset-max(0.,4.-cv.visible_seconds()/3))<.01, f"Alt+click zooms out ({cv.pps:.0f})")
 drag(cv, cv.x_of(2.0), row_y(vB.track_id), cv.x_of(6.0), row_y(vB.track_id))
 pump()
 check(abs(cv.offset - 2.0) < 0.05 and abs(cv.offset + cv.visible_seconds() - 6.0) < 0.05,

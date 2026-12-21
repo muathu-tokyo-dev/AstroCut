@@ -92,6 +92,55 @@ check(not s.selected, "blank click clears")
 QTest.mouseClick(tabs, left, pos=tabs.tabRect(tabs.currentIndex()).center())
 QTest.qWait(50)
 check(not tabs.findChildren(QLineEdit), "press never renames")
+from unittest.mock import patch
+from editor.playback import StreamReader
+from editor.render import image_view
+from editor import ffmpeg_utils as fu
+s.set_playhead(450.)
+for scale in (18., 36., 12.):
+    c.set_zoom(scale)
+    check(abs(c.x_of(s.playhead)-HEADER_W-(c.width()-HEADER_W)/3)<1.1, "zoom follows playhead")
+s.set_playhead(.1)
+c.set_zoom(12.)
+check(c.offset==0, "zoom clamps at zero")
+p.media[p.clips[0].path]=fu.probe(p.clips[0].path)
+p.clips[0].duration=1.
+w.render_program()
+view=w.program.view
+assert image_view(view.image)[:,:,:3].any()
+w.playing=True
+def delayed(reader, time, wait):
+    reader.missing=True
+    return None
+try:
+    with patch.object(StreamReader,"frame_at",delayed):
+        previous=view.image.cacheKey()
+        for rate in (1.,2.,3.,4.):
+            w.shuttle=rate
+            count=w.program.dropped.count
+            w.render_program()
+            assert w.program.dropped.count==count+1
+            assert w.renderer.stream_events[0]["pending"]
+            check(view.image.cacheKey()==previous, "pending frame holds image at "+str(rate))
+        s.set_playhead(2.)
+        w.render_program()
+        check(not image_view(view.image)[:,:,:3].any(), "intentional gap remains black")
+finally:
+    w.stop()
+
+# Each third reverse window used to evict unplayed frames from the second.
+from editor.render import CvReader
+from editor.frame_budget import FrameBudget
+budget=FrameBudget()
+r=CvReader(p.clips[0].path,30.,320,budget)
+try:
+    for frame in range(195, 2, -1):
+        assert r.backward(frame/30.) is not None
+        assert r.last_idx==-1, ("unexpected synchronous seek",frame)
+        assert budget.total<=budget.limit
+finally:
+    r.close()
+assert budget.total==0
 w.s.dirty = False
 w.close()
 print("FAILS:",len(fail))

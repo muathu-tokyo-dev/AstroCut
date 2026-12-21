@@ -604,7 +604,11 @@ class SourceMonitor(QWidget):
                 r = self._proxy_reader() or self.reader
                 self._settle.start()
             self.scrubbing = r is not self.reader
-            f = r.frame_at(self.t * (self.media.fps / self.media.native_fps if self.media.native_fps else 1.))
+            at = self.t * (self.media.fps / self.media.native_fps if self.media.native_fps else 1.)
+            if self.playing and self.rate < 0 and isinstance(r, CvReader):
+                f = r.backward(at, max(1, int(abs(self.rate))))
+            else:
+                f = r.frame_at(at)
             if f is not None:
                 self.view.image = np_to_qimage(f.copy())
         self._show_time()
@@ -650,10 +654,8 @@ class SourceMonitor(QWidget):
     def shuttle_key(self, direction):
         if not self.media or not self._dur():
             return
-        if self.playing and self.rate * direction > 0:
-            rate = direction * min(8, abs(self.rate) * 2)
-        else:
-            rate = direction
+        from ..shuttle import next_rate
+        rate = next_rate(self.rate if self.playing else 0, direction)
         self._run(rate)
 
     def slow_play(self, rate):
@@ -665,6 +667,8 @@ class SourceMonitor(QWidget):
         self.seeks.cancel()
         direction = 1 if rate > 0 else -1
         self.starting.emit()
+        if rate > 0 and isinstance(self.reader, CvReader):
+            self.reader.stop_backfill()
         self.rate = rate
         self.dropped.reset()
         if direction > 0 and self.t >= self._dur() - .001:
@@ -673,6 +677,8 @@ class SourceMonitor(QWidget):
             self.t = self.out_pt if self.out_pt > 0 else self._dur()
         self.playing = True
         self.t0 = self.t
+        if rate < 0:
+            self._show()
         self.clock.start()
         if self.media.has_audio and self.rate == 1:
             factor = self.media.fps / self.media.native_fps if self.media.native_fps else 1.
@@ -681,12 +687,17 @@ class SourceMonitor(QWidget):
             self.player.play()
         else:
             self.player.pause()
-        if self.rate!=1 and getattr(self,"audition",None):
-            self.audition.start(self.rate,self)
+        if getattr(self, "audition", None):
+            if self.rate != 1:
+                self.audition.start(self.rate, self)
+            else:
+                self.audition.stop()
         self.btn_play.setIcon(theme.icon("pause", 22, "#d0d0d0"))
         self.timer.start()
 
     def stop(self):
+        if isinstance(self.reader, CvReader):
+            self.reader.stop_backfill()
         self.seeks.cancel()
         if getattr(self,"audition",None):
             self.audition.stop()
@@ -844,10 +855,11 @@ class ProgramView(FrameView):
     def path_handles(self, c, pts):
         """[(point index, "o" | "i", handle QPointF, point QPointF)] of the clip's Pen mask (Bezier handles)."""
         from ..model import pt_handles
-        if c is None or not c.mask or c.mask.get("shape") != "path" or pts is None:
+        target = self.mask_target(c)
+        if not target or target[0].get("shape") != "path" or pts is None:
             return []
         out = []
-        for i, q in enumerate(c.mask_at(self.monitor.session.playhead).get("pts") or []):
+        for i, q in enumerate(target[0].get("pts") or []):
             ox, oy, ix, iy = pt_handles(q)
             if abs(ox) + abs(oy) + abs(ix) + abs(iy) < 1e-9:
                 continue
@@ -870,30 +882,35 @@ class ProgramView(FrameView):
             ses.message.emit("Pen Tool: select a video, image or graphic clip first, then click points on it "
                              "to draw a mask.", 4000)
             return
-        if not self._pen and not getattr(ses,"pen_graphic",None) and not getattr(ses,"pen_effect",None) and c.mask and c.mask.get("shape") == "path":
+        target = self.mask_target(c)
+        if (not self._pen and not getattr(ses, "pen_graphic", None) and not getattr(ses, "pen_effect", None)
+                and target and target[0].get("shape") == "path"):
+            prefix = target[1]
             for i, side, hq, _ in self.path_handles(c, pts):
                 if abs(hq.x() - pos.x()) < 6 and abs(hq.y() - pos.y()) < 6:
-                    self._drag = {"mode": "handle", "i": i, "side": side, "pts": pts}
+                    self._drag = {"mode": "handle", "prefix": prefix, "clip": c.id, "i": i, "side": side, "pts": pts}
                     return
-            cur = c.mask_at(ses.playhead).get("pts") or []
+            cur = target[0].get("pts") or []
             for i, q in enumerate(cur):
                 vq = self.from_layer(q[0], q[1], pts)
                 if abs(vq.x() - pos.x()) < 8 and abs(vq.y() - pos.y()) < 8:
                     if mods & Qt.KeyboardModifier.ControlModifier:     # Ctrl+click: corner <-> smooth
                         pl = [list(x) for x in cur]
                         pl[i] = pl[i][:2] if len(pl[i]) > 2 else self._smooth_default(pl, i)
-                        c.set_value("mask:pts", ses.playhead, pl)
+                        c.set_value(prefix+"pts", ses.playhead, pl)
                         self.transformEdited.emit()
                         self.transformDone.emit()
                         self.update()
                         return
-                    self._drag = {"mode": "vertex", "i": i, "pts": pts}
+                    self._drag = {"mode": "vertex", "prefix": prefix, "clip": c.id, "i": i, "pts": pts}
                     return
         if len(self._pen) >= 3:
             q = self.from_layer(self._pen[0][0], self._pen[0][1], pts)
             if abs(q.x() - pos.x()) < 9 and abs(q.y() - pos.y()) < 9:
                 self.finish_pen()
                 return
+        if not self._pen and not getattr(ses, "pen_graphic", None) and target and target[1].startswith("fx:"):
+            ses.pen_effect = ses.mask_focus
         self._pen_clip = c.id
         self._pen.append(list(self.to_layer(pos, pts)))
         self._drag = {"mode": "pen_new", "p0": QPointF(pos), "pts": pts}    # dragging pulls out handles
@@ -1476,19 +1493,23 @@ class ProgramView(FrameView):
             return
         if d is not None and d["mode"] == "vertex":
             c = self.monitor.session.primary()
-            if c is not None and c.mask and c.mask.get("shape") == "path":
+            target = self.mask_target(c)
+            if (target and target[0].get("shape") == "path" and target[1] == d["prefix"]
+                    and c.id == d["clip"] and d["i"] < len(target[0]["pts"])):
                 t = self.monitor.session.playhead
-                pl = [list(q) for q in c.mask_at(t)["pts"]]
+                pl = [list(q) for q in target[0]["pts"]]
                 pl[d["i"]] = [round(x, 4) for x in self.to_layer(pos, d["pts"])] + pl[d["i"]][2:]
-                c.set_value("mask:pts", t, pl)       # a keyframe at the playhead when Mask Path is animated
+                c.set_value(target[1]+"pts", t, pl)       # a keyframe at the playhead when Mask Path is animated
                 self.transformEdited.emit()
             return
         if d is not None and d["mode"] == "handle":
             c = self.monitor.session.primary()
-            if c is not None and c.mask and c.mask.get("shape") == "path":
+            target = self.mask_target(c)
+            if (target and target[0].get("shape") == "path" and target[1] == d["prefix"]
+                    and c.id == d["clip"] and d["i"] < len(target[0]["pts"])):
                 from ..model import pt_handles
                 t = self.monitor.session.playhead
-                pl = [list(q) for q in c.mask_at(t)["pts"]]
+                pl = [list(q) for q in target[0]["pts"]]
                 q = pl[d["i"]]
                 u, v = self.to_layer(pos, d["pts"])
                 hx, hy = round(u - q[0], 4), round(v - q[1], 4)
@@ -1498,7 +1519,7 @@ class ProgramView(FrameView):
                     pl[d["i"]] = [q[0], q[1], ox, oy, ix, iy]
                 else:
                     pl[d["i"]] = [q[0], q[1], hx, hy] if d["side"] == "o" else [q[0], q[1], -hx, -hy]
-                c.set_value("mask:pts", t, pl)
+                c.set_value(target[1]+"pts", t, pl)
                 self.transformEdited.emit()
             return
         if d is not None and d["mode"] == "pen_new":

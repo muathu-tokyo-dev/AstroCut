@@ -86,6 +86,7 @@ class MainWindow(QMainWindow):
         # phát lại
         self.playing = False
         self.shuttle = 1.0
+        self._resume_mix = False
         self.play_t0 = 0.0
         self.clock = QElapsedTimer()
         self.audio_sync = AudioSync()
@@ -1038,7 +1039,11 @@ class MainWindow(QMainWindow):
                 self.audition.stop()
                 setattr(self.audition,name,on)
                 self.settings.setValue("audition/"+name,on)
-            on = self.settings.value("audition/"+key,False,type=bool)
+                if self.playing and self.shuttle != 1:
+                    self.audition.start(self.shuttle)
+                elif self.source.playing and self.source.rate != 1:
+                    self.audition.start(self.source.rate, self.source)
+            on = self.settings.value("audition/"+key, key in ("enabled", "pitch"), type=bool)
             setattr(self.audition,key,on)
             act(audio_menu,title,toggle,checkable=True,checked=on)
         act(m, "New Sequence", lambda: s.new_sequence(bin_name=self.active_project().cur_bin), "Ctrl+N")
@@ -2208,7 +2213,10 @@ class MainWindow(QMainWindow):
             return
         focus = getattr(self.s, "pen_effect", None)
         self.s.pen_effect = None
-        if focus and focus[0] == clip_id and c.effect(focus[1]):
+        if focus and (focus[0] != clip_id or not c.effect(focus[1])):
+            self.s.set_tool("select")
+            return
+        if focus:
             c.effect(focus[1])["mask"] = dict(MASK_DEFAULT, shape="path", pts=pts, feather=.01)
             for a in list(c.keyframes):
                 if a.startswith(f"fx:{focus[1]}:mask:"):
@@ -2256,21 +2264,24 @@ class MainWindow(QMainWindow):
         self.effect_controls.rebuild()
         return True
 
-    def protect_mask(self,c):
+    def protect_mask(self, c, effect_id=None):
+        effect = c.effect(effect_id) if effect_id else None
+        mask = (effect or {}).get("mask") if effect_id else c.mask
+        prefix = f"fx:{effect_id}:mask:" if effect_id else "mask:"
         import copy
-        if not c.mask or self.s.track_locked(c.track_id) or self.tracking(c.id):
+        if not mask or self.s.track_locked(c.track_id) or self.tracking(c.id):
             return
         t = round(self.s.playhead-c.start,4)
         if not 0<=t<c.duration:
             return
-        pins = c.mask.setdefault("protected",[])
+        pins = mask.setdefault("protected",[])
         at = round(c.in_point+t*c.speed,4)
         existing = next((u for u in pins if abs(u-at)<.001),None)
         if existing is None:
             pins.append(at)
-            m = c.mask_at(self.s.playhead)
+            m = c.fx_mask_at(effect, self.s.playhead) if effect else c.mask_at(self.s.playhead)
             for field in (("pts",) if m["shape"]=="path" else ("x","y","w","h","rotation")):
-                attr = "mask:"+field
+                attr = prefix+field
                 if c.key_at(attr,t) is None:
                     keys = c.keyframes.setdefault(attr,[])
                     keys.append([t,copy.deepcopy(m[field])])
@@ -2280,11 +2291,13 @@ class MainWindow(QMainWindow):
         self.s.commit()
         self.effect_controls.rebuild()
 
-    def track_mask(self, clip_id: str | None = None, backward: bool = False, *, single=False, both=False) -> bool:
+    def track_mask(self, clip_id: str | None = None, backward: bool = False, *, single=False, both=False, effect_id=None) -> bool:
         """Effect Controls > Mask > Track Forward / Backward: follow the mask from the playhead to the clip's
         end (or back to its start)."""
         c = self.s.project.clip(clip_id) if clip_id else self.s.primary()
-        if c is None or c.kind != "video" or not c.mask or not c.path:
+        effect = c.effect(effect_id) if c and effect_id else None
+        mask = (effect or {}).get("mask") if effect_id else c and c.mask
+        if c is None or c.kind != "video" or not mask or not c.path:
             self.statusBar().showMessage("Mask tracking needs a video clip with a mask.", 4000)
             return False
         if not hasattr(self, "_track_jobs"):
@@ -2298,14 +2311,15 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Track before reversing or time remapping this clip.", 5000)
             return False
         from .tracking import mask_box, track
-        box = mask_box(c.mask_at(c.start + t_rel))
+        at = c.start + t_rel
+        box = mask_box(c.fx_mask_at(effect, at) if effect else c.mask_at(at))
         src_from = c.in_point + c.remap_offset(t_rel) * c.speed
         media = self.s.project.media.get(c.path)
         step = 1./((media and media.fps) or self.s.project.clock.fps)
         if t_rel >= c.duration:
             self.statusBar().showMessage("Place the playhead inside the clip.",4000)
             return False
-        pins = c.mask.get("protected",[])
+        pins = mask.get("protected",[])
         def bound(sign):
             end = c.in_point if sign<0 else c.in_point+c.duration*c.speed
             # The clip Out point is exclusive. Never decode a frame from the following shot.
@@ -2327,6 +2341,7 @@ class MainWindow(QMainWindow):
         progress = QProgressDialog("Tracking mask…", "Cancel", 0, 100, self)
         progress.setWindowTitle("Mask Tracking")
         progress.single,progress.both = single,both
+        progress.effect_id = effect_id
         progress.setAutoClose(False)
         progress.setAutoReset(False)
         stop = threading.Event()
@@ -2373,7 +2388,7 @@ class MainWindow(QMainWindow):
         progress.hide()
         progress.deleteLater()
         c = self.s.project.clip(clip_id)
-        if stop.is_set() or progress.wasCanceled() or project is not self.s.project or c != original:
+        if stop.is_set() or progress.wasCanceled() or project is not self.s.project or c != original or self.s.track_locked(c.track_id):
             self.statusBar().showMessage("Tracking cancelled or clip changed. No keys applied.", 4000)
             self.effect_controls.rebuild()
             return
@@ -2386,7 +2401,11 @@ class MainWindow(QMainWindow):
         if len(res) < 2 and loss:
             self.effect_controls.rebuild()
             return
-        if c is None or not c.mask or len(res) < 2:
+        effect_id = progress.effect_id
+        effect = c.effect(effect_id) if effect_id else None
+        prefix = f"fx:{effect_id}:mask:" if effect_id else "mask:"
+        mask = (effect or {}).get("mask") if effect_id else c.mask
+        if not mask or len(res) < 2:
             self.statusBar().showMessage("Mask tracking found nothing to follow.", 4000)
             self.effect_controls.rebuild()
             return
@@ -2409,13 +2428,15 @@ class MainWindow(QMainWindow):
             return [k for k in c.keyframes.get(attr, []) if not lo <= k[0] <= hi or pinned(k[0])]
 
         def pinned(t):
-            return any(abs(c.in_point+t*speed-u)<.001 for u in c.mask.get("protected",[]))
+            return any(abs(c.in_point+t*speed-u)<.001 for u in mask.get("protected",[]))
 
         def merge(old, new):
             return sorted(old + [k for k in new if not pinned(k[0])], key=lambda k: k[0])
 
-        if c.mask.get("shape") == "path":
-            base = c.mask_at(c.start + t_rel0)["pts"]
+        at = c.start + t_rel0
+        initial = c.fx_mask_at(effect, at) if effect else c.mask_at(at)
+        if mask.get("shape") == "path":
+            base = initial["pts"]
             bx, by, _, _ = mask_box({"shape": "path", "pts": base})
             import math
             media = self.s.project.media.get(c.path)
@@ -2431,16 +2452,15 @@ class MainWindow(QMainWindow):
                                 (0 if i else y)+scale*(u*math.sin(a)+v*math.cos(a))])
                 return out
             new = [[t,[moved(q,t,x,y) for q in base]] for t,x,y in pts]
-            c.keyframes["mask:pts"] = merge(keep("mask:pts"), new)
+            c.keyframes[prefix+"pts"] = merge(keep(prefix+"pts"), new)
         else:
-            initial = c.mask_at(c.start+t_rel0)
             for attr in ("w","h","rotation"):
-                key = "mask:"+attr
+                key = prefix+attr
                 values = [[t, initial[attr]+poses[t][1] if attr=="rotation" else initial[attr]*poses[t][0]]
                           for t,_,_ in pts]
                 c.keyframes[key] = merge(keep(key),values)
-            c.keyframes["mask:x"] = merge(keep("mask:x"), [[t, x] for t, x, _ in pts])
-            c.keyframes["mask:y"] = merge(keep("mask:y"), [[t, y] for t, _, y in pts])
+            c.keyframes[prefix+"x"] = merge(keep(prefix+"x"), [[t, x] for t, x, _ in pts])
+            c.keyframes[prefix+"y"] = merge(keep(prefix+"y"), [[t, y] for t, _, y in pts])
         self.s.commit()
         if not loss:
             if progress.single:
@@ -2939,8 +2959,11 @@ class MainWindow(QMainWindow):
         H = max(2, int(pr.height * sc) // 2 * 2)
         t = self.s.playhead
         # playing forward: GPU decode-ahead streams (playback.py); paused / scrubbing / J-K-L back: seeking readers
-        if self.renderer.streaming and self.shuttle <= 0:
+        if ((self.renderer.streaming and self.shuttle <= 0)
+                or (self.renderer.backward and self.shuttle >= 0)):
             self.renderer.stop_streams()
+        self.renderer.shuttle_stride = max(1, int(abs(self.shuttle))) if self.playing else 1
+        self.renderer.backward = self.playing and self.shuttle < 0
         self.renderer.streaming = self.playing and self.shuttle > 0
         dragging, released = self._dragging(), self._release_seek
         # At 100% Full, inspect masks and grades on original HD pixels.
@@ -3010,8 +3033,9 @@ class MainWindow(QMainWindow):
         if self.renderer.streaming and cached is None:
             # Keep the previous presentation intact when a running decoder
             # missed the deadline. Never publish a mixed-time composite.
-            if self.shuttle == 1. and 50 <= pr.clock.fps <= 60.1 and any(
-                    event.get("late") for event in self.renderer.stream_events):
+            check_late = self.shuttle == 1. and 50 <= pr.clock.fps <= 60.1
+            if any(event.get("pending") or (check_late and event.get("late"))
+                   for event in self.renderer.stream_events):
                 self.program.dropped.missed()
                 return
             for event in self.renderer.stream_events:
@@ -3094,14 +3118,16 @@ class MainWindow(QMainWindow):
         if self.trim.active:
             self.trim.start_dynamic(direction)
             return
+        from .shuttle import next_rate
+        pending = self._mixing and (self._resume_mix or not getattr(self, "_mix_cancelled", False))
+        rate = next_rate(self.shuttle if self.playing or pending else 0, direction)
         if not self.playing:
-            self.shuttle = float(direction)
+            if pending and rate != 1:
+                self.stop()
+            self.shuttle = float(rate)
             self.play()
             return
-        if (self.shuttle > 0) == (direction > 0):
-            self.shuttle = max(-8.0, min(8.0, self.shuttle * 2))
-        else:
-            self.shuttle = float(direction)
+        self.shuttle = float(rate)
         self.play_t0 = self.s.playhead
         self.clock.restart()
         self._sync_audio_mode()
@@ -3128,6 +3154,10 @@ class MainWindow(QMainWindow):
         if self.preview_end is None and self.shuttle > 0 and self.s.playhead >= dur - 0.05:
             self.s.set_playhead(0.0)
         pr = self.s.project
+        if self.shuttle == 1.0 and self._mixing and getattr(self, "_mix_cancelled", False):
+            # Back to normal speed while the initial J/K/L mix is still in flight.
+            self._resume_mix = True
+            return
         if self.shuttle == 1.0 and fu.ffmpeg_ok() and livemix.supported(pr) and livemix.has_audio(pr):
             if self.live.valid(pr) or (not self.live.missing(pr) and self.live.install(pr, {})):
                 self._begin_live()
@@ -3207,6 +3237,11 @@ class MainWindow(QMainWindow):
         self.statusBar().clearMessage()
         cancelled = getattr(self, "_mix_cancelled", False)
         self._mix_cancelled = False
+        if self._resume_mix:
+            self._resume_mix = False
+            self.live.install(self.s.project, made)
+            self.play()
+            return
         if any(not f for f in made.values()):
             if not cancelled:
                 self.statusBar().showMessage("Could not render preview audio — playing silently.", 5000)
@@ -3239,6 +3274,12 @@ class MainWindow(QMainWindow):
         self.statusBar().clearMessage()
         cancelled = getattr(self, "_mix_cancelled", False)
         self._mix_cancelled = False
+        if self._resume_mix:
+            self._resume_mix = False
+            if ver != self.s.audio_version:
+                self.play()
+                return
+            cancelled = False
         if not path:
             if not cancelled:
                 self.statusBar().showMessage("Could not render preview audio — playing silently.", 5000)
@@ -3298,6 +3339,7 @@ class MainWindow(QMainWindow):
             # GPU decode-ahead streams: start them now and let the clock start when their first frames are in
             pr = self.s.project
             self.renderer.streaming = True
+            self.renderer.shuttle_stride = max(1, int(self.shuttle))
             self.renderer.stream_w = max(320, min(960, self._render_size(True)[0]))
             self.previews.refresh()
             if playback_frame(pr, self.s.playhead) not in self.previews.valid:
@@ -3309,6 +3351,9 @@ class MainWindow(QMainWindow):
         self.playing = True
         self.clip_mixer.playing = True
         self.play_t0 = self.s.playhead
+        if self.shuttle < 0:
+            # Fill the first reverse window before either monitor clock runs.
+            self._render_program()
         self.clock.start()
         self.program.dropped.reset()       # the dropped frame indicator starts again with each playback
         self.program.set_playing(True)
@@ -3335,6 +3380,9 @@ class MainWindow(QMainWindow):
         if not self.playing:
             return
         delay = 15
+        if self.shuttle and self.shuttle != 1. and not self.trim.review:
+            spent = (self._now()-self.s.playhead)/self.shuttle
+            delay = max(1, min(16, 16-round(spent*1000)))
         if self.shuttle == 1. and not self.trim.review:
             # Anchor every deadline to the playback clock. A fixed 15 ms
             # period draws duplicate frames and produces 30 ms gaps at 60 Hz.
@@ -3439,6 +3487,7 @@ class MainWindow(QMainWindow):
             return
         if self.trim.review:
             self.trim.end_review()
+        self._resume_mix = False
         if self._mixing:
             self._mix_cancelled = True     # stopped while preview audio was still rendering: don't start later
             self._mixing_ui_done()

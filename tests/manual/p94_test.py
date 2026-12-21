@@ -79,7 +79,12 @@ for mode in (False, True):
     w.clock = Schedule()
     try:
         for n in range(0, 90, 3):
+            # The simulated clock skips 58 frames. A real decoder starting
+            # at a cut can independently miss a deadline (covered by p141).
+            if n % 30 == 0:
+                assert w.renderer.warm(p, n/30, timeout=2.) == 1
             w._tick()
+            assert not any(ev.get("pending") for ev in w.renderer.stream_events)
             assert pm.view.render_size == w._render_size(True)
             rows.append(["C simulated adaptive" if mode else "C simulated fixed", n/30,
                          pm.dropped.count, a.level, a.reason])

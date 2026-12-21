@@ -7,6 +7,10 @@ from . import ffmpeg_utils as fu
 SR = 48000
 
 
+def next_rate(rate, direction):
+    return direction * next((n for n in (1, 2, 3, 4) if n > rate * direction), 8)
+
+
 def command(win, source, lo, hi, rate, pitch):
     chain = ["aresample=48000"]
     if rate < 0:
@@ -21,7 +25,7 @@ def command(win, source, lo, hi, rate, pitch):
                 "-i",source.media.path,"-map",f"0:a:{source.audio_stream}","-af",
                 ",".join(["aresample=48000",f"asetrate={round(SR*factor)}"]+chain)]
     else:
-        args = fu.build_audio_mix_command(win.s.project,"-",win.tmp,lo,hi,monitor_solo=win.live.channel_solo)
+        args = fu.build_audio_mix_command(win.s.project,"-",win.tmp,lo,hi,monitor_solo=win.live.channel_solo, audition=True)
         i = args.index("-map")
         script = Path(args[i-1])
         with script.open("a",encoding="utf8") as f:

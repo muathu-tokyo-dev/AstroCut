@@ -82,6 +82,14 @@ with patch.object(playback.StreamReader, "start", start):
     deliver(cold, 42, 27)
     assert cold.frame_at(.9, 0)[0, 0, 0] == 42 and not cold.missing
     cold.close()
+
+    fast = playback.StreamReader(src, 30, 1280, 720, 320)
+    fast.stride = 4
+    fast.start(0.)
+    assert fast.frame_at(1.6, 0) is None
+    deliver(fast, 97)
+    assert fast.frame_at(1.8, 0)[0, 0, 0] == 97 and fast.restarts == 1
+    fast.close()
     # Simulate a queued layer reaching its turn after the shared deadline.
     r._deadline = time.monotonic()-1.
     result = {}

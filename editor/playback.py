@@ -130,6 +130,7 @@ class StreamReader:
         self.fps = fps if fps and fps > 1 else 30.0
         self.w, self.h = out_size(w, h, max_w)
         self.size = self.w * self.h * 3
+        self.stride = 1
         self.capacity = ahead_limit(self.fps, self.size)
         self.cond = threading.Condition()
         self.frames: deque = deque()            # (index, frame) decoded and not yet shown
@@ -180,8 +181,14 @@ class StreamReader:
         self.hw = bool(hw)
         # Leave CPU time for painting and the sequential reader during a cold seek.
         threads = ["-threads", "4", "-filter_threads", "2"] if self.limit_threads and not hw else []
+        video_filter = f"scale={self.w}:{self.h}:flags=bilinear"
+        cadence = []
+        if self.stride > 1:
+            # Drop before scaling and the raw pipe. Preserve original indices below.
+            video_filter = f"select='not(mod(n,{self.stride}))'," + video_filter
+            cadence = ["-fps_mode", "passthrough"]
         cmd = [fu.FFMPEG, "-v", "error", "-nostdin", *hw, *threads, "-ss", f"{int(self.t0*1_000_000)/1_000_000:.6f}", "-i", self.path,
-               "-an", "-sn", "-dn", "-vf", f"scale={self.w}:{self.h}:flags=bilinear", "-pix_fmt", "bgr24",
+               "-an", "-sn", "-dn", "-vf", video_filter, *cadence, "-pix_fmt", "bgr24",
                "-f", "rawvideo", "-"]
         # Keep normal priority throughout playback so a busy system cannot
         # starve the decoder once the short startup bridge is gone.
@@ -229,7 +236,7 @@ class StreamReader:
                     self.first_latency = time.monotonic() - self.started_at
                 self.delivered = True
                 self.cond.notify_all()
-            k += 1
+            k += self.stride
         with self.cond:
             if self.gen == gen:
                 self.failure = reason
@@ -267,6 +274,7 @@ class StreamReader:
         with self.cond:
             started = self.proc is not None or self.eof
             k = math.floor((t - self.t0)*self.fps+1e-6)
+            k -= k % self.stride
             head = self.frames[-1][0] if self.frames else self.last_idx
             delivered = self.delivered
         # restart: not running, the playhead went back, or it is far ahead of a decoder that is already
@@ -275,8 +283,11 @@ class StreamReader:
         if self.failure and not self.hw and k > head:
             self.missing = True
             return None
-        if not started or k < self.last_idx or k < 0 or (not self.failure and delivered and
-                                                        k > head + RESTART_AHEAD_S * self.fps):
+        # A slow first picture must be consumed before a catch-up restart.
+        # At 4x the clock can already be >1.5 source seconds ahead when the
+        # first packet arrives. Restarting then could starve every presentation.
+        if not started or k < self.last_idx or k < 0 or (not self.failure and delivered and self.last_idx >= 0
+                                                        and k > head + RESTART_AHEAD_S * self.fps):
             self.start(t)
             k = 0
         with self.cond:

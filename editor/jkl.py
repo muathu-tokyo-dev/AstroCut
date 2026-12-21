@@ -1,4 +1,4 @@
-"""J / K / L like Premiere Pro: L and J shuttle (each press doubles the speed), K stops. With K held, a tap on L or
+"""J / K / L like Premiere Pro: L and J shuttle (1x, 2x, 3x, 4x, 8x), K stops. With K held, a tap on L or
 J steps one frame; L or J held with K plays slowly until one of the keys is let go. The window keeps the keys it
 saw go down: when the app or the window loses the focus the key-ups never arrive, so the held keys are forgotten
 and a slow play stops (a playback started by a tap keeps going, as in Premiere)."""

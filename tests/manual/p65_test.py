@@ -64,8 +64,26 @@ for player in (source,None):
             error=np.max(abs(pulses/sr-((np.arange(3)+(.25 if rate>0 else .75)))))
             print("pulse error (frames)",error*30)
             assert error<=1/30
-    keep=decode(player,2.,True)
-    assert abs(np.abs(np.fft.rfft(keep[:,0])).argmax()*sr/len(keep)-440)<3
+    for rate in (2., 3., 4.):
+        keep=decode(player,rate,True)
+        assert abs(len(keep)-len(t)/rate) < sr*.04
+        for ch,hz in enumerate((440,880)):
+            assert abs(np.abs(np.fft.rfft(keep[:,ch])).argmax()*sr/len(keep)-hz)<3
+
+# Audition far from zero must not start with the preceding silent minutes.
+from copy import deepcopy
+late=deepcopy(p.clips[0])
+late.id="late"
+late.start=840.
+p.clips.append(late)
+try:
+    args=sh.command(w,None,840.5,842.,3.,True)
+    samples=np.frombuffer(subprocess.check_output(args,creationflags=subprocess.CREATE_NO_WINDOW),"<i2").reshape(-1,2)
+    assert abs(len(samples)-sr/2)<sr*.04
+    assert abs(np.abs(np.fft.rfft(samples[:,0])).argmax()*sr/len(samples)-440)<3
+    assert late.start==840. and late.in_point==0. and late.duration==3.
+finally:
+    p.clips.pop()
 
 class Sink:
     def __init__(self,parent):
@@ -80,7 +98,7 @@ class Sink:
         self.data.extend(b)
         return len(b)
 a=w.audition
-assert not a.enabled and not a.scrub
+assert a.enabled and a.pitch and not a.scrub
 a.enabled=a.scrub=True
 with patch.object(sh,"output",Sink):
     # Inject a known decoder delay, then consume 25 ms at a time at the fake device.
@@ -103,8 +121,24 @@ with patch.object(sh,"output",Sink):
     w.shuttle_key(-1)
     w.slow_play(2.)
     assert a.rate==2
+    for rate in (3,4,8,8):
+        w.shuttle_key(1)
+        assert w.shuttle==a.rate==rate
     w.stop()
     assert not a.sink and not a.blocks
+    # A second L during initial stem preparation must switch speed immediately.
+    w._mixing, w._mix_cancelled, w.shuttle = True, False, 1.
+    w.shuttle_key(1)
+    assert w.playing and w.shuttle==a.rate==2 and w._mix_cancelled
+    w.shuttle_key(-1)
+    assert w.shuttle==-1
+    w.shuttle_key(1)
+    assert w._resume_mix
+    with patch.object(w, "play") as resumed:
+        w._on_stems_ready({"failed":""})
+        resumed.assert_called_once()
+    assert not w._resume_mix
+    w.stop()
     w.seek(1.)
     for _ in range(150):
         if a.sink and a.sink.data:break

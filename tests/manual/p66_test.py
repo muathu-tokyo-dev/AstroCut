@@ -122,6 +122,63 @@ assert s.project.clip(c.id)==original
 s.redo()
 assert s.project.clip(c.id).mask["protected"]==[.3]
 
+# Draw and track an effect mask independently of an existing opacity path.
+from PyQt6.QtWidgets import QPushButton
+from editor.render import Renderer
+p=s.project
+c=p.clip(c.id)
+s.select([c.id])
+s.set_playhead(.3)
+s.set_tool("select")
+opacity=deepcopy(c.mask)
+opacity_keys=deepcopy(c.keyframes)
+w.apply_effect_to(c, "vfx:invert")
+ec=w.effect_controls
+w.docks["effect_controls"].show()
+ec.rebuild()
+pump()
+ec.left.findChild(QPushButton, "FxDrawMask").click()
+v=w.program.view
+w.render_program()
+pump()
+pts=v.layer_pts()
+assert pts and s.tool=="pen"
+def click(x,y):
+    QTest.mouseClick(v, Qt.MouseButton.LeftButton, pos=v.from_layer(x,y,pts).toPoint())
+for x,y in [(48,66),(96,66),(96,114),(48,114),(48,66)]:
+    click(x/320,y/180)
+e=c.effects[0]
+fid=e["id"]
+assert len(e["mask"]["pts"])==4 and c.mask==opacity
+assert s.mask_focus==(c.id,fid)
+s.set_tool("pen")
+q=v.from_layer(*e["mask"]["pts"][0],pts).toPoint()
+QTest.mouseClick(v,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.ControlModifier,pos=q)
+assert len(e["mask"]["pts"][0])==4 and c.mask==opacity
+before=deepcopy(c)
+assert w.track_mask(c.id,both=True,effect_id=fid)
+wait()
+attr=f"fx:{fid}:mask:pts"
+assert c.mask==opacity and all(c.keyframes[k]==val for k,val in opacity_keys.items())
+keys=c.keyframes[attr]
+assert len(keys)==20 and max(abs(row[1][0][0]*320-(36+40*row[0])) for row in keys)<3
+assert len(keys[0][1][0])==4
+tracked=deepcopy(c)
+s.undo()
+assert s.project.clip(c.id)==before
+s.redo()
+assert s.project.clip(c.id)==tracked
+saved=str(out/"tracked.hcproj")
+s.project.save(saved)
+again=Project.load(saved)
+assert again.clip(c.id).keyframes[attr]==keys
+for export in (False, True):
+    renderer=Renderer(export=export)
+    image, pixels=renderer.render(again,.4,320,180)
+    assert pixels[:,:,:3].any()
+    renderer.clear()
+print("Effect path tracked, Opacity preserved, undo/redo, save/reopen and render OK")
+
 s.dirty=False
 w.close()
 print("FAILS: 0")

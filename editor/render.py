@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from functools import lru_cache
 import weakref
+from threading import Event
 import os
 import time
 import subprocess
@@ -50,12 +51,121 @@ def cv_path(path: str) -> str:
         return path
 
 
+class _Backfill:
+    """Two reverse windows in the shared budget. The worker owns its decoder."""
+    BLOCK = 48
+    CACHE = BLOCK * 2
+
+    def __init__(self, reader, stride):
+        self.stride = stride
+        self.path, self.fps, self.avc = reader.path, reader.fps, reader.avc
+        self.width = min(PREVIEW_DECODE_W, reader.max_w or PREVIEW_DECODE_W)
+        self.budget = reader.budget
+        self.owner = self.budget.register(self)
+        self.cache = OrderedDict()
+        self.pool = ThreadPoolExecutor(max_workers=1)
+        self.cancel = Event()
+        self.future = None
+        self.start = self.end = -1
+
+    def _fill(self, lo, hi):
+        if self.cancel.is_set():
+            return
+        cap = None
+        try:
+            if self.avc:
+                cap = avc_seek.AvcSeek(self.path, self.fps)
+                cap.cancel = self.cancel
+                cap.seek(lo)
+            else:
+                cap = cv2.VideoCapture(cv_path(self.path))
+                if not cap.isOpened() or (lo and not cap.set(cv2.CAP_PROP_POS_FRAMES, lo)):
+                    return
+            for k in range(lo, hi+1):
+                if self.cancel.is_set():
+                    return
+                if k % self.stride:
+                    if not cap.grab():
+                        return
+                    continue
+                if self.avc:
+                    image = cap._next()
+                    w = min(image.width, self.width)
+                    h = max(1, image.height*w//image.width)
+                    frame = image.to_ndarray(format="bgr24", width=w, height=h,
+                                             interpolation="BILINEAR").copy()
+                else:
+                    ok, frame = cap.read()
+                    if not ok:
+                        return
+                    if frame.shape[1] > self.width:
+                        h = max(1, frame.shape[0]*self.width//frame.shape[1])
+                        frame = cv2.resize(frame, (self.width, h), interpolation=cv2.INTER_AREA)
+                with self.budget.lock:
+                    if self.cancel.is_set():
+                        return
+                    self.budget.put(self, k, frame)
+        finally:
+            if cap is not None:
+                cap.release()
+
+    def _request(self, end):
+        self.start = max(0, end-(self.BLOCK-1)*self.stride)
+        self.end = end
+        self.future = self.pool.submit(self._fill, self.start, end)
+
+    def _peek(self, k):
+        # FIFO by decode window. Promoting already shown frames to MRU
+        # evicts the low indices we still need when the third window arrives.
+        with self.budget.lock:
+            return self.cache.get(k)
+
+    def get(self, k):
+        k -= k % self.stride
+        hit = self._peek(k)
+        if hit is None:
+            if not self.start <= k <= self.end:
+                if self.future and not self.future.done():
+                    return None
+                self._request(k)
+            self.future.result()
+            hit = self._peek(k)
+        if hit is not None and self.start > 0 and k <= self.end and self.future.done():
+            self._request(self.start-self.stride)
+        return hit
+
+    def close(self):
+        self.cancel.set()
+        self.pool.shutdown(wait=False, cancel_futures=True)
+        with self.budget.lock:
+            self.budget.release(self.owner)
+            self.cache.clear()
+
+
 class CvReader:
     """Random access (scrubbing, paused frames) for the preview. Keeps the last CACHE frames it made; a short
     jump backward also decodes the BACK_FILL frames before the target (decoding from the keyframe passes
     them anyway), so stepping back frame by frame does not decode from the keyframe again each time."""
     CACHE = 24
     BACK_FILL = CACHE - 1
+    _backfill = None
+
+    def backward(self, t, stride=1):
+        if self._backfill is not None and stride != self._backfill.stride:
+            self.stop_backfill()
+        if self._backfill is None:
+            self._backfill = _Backfill(self, stride)
+        try:
+            frame = self._backfill.get(max(0, int(t*self.fps+1e-4)))
+        except Exception:
+            self.stop_backfill()
+            frame = None
+        return frame if frame is not None else self.frame_at(t)
+
+    def stop_backfill(self):
+        if self._backfill is not None:
+            self._backfill.close()
+            self._backfill = None
 
     def __init__(self, path: str, fps: float, max_w: int | tuple[int, int] | None, budget=None, *, avc=False):
         # A pair is the exact export raster for 1:1 inset inspection.
@@ -163,6 +273,7 @@ class CvReader:
         return self.last
 
     def close(self):
+        self.stop_backfill()
         with self.budget.lock:
             self.budget.release(self.owner)
             self.cache.clear()
@@ -1040,7 +1151,8 @@ class Renderer:
         self._pool = None                # decodes the video layers of a frame in parallel
         self.stats = {"layers": 0, "decoded": 0}     # last frame: layers drawn, videos decoded
         # playback (MainWindow sets these while playing forward): one GPU decode-ahead stream per clip
-        self.streaming = False
+        self.streaming = self.backward = False
+        self.shuttle_stride = 1
         self.stream_w = PREVIEW_DECODE_W
         self.inspect_hd = False
         self.cut_scheduler = os.getenv("ASTROCUT_CUT_SCHEDULER", "1") != "0"
@@ -1176,12 +1288,13 @@ class Renderer:
         w, h = (m.width, m.height) if m else (1280, 720)
         size = playback.out_size(w, h, self.stream_w)
         s = self.streams.get(clip.id)
-        if s is not None and (s.identity != playback.source_key(path) or (s.w, s.h) != size
+        if s is not None and (s.stride != self.shuttle_stride or s.identity != playback.source_key(path) or (s.w, s.h) != size
                               or (m and m.fps and s.fps != m.fps)):
             s.close()
             s = None
         if s is None:
             s = playback.StreamReader(path, m.fps if m else 30.0, w, h, self.stream_w)
+            s.stride = self.shuttle_stride
             s.limit_threads = bool(m and 50 <= s.fps <= 60.1 and w*h <= 1920*1080
                                    and m.vcodec == "h264" and path == clip.path)
             s.duration = m.duration if m and m.native_fps in (0, m.fps) else 0.
@@ -1415,6 +1528,11 @@ class Renderer:
         return ready
 
     def stop_streams(self):
+        self.backward = False
+        self.shuttle_stride = 1
+        for reader in self.readers.values():
+            if isinstance(reader, CvReader):
+                reader.stop_backfill()
         for _, task in self._fx_ahead.values():
             task.cancel()
         self._fx_ahead.clear()
@@ -1878,8 +1996,11 @@ class Renderer:
                 jobs.append((self._stream_job, (project, c, slot, st, out)))
                 continue
             r = self._reader(project, c, 0 if self.export else slot)
-            out[c.id] = r
-            jobs.append((r.frame_at, (st,)))
+            if self.backward and not self.export and isinstance(r, CvReader) and playback.streamable(c):
+                jobs.append((self._backward_job, (r, st, c.id, out)))
+            else:
+                out[c.id] = r
+                jobs.append((r.frame_at, (st,)))
         if len(jobs) > 1:
             if self._pool is None:
                 self._pool = ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2))
@@ -1895,6 +2016,9 @@ class Renderer:
             except Exception:
                 pass
         return out
+
+    def _backward_job(self, reader, st, clip_id, out):
+        out[clip_id] = _Fixed(reader.backward(st, self.shuttle_stride))
 
     def _stream_job(self, project, c, slot, st, out):
         """A playing clip's frame from its decode-ahead stream; while the stream is still starting, from the
@@ -1916,7 +2040,8 @@ class Renderer:
         missing = frame is None or s.missing
         self.stream_events.append(dict(clip=c.id, time=st, queued=s.ahead(), first=s.first_latency,
                                        waited=s.waited, allowed=wait, missing=missing, eof=s.eof,
-                                        late=missing and s.delivered and not s.eof and not s.failure,
+                                       pending=frame is None and self.cut_scheduler and not s.eof and not s.failure,
+                                       late=missing and s.delivered and not s.eof and not s.failure,
                                        failure=s.failure, fallback=s.fallback))
         if missing:
             self.stream_misses += 1

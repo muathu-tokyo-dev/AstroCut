@@ -860,11 +860,11 @@ class TimelineCanvas(QWidget):
 
     def set_zoom(self, pps, anchor_x=None):
         pps = self.bounded_zoom(pps)
-        if anchor_x is None:
-            anchor_x = self.x_of(self.s.playhead)
-        at = self.t_of(anchor_x)
+        # Keep context on both sides, with more room ahead of playback.
+        at = self.s.playhead if anchor_x is None else self.t_of(anchor_x)
         self.pps = pps
-        self.offset = max(0.0, at - (anchor_x - HEADER_W) / self.pps)
+        left = self.visible_seconds() / 3 if anchor_x is None else (anchor_x - HEADER_W) / pps
+        self.offset = max(0.0, at - left)
         self.viewChanged.emit()
         self.update()
 
@@ -1701,7 +1701,7 @@ class TimelineCanvas(QWidget):
             return
         if tool == "zoom":
             if e.modifiers() & Qt.KeyboardModifier.AltModifier:
-                self.set_zoom(self.pps / 2, pos.x())
+                self.set_zoom(self.pps / 2)
             else:
                 self._drag = {"mode": "zoomrect", "x0": pos.x()}
             return
@@ -2295,7 +2295,7 @@ class TimelineCanvas(QWidget):
         if d["mode"] == "zoomrect":
             x1 = e.position().x()
             if abs(x1 - d["x0"]) < 5:
-                self.set_zoom(self.pps * 2, d["x0"])          # click: zoom in around the click
+                self.set_zoom(self.pps * 2)
             else:
                 a, b = sorted((max(HEADER_W, d["x0"]), max(HEADER_W, x1)))
                 t0, t1 = self.t_of(a), self.t_of(b)
@@ -2480,7 +2480,7 @@ class TimelineCanvas(QWidget):
             e.accept()
             return
         if e.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier):
-            self.set_zoom(self.pps * (1.2 if dy > 0 else 1 / 1.2), e.position().x())
+            self.set_zoom(self.pps * (1.2 if dy > 0 else 1 / 1.2))
         else:
             dx = e.angleDelta().x() or dy
             self.offset = max(0.0, self.offset - dx / 120 * 90 / self.pps)

@@ -1961,6 +1961,61 @@ class EffectControls(QWidget):
                       ("h", "Height", 0, 300), ("feather", "Feather", 0, 100), ("expansion", "Expansion", -50, 50),
                       ("opacity", "Opacity", 0, 100))
 
+    def _tracking_rows(self, g, r, c, mask, fid=None):
+        if c.kind == "video":
+            g.addWidget(QLabel("Track Object"), r, 1)
+            busy = hasattr(self.ctl, "tracking") and self.ctl.tracking(c.id)
+            trow = QHBoxLayout()
+            trow.setContentsMargins(0, 0, 0, 0)
+            for txt, back, tip in (("◀ Track Backward", True, "from the playhead back to the start of the clip"),
+                                   ("Track Forward ▶", False, "from the playhead to the end of the clip")):
+                tb = QPushButton("Tracking…" if busy else txt)
+                tb.setToolTip(f"Follow the image under the mask {tip} (adds Mask position keyframes on every frame)")
+                tb.setEnabled(not busy)
+                tb.clicked.connect(lambda _, b=back: self.ctl.track_mask(c.id, backward=b, effect_id=fid))
+                trow.addWidget(tb)
+            g.addLayout(trow, r, 2, 1, 2)
+            r += 1
+            tools = QHBoxLayout()
+            for label,options in (("−1",dict(single=True,backward=True)),("Both",dict(both=True)),
+                                  ("+1",dict(single=True))):
+                button = QPushButton(label)
+                button.setEnabled(not busy)
+                button.setToolTip("Track both directions" if "both" in options else "Track one source frame")
+                button.clicked.connect(lambda _,opts=options:self.ctl.track_mask(c.id, effect_id=fid, **opts))
+                tools.addWidget(button)
+            pins = mask.get("protected",[])
+            pin = QPushButton(f"Protect ({len(pins)})")
+            pin.setToolTip("Toggle protection at the playhead. Protected source times (s) "
+                           +", ".join(f"{t:.3f}" for t in sorted(pins)))
+            pin.setEnabled(not busy)
+            pin.clicked.connect(lambda:self.ctl.protect_mask(c, fid))
+            tools.addWidget(pin)
+            g.addLayout(tools,r,2,1,2)
+            r += 1
+        return r
+
+    def _draw_button(self, g, row, c, fid=None):
+        button = QPushButton("Draw Mask")
+        button.setObjectName("FxDrawMask" if fid else "OpacityDrawMask")
+        hint = "Click around the object in Program. Drag for curves. Click the first point to close. Esc cancels."
+        button.setToolTip(hint)
+
+        def begin():
+            if self.s.track_locked(c.track_id) or c is not self.s.primary():
+                return
+            view = self.ctl.program.view
+            view.cancel_pen()
+            self.s.mask_focus = self.s.pen_graphic = None
+            self.s.pen_effect = (c.id, fid) if fid else None
+            self.s.set_tool("pen")
+            view.setFocus()
+            self.s.message.emit(hint, 9000)
+
+        button.clicked.connect(begin)
+        g.addWidget(button, row, 2, 1, 2)
+        return row+1
+
     def _fx_mask_rows(self, g, row, c, e) -> int:
         """Mask of one effect (Premiere: the effect only shows inside it). Ellipse / rectangle."""
         fid = e["id"]
@@ -1975,9 +2030,13 @@ class EffectControls(QWidget):
         shape.setToolTip("Limit this effect to an area of the clip")
         shape.currentIndexChanged.connect(lambda _: self.fx_set_mask(fid, shape.currentData()))
         g.addWidget(shape, row, 2, 1, 2)
-        row += 1
+        row = self._draw_button(g, row+1, c, fid)
         if not m:
             return row
+        if m.get("shape") == "path":
+            self._row(g, row, "Mask Path", fx_attr(e, "mask:pts"), 0, 10000, 1, 0)
+            row += 1
+        row = self._tracking_rows(g, row, c, m, fid)
         for key, label, lo, hi in self.FX_MASK_FIELDS:
             if m.get("shape") == "path" and key in ("x","y","w","h"):
                 continue
@@ -2034,6 +2093,10 @@ class EffectControls(QWidget):
 
     def fx_mask_focus(self, cid, fid, on):
         self.s.mask_focus = (cid, fid) if on else None
+        if on:
+            c = self.s.project.clip(cid)
+            e = c.effect(fid) if c else None
+            self.s.set_tool("pen" if e and (e.get("mask") or {}).get("shape") == "path" else "select")
         self.s.changed.emit()
 
     def _fx_pick_color(self, fid, key, cur):
@@ -2462,6 +2525,7 @@ class EffectControls(QWidget):
 
         def on_shape(_=None):
             k = shape.currentData()
+            self.s.mask_focus = self.s.pen_effect = None
             for cc in self.s.selected_clips():
                 if cc.kind == "audio":
                     continue
@@ -2479,6 +2543,8 @@ class EffectControls(QWidget):
                 self.s.set_tool("pen")          # ready to reshape / redraw it
             self.rebuild()
         shape.currentIndexChanged.connect(on_shape)
+        self._draw_button(g, row+1, c)
+        row += 1
         if not c.mask:
             return
         m = {**MASK_DEFAULT, **c.mask}
@@ -2494,36 +2560,7 @@ class EffectControls(QWidget):
             if key == "h" and m["shape"] != "path":
                 self._row(g, r, "Mask Rotation", "mask:rotation", -3600, 3600, 1, 1, suffix="°")
                 r += 1
-        if c.kind == "video":
-            busy = hasattr(self.ctl, "tracking") and self.ctl.tracking(c.id)
-            trow = QHBoxLayout()
-            trow.setContentsMargins(0, 0, 0, 0)
-            for txt, back, tip in (("◀ Track Backward", True, "from the playhead back to the start of the clip"),
-                                   ("Track Forward ▶", False, "from the playhead to the end of the clip")):
-                tb = QPushButton("Tracking…" if busy else txt)
-                tb.setToolTip(f"Follow the image under the mask {tip} (adds Mask position keyframes on every frame)")
-                tb.setEnabled(not busy)
-                tb.clicked.connect(lambda _, b=back: self.ctl.track_mask(c.id, backward=b))
-                trow.addWidget(tb)
-            g.addLayout(trow, r, 2, 1, 2)
-            r += 1
-            tools = QHBoxLayout()
-            for label,options in (("−1",dict(single=True,backward=True)),("Both",dict(both=True)),
-                                  ("+1",dict(single=True))):
-                button = QPushButton(label)
-                button.setEnabled(not busy)
-                button.setToolTip("Track both directions" if "both" in options else "Track one source frame")
-                button.clicked.connect(lambda _,opts=options:self.ctl.track_mask(c.id,**opts))
-                tools.addWidget(button)
-            pins = c.mask.get("protected",[])
-            pin = QPushButton(f"Protect ({len(pins)})")
-            pin.setToolTip("Toggle protection at the playhead. Protected source times (s) "
-                           +", ".join(f"{t:.3f}" for t in sorted(pins)))
-            pin.setEnabled(not busy)
-            pin.clicked.connect(lambda:self.ctl.protect_mask(c))
-            tools.addWidget(pin)
-            g.addLayout(tools,r,2,1,2)
-            r += 1
+        r = self._tracking_rows(g, r, c, m)
         inv = QCheckBox("Inverted")
         inv.setChecked(bool(m["invert"]))
 
