@@ -2,20 +2,22 @@
 
 Đây là trạng thái chính thức thay cho PROJECT_STATUS. Đọc [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) và [ma trận hiện hành](docs/feature-matrix.md) trước khi đề xuất. Kiểm Git trước khi tin tài liệu. Mở [TECHNICAL_MAP.md](TECHNICAL_MAP.md) theo module và [TEST_GUIDE.md](TEST_GUIDE.md) khi test. Theo skill astrocut-workflow và RTK, giữ log và mã thoát. Một phần hoàn tất → commit đúng tác giả → push → báo cáo.
 
-## Sau R6 · năm phản ánh được giao
+## Giai đoạn 4 · nền fd010f1, main riêng tư
 
-Nền e330cb9. J/L 1–2–3–4–8×, stereo và giữ pitch mặc định, tôn trọng tùy chọn cũ. Zoom ± neo 1/3 vùng clip. Giữ hình lúc chờ giải mã, vẫn hiện khoảng trống. Draw Mask và Track Object theo vùng tự khoanh trên Opacity hoặc effect. Không tách nền tự động.
+Giữ Premiere Pro 2021 (15.4), UI tiếng Anh, báo cáo tiếng Việt. Xem `unz/outputs/AstroCut-Stage4-Final-15.4`. Không tự mở thêm phạm vi.
 
-CPU offscreen, 4 cặp. Trung vị p95 lùi 1×/2× từ 180/248 xuống 28/29 ms. Đầu lùi 1× từ 226 lên 476 ms. 4× vẫn có nhịp 97 ms. P94 ban đầu lẫn một lần chờ hình vào 58 khung đồng hồ bỏ qua. Tách kiểm bằng p141, giữ ngưỡng p94. Lượt cuối 181/181, REG_SAME, giải mã e2e 90 khung và AAC. Xem unz/outputs/AstroCut-Stage4-15.4. Phần khác chưa duyệt.
+- AVC 50–60 Hz tiếp tục reader đúng khung sau seek. Tách vẽ timecode. PCM dùng lại đoạn độc lập trùng, kể cả khe im lặng. Bốn cặp CPU offscreen, âm thanh giả. Đầu Play trung vị 3.325 → 311 ms, hụt 138 → 4 trên 8.400 khung. Không sai mã. P95 chung 19,86 ms, 11/40 đoạn còn trên 20 ms.
+- Windows H.264 ưu tiên CPU, có Prefer GPU for H.264 Playback. Iris Xe D3D11VA đo bằng FFmpeg, nhanh hơn với HEVC 4K và chậm hơn với AVC. 180 ảnh mỗi lượt khớp SHA-256 ở cả ba mẫu.
+- 41 FX và 35 chuyển cảnh qua các ca đã thử. Sáu tổ hợp FX hụt 1/2.880, mask động còn lệch PCM p95 18,27 ms. Chưa đạt đồng đều mọi đoạn.
+- 181/181, REG_SAME, e2e 90 khung + AAC. Phiên đầu ngắt khi Windows vào Modern Standby. Lượt mới hơn 60 phút gồm xuất 15 phút, mở lại và giải mã đủ 54.000 khung + AAC.
 
-## Giai đoạn 3 đã kiểm thử ngày 21/12/2026
+### Sau R6 · năm phản ánh
 
-Phạm vi duyệt R1–R6, nền ec16ab07 trên main riêng tư muathu-tokyo-dev/AstroCut. Giữ chuẩn Premiere Pro 2021 (15.4), 15.4-v1. UI tiếng Anh, báo cáo tiếng Việt. Python 3.14, PyQt6, OpenCV, numpy, PyAV, FFmpeg 9.1. Đã qua 181/181 bài, REG_SAME, 9/9 bài dựng tích hợp. Xem `unz/outputs/AstroCut-Stage3-15.4`. Không tự mở thêm công việc.
+J/L 1–2–3–4–8×, stereo và giữ pitch mặc định. Zoom ± neo 1/3 vùng clip. Giữ hình chờ decoder, vẫn hiện khoảng trống. Draw Mask và Track Object theo vùng tự khoanh trên Opacity hoặc effect. Không tách nền tự động. Trước G4, p95 lùi 1×/2× từ 180/248 xuống 28/29 ms. Đầu lùi 1× từ 226 lên 476 ms. 4× vẫn có nhịp 97 ms. Xem unz/outputs/AstroCut-Stage4-15.4.
 
-- R1. Clip Mixer gắn lại kênh qua cut. Trên CPU offscreen 1080p60, lượt cuối hụt 3/2.100, một lượt trước hụt 29. Không sai mã ở hai lượt, chưa bảo đảm 60 fps mọi lúc. Lần đầu chuẩn bị ba stem mất khoảng 2,94 s đến ảnh đầu.
-- R2. Q/W theo biên gần nhất, giữ liên kết, khóa và đoạn một khung. Slip/Slide dùng LatestSeek cho bốn ảnh AVC. Kiểm trên 270 clip.
-- R3. Phiên 45 phút 29 giây trước sửa tài nguyên xuất. Một lượt trước đó quá hạn Play chưa rõ nguyên nhân. Xuất lại 15 phút sau sửa, tối đa 3 tiến trình FFmpeg con quan sát được thay vì 65. Giải mã 54.000 khung và AAC.
-- R4–R6. Paste Attributes phân loại A/V. Kiểm Full 100% trên HD, 21/21 ảnh trước nén trùng. So PCM 4 cấu hình. Giữ giới hạn FX, expander, SDR 8 bit.
+### Giai đoạn 3 · R1–R6
+
+Xem `unz/outputs/AstroCut-Stage3-15.4`. Giữ Clip Mixer qua cut, Q/W có liên kết và khóa, Slip/Slide qua LatestSeek, Paste Attributes phân loại A/V. Phiên 45 phút, từng quá hạn Play một lần chưa rõ nguyên nhân. Sau sửa xuất giới hạn reader, quan sát tối đa 3 tiến trình FFmpeg con thay vì 65. Kiểm Full 100% HD, 21 ảnh trước nén khớp, 4 cấu hình PCM. Giữ giới hạn FX, expander, SDR 8 bit.
 
 P-141/143 giữ thanh zoom, viền chọn, chia hai Timeline theo phiên, sao chép nhóm A/V, đổi tên ở Project hoặc Sequence. Hàng đáy co còn 32 px.
 
@@ -33,4 +35,4 @@ Dùng chung render.py cho hai đường hình, so cùng kích thước trước 
 
 P-93 từng lệch gói dù YUV trùng. P-179 dùng một luồng x264 đến 76.800 pixel. Chưa biết nguyên nhân trong encoder. Driver Intel từng lỗi scale_d3d11, vpp_qsv. Tránh -ss cho input lavfi và apad sau amix.
 
-Chưa xác minh màn hình, loa, chuột kéo bin/motion path, nhiều màn hình, thiết bị GPU, voice-over thật. Không mở mic khi chưa hỏi. Giới hạn cũ gồm SDR trong mẫu P-51, bin chưa khóa, Timecode FX và sóng Bars and Tone. Các ghi chú này không phải danh sách triển khai.
+Chưa xác minh màn hình, loa, chuột kéo bin/motion path, nhiều màn hình, trình chiếu Qt với GPU, voice-over thật. Không mở mic khi chưa hỏi. Giới hạn cũ gồm SDR trong mẫu P-51, bin chưa khóa, Timecode FX và sóng Bars and Tone. Các ghi chú này không phải danh sách triển khai.

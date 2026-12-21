@@ -230,4 +230,76 @@ for kind in ("checkerboard", "spiral_boxes", "wedge_wipe", "paint_splatter"):
         assert np.array_equal(actual, target), kind
 (out/"timing.json").write_text(json.dumps(bench))
 print("PASS 960x540 reveal, feather and border against full float reference")
+# All 16,777,216 possible channel, result and mask byte combinations.
+row = np.arange(256, dtype=np.uint8)
+a = np.repeat(row, 256).reshape(256,256)
+b = a.T.copy()
+before, after = [np.repeat(v[:,:,None], 4, axis=2) for v in (a,b)]
+for m in range(256):
+    mask = np.full(a.shape, m, np.uint8)
+    expected = ((255-m)*a.astype(np.uint32) + m*b.astype(np.uint32) + 127)//255
+    assert np.all(fx.blend_mask(before, after, mask) == expected[:,:,None])
+for amount in (0., 12.5, 50., 75., 100.):
+    color = large[:100,:160]
+    rgb, alpha = fx._unpremul(color)
+    factor = amount/100.
+    ref = fx._premul((255.-rgb)*(1-factor) + rgb*factor, alpha)
+    assert np.array_equal(ref, fx.invert(color, dict(blend=amount), 1.))
+print("PASS exact BGRA mask arithmetic and opaque Invert")
+
+# Compare the actual asynchronous path against the canonical ordered effect stack.
+from editor.playback import StreamReader
+from editor.model import MASK_DEFAULT
+layer = Clip("video", tr.id, 0., 5.)
+layer.effects = [fx.new_effect(name, name) for name in ("exposure","invert","gaussian_blur")]
+renderer = render.Renderer()
+stream = StreamReader("test", 60., 320, 180, 320)
+renderer.streams[layer.id] = stream
+frames = [rng.integers(0, 256, (180,320,3), dtype=np.uint8) for _ in range(8)]
+for i, frame in enumerate(frames):
+    stream.frames.append((i,frame))
+mask = layer.effects[-1]["mask"] = dict(MASK_DEFAULT, shape="ellipse", feather=.04)
+try:
+    for n in range(7):
+        if n==1:
+            mask["x"]=.18
+        if n==3:
+            layer.keyframes["fx:gaussian_blur:mask:x"]=[[0.,.2],[1.,.8]]
+        if n==5:
+            layer.effects[1]["on"]=False
+        _,stream.last=stream.frames.popleft()
+        image=renderer._ahead_layer(layer, stream.last, n/10, .5)
+        ref=fx.apply_stack(cv2.cvtColor(stream.last,cv2.COLOR_BGR2BGRA), layer, n/10, .5)
+        assert image is not None and np.array_equal(render.image_view(image),ref), n
+finally:
+    renderer.clear()
+print("PASS speculative frames, edits, bypass and animated final mask")
+
+# The unrotated crop must preserve clipped feather, inverted and offscreen pixels.
+for shape in ("ellipse", "rectangle"):
+    for x in (-1., .07, .5, .956, 2.):
+        for inv in (False, True):
+            m = dict(MASK_DEFAULT, shape=shape, x=x, y=.87, w=.25, h=.4,
+                     opacity=.7, invert=inv, feather=.057, expansion=0.)
+            yy, xx = np.mgrid[:180, :320].astype(np.float32)
+            dx = ((xx+.5)/320-x)/.125
+            dy = ((yy+.5)/180-.87)/.2
+            dist = np.sqrt(dx*dx + dy*dy) if shape == "ellipse" else np.maximum(np.abs(dx), np.abs(dy))
+            feather = .057/.125/2
+            weight = np.clip((1+feather-dist)/(2*feather), 0., 1.)
+            opacity = weight*weight*(3-2*weight)
+            ref = ((1-opacity if inv else opacity)*.7*255+.5).astype(np.uint8)
+            assert np.array_equal(render.mask_alpha(320,180,m),ref)
+for inner in (False, True):
+    pixels = np.zeros((182,320,4), np.uint8)
+    pixels[8:-8, 8:-8] = 255
+    pixels[8:-8, 8:-8, :3] = frames[0][7:-7,8:-8]
+    if inner:
+        pixels[60,100] = 0
+    blurred = cv2.GaussianBlur(pixels,(0,0),3.)
+    actual = fx.gamma(blurred, {"gamma":1.3}, 1.)
+    ref = np.concatenate([fx.gamma(part, {"gamma":1.3}, 1.) for part in np.array_split(blurred,4)])
+    assert np.array_equal(actual, ref)
+print("PASS cropped mask feather and translucent tone mapping")
+
 print("FAILS: 0")

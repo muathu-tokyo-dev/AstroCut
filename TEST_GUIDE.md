@@ -44,6 +44,8 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 
 ## 3. Danh mục test theo chức năng
 
+**Giai đoạn 4** dùng lại 181 bài. p41, p91, p176 bổ sung kiểm PCM, chính sách decoder và raster hiệu ứng. Dữ liệu ngoài suite trong `unz/outputs/AstroCut-Stage4-Final-15.4` gồm bốn cặp AB BA AB BA trên dự án thử 270 clip, điểm đo sau paint, PCM mô phỏng và phiên dựng tối thiểu một giờ. Đọc riêng kết quả sáu tổ hợp FX và FFmpeg D3D11VA, không suy ra tốc độ màn hình thật.
+
 **Giai đoạn 3** bổ sung ca trong 181 bài. p41 kiểm đúng clip sau cut. n7 kiểm Q/W qua nhạc nền, khoảng trống, track khóa, khung đơn và Undo. p23b chờ đủ bốn ảnh và kiểm Escape. p25 kiểm thu hồi decoder qua tám cut, giữ lớp phủ. k3 kiểm Paste Attributes khi chọn từ hai phía A/V. p130 kiểm Full 100% và Fit trên HD. Chạy cùng t6 để bảo vệ kích thước giải mã nhỏ khi xuất. Bài dựng 15 phút, kiểm mã sau paint, so ảnh và PCM ngoài suite nằm trong gói chứng cứ Giai đoạn 3.
 
 **Stabilization 15.4** giữ 181 bài. B1 dùng p176 và t1 cho giới hạn thời lượng, đổi loại, kéo và hoàn tác, p161 cho 35 loại. B5 dùng p110 cho kích thước reader. B2 dùng p162 cho LUT alpha và đổi tham số, p142 cho thời điểm vẽ. B3 dùng p85 và p151 đợi kết quả đến hết paint, p130 chặn worker, kiểm timer giao diện, đổi sequence và tháo kết nối. p133 xác nhận H.264 4:4:4 dùng dự phòng đúng ảnh, o1 và t7 kiểm mở lại và proxy. B3 so bốn cặp AB BA AB BA trên 60 đích mỗi chế độ cùng nguồn GOP 240. Lấy trung vị bốn tỷ lệ p95 B/A trừ 1, mỗi mức master Full và 1/2 phải giảm ít nhất 10%. B4 dùng t4 cho hai hộp thoại và cờ cũ. Các ca bổ sung ngoài suite nằm trong gói bằng chứng Stabilization gồm so 13+3 ảnh trước nén, cùng cỡ 13 ảnh, phát ba FX, đổi đích và Undo khi ảnh đang chờ. Chỉ so tốc độ theo cặp cùng nguồn và cấu hình.
@@ -92,7 +94,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p38 | Add Edit, trim và kéo dài clip, vận tốc Bezier, Position, Scale, Opacity, so pixel trước và sau lưu, Undo/Redo, điều hướng khi ghim, Delete, zoom và ảnh panel 560/820/1150 px |
 | | p39 | Đồng bộ WAV 8/16 kHz kênh 2 sau phút 3, im lặng, hai đỉnh, hủy, đổi sequence, kiểm tra offset ±1 frame và Undo/Redo. |
 | | p40 | Lưới 2/4/9 góc, offline, số theo ô, cắt, Undo/Redo, re-order nguồn, so 120 frame khi mở lại, bỏ thumbnail cũ. |
-| | p41 | Tua trong clip, điểm cắt, khe trống, WAV stereo so stem, peak, Base/Read/Touch/Latch, Undo, xuất 300 key Pan. |
+| | p41 | Tua trong clip, điểm cắt, khe trống, WAV stereo so stem, peak, Base/Read/Touch/Latch, Undo, xuất 300 key Pan. Đọc PCM rút gọn qua điểm nối và vùng im lặng. |
 | | p42 | PCM stereo, xung, pre/post, FX, vòng lặp, solo, mute, automation, nest hai tầng, master và Audio Follows Video qua ba góc. |
 | | p43 | Kéo chữ trong Program, khóa, Undo, duplicate, reorder, nhóm lồng, lề trái 16:9 và 9:16, alpha, save/load, render. |
 | | p44 | SRT tiếng Việt nhiều dòng, tách gộp, hai track, kế thừa và override, ripple, cảnh báo transcript, ẩn/disable, round trip. |
@@ -141,7 +143,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p151 | Tua ấm trực tiếp và khi thả chuột, lặp hoặc quay lại khung khác, xác nhận ảnh và reader. |
 | | p161 | Thả Video Transition lên audio liên kết, clip ngắn, track khóa, so Program với export và chạy timer qua 35 chuyển cảnh. |
 | | p162 | 41 video effect, tắt/mở, RGB, alpha, keyframe và 65.536 cặp giá trị cho Film Dissolve. |
-| | p176 | Clip End/Start, lock, undo, tìm kiếm, 11 bộ xử lý, alpha, proxy không B-frame, đường dẫn worker và so viền mềm với công thức float. |
+| | p176 | Clip End/Start, lock, undo, tìm kiếm, 11 bộ xử lý, alpha, proxy không B-frame, đường dẫn worker và so viền mềm với công thức float. So đủ bộ ba byte khi ghép mask, viền alpha, mask ngoài hình, đổi tham số, bypass và keyframe trên worker. |
 | | p154 | Vòng đời ảnh xem trước, giới hạn bộ nhớ, cache worker và pixel waveform. |
 | | p142 | Khoảng cách giữa hình mới, mã hình thật và bit proxy, tiếng 48 kHz giả lập, phát đầu và sau tua. |
 | | p133 | Nguồn 30000/1001, BT.709, GOP ngắn, 4K và codec khác qua điều kiện chọn, kiểm fallback khi thiếu frame. |
@@ -161,7 +163,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p94 | Clock giả, ba góc, pause, zoom và proxy. ASTROCUT_P94_BENCH=1 đo 4 cặp, out/p94/quality-trace.csv. |
 | | p93 | Lỗi trước/sau ghi, Cancel, encoder chỉ định, cũ, 10 bit, QC 30 khung, SHA-256 từng khung đưa vào encoder, PCM, VI/EN và khôi phục queue. |
 | | p92 | 128 raster. Đặt ASTROCUT_P92_DATA tới thư mục out của lượt khảo sát P-85 để chạy 4 cặp B/C, out/p92/backend.json. |
-| | p91 | Lỗi giả trước và giữa dòng, khung 29/30, EOF, CPU lỗi, đổi nguồn và proxy, xuất thiếu byte. out/p91/fallback.json. |
+| | p91 | Lỗi giả trước và giữa dòng, khung 29/30, EOF, CPU lỗi, đổi nguồn và proxy, xuất thiếu byte. out/p91/fallback.json. Ưu tiên GPU cho AVC trên Windows và giữ HEVC. |
 | | p90 | Bộ giả cho thiếu encoder, thất bại, nhiều profile, timeout, hủy, đóng, sao chép bỏ đường dẫn. out/p90/capabilities.json. |
 | | p89 | Ba tốc độ, lệch ±100/300 ms, jitter, vòng lặp clock giả 600 s, PCM hai bus 120 s, mất sink và ghi ngắn. out/p89/sync.json. |
 | | p88 | 30 cut, giả lập startup 900 ms, EOF, chờ chung và 29/30. ASTROCUT_P88_BENCH=1 lưu 4 cặp lịch cũ/mới trên ba mẫu, out/p88/cut-trace.json. |

@@ -20,7 +20,7 @@ import hashlib
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import fields
 
 import numpy as np
 from PyQt6.QtCore import QObject, QTimer
@@ -36,7 +36,7 @@ REST = "__rest__"       # stem key of the audio inside nests
 
 # ------------------------------------------------------------------ what goes into which stem
 def _clip_sig(c, project) -> dict:
-    d = asdict(c)
+    d = {field.name: getattr(c, field.name) for field in fields(c)}
     if c.seq_ref:
         d["_nested"] = project.packed
         if c.follow_track:
@@ -125,20 +125,105 @@ def keys(project: Project) -> dict[str, str]:
 
 def render_stem(project: Project, tid: str | None, out_raw: str, work: str) -> bool:
     """Render one stem to raw float32 stereo 48 kHz (blocking)."""
-    p = stem_project(project, tid)
+    return _write_stem(stem_project(project, tid), out_raw, work)
+
+
+def _write_stem(p, out_raw, work):
     args = fu.build_audio_mix_command(p, out_raw + ".wav", work)
     i = args.index("pcm_s16le")
     args[i] = "pcm_f32le"
     args = args[:-1] + ["-f", "f32le", out_raw]
+    # Multiple tracks are already rendered in parallel.
+    args[1:1] = ["-filter_complex_threads", "2"]
     r = fu.run(args)
     return r.returncode == 0 and os.path.exists(out_raw)
+
+
+class _PackedFile(str):
+    """Path plus the timeline ranges backed by this file. Never serialized."""
+
+    def __new__(cls, path, spans):
+        obj = super().__new__(cls, path)
+        obj.spans = tuple(spans)
+        return obj
+
+
+class _Regions:
+    """Read slices of a pre-fader stem without materializing silence or repeats."""
+
+    def __init__(self, data, spans):
+        self.data = data
+        self.spans = spans
+        self.ends = tuple(end for _, end, _ in spans)
+
+    def __len__(self):
+        return self.ends[-1]
+
+    def __getitem__(self, key):
+        from bisect import bisect_right
+        start, end, step = key.indices(len(self))
+        if step != 1:
+            raise ValueError("Expected a contiguous PCM slice")
+        i = bisect_right(self.ends, start)
+        if i < len(self.spans):
+            lo, hi, pos = self.spans[i]
+            if lo <= start and end <= hi:
+                return self.data[pos+start-lo:pos+end-lo]
+        out = np.zeros((max(0, end-start), 2), np.float32)
+        while i < len(self.spans):
+            lo, hi, pos = self.spans[i]
+            if lo >= end:
+                break
+            a, b = max(lo, start), min(hi, end)
+            out[a-start:b-start] = self.data[pos+a-lo:pos+b-lo]
+            i += 1
+        return out
+
+
+def _compact(project, tid, path):
+    """Only independent, sample-aligned audio edits. Keep stateful graphs intact."""
+    if tid == REST or project.duration() < 30:
+        return None
+    track = project.track(tid)
+    if not track or track.effects or any(k.startswith("fx:") for k in (track.automation or {})):
+        return None
+    p = stem_project(project, tid, copy_=False)
+    p.clips = [c for c in p.clips if c.kind == "audio" and c.track_id == tid]
+    unique, spans, offsets = [], [], {}
+    cursor = 0
+    for c in fu.audible_clips(p):
+        start, end = round(c.start * SR), round(c.end * SR)
+        if (c.seq_ref or c.reverse or c.speed != 1 or c.keyframes or c.duck
+                or c.audio_fade_in or c.audio_fade_out or c.audio_fx or sound.clip_filters(c)
+                or c.follow_track or start < 0 or end <= start or (spans and start < spans[-1][1])
+                or abs(c.start * SR-start) > 1e-5 or abs(c.end * SR-end) > 1e-5):
+            return None
+        # Include every clip setting except identity, link and timeline offset.
+        key = {field.name: getattr(c, field.name) for field in fields(c)}
+        for field in ("id", "link_id", "start"):
+            key.pop(field, None)
+        sig = json.dumps(key, sort_keys=True, default=str)
+        if sig not in offsets:
+            item = copy.copy(c)
+            item.start = cursor/SR
+            unique.append(item)
+            offsets[sig] = cursor
+            cursor += end-start
+        spans.append((start, end, offsets[sig]))
+    if not spans or cursor > project.duration()*SR*.75:
+        return None
+    p.clips = unique
+    if _write_stem(p, path, os.path.dirname(path)) and os.path.getsize(path) >= cursor*8:
+        return _PackedFile(path, spans)
+    return None
 
 
 def _open(path: str):
     n = os.path.getsize(path) // 8
     if n <= 0:
         return None
-    return np.memmap(path, np.float32, "r", shape=(n, 2))
+    data = np.memmap(str(path), np.float32, "r", shape=(n, 2))
+    return _Regions(data, path.spans) if isinstance(path, _PackedFile) else data
 
 
 # ------------------------------------------------------------------ mixer + output
@@ -151,7 +236,7 @@ class LiveMix(QObject):
         super().__init__(parent)
         self.work = work_dir
         self.clip_overrides = {}  # clip id -> original clip before this automation pass
-        self.stems: dict[str, np.memmap | None] = {}     # stem key → samples
+        self.stems: dict[str, np.memmap | _Regions | None] = {}     # stem key → samples
         self.files: dict[str, str] = {}                   # content hash → raw file
         self._doomed: list[str] = []                     # unused stem files not deleted yet (still mapped)
         self.current: dict[str, str] = {}                 # stem key → content hash installed
@@ -179,6 +264,9 @@ class LiveMix(QObject):
         def one(item):
             k, h = item
             out = os.path.join(self.work, f"stem_{h[:16]}.f32")
+            packed = _compact(project, k, out)
+            if packed is not None:
+                return h, packed
             ok = render_stem(project, None if k == REST else k, out, self.work)
             return h, (out if ok else "")
         if not todo:
@@ -242,7 +330,7 @@ class LiveMix(QObject):
         if n <= 0 or s0 < 0:
             return out
         from . import routing
-        matrices = routing.returns(project.submixes, project.submix_db)
+        matrices = None
         tracks = project.tracks_of("audio")
         solo = any(t.solo for t in tracks)
         t = None
@@ -252,6 +340,13 @@ class LiveMix(QObject):
                 continue
             seg = self.strip_samples(project, tr.id, s0, n)
             m = len(seg)
+            if (not tr.output_bus and not tr.sends and tr.send_db <= -96 and tr.volume == 1.
+                    and tr.pan == 0. and not sound.track_auto(tr, "volume") and not sound.track_auto(tr, "pan")):
+                # The neutral strip is an identity matrix. No per-sample pan or gain arrays.
+                out[:m] += seg
+                continue
+            if matrices is None:
+                matrices = routing.returns(project.submixes, project.submix_db)
             if t is None or len(t) != m:
                 t = (s0 + np.arange(m)) / SR
             kv = sound.track_auto(tr, "volume")

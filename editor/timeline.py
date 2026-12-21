@@ -263,6 +263,19 @@ VISUAL_KINDS = ("video", "image", "color", "adjust", "text", "shape", "nest", "b
 RENDER_COLORS = {0: QColor("#47ca56"), 1: QColor("#f6d84a"), 2: QColor("#ef4545")}
 
 
+class _TimelineCorner(QWidget):
+    """Isolate the 60 Hz timecode from the tracks underneath the sticky ruler."""
+
+    def __init__(self):
+        super().__init__()
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(event.rect(), QColor(theme.PANEL))
+        painter.end()
+
+
 class TimelineCanvas(QWidget):
     trim_monitor = None
     previews = None
@@ -3204,7 +3217,7 @@ class TimelinePanel(QWidget):
         self.seq_tabs.currentChanged.connect(self._tab_changed)
         # the playhead timecode, with the timeline tool buttons in a row under it (like Premiere): over the left
         # end of the time ruler band (above the track headers), so the ruler and the tracks start at the top
-        bar = QWidget()
+        bar = _TimelineCorner()
         bar.setObjectName("TimelineCorner")
         bar.setFixedSize(HEADER_W, RULER_H - 1)
         bv = QVBoxLayout(bar)

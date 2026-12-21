@@ -2,6 +2,13 @@
 
 Đọc khi việc cần hiểu sâu một module. Luôn mở mã nguồn thật trước khi sửa; tài liệu này chỉ chỉ đường. Bối cảnh: [HANDOFF.md](HANDOFF.md). Test: [TEST_GUIDE.md](TEST_GUIDE.md).
 
+### Giai đoạn 4 · phát 60 Hz và xử lý hiệu ứng
+
+- `Renderer._resume_layers` chuyển độc quyền reader AVC đã dừng sang `StreamReader.adopt` nếu nguồn, slot, khung tiếp theo và tốc độ trùng. Chỉ 50–60 Hz đủ điều kiện, không áp dụng cho export. Producer có cờ hủy riêng. Khi đọc lỗi thì khởi động đường FFmpeg. `_TimelineCorner` vẽ nền đục để cập nhật timecode không kéo theo vẽ lại các track.
+- Windows ưu tiên CPU cho stream H.264 trong Program. Có thể bật Hardware Decoding (GPU) và Prefer GPU for H.264 Playback trong menu cờ lê. Biến ASTROCUT_HW_DECODE ghi đè. Playback Diagnostics phân biệt PyAV CPU, FFmpeg CPU và yêu cầu tăng tốc chưa xác minh. Không ép GPU cho mọi codec.
+- `livemix._compact` dùng lại đoạn PCM trùng và trả số 0 cho khoảng lặng qua `_Regions`. Chỉ áp dụng khi tiết kiệm ít nhất 25% trên timeline từ 30 giây với đoạn độc lập, đúng biên mẫu. Track có hiệu ứng, clip chồng hoặc cần trạng thái vẫn theo đường đầy đủ. Giữ dữ liệu gốc và định dạng dự án.
+- `Renderer._ahead_layer` xếp tối đa bốn ảnh của một lớp, giữ thứ tự các hiệu ứng trên clip trong nhóm Exposure, Gaussian Blur, Gamma, Invert, Mosaic. Mask động cuối stack được tính ở thời điểm trình chiếu. `effects.blend_mask` tính tròn theo byte, `_tone` chỉ dùng LUT thường ở phần đã kiểm tra đục. `mask_alpha` giữ tâm pixel và giới hạn vùng tính cho hình không xoay.
+
 ### Thay đổi sau R6
 
 - TimelineCanvas.set_zoom đặt playhead tại 1/3 vùng clip, chặn đầu ở 0. Chọn khoảng, Fit và tay nắm vẫn có neo riêng.

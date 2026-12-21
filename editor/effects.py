@@ -578,6 +578,10 @@ def brightness_contrast(a, p, k):
 
 
 def invert(a, p, k):
+    if cv2.extractChannel(a, 3).min() == 255:
+        channel = np.arange(256, dtype=np.float32)
+        blend = p["blend"] / 100
+        return _tone(a, (255.0-channel)*(1-blend) + channel*blend)
     rgb, al = _unpremul(a)
     inv = 255.0 - rgb
     bl = p["blend"] / 100
@@ -936,6 +940,21 @@ def _tone(a, values):
         if table[255] != 255:
             cv2.insertChannel(alpha, result, 3)
         return result
+    # A constant-border blur of a video usually leaves only a thin
+    # translucent rim. Check every interior byte before using the opaque LUT.
+    h, w = alpha.shape
+    edge = 24
+    if min(h, w) >= 180 and alpha[edge:-edge, edge:-edge].min() == 255:
+        result = cv2.LUT(a, table)
+        if table[255] != 255:
+            cv2.insertChannel(alpha, result, 3)
+        for region in (np.s_[:edge], np.s_[-edge:], np.s_[edge:-edge, :edge], np.s_[edge:-edge, -edge:]):
+            result[region] = _translucent_tone(a[region], alpha[region], table)
+        return result
+    return _translucent_tone(a, alpha, table)
+
+
+def _translucent_tone(a, alpha, table):
     lookup = _alpha_tone(table.tobytes())
     colors = []
     for i in range(3):
@@ -1058,6 +1077,19 @@ def _masked(before: np.ndarray, after: np.ndarray, m: dict, pad: int) -> np.ndar
         full = np.full((h, w), int(255 * float(m.get("opacity", 1.0))) if m.get("invert") else 0, np.uint8)
         full[pad:pad + al.shape[0], pad:pad + al.shape[1]] = al
         al = full
-    f = (al.astype(np.float32) / 255.0)[:, :, None]
-    out = before.astype(np.float32) + (after.astype(np.float32) - before.astype(np.float32)) * f
-    return np.ascontiguousarray(np.clip(out + 0.5, 0, 255).astype(np.uint8))
+    return blend_mask(before, after, al)
+
+
+def blend_mask(before, after, alpha):
+    """Round (a * (255-m) + b * m) / 255. No half ties, sum fits uint16."""
+    x, y, w, h = cv2.boundingRect(alpha)
+    result = before.copy()
+    if not w or not h:
+        return result
+    roi = np.s_[y:y+h, x:x+w]
+    weight = cv2.merge([alpha[roi]]*4)
+    a = cv2.multiply(before[roi], cv2.bitwise_not(weight), dtype=cv2.CV_16U)
+    b = cv2.multiply(after[roi], weight, dtype=cv2.CV_16U)
+    cv2.add(a, b, dst=a)
+    cv2.convertScaleAbs(a, dst=result[roi], alpha=1/255.)
+    return result

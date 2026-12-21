@@ -143,6 +143,29 @@ b.keyframes["pan"] = [[i/150., float(.7*np.sin(i/10)), "linear"] for i in range(
 result = fu.run(fu.build_audio_mix_command(s.project, str(out / "long41.wav"), str(out)))
 assert result.returncode == 0, result.stderr
 print("PASS 300 automation keys")
+# Compare every sample, including silence and the seam of adjacent regions.
+from editor import livemix
+long = Project()
+long.media[src] = p.media[src]
+lane = long.tracks_of("audio")[0].id
+long.clips = [Clip("audio",lane,t,2.,path=src,gain=-3) for t in (0., 2., 16., 30.)]
+ref = str(out/"unpacked.f32")
+assert livemix.render_stem(long,lane,ref,str(out))
+packed = livemix._compact(long,lane,str(out/"compact.f32"))
+assert packed and os.path.getsize(packed) < os.path.getsize(ref)//10
+samples = livemix._open(packed)
+regular = livemix._open(ref)
+assert len(samples)==len(regular)
+for at in range(0,len(samples),61001):
+    assert np.array_equal(samples[at:at+61001],regular[at:at+61001])
+assert [x.start for x in long.clips]==[0.,2.,16.,30.]
+long.clips[0].audio_fade_out=.2
+assert livemix._compact(long,lane,ref) is None
+long.clips[0].audio_fade_out=0.
+long.clips[1].start=1.
+assert livemix._compact(long,lane,ref) is None
+print("PASS compact pre-fader PCM, gaps, joins and full-render fallback")
+
 s.dirty = False
 w.close()
 print("FAILS: 0")

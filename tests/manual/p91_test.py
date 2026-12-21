@@ -101,6 +101,17 @@ r.use_proxy = True
 second = r._stream(p, clip)
 assert first is not second and second.path == str(proxy)
 r.clear()
+if os.name == "nt":
+    p.media[src].vcodec = "h264"
+    with patch.object(pb, "prefer_gpu_avc", return_value=False):
+        assert r._stream(p,clip).prefer_cpu
+    r.clear()
+    with patch.object(pb, "prefer_gpu_avc", return_value=True):
+        assert not r._stream(p,clip).prefer_cpu
+    r.clear()
+    p.media[src].vcodec = "hevc"
+    assert not r._stream(p,clip).prefer_cpu
+    r.clear()
 with patch.object(fu, "popen_out", return_value=Process(b"incomplete", 0)) as opening:
     pipe = PipeReader(src, 32, 18, 30, None)
     try:

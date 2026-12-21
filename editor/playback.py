@@ -59,6 +59,14 @@ def set_hw_enabled(on: bool):
     settings().setValue("hw_decode", bool(on))
 
 
+def prefer_gpu_avc():
+    # Explicit user / environment overrides take priority over automatic routing.
+    if os.getenv("ASTROCUT_HW_DECODE") is not None:
+        return hw_enabled()
+    from .recent import settings
+    return settings().value("prefer_gpu_avc", False, type=bool)
+
+
 def hw_args() -> list[str]:
     """FFmpeg input options for GPU decoding on this platform ([] = software)."""
     if not hw_enabled():
@@ -138,6 +146,8 @@ class StreamReader:
         self.missing = False
         self.waited = 0.0
         self.gen = 0                            # bumped at every (re)start: old threads stop
+        self.native = None
+        self.prefer_cpu = False
         self.proc = None
         self.eof = False
         self.delivered = False                  # the running decoder has produced a frame
@@ -155,6 +165,56 @@ class StreamReader:
         self.first_latency = None               # s from (re)start to the first frame, last time
 
     # ------------------------------------------------------------------ decoder
+    def adopt(self, reader):
+        """Consume an exact, already-open 60 Hz AVC reader on a single producer."""
+        first = reader.last
+        if first.shape[:2] != (self.h, self.w):
+            first = cv2.resize(first, (self.w, self.h), interpolation=cv2.INTER_AREA)
+        self.t0 = reader.last_idx/self.fps
+        self.gen += 1
+        self.native = threading.Event()
+        self.frames.append((0, first))
+        self.first_latency = 0.
+        self.delivered = True
+        threading.Thread(target=self._decode_avc, args=(reader, self.gen, self.native), daemon=True).start()
+
+    def _decode_avc(self, reader, gen, cancel):
+        reason = ""
+        k = 1
+        try:
+            from av.video.reformatter import VideoReformatter
+            converter = VideoReformatter()
+            cap = reader.cap
+            cap.cancel = cancel
+            while not cancel.is_set():
+                with self.cond:
+                    while len(self.frames) >= self.capacity and self.gen == gen and not cancel.is_set():
+                        self.cond.wait(.2)
+                    if self.gen != gen or cancel.is_set():
+                        return
+                if cap.index >= cap.stream.frames:
+                    if self.duration and self.t0 + (k+1.5)/self.fps < self.duration:
+                        reason = "Unexpected end of AVC preview"
+                    break
+                image = cap._next()
+                frame = converter.reformat(image, width=self.w, height=self.h, format="bgr24",
+                                           interpolation="BILINEAR", threads=2).to_ndarray()
+                with self.cond:
+                    if self.gen != gen or cancel.is_set():
+                        return
+                    self.frames.append((k, np.ascontiguousarray(frame)))
+                    self.cond.notify_all()
+                k += 1
+        except Exception as ex:
+            reason = "AVC preview: " + type(ex).__name__
+        finally:
+            reader.close()
+            with self.cond:
+                if self.gen == gen and not cancel.is_set():
+                    self.failure = reason
+                    self.eof = True
+                    self.cond.notify_all()
+
     def start(self, t: float):
         """(Re)start decoding at source time t (also called ahead of time, before the clip is reached)."""
         self._kill()
@@ -172,7 +232,7 @@ class StreamReader:
         self.started_at = time.monotonic()
         self.failure = ""
         self.identity = source_key(self.path)
-        hw = hw_args()
+        hw = [] if self.prefer_cpu else hw_args()
         self.config = self.identity, self.w, self.h, self.fps, tuple(hw), fu.FFMPEG
         if self.disabled == self.config:
             hw = []
@@ -244,6 +304,11 @@ class StreamReader:
                 self.cond.notify_all()
 
     def _kill(self):
+        if self.native is not None:
+            with self.cond:
+                self.native.set()
+                self.native = None
+                self.cond.notify_all()
         p, self.proc = self.proc, None
         if p is not None:
             try:
@@ -262,6 +327,9 @@ class StreamReader:
             frame = self._take(t, deadline)
             if not self.failure or not self.missing:
                 return frame
+            if self.native is not None:
+                self.start(t)
+                continue
             if not self.hw:
                 return None
             # Retry only the failing configuration, once, at the current request.
@@ -272,7 +340,7 @@ class StreamReader:
 
     def _take(self, t, deadline):
         with self.cond:
-            started = self.proc is not None or self.eof
+            started = self.proc is not None or self.native is not None or self.eof
             k = math.floor((t - self.t0)*self.fps+1e-6)
             k -= k % self.stride
             head = self.frames[-1][0] if self.frames else self.last_idx

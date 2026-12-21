@@ -73,6 +73,11 @@ def rows(renderer, build=None, tests=None, media=None, table=None):
     if streams and renderer.streaming:
         observed = "Unconfirmed" if any(s.hw for s in streams) else "FFmpeg CPU"
         detail = "Hardware requested, decoder not verified" if observed == "Unconfirmed" else "Software stream"
+        if any(getattr(s, "native", None) is not None for s in streams):
+            observed = "PyAV CPU" if all(getattr(s, "native", None) is not None for s in streams) else "Mixed"
+            detail = "Continuing from paused AVC reader. Other streams may use FFmpeg."
+        elif any(getattr(s, "prefer_cpu", False) for s in streams) and observed == "FFmpeg CPU":
+            detail = "Software H.264 playback for faster starts"
     elif any(getattr(r, "hw", False) for r in readers):
         observed, detail = "OpenCV hardware", "Accelerated reader opened and decoded"
     elif any(getattr(r, "avc", False) for r in readers):

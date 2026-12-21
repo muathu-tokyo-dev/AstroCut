@@ -1802,7 +1802,20 @@ class ProgramMonitor(QWidget):
         a = m.addAction("Hardware Decoding (GPU)", self._toggle_hw)
         a.setCheckable(True)
         a.setChecked(playback.hw_enabled())
-        a.setToolTip("Request hardware decoding when supported. Check Playback Diagnostics for details.")
+        a.setToolTip("Use supported GPU decoders. On Windows, H.264 defaults to CPU for faster starts.")
+        if os.name == "nt":
+            def prefer_avc(on):
+                from ..recent import settings
+                settings().setValue("prefer_gpu_avc", on)
+                self.ctl.stop()
+                self.ctl.renderer.clear()
+                self.ctl.request_render()
+
+            a = m.addAction("Prefer GPU for H.264 Playback", prefer_avc)
+            a.setCheckable(True)
+            a.setChecked(playback.prefer_gpu_avc())
+            a.setEnabled(playback.hw_enabled() and os.getenv("ASTROCUT_HW_DECODE") is None)
+            a.setToolTip("Request GPU decoding for H.264 as well. Software remains available on failure.")
         from . import playback_diagnostics
         m.addAction("Playback Diagnostics…", lambda: playback_diagnostics.show(self.ctl))
         from .. import seekproxy

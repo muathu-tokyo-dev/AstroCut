@@ -449,13 +449,20 @@ def mask_alpha(w: int, h: int, m: dict) -> np.ndarray:
         return a
     from .model import MASK_DEFAULT
     m = {**MASK_DEFAULT, **m}
+    region = None
     if m["shape"] == "path":
         alpha = _path_alpha(w, h, m)
     else:
-        alpha = _shape_alpha(w, h, m)
+        alpha, region = _shape_alpha(w, h, m)
     if m["invert"]:
         alpha = 1.0 - alpha
     a = np.ascontiguousarray(np.clip(alpha * float(m["opacity"]) * 255 + 0.5, 0, 255).astype(np.uint8))
+    if region is not None:
+        base = np.ones(1, np.float32) if m["invert"] else np.zeros(1, np.float32)
+        outside = np.clip(base * float(m["opacity"]) * 255 + 0.5, 0, 255).astype(np.uint8)
+        full = np.full((h, w), outside[0], np.uint8)
+        full[region] = a
+        a = full
     _mask_cache[key] = a
     while len(_mask_cache) > 16:
         _mask_cache.popitem(last=False)
@@ -482,10 +489,9 @@ def _path_alpha(w: int, h: int, m: dict) -> np.ndarray:
     return alpha
 
 
-def _shape_alpha(w: int, h: int, m: dict) -> np.ndarray:
-    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
-    xs = (xs + 0.5) / w
-    ys = (ys + 0.5) / h
+def _shape_alpha(w: int, h: int, m: dict):
+    xs = (np.arange(w, dtype=np.float32)[None, :] + 0.5) / w
+    ys = (np.arange(h, dtype=np.float32)[:, None] + 0.5) / h
     rx = max(1e-3, m["w"] / 2 + m["expansion"])
     ry = max(1e-3, m["h"] / 2 + m["expansion"] * w / max(1, h))
     rot = math.radians(float(m.get("rotation", 0.0)))
@@ -493,12 +499,22 @@ def _shape_alpha(w: int, h: int, m: dict) -> np.ndarray:
         dx, dy = (xs - m["x"]) * w, (ys - m["y"]) * h
         ca, sa = math.cos(rot), math.sin(rot)
         nx, ny = (dx * ca + dy * sa) / (rx * w), (-dx * sa + dy * ca) / (ry * h)
+        region = None
     else:
         nx, ny = (xs - m["x"]) / rx, (ys - m["y"]) / ry
-    d = np.sqrt(nx * nx + ny * ny) if m["shape"] == "ellipse" else np.maximum(np.abs(nx), np.abs(ny))
     f = max(1e-3, m["feather"]) / min(rx, ry) / 2
+    if abs(rot) <= 1e-6:
+        # Outside the feather support the alpha is exactly zero. Keep the
+        # original normalized pixel centres even for a moving, clipped shape.
+        def bounds(axis):
+            hits = np.flatnonzero(np.abs(axis) <= 1 + f + 1e-5)
+            return slice(hits[0], hits[-1]+1) if hits.size else slice(0, 0)
+
+        region = (bounds(ny), bounds(nx))
+        ny, nx = ny[region[0], :], nx[:, region[1]]
+    d = np.sqrt(nx * nx + ny * ny) if m["shape"] == "ellipse" else np.maximum(np.abs(nx), np.abs(ny))
     t = np.clip((1 + f - d) / (2 * f), 0.0, 1.0)
-    return t * t * (3 - 2 * t)
+    return t * t * (3 - 2 * t), region
 
 
 def apply_mask(img: QImage, m: dict, pad: int = 0) -> QImage:
@@ -1295,6 +1311,8 @@ class Renderer:
         if s is None:
             s = playback.StreamReader(path, m.fps if m else 30.0, w, h, self.stream_w)
             s.stride = self.shuttle_stride
+            s.prefer_cpu = bool(os.name == "nt" and m and m.vcodec == "h264"
+                                and not playback.prefer_gpu_avc())
             s.limit_threads = bool(m and 50 <= s.fps <= 60.1 and w*h <= 1920*1080
                                    and m.vcodec == "h264" and path == clip.path)
             s.duration = m.duration if m and m.native_fps in (0, m.fps) else 0.
@@ -1312,7 +1330,7 @@ class Renderer:
             return False
         stream = self.streams.get(previous.id)
         m = project.media.get(clip.path)
-        return bool(stream and stream.proc is not None and not stream.failure and not stream.eof
+        return bool(stream and (stream.proc is not None or stream.native is not None) and not stream.failure and not stream.eof
                     and stream.path == self._stream_path(project, clip) and m and not m.offline
                     and not m.native_fps and stream.fps == m.fps
                     and not (m.video_format.get("rate_mismatch") or m.video_format.get("vfr")))
@@ -1388,7 +1406,7 @@ class Renderer:
         self._prepared = set(wanted)
         for start, c in wanted.values():
             stream = self._stream(project, c)
-            if stream.proc is None and not stream.eof:
+            if stream.proc is None and stream.native is None and not stream.eof:
                 stream.start(self.source_time(project, c, start))
 
     def preroll(self, project: Project, t: float, horizon: float = 1.5, speed: float = 1.):
@@ -1460,6 +1478,42 @@ class Renderer:
         self._bridge = None
         return None
 
+    def _resume_layers(self, project, t, take_seek):
+        # Match the exact same visible layer/slot order as _prefetch. Transfer
+        # ownership to one stream only, leaving no decoder shared with seeks.
+        layers, mattes = self._layers(project, t)
+        if mattes or project.settings.get("sdr709") or self.shuttle_stride != 1:
+            return
+        slots = {}
+        for clip, _ in layers:
+            if clip.kind != "video":
+                continue
+            slot = slots.get(clip.path, 0)
+            slots[clip.path] = slot+1
+            path = self._stream_path(project, clip)
+            m = project.media.get(clip.path)
+            if (not playback.streamable(clip) or clip.speed != 1 or clip.remap != 1
+                    or not m or m.offline or media_missing(clip.path)
+                    or not avc_seek.eligible(m, path) or abs(m.fps-project.clock.fps) > .001
+                    or clip.id in self.streams or playback.prefer_gpu_avc()):
+                continue
+            st = self.source_time(project, clip, t)
+            key = path if not slot else f"{path}#{slot}"
+            sig = self._signature(path, PREVIEW_DECODE_W)
+            r = self.readers.get(key)
+            idx = int(st*m.fps+1e-6)
+            if r is None and take_seek and not slot:
+                r = take_seek(sig, st)
+                if r is not None:
+                    self._remember_reader(key, r)
+            if (not isinstance(r, CvReader) or not r.avc or r._signature != sig or r.last is None
+                    or r.last_idx != idx or r.next_idx != idx+1 or r.cap.index != idx+1):
+                continue
+            stream = self._stream(project, clip)
+            self.readers.pop(key)
+            self._used.pop(key, None)
+            stream.adopt(r)
+
     def warm(self, project: Project, t: float, timeout: float = 0.0, big_timeout: float = 1.0,
              bridge: bool = False, take_seek=None) -> int:
         """Start visible streams. Wait within one shared deadline unless a single
@@ -1468,6 +1522,8 @@ class Renderer:
         if not self.streaming or self.export:
             return 0
         todo = []
+        if bridge and self.cut_scheduler and 50 <= project.clock.fps <= 60.1:
+            self._resume_layers(project, t, take_seek)
         for c in project.clips:
             if c.kind != "video" or not c.enabled:
                 continue
@@ -1478,7 +1534,8 @@ class Renderer:
                     continue
                 s = self._stream(project, c)
                 st = self.source_time(project, c, t)
-                if s.proc is None or (s.delivered and abs(st - (s.t0 + max(0, s.last_idx) / s.fps)) > 0.5):
+                if ((s.proc is None and s.native is None) or
+                        (s.delivered and abs(st - (s.t0 + max(0, s.last_idx) / s.fps)) > 0.5)):
                     s.start(st)
                 m = project.media.get(c.path)
                 big = bool(m and m.width * m.height > 2560 * 1440)
@@ -2053,27 +2110,62 @@ class Renderer:
 
     @staticmethod
     def _filter_video(frame, steps, k):
-        # Only immutable decoded pixels and resolved scalar parameters enter the worker.
+        # The worker sees immutable decoded pixels, resolved parameters and mask rasters.
         a = cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA)
-        for name, params in steps:
-            a = effects.PROCESS[name](a, dict(params), k)
+        for name, params, alpha in steps:
+            before = a
+            values = dict(params)
+            if isinstance(alpha, np.ndarray) and name in ("invert", "gaussian_blur"):
+                # Only the single-scale Gaussian has a bounded local kernel.
+                # Keep its full radius plus a margin, including true image borders.
+                sigma = values.get("blurriness", 0.)*k/2.
+                if sigma <= 6.:
+                    x, y, w, h = cv2.boundingRect(alpha)
+                    if not w or not h:
+                        continue
+                    pad = math.ceil(sigma*4)+2
+                    region = np.s_[max(0,y-pad):y+h+pad, max(0,x-pad):x+w+pad]
+                    part = before[region]
+                    filtered = effects.PROCESS[name](part, values, k)
+                    a = before.copy()
+                    a[region] = effects.blend_mask(part, filtered, alpha[region])
+                    continue
+            a = effects.PROCESS[name](a, values, k)
+            if alpha is False:  # animated final mask, evaluated at the presentation time
+                return before, a
+            if alpha is not None:
+                a = effects.blend_mask(before, a, alpha)
         return a
 
     def _ahead_layer(self, clip, frame, tk, k, prime_until=None):
         stream = self.streams.get(clip.id)
         if (stream is None or (prime_until is None and stream.last is not frame) or frame.ndim != 3 or frame.shape[2] != 3
-                or frame.nbytes > 960 * 540 * 3 or clip.keyframes or self._depth):
+                or frame.nbytes > 960 * 540 * 3 or self._depth):
             return None
         stack = effects.active(clip)
-        if not stack or any(e.get("mask") or e["type"] not in ("exposure", "gaussian_blur", "gamma")
+        if not stack or any(e["type"] not in ("exposure", "gaussian_blur", "gamma", "invert", "mosaic")
                             for e in stack):
             return None
-        steps = tuple((e["type"], tuple(effects.resolved_params(clip, e, tk).items())) for e in stack)
+        h, w = frame.shape[:2]
+        animated = bool(clip.keyframes)
+        if animated and (not stack[-1].get("mask") or any(
+                not attr.startswith(f"fx:{stack[-1]['id']}:mask:") for attr in clip.keyframes)):
+            return None
+
+        def matte(e):
+            if animated and e is stack[-1]:
+                return False
+            return mask_alpha(w, h, clip.fx_mask_at(e, tk)) if e.get("mask") else None
+
+        steps = tuple((e["type"], tuple(effects.resolved_params(clip, e, tk).items()), matte(e))
+                      for e in stack)
         # Bound work to four queued pictures of a single layer. A frame identity,
         # resolution or parameter change invalidates speculative work immediately.
         with stream.cond:
             ahead = [a for _, a in list(stream.frames)[:4]]
-        key = (k, steps)
+        # The cache owns the arrays until a job is consumed. Use the complete
+        # mask specification so history edits cannot alias an evicted raster.
+        key = (k, animated, tuple((name, params, repr(e.get("mask"))) for (name, params, _), e in zip(steps, stack)))
         current = self._fx_ahead.pop((id(frame), key), None)
         wanted = {(id(a), key) for a in ahead}
         for old in list(self._fx_ahead):
@@ -2097,6 +2189,9 @@ class Renderer:
             pixels = current[1].result()
         else:
             pixels = self._filter_video(frame, steps, k)
+        if animated:
+            before, after = pixels
+            pixels = effects.blend_mask(before, after, mask_alpha(w, h, clip.fx_mask_at(stack[-1], tk)))
         image = QImage(pixels.data, pixels.shape[1], pixels.shape[0], pixels.strides[0],
                        QImage.Format.Format_ARGB32_Premultiplied)
         image._keep = pixels
