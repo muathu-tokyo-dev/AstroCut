@@ -1536,7 +1536,15 @@ class Renderer:
                transparent: bool = False) -> tuple[QImage, np.ndarray]:
         from .video_format import par
         raster = max(2, round(W * par(project)))
+        if self.export:
+            # Each export pipe owns a decoder process. Mark all readers
+            # touched by this picture (including nested and transition
+            # layers), then retire pipes belonging only to past cuts.
+            self._used.clear()
         image, array = self._render_raster(project, t, raster, H, transparent)
+        if self.export:
+            for key in self.readers.keys() - self._used.keys():
+                self.readers.pop(key).close()
         if raster == W:
             return image, array
         image = image.scaled(W, H, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)

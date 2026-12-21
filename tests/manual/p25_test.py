@@ -36,6 +36,31 @@ p.width, p.height = 960, 540
 track = p.tracks_of("video")[-1].id
 path = str(Path(sys.argv[2]) / "sample.mp4")
 p.media[path] = probe(path)
+# An export must retire past cuts without closing the visible pair
+# of decoders on stacked frames or restarting a continuous layer.
+probe_project = Project.from_dict(p.to_dict())
+probe_project.clips = [Clip("video", track, float(i), 1., path=path) for i in range(8)]
+top = probe_project.tracks_of("video")[0].id
+overlay = Clip("video", top, 0., 5., path=path, scale=.31)
+probe_project.clips.append(overlay)
+rend = Renderer(export=True)
+try:
+    for i in range(8):
+        rend.render(probe_project, float(i), 960, 540)
+        active = {probe_project.clips[i].id}
+        if i < 5:
+            active.add(overlay.id)
+            if not i:
+                upper = rend.readers[overlay.id]
+            assert rend.readers[overlay.id] is upper
+        assert set(rend.readers)==active
+        if i:
+            assert previous.proc is None
+        previous = rend.readers[probe_project.clips[i].id]
+    rend.render(probe_project, 8.5, 960, 540)
+    assert not rend.readers and previous.proc is None
+finally:
+    rend.clear()
 fx = new_effect("radial_blur", "radial")
 fx["params"].update(amount=32, quality="high")
 a = Clip("video", track, 0., 1., path=path)
