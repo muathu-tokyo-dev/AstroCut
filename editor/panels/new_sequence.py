@@ -351,7 +351,12 @@ class NewSequenceDialog(QDialog):
 
         self.max_depth = QCheckBox("Maximum Bit Depth")
         self.max_quality = QCheckBox("Maximum Render Quality")
-        self.linear = QCheckBox("Composite in Linear Color (requires GPU acceleration or max render quality)")
+        self.linear = QCheckBox("Composite in Linear Color")
+        note = QLabel("Unavailable in the 8-bit renderer. Saved values are preserved.")
+        note.setWordWrap(True)
+        for option in (self.max_depth, self.max_quality, self.linear):
+            option.setEnabled(False)
+            option.setToolTip(note.text())
         self.max_depth.setChecked(bool(st["max_bit_depth"]))
         self.max_quality.setChecked(bool(st["max_render_quality"]))
         self.linear.setChecked(bool(st["linear_color"]))
@@ -360,6 +365,7 @@ class NewSequenceDialog(QDialog):
         checks.addWidget(self.max_quality)
         g.addLayout(checks)
         g.addWidget(self.linear)
+        g.addWidget(note)
         for layout in (top, vf, cf, af, pf, g):
             layout.setSpacing(4)
         g.addStretch(1)

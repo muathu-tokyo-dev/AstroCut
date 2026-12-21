@@ -62,6 +62,17 @@ check(dlg.aspect.text().startswith("9:16") and dlg.tree.currentItem() is None an
       "editing a size: Custom, aspect 9:16")
 check(dlg.linear.isChecked() and not dlg.max_depth.isChecked() and not dlg.max_quality.isChecked(),
       "render switches: linear color on, max depth / quality off")
+for values in [(False, False, False), (True, True, True), (True, False, True)]:
+    keys = ("max_bit_depth", "max_render_quality", "linear_color")
+    old = dict(zip(keys, values))
+    legacy = nsm.NewSequenceDialog(w, "Old", 640, 360, 30., old, settings_only=True)
+    for dialog in (legacy, dlg):
+        switches = (dialog.max_depth, dialog.max_quality, dialog.linear)
+        check(all(not c.isEnabled() and "Unavailable" in c.toolTip() for c in switches),
+              "unsupported renderer options are marked and disabled")
+    check(all(legacy.values()["settings"][k] == v for k, v in old.items()),
+          "preserve stored renderer flags")
+    legacy.close()
 dlg.pformat.setCurrentText("QuickTime")
 check(dlg.pcodec.itemText(0) == "Apple ProRes 422 LT", "Video Previews codec follows the format")
 dlg.tabs.setCurrentIndex(0)

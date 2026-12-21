@@ -2,23 +2,23 @@
 
 Đây là trạng thái chính thức thay cho PROJECT_STATUS. Đọc [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) và [ma trận hiện hành](docs/feature-matrix.md) trước khi đề xuất. Kiểm Git trước khi tin tài liệu. Mở [TECHNICAL_MAP.md](TECHNICAL_MAP.md) theo module và [TEST_GUIDE.md](TEST_GUIDE.md) khi test. Theo skill astrocut-workflow và RTK, giữ log và mã thoát. Một phần hoàn tất → commit đúng tác giả → push → báo cáo.
 
-## Trạng thái kiểm kê ngày 21/12/2026
+## Trạng thái Stabilization ngày 21/12/2026
 
-**Dừng sau Giai đoạn 1.** Chưa có phê duyệt sửa. Đóng băng P-181–200 và đề xuất cũ. Tham chiếu Premiere Pro 2021 (15.4), phương pháp 15.4-v1. Chỉ cập nhật thay đổi. Không có phần trăm tổng.
+**Giai đoạn 2.** Chủ dự án đã duyệt đúng B1, B5, B2, B3, B4. Không mở rộng phạm vi. Đóng băng P-181–200 và đề xuất cũ. Tham chiếu Premiere Pro 2021 (15.4), phương pháp 15.4-v1. Chỉ cập nhật thay đổi. Không có phần trăm tổng.
 
-Mã P-180 `29768a6a2819fbbfc9b88ee9e96643cc48bdaffa`, main riêng tư muathu-tokyo-dev/AstroCut. Python 3.14, PyQt6, OpenCV, numpy, FFmpeg 9.1 (winget, ffmpeg_utils._find). UI tiếng Anh, tên panel tránh thương hiệu, báo cáo tiếng Việt. Lịch sử đầy đủ xem HANDOFF.md tại SHA trên. Hồ sơ máy này trong `unz/outputs/AstroCut-Review-15.4`.
+Đối chứng P-180 `29768a6a2819fbbfc9b88ee9e96643cc48bdaffa`, main riêng tư muathu-tokyo-dev/AstroCut. Python 3.14, PyQt6, OpenCV, numpy, FFmpeg 9.1 (winget, ffmpeg_utils._find). UI tiếng Anh, tên panel tránh thương hiệu, báo cáo tiếng Việt. Lịch sử đầy đủ xem HANDOFF.md tại SHA trên. Hồ sơ cũ trong `unz/outputs/AstroCut-Review-15.4`, đợt này trong `unz/outputs/AstroCut-Stabilization-15.4`.
 
-181/181 bài chuẩn qua một lượt full, rc 0, marker đúng, REG_SAME, giải mã độc lập 90 khung H.264 1280×720 và AAC 3 giây. Phép dựng bổ sung riêng đạt khi nguồn và sequence cùng 640×360, trượt so ảnh trước nén khi thu 1280×720 xuống 640×360 (B5).
+Bản tích hợp qua 181/181 bài chuẩn, REG_SAME, giải mã 90 khung H.264 và AAC 3 giây. Phép dựng 7 clip đã kiểm lại. Gốc đánh giá trước sửa là d9102fb. Trạng thái mới thuộc commit Stabilization, xem lịch sử Git của file này.
 
 **Giữ** dựng cơ bản, track liên kết, Keyframes, Nest, đồ họa, phụ đề, âm thanh PCM, lưu/phục hồi, H.264 và QC trong phạm vi đã thử. P-141/143 đã sửa thanh zoom, viền chọn, chia hai Timeline bằng kéo tab, sao chép nhóm A/V (Ctrl chèn), đổi tên ở Project hoặc Sequence. Hàng dưới co còn 32 px. Chia khung chỉ trong phiên. Chặn chuyển nhóm dùng Track Matte Key hoặc thiếu track.
 
-**Năm phát hiện B chờ duyệt**, chưa mở công việc. Dữ liệu CPU Qt offscreen, PCM giả, cùng mã P-180.
+**Kết quả Giai đoạn 2** trên CPU Qt offscreen và PCM giả. B1, B5, B2, B4 đã đóng trong phạm vi thử. B3 còn thiếu đích thời gian. Không tự thêm giai đoạn.
 
-- B1. Clip End/Start và trình sửa transition lệch 5/6 ca biên. Có trường hợp mất căn và Reverse. P-161 đã sửa đích thả lên audio liên kết. P-162 từng thiếu mẫu paint Checker Wipe một lần. 35 chuyển cảnh chạy được trên hai nguồn khác nhau. Hai nửa cùng nguồn liên tục có thể giống hình.
-- B2. 41 hiệu ứng hình. Exposure → Gaussian Blur → Gamma hụt 162–198/240 ở 960×540. Bản dài P-180 trơn đủ 2.400 mã nhưng gap p95 sau tua 20,337 ms vượt 20 ms. Lượt khác có hụt. Không cam kết 60 fps mọi cảnh.
-- B3. Tua trực tiếp master GOP 240 chạy giải mã trên UI. P-180 p95 nguội Full 167,671 ms và 1/2 184,423 ms. Proxy 11,955 và 9,992 ms. Không tráo nguồn.
-- B4. Tùy chọn độ sâu, chất lượng và ghép tuyến tính của Sequence chưa điều khiển phép dựng. Export báo 8 bit/kênh.
-- B5. Khác raster trước nén 13/13 ở nguồn thu nhỏ, 3/3 clip đơn. Bộ đọc xem 960 px và xuất 672 px trước khi về 640 px. Không kết luận mất lớp.
+- B1. 6/6 ca đồng nhất thời lượng giữa hai ô và trình sửa, đổi loại giữ căn và Reverse. Dùng khung nguyên tối thiểu 1. Một frame có thể không có hình pha. Giữ đích thả liên kết P-161 và 35 loại. Hai nửa liên tục có thể giống hình.
+- B5. HD 1280×720 → 640×360 khớp trước nén 13/13 khung kết hợp và 3/3 clip đơn. Cùng cỡ khớp 13/13. Không ngoại suy 4K.
+- B2. 41 hiệu ứng hình. Exposure → Gaussian Blur → Gamma từ thiếu 162–198/240 đến 0/240 cả hai lượt. 6 cửa sổ ngắn và 5 dài đạt ngưỡng. Dài đúng 2.399/2.400, hụt 1 proxy. Chưa đo thiết bị thật.
+- B3. Tua trực tiếp lớp AVC đơn qua bộ hẹn giờ không giải mã nguội trên UI trong các phép đo. Tất cả mẫu đúng nguồn và raster. Đổi đích, Undo, đổi sequence đều loại ảnh cũ. 4 cặp trước khi giới hạn kích hoạt thấy p95 nguội **tăng** 13,98% Full, 5,31% ở 1/2 so với A. Tua lặp ấm giảm. Không coi đã đạt giảm 10%, không đổi ngưỡng, không tự chạy thêm vòng. Giữ lịch sử số đo P-180 tại d9102fb.
+- B4. Sequence khóa ba tùy chọn chưa hỗ trợ và giữ giá trị cũ. Bộ dựng 8 bit/kênh.
 
 ## Quyết định giữ
 
