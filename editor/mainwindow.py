@@ -2943,6 +2943,11 @@ class MainWindow(QMainWindow):
             self.renderer.stop_streams()
         self.renderer.streaming = self.playing and self.shuttle > 0
         dragging, released = self._dragging(), self._release_seek
+        # At 100% Full, inspect masks and grades on original HD pixels.
+        # Keep Fit, proxies, drags and playback on the existing budget.
+        self.renderer.inspect_hd = bool(not self.playing and not dragging
+                                        and not self.renderer.use_proxy and self.program.view.zoom >= 1.
+                                        and W == pr.width and H == pr.height)
         self._release_seek = False
         # Deferred playhead changes can decode asynchronously. Explicit
         # render_program() callers (frame grabs, trim, tests) need pixels now.

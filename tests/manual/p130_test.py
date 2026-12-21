@@ -178,6 +178,33 @@ try:
         assert not w.renderer.streams and w.renderer._bridge is None
         assert diagnostics.rows(w.renderer)[0][2] == "PyAV CPU"
     assert w.s.project.media[path] is media
+
+    # Fit stays capped. At Full / 100% both a full plate and a
+    # picture-in-picture should retain the same pixels as export.
+    hd = str(out/"detail.mp4")
+    fu.run([fu.FFMPEG, "-v", "error", "-f", "lavfi", "-i",
+            "testsrc2=s=1280x720:r=30:d=0.4", "-c:v", "libx264", "-pix_fmt", "yuv420p", hd], check=True)
+    p.width, p.height, p.fps = 1280, 720, 30
+    p.media[hd] = fu.probe(hd)
+    track = p.tracks_of("video")[-1].id
+    p.clips = [Clip("video", track, 0., .4, path=hd)]
+    w.s.structure()
+    w.s.set_playhead(0.)
+    pm.paused_quality.setCurrentIndex(0)
+    pm.zoom.setCurrentIndex(pm.zoom.findData(1.))
+    for scale in (1., .28):
+        p.clips[0].scale = scale
+        w.render_program()
+        assert w.renderer.inspect_hd
+        expected = Renderer(export=True)
+        try:
+            _, pixels = expected.render(p, 0., 1280, 720)
+            assert np.array_equal(image_view(pm.view.image)[:, :, :3], pixels[:, :, :3])
+        finally:
+            expected.clear()
+    pm.zoom.setCurrentIndex(0)
+    w.render_program()
+    assert not w.renderer.inspect_hd
 finally:
     (out/"handover.json").write_text(json.dumps(report,indent=2),encoding="utf8")
     w.s.dirty = False

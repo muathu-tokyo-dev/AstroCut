@@ -57,7 +57,11 @@ class CvReader:
     CACHE = 24
     BACK_FILL = CACHE - 1
 
-    def __init__(self, path: str, fps: float, max_w: int | None, budget=None, *, avc=False):
+    def __init__(self, path: str, fps: float, max_w: int | tuple[int, int] | None, budget=None, *, avc=False):
+        # A pair is the exact export raster for 1:1 inset inspection.
+        inset = max_w if isinstance(max_w, tuple) else None
+        if inset:
+            max_w = inset[0]
         self.budget = budget or frame_budget.shared
         self.owner = self.budget.register(self)
         self.path = path
@@ -66,6 +70,7 @@ class CvReader:
         if avc:
             try:
                 self.cap = avc_seek.AvcSeek(path, fps)
+                self.cap.inset = inset
                 self.hw = False
                 self.fps = self.cap.fps
                 self.avc = True
@@ -173,6 +178,11 @@ def export_hw(m) -> list[str]:
     return playback.hw_args() if codec in ("hevc", "av1", "vp9") else []
 
 
+def _pipe_size(w, h, max_w):
+    sc = min(1.0, (max_w or w) / max(1, w))
+    return max(2, int(w * sc) // 2 * 2), max(2, int(h * sc) // 2 * 2)
+
+
 class PipeReader:
     """Đọc tuần tự qua FFmpeg (dùng khi xuất, hoặc khi OpenCV không mở được file). The pipe holds a few frames
     (ffmpeg_utils.popen_out): FFmpeg decodes the next ones while the caller draws."""
@@ -180,9 +190,7 @@ class PipeReader:
     def __init__(self, path: str, w: int, h: int, rate: float, max_w: int | None, hw: list[str] | None = None):
         self.path = path
         self.hw = list(hw or [])        # FFmpeg -hwaccel options (FFmpeg falls back to the CPU by itself)
-        sc = min(1.0, (max_w or w) / max(1, w))
-        self.w = max(2, int(w * sc) // 2 * 2)
-        self.h = max(2, int(h * sc) // 2 * 2)
+        self.w, self.h = _pipe_size(w, h, max_w)
         self.filters = None
         self.rate = rate or 30.0
         self.proc = None
@@ -1034,6 +1042,7 @@ class Renderer:
         # playback (MainWindow sets these while playing forward): one GPU decode-ahead stream per clip
         self.streaming = False
         self.stream_w = PREVIEW_DECODE_W
+        self.inspect_hd = False
         self.cut_scheduler = os.getenv("ASTROCUT_CUT_SCHEDULER", "1") != "0"
         self.cut_time = None
         self._bridge = None
@@ -1094,9 +1103,17 @@ class Renderer:
         return (max(project.width, project.height) <= PREVIEW_DECODE_W
                 and max(w, h) <= 1920 and w > project.width)
 
-    @classmethod
-    def _decode_width(cls, project, m):
-        if m and cls._native_hd(project, m.width, m.height):
+    def _decode_size(self, project, clip, m, path):
+        if m and self._native_hd(project, m.width, m.height):
+            return m.width
+        if (self.inspect_hd and not self._depth and m and path == clip.path
+                and PREVIEW_DECODE_W < m.width <= 1920 and m.height <= 1920):
+            # Match the small FFmpeg inset at Full/100% without changing
+            # export or paying for a full raster on Fit / playback seeks.
+            if not clip.reverse and avc_seek.eligible(m, path):
+                bound = self._shown_width(project, clip, m.width, m.height, inspect=True)
+                if bound:
+                    return _pipe_size(m.width, m.height, bound)
             return m.width
         return PREVIEW_DECODE_W
 
@@ -1110,7 +1127,7 @@ class Renderer:
             key = f"rev:{clip.id}"
         self._used[key] = time.monotonic()
         r = self.readers.get(key)
-        width = self._decode_width(project, m)
+        width = self._decode_size(project, clip, m, path)
         signature = None if self.export else self._signature(path, width)
         if r is not None and not self.export and getattr(r, "_signature", None) != signature:
             self.readers.pop(key).close()
@@ -1132,7 +1149,7 @@ class Renderer:
                 avc = avc_seek.eligible(m, path, scrub_proxy=self.seek_proxies.get(clip.path))
                 r = CvReader(path, fps, width, self.budget, avc=avc)
             except Exception:
-                r = PipeReader(path, w, h, fps, width)
+                r = PipeReader(path, w, h, fps, width[0] if isinstance(width, tuple) else width)
         if not self.export:
             r._signature = signature
         return self._remember_reader(key, r)
@@ -1591,7 +1608,7 @@ class Renderer:
                     or media_missing(c.path)):
                 continue
             path = self._preview_path(c, m, scrub)
-            target = Target.make(c.id, path, m.fps, self.source_time(project, c, t), self._decode_width(project, m),
+            target = Target.make(c.id, path, m.fps, self.source_time(project, c, t), self._decode_size(project, c, m, path),
                                  avc=avc_seek.eligible(m, path, scrub_proxy=self.seek_proxies.get(c.path)),
                                  proxy=path != c.path)
             if target:
@@ -1772,10 +1789,10 @@ class Renderer:
             q.end()
         return lay
 
-    def _shown_width(self, project: Project, c: Clip, w: int, h: int) -> int | None:
+    def _shown_width(self, project: Project, c: Clip, w: int, h: int, *, inspect=False) -> int | None:
         """Export: the widest the clip's picture is drawn in the output (largest Scale, keyframes too), so its
         decoder can make frames that size. None = full size (effects / masks / native size need the pixels)."""
-        W, H = getattr(self, "_out", (0, 0))
+        W, H = (project.width, project.height) if inspect else getattr(self, "_out", (0, 0))
         if (not W or not c.fit or effects.active(c) or c.mask or c.kind != "video"
                 or self._native_hd(project, w, h)):
             return None

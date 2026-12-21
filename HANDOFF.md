@@ -2,17 +2,18 @@
 
 Đây là trạng thái chính thức thay cho PROJECT_STATUS. Đọc [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) và [ma trận hiện hành](docs/feature-matrix.md) trước khi đề xuất. Kiểm Git trước khi tin tài liệu. Mở [TECHNICAL_MAP.md](TECHNICAL_MAP.md) theo module và [TEST_GUIDE.md](TEST_GUIDE.md) khi test. Theo skill astrocut-workflow và RTK, giữ log và mã thoát. Một phần hoàn tất → commit đúng tác giả → push → báo cáo.
 
-## Trạng thái Stabilization ngày 21/12/2026
+## Giai đoạn 3 đã kiểm thử ngày 21/12/2026
 
-**Giai đoạn 2.** Chủ dự án đã duyệt đúng B1, B5, B2, B3, B4. Không mở rộng phạm vi. Đóng băng P-181–200 và đề xuất cũ. Tham chiếu Premiere Pro 2021 (15.4), phương pháp 15.4-v1. Chỉ cập nhật thay đổi. Không có phần trăm tổng.
+Phạm vi duyệt R1–R6, nền ec16ab07 trên main riêng tư muathu-tokyo-dev/AstroCut. Giữ chuẩn Premiere Pro 2021 (15.4), 15.4-v1. UI tiếng Anh, báo cáo tiếng Việt. Python 3.14, PyQt6, OpenCV, numpy, PyAV, FFmpeg 9.1. Đã qua 181/181 bài, REG_SAME, 9/9 bài dựng tích hợp. Xem `unz/outputs/AstroCut-Stage3-15.4`. Không tự mở thêm công việc.
 
-Đối chứng P-180 `29768a6a2819fbbfc9b88ee9e96643cc48bdaffa`, main riêng tư muathu-tokyo-dev/AstroCut. Python 3.14, PyQt6, OpenCV, numpy, FFmpeg 9.1 (winget, ffmpeg_utils._find). UI tiếng Anh, tên panel tránh thương hiệu, báo cáo tiếng Việt. Lịch sử đầy đủ xem HANDOFF.md tại SHA trên. Hồ sơ cũ trong `unz/outputs/AstroCut-Review-15.4`, đợt này trong `unz/outputs/AstroCut-Stabilization-15.4`.
-
-Bản tích hợp qua 181/181 bài chuẩn, REG_SAME, giải mã 90 khung H.264 và AAC 3 giây. Phép dựng 7 clip đã kiểm lại. Gốc đánh giá trước sửa là d9102fb. Trạng thái mới thuộc commit Stabilization, xem lịch sử Git của file này.
+- R1. Clip Mixer gắn lại kênh qua cut. Trên CPU offscreen 1080p60, lượt cuối hụt 3/2.100, một lượt trước hụt 29. Không sai mã ở hai lượt, chưa bảo đảm 60 fps mọi lúc. Lần đầu chuẩn bị ba stem mất khoảng 2,94 s đến ảnh đầu.
+- R2. Q/W theo biên gần nhất, giữ liên kết, khóa và đoạn một khung. Slip/Slide dùng LatestSeek cho bốn ảnh AVC. Kiểm trên 270 clip.
+- R3. Phiên 45 phút 29 giây trước sửa tài nguyên xuất. Một lượt trước đó quá hạn Play chưa rõ nguyên nhân. Xuất lại 15 phút sau sửa, tối đa 3 tiến trình FFmpeg con quan sát được thay vì 65. Giải mã 54.000 khung và AAC.
+- R4–R6. Paste Attributes phân loại A/V. Kiểm Full 100% trên HD, 21/21 ảnh trước nén trùng. So PCM 4 cấu hình. Giữ giới hạn FX, expander, SDR 8 bit.
 
 **Giữ** dựng cơ bản, track liên kết, Keyframes, Nest, đồ họa, phụ đề, âm thanh PCM, lưu/phục hồi, H.264 và QC trong phạm vi đã thử. P-141/143 đã sửa thanh zoom, viền chọn, chia hai Timeline bằng kéo tab, sao chép nhóm A/V (Ctrl chèn), đổi tên ở Project hoặc Sequence. Hàng dưới co còn 32 px. Chia khung chỉ trong phiên. Chặn chuyển nhóm dùng Track Matte Key hoặc thiếu track.
 
-**Kết quả Giai đoạn 2** trên CPU Qt offscreen và PCM giả. Đã đóng cả năm mục trong phạm vi thử. B3 được duyệt tiếp sau 6d67591, xem thêm `unz/outputs/AstroCut-B3-15.4`. Không tự thêm giai đoạn.
+**Kết quả Giai đoạn 2** trên CPU Qt offscreen và PCM giả. Đã đóng B1–B5. Xem `unz/outputs/AstroCut-Stabilization-15.4` và `unz/outputs/AstroCut-B3-15.4`.
 
 - B1. 6/6 ca đồng nhất thời lượng giữa hai ô và trình sửa, đổi loại giữ căn và Reverse. Dùng khung nguyên tối thiểu 1. Một frame có thể không có hình pha. Giữ đích thả liên kết P-161 và 35 loại. Hai nửa liên tục có thể giống hình.
 - B5. HD 1280×720 → 640×360 khớp trước nén 13/13 khung kết hợp và 3/3 clip đơn. Cùng cỡ khớp 13/13. Không ngoại suy 4K.

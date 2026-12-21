@@ -44,6 +44,8 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 
 ## 3. Danh mục test theo chức năng
 
+**Giai đoạn 3** bổ sung ca trong 181 bài. p41 kiểm đúng clip sau cut. n7 kiểm Q/W qua nhạc nền, khoảng trống, track khóa, khung đơn và Undo. p23b chờ đủ bốn ảnh và kiểm Escape. p25 kiểm thu hồi decoder qua tám cut, giữ lớp phủ. k3 kiểm Paste Attributes khi chọn từ hai phía A/V. p130 kiểm Full 100% và Fit trên HD. Chạy cùng t6 để bảo vệ kích thước giải mã nhỏ khi xuất. Bài dựng 15 phút, kiểm mã sau paint, so ảnh và PCM ngoài suite nằm trong gói chứng cứ Giai đoạn 3.
+
 **Stabilization 15.4** giữ 181 bài. B1 dùng p176 và t1 cho giới hạn thời lượng, đổi loại, kéo và hoàn tác, p161 cho 35 loại. B5 dùng p110 cho kích thước reader. B2 dùng p162 cho LUT alpha và đổi tham số, p142 cho thời điểm vẽ. B3 dùng p85 và p151 đợi kết quả đến hết paint, p130 chặn worker, kiểm timer giao diện, đổi sequence và tháo kết nối. p133 xác nhận H.264 4:4:4 dùng dự phòng đúng ảnh, o1 và t7 kiểm mở lại và proxy. B3 so bốn cặp AB BA AB BA trên 60 đích mỗi chế độ cùng nguồn GOP 240. Lấy trung vị bốn tỷ lệ p95 B/A trừ 1, mỗi mức master Full và 1/2 phải giảm ít nhất 10%. B4 dùng t4 cho hai hộp thoại và cờ cũ. Các ca bổ sung ngoài suite nằm trong gói bằng chứng Stabilization gồm so 13+3 ảnh trước nén, cùng cỡ 13 ảnh, phát ba FX, đổi đích và Undo khi ảnh đang chờ. Chỉ so tốc độ theo cặp cùng nguồn và cấu hình.
 
 | Nhóm | Script | Kiểm tra |

@@ -51,6 +51,7 @@ class AvcSeek:
 
         self.frames = None
         self.cancel = None
+        self.inset = None
         self.skipped = self.seeks = 0
         # MP4 has an index. Avoid decoding a throwaway picture while FFmpeg
         # probes the tracks. The actual decoder must still decode every
@@ -146,6 +147,10 @@ class AvcSeek:
 
     def read(self):
         frame = self._next()
+        if self.inset:
+            w, h = self.inset
+            # The scaled AVFrame may carry padded rows that Qt cannot wrap.
+            return True, frame.to_ndarray(format="bgr24", width=w, height=h, interpolation="BICUBIC").copy()
         # A single HD still does not need a second full-size thread pool
         # for the colour conversion while frame decoding is still in flight.
         if self.cancel is not None and frame.width > 960:

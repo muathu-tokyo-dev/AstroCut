@@ -17,7 +17,7 @@ class Target:
     path: str
     fps: float
     seconds: float
-    width: int
+    width: int | tuple[int, int]  # width cap, or exact inset raster at 100%
     stamp: tuple
     avc: bool = False
     proxy: bool = False
