@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import math
 
+from functools import lru_cache
+
 import cv2
 import numpy as np
 
@@ -915,15 +917,41 @@ def threshold(a, p, k):
     return cv2.merge((mono, mono, mono, alpha))
 
 
+@lru_cache(maxsize=8)
+def _alpha_tone(key):
+    # Index = alpha * 256 + premultiplied channel. Keep the two float32
+    # roundings of _unpremul -> LUT -> _premul, including alpha zero.
+    table = np.frombuffer(key, np.uint8)
+    alpha = (np.arange(256, dtype=np.float32) / 255.)[:, None]
+    channel = np.arange(256, dtype=np.float32)[None, :] / np.maximum(alpha, 1e-6)
+    straight = (np.clip(channel, 0, 255) + .5).astype(np.uint8)
+    return (table[straight] * alpha + .5).astype(np.uint8).ravel()
+
+
 def _tone(a, values):
     table = np.clip(values+.5, 0, 255).astype(np.uint8)
-    if _opaque(a):
+    alpha = cv2.extractChannel(a, 3)
+    if alpha.min() == 255:
         result = cv2.LUT(a, table)
         if table[255] != 255:
-            cv2.insertChannel(cv2.extractChannel(a, 3), result, 3)
+            cv2.insertChannel(alpha, result, 3)
         return result
-    rgb, al = _unpremul(a)
-    return _premul(table[(rgb+.5).astype(np.uint8)], al)
+    lookup = _alpha_tone(table.tobytes())
+    colors = []
+    for i in range(3):
+        ids = cv2.addWeighted(alpha, 256., cv2.extractChannel(a, i), 1., 0., dtype=cv2.CV_16U)
+        if _LUT16:
+            colors.append(cv2.LUT(ids, lookup))
+        else:
+            colors.append(lookup[ids])
+    return cv2.merge((*colors, alpha))
+
+
+try:
+    cv2.LUT(np.zeros((1, 1), np.uint16), np.zeros(65536, np.uint8))
+    _LUT16 = True
+except cv2.error:  # older supported OpenCV builds have only 8-bit LUT
+    _LUT16 = False
 
 
 def solarize(a, p, k):

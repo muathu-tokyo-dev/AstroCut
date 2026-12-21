@@ -16,9 +16,34 @@ from editor import effects as fx, fx_registry, render
 from editor.model import Clip
 
 app = QApplication(sys.argv)
+grid = np.empty((256, 256, 4), np.uint8)
+grid[..., :3] = np.arange(256, dtype=np.uint8)[None, :, None]
+grid[..., 3] = np.arange(256, dtype=np.uint8)[:, None]
+for lut in (np.arange(256, dtype=np.float32)**.85, np.arange(255, -1, -1, dtype=np.float32)):
+    straight, alpha = fx._unpremul(grid)
+    expected = fx._premul(np.clip(lut+.5, 0, 255).astype(np.uint8)[(straight+.5).astype(np.uint8)], alpha)
+    assert np.array_equal(fx._tone(grid, lut), expected)
+print("PASS exact alpha tone across 65536 pairs")
 sample = np.random.default_rng(25).integers(0, 256, (24, 44, 4), np.uint8)
 sample[..., 3] = 255
 c = Clip("video", "v", 0., 2.)
+# The playback worker must reproduce the same premultiplied pixels as export.
+from editor import playback
+layer = render.Renderer()
+src = np.random.default_rng(91).integers(0, 256, (90, 160, 3), np.uint8)
+stream = playback.StreamReader("unused", 60., 160, 90, 160)
+layer.streams[c.id] = stream
+c.effects = [fx.new_effect(key, key) for key in ("exposure", "gaussian_blur", "gamma")]
+stream.frames.append((0, src))
+layer._ahead_layer(c, src, 0., .5, prime_until=perf_counter()+1.)
+stream.last = stream.frames.popleft()[1]
+for value in (1.3, .7):
+    c.effects[-1]["params"]["gamma"] = value
+    prepared = layer._ahead_layer(c, src, 0., .5)
+    normal = render.apply_effects(render.np_to_qimage(src), c, 0., .5)
+    assert np.array_equal(render.image_view(prepared), render.image_view(normal))
+layer.clear()
+print("PASS prepared layer and parameter change match ordinary render")
 for key in fx.EFFECT_DEFS:
     assert fx_registry.get("vfx:"+key).desc
     e = fx.new_effect(key, "e")

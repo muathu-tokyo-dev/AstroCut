@@ -1042,6 +1042,8 @@ class Renderer:
         self._deadline = 0.
         self.stream_wait = 0.04          # s to wait for a stream's frame before showing its previous one
         self.streams: dict = {}          # clip id -> playback.StreamReader
+        self._fx_pool = None
+        self._fx_ahead = {}
         self.stream_hits = 0             # frames served by streams / by the seeking readers (playback)
         self.repeat_preview = None  # borrowed (monitor image, scope pixels) during one render
         self._preview_frames = _PreviewFrames(self.budget)
@@ -1375,9 +1377,30 @@ class Renderer:
         ready = 0
         for s, tm in todo:
             ready += s.wait_ready(max(0.0, min(tm, end - time.monotonic())))
+        if ready and len(todo) == 1 and self.cut_scheduler and bridge:
+            # Start the first static effect before the playback clock. This
+            # shares the normal warm-up deadline, including on slow decoders.
+            s = todo[0][0]
+            if len(layers) == 1 and not mattes and time.monotonic() < end:
+                clip = layers[0][0]
+                if (clip.fit and clip.effects and self.streams.get(clip.id) is s
+                        and not self._depth and hasattr(s, "cond")):
+                    with s.cond:
+                        frame = s.frames[0][1] if s.frames else None
+                    if frame is not None:
+                        # Fitted 16:9 or letterboxed video. A different layer
+                        # scale at draw time simply misses the cache.
+                        k = max(s.w / project.width, s.h / project.height)
+                        self._ahead_layer(clip, frame, t, k, prime_until=end)
         return ready
 
     def stop_streams(self):
+        for _, task in self._fx_ahead.values():
+            task.cancel()
+        self._fx_ahead.clear()
+        if self._fx_pool is not None:
+            self._fx_pool.shutdown(wait=False, cancel_futures=True)
+            self._fx_pool = None
         self._bridge = None
         self._prepared.clear()
         self.cut_time = None
@@ -1848,6 +1871,57 @@ class Renderer:
             self.stream_hits += 1
         out[c.id] = _Fixed(frame)
 
+    @staticmethod
+    def _filter_video(frame, steps, k):
+        # Only immutable decoded pixels and resolved scalar parameters enter the worker.
+        a = cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA)
+        for name, params in steps:
+            a = effects.PROCESS[name](a, dict(params), k)
+        return a
+
+    def _ahead_layer(self, clip, frame, tk, k, prime_until=None):
+        stream = self.streams.get(clip.id)
+        if (stream is None or (prime_until is None and stream.last is not frame) or frame.ndim != 3 or frame.shape[2] != 3
+                or frame.nbytes > 960 * 540 * 3 or clip.keyframes or self._depth):
+            return None
+        stack = effects.active(clip)
+        if not stack or any(e.get("mask") or e["type"] not in ("exposure", "gaussian_blur", "gamma")
+                            for e in stack):
+            return None
+        steps = tuple((e["type"], tuple(effects.resolved_params(clip, e, tk).items())) for e in stack)
+        # Bound work to four queued pictures of a single layer. A frame identity,
+        # resolution or parameter change invalidates speculative work immediately.
+        with stream.cond:
+            ahead = [a for _, a in list(stream.frames)[:4]]
+        key = (k, steps)
+        current = self._fx_ahead.pop((id(frame), key), None)
+        wanted = {(id(a), key) for a in ahead}
+        for old in list(self._fx_ahead):
+            if old not in wanted:
+                self._fx_ahead.pop(old)[1].cancel()
+        if self._fx_pool is None:
+            self._fx_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="preview-fx")
+        for a in ahead:
+            token = id(a), key
+            if token not in self._fx_ahead:
+                self._fx_ahead[token] = a, self._fx_pool.submit(self._filter_video, a, steps, k)
+        if prime_until is not None:
+            item = self._fx_ahead.get((id(frame), key))
+            if item:
+                try:
+                    item[1].result(timeout=max(0., prime_until - time.monotonic()))
+                except (TimeoutError, cv2.error, ValueError):
+                    pass
+            return None
+        if current is not None and current[0] is frame:
+            pixels = current[1].result()
+        else:
+            pixels = self._filter_video(frame, steps, k)
+        image = QImage(pixels.data, pixels.shape[1], pixels.shape[0], pixels.strides[0],
+                       QImage.Format.Format_ARGB32_Premultiplied)
+        image._keep = pixels
+        return image
+
     def _draw_clip(self, p: QPainter, project: Project, c: Clip, t: float, tk: float, W: int, H: int,
                    opacity: float, mods: Mods):
         plain = (not c.keyframes and c.blend == "normal" and abs(c.scale - 1) < 1e-9 and abs(c.rotation) < 1e-9
@@ -1931,7 +2005,10 @@ class Renderer:
             k = (H / max(1, project.height)) / fit          # sequence px -> layer image px
             if c.kind in ("text", "shape"):
                 pad = effects.blur_pad(c, tk, k)            # room for a blur to spread past tight bounds
-            img = apply_effects(img, c, tk, k, pad)
+            ready = (self._ahead_layer(c, frame, tk, k)
+                     if c.kind == "video" and self.streaming and not self.export
+                     and len(self._frame_readers) == 1 else None)
+            img = ready if ready is not None else apply_effects(img, c, tk, k, pad)
         if c.mask:
             img = apply_mask(img, c.mask_at(tk), pad)
         s = c.value("scale", tk) * mods.scale
