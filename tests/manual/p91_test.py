@@ -89,6 +89,18 @@ simulate("middle", bytes([10])*size, 7, 1/30)
 simulate("short", bytes([10])*size + b"short", 0, 1/30)
 simulate("both", b"", 1, 0., True)
 simulate("natural end", b"", 0, 0.)
+# A rejected native decoder must restart on exactly the requested frame.
+with patch("editor.avc_seek.AvcSeek", side_effect=ValueError("unusable stream")), \
+        patch.object(pb.subprocess, "Popen", return_value=Process(bytes([7])*size, 0)) as opened:
+    cold = pb.StreamReader(src, 60, 32, 18, 32)
+    cold.start_avc(3)
+    assert not cold.wait_ready(3.) and cold.eof and cold.failure
+    assert np.all(cold.frame_at(.05, 1.) == 7)
+    args = opened.call_args.args[0]
+    assert float(args[args.index("-ss")+1]) == .05
+    cold.close()
+assert cold.native is None and not cold.buffered(0)
+print("PASS native startup fallback at the requested timestamp")
 p = Project()
 p.media[src] = MediaInfo(src, "video", 2., 32, 18)
 clip = Clip("video", p.tracks_of("video")[0].id, 0., 2., path=src)

@@ -94,7 +94,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p38 | Add Edit, trim và kéo dài clip, vận tốc Bezier, Position, Scale, Opacity, so pixel trước và sau lưu, Undo/Redo, điều hướng khi ghim, Delete, zoom và ảnh panel 560/820/1150 px |
 | | p39 | Đồng bộ WAV 8/16 kHz kênh 2 sau phút 3, im lặng, hai đỉnh, hủy, đổi sequence, kiểm tra offset ±1 frame và Undo/Redo. |
 | | p40 | Lưới 2/4/9 góc, offline, số theo ô, cắt, Undo/Redo, re-order nguồn, so 120 frame khi mở lại, bỏ thumbnail cũ. |
-| | p41 | Tua trong clip, điểm cắt, khe trống, WAV stereo so stem, peak, Base/Read/Touch/Latch, Undo, xuất 300 key Pan. Đọc PCM rút gọn qua điểm nối và vùng im lặng. |
+| | p41 | Tua trong clip, điểm cắt, khe trống, WAV stereo so stem, peak, Base/Read/Touch/Latch, Undo, xuất 300 key Pan. Đọc PCM rút gọn qua điểm nối và vùng im lặng. Kiểm giới hạn chuẩn bị trước, hủy Play và đổi nội dung. |
 | | p42 | PCM stereo, xung, pre/post, FX, vòng lặp, solo, mute, automation, nest hai tầng, master và Audio Follows Video qua ba góc. |
 | | p43 | Kéo chữ trong Program, khóa, Undo, duplicate, reorder, nhóm lồng, lề trái 16:9 và 9:16, alpha, save/load, render. |
 | | p44 | SRT tiếng Việt nhiều dòng, tách gộp, hai track, kế thừa và override, ripple, cảnh báo transcript, ẩn/disable, round trip. |
@@ -163,7 +163,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 | | p94 | Clock giả, ba góc, pause, zoom và proxy. ASTROCUT_P94_BENCH=1 đo 4 cặp, out/p94/quality-trace.csv. |
 | | p93 | Lỗi trước/sau ghi, Cancel, encoder chỉ định, cũ, 10 bit, QC 30 khung, SHA-256 từng khung đưa vào encoder, PCM, VI/EN và khôi phục queue. |
 | | p92 | 128 raster. Đặt ASTROCUT_P92_DATA tới thư mục out của lượt khảo sát P-85 để chạy 4 cặp B/C, out/p92/backend.json. |
-| | p91 | Lỗi giả trước và giữa dòng, khung 29/30, EOF, CPU lỗi, đổi nguồn và proxy, xuất thiếu byte. out/p91/fallback.json. Ưu tiên GPU cho AVC trên Windows và giữ HEVC. |
+| | p91 | Lỗi giả trước và giữa dòng, khung 29/30, EOF, CPU lỗi, đổi nguồn và proxy, xuất thiếu byte. out/p91/fallback.json. Ưu tiên GPU cho AVC trên Windows và giữ HEVC. Kiểm phục hồi đúng PTS khi reader AVC từ chối nguồn. |
 | | p90 | Bộ giả cho thiếu encoder, thất bại, nhiều profile, timeout, hủy, đóng, sao chép bỏ đường dẫn. out/p90/capabilities.json. |
 | | p89 | Ba tốc độ, lệch ±100/300 ms, jitter, vòng lặp clock giả 600 s, PCM hai bus 120 s, mất sink và ghi ngắn. out/p89/sync.json. |
 | | p88 | 30 cut, giả lập startup 900 ms, EOF, chờ chung và 29/30. ASTROCUT_P88_BENCH=1 lưu 4 cặp lịch cũ/mới trên ba mẫu, out/p88/cut-trace.json. |

@@ -166,6 +166,23 @@ long.clips[1].start=1.
 assert livemix._compact(long,lane,ref) is None
 print("PASS compact pre-fader PCM, gaps, joins and full-render fallback")
 
+# Speculative work must remain bounded, isolated and transport-neutral.
+long.clips[1].start = 2.
+assert livemix._compact(long, lane, str(out/"limited.f32"), max_samples=48000) is None
+before = livemix.keys(long)
+long.clips[0].gain += 1
+assert livemix.keys(long) != before
+long.clips[0].gain -= 1
+assert livemix.keys(long) == before
+assert not w.playing
+w._priming = w._prime_wait = w._mixing = True
+w._mix_cancelled = False
+w.stop()
+w._on_prime_ready({})
+pump()
+assert not w.playing and not w._mixing and not w._priming and not w._prime_wait
+print("PASS pending Play cancelled, limited warm-up, changed audio invalidates the stem")
+
 s.dirty = False
 w.close()
 print("FAILS: 0")

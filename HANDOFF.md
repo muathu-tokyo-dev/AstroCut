@@ -2,14 +2,15 @@
 
 Đây là trạng thái chính thức thay cho PROJECT_STATUS. Đọc [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) và [ma trận hiện hành](docs/feature-matrix.md) trước khi đề xuất. Kiểm Git trước khi tin tài liệu. Mở [TECHNICAL_MAP.md](TECHNICAL_MAP.md) theo module và [TEST_GUIDE.md](TEST_GUIDE.md) khi test. Theo skill astrocut-workflow và RTK, giữ log và mã thoát. Một phần hoàn tất → commit đúng tác giả → push → báo cáo.
 
-## Giai đoạn 4 · nền fd010f1, main riêng tư
+## Giai đoạn 5 · nền 7afa802 · main riêng tư
 
-Giữ Premiere Pro 2021 (15.4), UI tiếng Anh, báo cáo tiếng Việt. Xem `unz/outputs/AstroCut-Stage4-Final-15.4`. Không tự mở thêm phạm vi.
+Đã duyệt 01, 02, 03, 05, 04, 06, 07, 08 theo thứ tự này. Chốt từng vấn đề. Premiere Pro 2021 (15.4), UI tiếng Anh, báo cáo tiếng Việt. Dữ liệu trong unz/work/stage5.
 
-- AVC 50–60 Hz tiếp tục reader đúng khung sau seek. Tách vẽ timecode. PCM dùng lại đoạn độc lập trùng, kể cả khe im lặng. Bốn cặp CPU offscreen, âm thanh giả. Đầu Play trung vị 3.325 → 311 ms, hụt 138 → 4 trên 8.400 khung. Không sai mã. P95 chung 19,86 ms, 11/40 đoạn còn trên 20 ms.
-- Windows H.264 ưu tiên CPU, có Prefer GPU for H.264 Playback. Iris Xe D3D11VA đo bằng FFmpeg, nhanh hơn với HEVC 4K và chậm hơn với AVC. 180 ảnh mỗi lượt khớp SHA-256 ở cả ba mẫu.
-- 41 FX và 35 chuyển cảnh qua các ca đã thử. Sáu tổ hợp FX hụt 1/2.880, mask động còn lệch PCM p95 18,27 ms. Chưa đạt đồng đều mọi đoạn.
-- 181/181, REG_SAME, e2e 90 khung + AAC. Phiên đầu ngắt khi Windows vào Modern Standby. Lượt mới hơn 60 phút gồm xuất 15 phút, mở lại và giải mã đủ 54.000 khung + AAC.
+- G5-01 đạt bốn cặp startCheck. 270 clip 1080p60, CPU offscreen, PCM giả. Chuẩn bị stem ngắn trong lúc mở. Play khi đã chờ preview 263 → 11 ms trung vị. Play ngay sau mở 139–163 ms trong 8 ca, chưa tính 325–416 ms mở và bố trí UI. Cache ấm một lớp 16,8 ms, nhiều lớp 28,95 ms. 0 hụt 30 khung đầu, 181/181, REG_SAME, e2e 90 + AAC. G5-02 còn hai khoảng 39,6 và 36 ms dù đủ 8.400 khung.
+
+### Giai đoạn 4
+
+Xem unz/outputs/AstroCut-Stage4-Final-15.4. H.264 ưu tiên CPU, có Prefer GPU for H.264 Playback. Iris Xe D3D11VA nhanh hơn với HEVC 4K và chậm hơn với AVC. 41 FX và 35 chuyển cảnh qua ca thử. 6 tổ hợp FX hụt 1/2.880, mask động lệch PCM p95 18,27 ms. Phiên hơn 60 phút sau lượt ngắt bởi Modern Standby, giải mã 54.000 khung + AAC.
 
 ### Sau R6 · năm phản ánh
 

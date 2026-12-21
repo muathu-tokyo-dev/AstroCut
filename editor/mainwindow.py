@@ -62,6 +62,7 @@ from .fx_registry import VFX_KINDS   # clip kinds that take video effects
 class MainWindow(QMainWindow):
     mixReady = pyqtSignal(str, int, object)
     stemsReady = pyqtSignal(object)
+    primeReady = pyqtSignal(object)
     stabilized = pyqtSignal(str, str, object)      # clip id, effect id, analysis (None = failed)
     maskProgress = pyqtSignal(str, int)
     maskTracked = pyqtSignal(str, float, object, bool)   # clip id, start (clip time), [(src t, cx, cy)], backward
@@ -111,6 +112,11 @@ class MainWindow(QMainWindow):
         self._live_on = False
         self._live_checked = -1
         self.stemsReady.connect(self._on_stems_ready)
+        self._priming = False
+        self._prime_wait = False
+        self._prime_position = None
+        self._opening_edit = False
+        self.primeReady.connect(self._on_prime_ready)
         self.transcribeDone.connect(self._on_transcribed)
 
         self._seeks = LatestSeek(self)
@@ -1256,7 +1262,8 @@ class MainWindow(QMainWindow):
         self.timeline.pressed.connect(self.show_effect_controls)
         s.message.connect(lambda m, ms: self.statusBar().showMessage(m, ms))
         s.mediaAdded.connect(lambda m: self.timeline.update())
-        self.assets.updated.connect(lambda _: self.timeline.update())
+        self._timeline_assets_pending = False
+        self.assets.updated.connect(self._timeline_asset_ready)
         self.assets.proxyDone.connect(self._on_proxy)
         self.project_panel.openInSource.connect(self.open_in_source)
         self.project_panel.duplicateRequested.connect(self.duplicate_sequences)
@@ -1353,6 +1360,14 @@ class MainWindow(QMainWindow):
         self._update_title()
         self.request_render()
 
+    def _timeline_asset_ready(self, path):
+        # Decoding each thumbnail or waveform can invalidate hundreds of
+        # unrelated clips. Coalesce those background refreshes until Stop.
+        if (self.playing or self._prime_wait) and self.s.project.clock.fps >= 50 and len(self.s.project.clips) >= 100:
+            self._timeline_assets_pending = True
+        else:
+            self.timeline.update()
+
     def _on_playhead(self, t):
         self._sync_timecode()
         if not self.playing:
@@ -1372,6 +1387,8 @@ class MainWindow(QMainWindow):
 
     def request_render(self):
         self._seeks.cancel()
+        if self._prime_wait and not self._mix_cancelled and not self.playing:
+            return
         if not self._render_timer.isActive():
             self._render_timer.start()
 
@@ -1412,7 +1429,21 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Error", f"Could not open project:\n{ex}")
             return False
         self.stop()
+        # Overlap short stems with history, panels and thumbnail setup. The
+        # worker gets a snapshot. It cannot start transport or touch UI state.
+        if not load_from:
+            self._prime_stems(pr)
+            if self._priming and self.isVisible() and self.windowHandle() and not self.windowHandle().isExposed():
+                # Finish initial dock geometry before resetting a large edit.
+                # Otherwise pending viewport resizes can repaint all clips
+                # again after the first transport tick.
+                QApplication.sendPostedEvents(None, QEvent.Type.PolishRequest)
+                QApplication.sendPostedEvents(self, QEvent.Type.LayoutRequest)
+                if self._settle_layout.isActive():
+                    self._settle_layout.stop()
+                    self._finish_workspace()
         self.s.reset(pr, path)
+        self._opening_edit = True
         if path:
             self.settings.setValue("last_dir", os.path.dirname(path))
             self._add_recent(path)
@@ -1842,6 +1873,7 @@ class MainWindow(QMainWindow):
             self.autosave.stop()
             self._wait_autosave()
             self.player.setSource(QUrl())
+            self._priming = False
             self.live.release()
             self.source.player.setSource(QUrl())
             self.renderer.clear()
@@ -3159,10 +3191,12 @@ class MainWindow(QMainWindow):
             self._resume_mix = True
             return
         if self.shuttle == 1.0 and fu.ffmpeg_ok() and livemix.supported(pr) and livemix.has_audio(pr):
-            if self.live.valid(pr) or (not self.live.missing(pr) and self.live.install(pr, {})):
+            want = livemix.keys(pr)
+            todo = {k: h for k, h in want.items() if h not in self.live.files}
+            if want == self.live.current or (not todo and self.live.install(pr, {})):
                 self._begin_live()
             else:
-                self._start_stems()
+                self._start_stems(todo)
             return
         if self.shuttle == 1.0 and self._has_audio() and fu.ffmpeg_ok():
             if self.mixed_version != self.s.audio_version:
@@ -3213,15 +3247,91 @@ class MainWindow(QMainWindow):
             self.mixReady.emit(out, ver, levels)
         threading.Thread(target=job, daemon=True).start()
 
-    def _start_stems(self):
+    def _prime_stems(self, pr):
+        """Warm short, reusable regions after opening a long high-rate edit."""
+        if (self._priming or self._mixing or self.playing or not 50 <= pr.clock.fps <= 60.1
+                or len(pr.clips) > 2000 or pr.duration() < 30 or not livemix.supported(pr)
+                or not fu.ffmpeg_ok()):
+            return
+        tracks = pr.tracks_of("audio")
+        if len(tracks) > 4 or not any(c.kind == "audio" for c in pr.clips):
+            return
+        todo = self.live.missing(pr)
+        if not todo or livemix.REST in todo:
+            return
+        snapshot = Project.from_dict(pr.to_dict(), copy=False)
+        self._priming = True
+
+        def job():
+            try:
+                ready = self.live.render(snapshot, todo, prime=True)
+            except Exception:
+                ready = {}
+            if self._priming:
+                self.primeReady.emit(ready)
+        threading.Thread(target=job, daemon=True).start()
+        if any(m.vcodec == "h264" for m in pr.media.values()):
+            def prepare_codec():
+                try:
+                    import av
+                except ImportError:
+                    pass
+            threading.Thread(target=prepare_codec, daemon=True).start()
+
+    def _on_prime_ready(self, made):
+        if not self._priming:
+            return
+        # The initial native Expose paints the complete timeline. Let Qt
+        # deliver it before starting the audio clock on an immediate Play.
+        self._finish_prime(made, time.monotonic()+.35)
+
+    def _finish_prime(self, made, deadline):
+        if not self._priming:
+            return
+        window = self.windowHandle()
+        if (self._prime_wait and self.isVisible() and window and not window.isExposed()
+                and not self.isMinimized() and time.monotonic() < deadline):
+            QTimer.singleShot(5, lambda: self._finish_prime(made, deadline))
+            return
+        self._priming = False
+        # Recheck the current content, including edits and sequence switches.
+        # Never replace the active mix or start transport on a speculative job.
+        if made and not self.playing:
+            self.live.install(self.s.project, made)
+        if self._prime_wait:
+            self._prime_wait = False
+            self._mixing = False
+            if self._prime_position is not None:
+                if self._prime_position != (id(self.s.project), self.s.playhead, self.s.audio_version, self.s.history.index):
+                    self.renderer.stop_streams()
+                self._prime_position = None
+            resume = self._resume_mix or not self._mix_cancelled
+            self._resume_mix = self._mix_cancelled = False
+            if resume:
+                self.play()
+            elif not self.playing:
+                self.request_render()
+
+    def _start_stems(self, todo=None):
         """Render the stems that changed (in the background), then play with the live mix."""
         if self._mixing:
             return
         self._mixing = True
         self._mix_cancelled = False
         pr = self.s.project
-        snap = Project.from_dict(pr.to_dict())
-        todo = self.live.missing(pr)
+        if self._priming:
+            self._prime_wait = True
+            # Do not decode the same high-rate picture twice on an immediate
+            # Play. A Stop while waiting still needs its paused picture.
+            self._render_timer.stop()
+            if self.renderer.cut_scheduler and 50 <= pr.clock.fps <= 60.1 and not self.trim.review:
+                self._prime_position = (id(pr), self.s.playhead, self.s.audio_version, self.s.history.index)
+                self.renderer.stream_w = max(320, min(960, self._render_size(True)[0]))
+                self.renderer._resume_layers(pr, self.s.playhead, self._seeks.take_avc)
+            return
+        snap = Project.from_dict(pr.to_dict(), copy=False)
+        if todo is None:
+            todo = self.live.missing(pr)
         self.statusBar().showMessage("Preparing preview audio…")
 
         def job():
@@ -3268,6 +3378,14 @@ class MainWindow(QMainWindow):
         self._live_on = True
         self._live_checked = self.s.audio_version
         self.live.start(self.s.project, self.s.playhead)
+        pr = self.s.project
+        if self.shuttle == 1. and not self.trim.review and 50 <= pr.clock.fps <= 60.1:
+            # Do not let a pending event-loop update publish the old picture
+            # or skip frame zero before the first timer callback.
+            self.play_timer.stop()
+            self.render_program()
+            self._next_frame_time = (playback_frame(pr, self.s.playhead)+1)/pr.clock.fps
+            self.play_timer.start(max(1, math.ceil((self._next_frame_time-self._now())*1000)))
 
     def _on_mix_ready(self, path, ver, levels):
         self._mixing = False
@@ -3348,6 +3466,16 @@ class MainWindow(QMainWindow):
                                    take_seek=self._seeks.take_avc)
                 if self.renderer.cut_scheduler and self.shuttle == 1. and not self.trim.review:
                     self.renderer.preroll(pr, self.s.playhead, speed=self.shuttle)
+        if self.shuttle == 1. and not self.trim.review and 50 <= pr.clock.fps <= 60.1:
+            # A queued paused render or full timeline repaint after opening
+            # may take several frame periods. Finish that UI work before
+            # starting either clock. Do not dispatch input or nested timers.
+            self._render_timer.stop()
+            self._settle.stop()
+            if self._opening_edit:
+                self._opening_edit = False
+                QApplication.sendPostedEvents(self, QEvent.Type.LayoutRequest)
+                QApplication.sendPostedEvents(self, QEvent.Type.UpdateRequest)
         self.playing = True
         self.clip_mixer.playing = True
         self.play_t0 = self.s.playhead
@@ -3489,8 +3617,14 @@ class MainWindow(QMainWindow):
             self.trim.end_review()
         self._resume_mix = False
         if self._mixing:
+            if self._prime_position is not None:
+                self.renderer.stop_streams()
+                self._prime_position = None
             self._mix_cancelled = True     # stopped while preview audio was still rendering: don't start later
             self._mixing_ui_done()
+        if self._timeline_assets_pending:
+            self._timeline_assets_pending = False
+            self.timeline.update()
         if not self.playing:
             return
         self.playing = False

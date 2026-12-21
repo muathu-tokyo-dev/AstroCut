@@ -178,17 +178,37 @@ class StreamReader:
         self.delivered = True
         threading.Thread(target=self._decode_avc, args=(reader, self.gen, self.native), daemon=True).start()
 
-    def _decode_avc(self, reader, gen, cancel):
+    def start_avc(self, index):
+        """Start an eligible, new AVC stream before a pending paused seek paints."""
+        self.gen += 1
+        self.native = threading.Event()
+        self.t0 = index/self.fps
+        self.started_at = time.monotonic()
+        threading.Thread(target=self._decode_avc, args=(None, self.gen, self.native, index), daemon=True).start()
+
+    def _decode_avc(self, reader, gen, cancel, index=0):
         reason = ""
-        k = 1
+        k = 1 if reader is not None else 0
+        cap = None
         try:
             from av.video.reformatter import VideoReformatter
             converter = VideoReformatter()
-            cap = reader.cap
+            if reader is None:
+                from .avc_seek import AvcSeek
+                cap = AvcSeek(self.path, self.fps)
+                if index:
+                    cap.seek(index)
+            else:
+                cap = reader.cap
             cap.cancel = cancel
             while not cancel.is_set():
                 with self.cond:
-                    while len(self.frames) >= self.capacity and self.gen == gen and not cancel.is_set():
+                    # Do not saturate all cores filling sixteen slots on every
+                    # layer while Qt presents the first few frames after Play.
+                    while self.gen == gen and not cancel.is_set():
+                        target = min(self.capacity, 5 + max(0, self.last_idx)//4)
+                        if len(self.frames) < target:
+                            break
                         self.cond.wait(.2)
                     if self.gen != gen or cancel.is_set():
                         return
@@ -203,12 +223,18 @@ class StreamReader:
                     if self.gen != gen or cancel.is_set():
                         return
                     self.frames.append((k, np.ascontiguousarray(frame)))
+                    if not self.delivered:
+                        self.first_latency = time.monotonic() - self.started_at
+                        self.delivered = True
                     self.cond.notify_all()
                 k += 1
         except Exception as ex:
             reason = "AVC preview: " + type(ex).__name__
         finally:
-            reader.close()
+            if reader is not None:
+                reader.close()
+            elif cap is not None:
+                cap.release()
             with self.cond:
                 if self.gen == gen and not cancel.is_set():
                     self.failure = reason
@@ -374,6 +400,23 @@ class StreamReader:
             if not self.delivered and self.last_idx < 0:
                 return None                         # still starting: the caller shows another reader's frame
             return self.last
+
+    def prime_queue(self, deadline):
+        """Allow the first convert burst to finish before starting the clock."""
+        with self.cond:
+            while self.native is not None and not self.eof and len(self.frames) < 4:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                self.cond.wait(left)
+
+    def buffered(self, t: float) -> bool:
+        """True only for a queued picture that can be consumed without decoding."""
+        with self.cond:
+            if self.failure or self.stride != 1 or not self.frames:
+                return False
+            k = math.floor((t - self.t0)*self.fps+1e-6)
+            return self.frames[0][0] <= k <= self.frames[-1][0]
 
     def wait_ready(self, timeout: float) -> bool:
         """Block until the first frame is decoded (or EOF / timeout)."""

@@ -21,6 +21,7 @@ import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields
+from operator import attrgetter
 
 import numpy as np
 from PyQt6.QtCore import QObject, QTimer
@@ -28,15 +29,19 @@ from PyQt6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 
 from . import ffmpeg_utils as fu
 from . import sound
-from .model import Project, db_gain, media_missing, mix_curve_gain
+from .model import Clip, Project, db_gain, media_missing, mix_curve_gain
 
 SR = 48000
 REST = "__rest__"       # stem key of the audio inside nests
 
 
 # ------------------------------------------------------------------ what goes into which stem
+# Stable column order avoids sorting the same field names for every clip.
+_clip_values = attrgetter(*(f.name for f in fields(Clip)))
+
+
 def _clip_sig(c, project) -> dict:
-    d = {field.name: getattr(c, field.name) for field in fields(c)}
+    d = {"values": _clip_values(c)}
     if c.seq_ref:
         d["_nested"] = project.packed
         if c.follow_track:
@@ -180,7 +185,7 @@ class _Regions:
         return out
 
 
-def _compact(project, tid, path):
+def _compact(project, tid, path, max_samples=None):
     """Only independent, sample-aligned audio edits. Keep stateful graphs intact."""
     if tid == REST or project.duration() < 30:
         return None
@@ -210,7 +215,7 @@ def _compact(project, tid, path):
             offsets[sig] = cursor
             cursor += end-start
         spans.append((start, end, offsets[sig]))
-    if not spans or cursor > project.duration()*SR*.75:
+    if not spans or cursor > project.duration()*SR*.75 or (max_samples and cursor > max_samples):
         return None
     p.clips = unique
     if _write_stem(p, path, os.path.dirname(path)) and os.path.getsize(path) >= cursor*8:
@@ -259,11 +264,15 @@ class LiveMix(QObject):
     def valid(self, project: Project) -> bool:
         return keys(project) == self.current
 
-    def render(self, project: Project, todo: dict[str, str]) -> dict[str, str]:
+    def render(self, project: Project, todo: dict[str, str], *, prime=False) -> dict[str, str]:
         """Render the stems in ``todo`` (blocking; run off the UI thread on a snapshot). → hash → file."""
         def one(item):
             k, h = item
             out = os.path.join(self.work, f"stem_{h[:16]}.f32")
+            if prime:
+                # Never speculatively render a whole sequence or a stateful track.
+                packed = _compact(project, k, out, max_samples=90*SR)
+                return h, packed
             packed = _compact(project, k, out)
             if packed is not None:
                 return h, packed
@@ -272,7 +281,10 @@ class LiveMix(QObject):
         if not todo:
             return {}
         with ThreadPoolExecutor(max_workers=min(4, len(todo))) as ex:
-            return dict(ex.map(one, todo.items()))
+            results = dict(ex.map(one, todo.items()))
+            if prime:
+                return {h: path for h, path in results.items() if path}
+            return results
 
     def install(self, project: Project, made: dict[str, str]) -> bool:
         """Use the freshly rendered files; drop stems no longer used. False if a render failed."""

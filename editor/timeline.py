@@ -3412,7 +3412,10 @@ class TimelinePanel(QWidget):
     def _apply_view(self):
         """Put the Video / Audio line back where it was in the viewport."""
         c, bar = self.canvas, self.track_sa.verticalScrollBar()
-        c.update_height()
+        # A delayed layout callback can run just after Play. Avoid a second
+        # full-track redraw when neither scroll position nor height changed.
+        if int(c.mix_y() + MIX_H + c.pads()[1]) != c.height():
+            c.update_height()
         if self._anchor is None:
             return
         y = RULER_H + self._anchor * (self.track_sa.viewport().height() - RULER_H)
@@ -3422,7 +3425,7 @@ class TimelinePanel(QWidget):
         if obj is self.track_sa.viewport() and e.type() == QEvent.Type.Resize:
             vh = e.size().height()
             if e.size().width() != e.oldSize().width() and hasattr(self, "hbar"):
-                QTimer.singleShot(0, self.sync_scroll)
+                QTimer.singleShot(0, lambda: self.sync_scroll(repaint=False))
             if vh != self.canvas.view_h:
                 self.canvas.view_h = vh
                 self.canvas.update_height()
@@ -3435,7 +3438,7 @@ class TimelinePanel(QWidget):
             self._centred_once = True
             QTimer.singleShot(0, self.center_tracks)
 
-    def sync_scroll(self):
+    def sync_scroll(self, *, repaint=True):
         c = self.canvas
         total = max(self.s.project.duration() + 30, c.visible_seconds())
         total = max(total, c.offset + c.visible_seconds())
@@ -3443,7 +3446,8 @@ class TimelinePanel(QWidget):
         self._zoom_lock = True
         self.zoom.setValue(int(1000 * math.log(max(1.0, c.pps)) / math.log(1200.0)))
         self._zoom_lock = False
-        c.update()
+        if repaint:
+            c.update()
 
     def _on_hbar(self, start, end):
         """Khoảng nhìn thấy mới [start, end] từ thanh zoom → pps + offset."""

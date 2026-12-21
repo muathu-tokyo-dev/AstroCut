@@ -1508,6 +1508,9 @@ class Renderer:
                     self._remember_reader(key, r)
             if (not isinstance(r, CvReader) or not r.avc or r._signature != sig or r.last is None
                     or r.last_idx != idx or r.next_idx != idx+1 or r.cap.index != idx+1):
+                # A rapid seek + Play can precede the paused reader. Start
+                # directly on the same checked PTS grid, one decoder per layer.
+                self._stream(project, clip).start_avc(idx)
                 continue
             stream = self._stream(project, clip)
             self.readers.pop(key)
@@ -1524,10 +1527,17 @@ class Renderer:
         todo = []
         if bridge and self.cut_scheduler and 50 <= project.clock.fps <= 60.1:
             self._resume_layers(project, t, take_seek)
+        # Only the adjacent transition may extend a clip across the playhead.
+        margin = max((c.trans_in.get("dur", 0.) for c in project.clips if c.trans_in), default=0.)
+        finders = {}
         for c in project.clips:
-            if c.kind != "video" or not c.enabled:
+            if c.kind != "video" or not c.enabled or t < c.start-margin or t >= c.end+margin:
                 continue
-            vs, ve = visible_span(project, c)
+            vs, ve = c.start, c.end
+            if margin:
+                if c.track_id not in finders:
+                    finders[c.track_id] = project.neighbor_finder(c.track_id)
+                vs, ve = visible_span(project, c, finders[c.track_id](c))
             if vs <= t < ve and playback.streamable(c) and not (getattr(project.media.get(c.path), "offline", False) or media_missing(c.path)):
                 tr = project.track(c.track_id)
                 if tr is not None and getattr(tr, "hidden", False):
@@ -1566,7 +1576,20 @@ class Renderer:
         end = time.monotonic() + max((tm for _, tm in todo), default=0)
         ready = 0
         for s, tm in todo:
-            ready += s.wait_ready(max(0.0, min(tm, end - time.monotonic())))
+            if not s.wait_ready(max(0.0, min(tm, end - time.monotonic()))):
+                if s.native is None or not s.failure:
+                    continue
+                s.start(s.t0)
+                if not s.wait_ready(max(0., min(tm, end - time.monotonic()))):
+                    continue
+            ready += 1
+        if ready and bridge and len(todo) > 1:
+            # A single frame on each layer leaves no slack for the first
+            # tick. Share one short allowance, independent of layer count.
+            deadline = min(end, time.monotonic() + .012)
+            for s, _ in todo:
+                if s.native is not None:
+                    s.prime_queue(deadline)
         if ready and len(todo) == 1 and self.cut_scheduler and bridge:
             # Start the first static effect before the playback clock. This
             # shares the normal warm-up deadline, including on slow decoders.
@@ -2050,7 +2073,15 @@ class Renderer:
             slots[c.path] = slot + 1
             st = self.source_time(project, c, t)
             if self.streaming and not self.export and playback.streamable(c) and not project.settings.get("sdr709"):
-                jobs.append((self._stream_job, (project, c, slot, st, out)))
+                stream = self.streams.get(c.id)
+                # The producer already decoded this picture. Avoid two pool
+                # handoffs per layer when there is no blocking work left.
+                if (len(layers) > 1 and self.cut_scheduler and stream is not None
+                        and stream.native is not None and stream.buffered(st)
+                        and self._stream(project, c) is stream):
+                    self._stream_job(project, c, slot, st, out, stream)
+                else:
+                    jobs.append((self._stream_job, (project, c, slot, st, out)))
                 continue
             r = self._reader(project, c, 0 if self.export else slot)
             if self.backward and not self.export and isinstance(r, CvReader) and playback.streamable(c):
@@ -2077,10 +2108,10 @@ class Renderer:
     def _backward_job(self, reader, st, clip_id, out):
         out[clip_id] = _Fixed(reader.backward(st, self.shuttle_stride))
 
-    def _stream_job(self, project, c, slot, st, out):
+    def _stream_job(self, project, c, slot, st, out, stream=None):
         """A playing clip's frame from its decode-ahead stream; while the stream is still starting, from the
         seeking reader (so playback starts at once)."""
-        s = self._stream(project, c)
+        s = stream if stream is not None else self._stream(project, c)
         wait = max(0., self._deadline-time.monotonic()) if self.cut_scheduler else self.stream_wait
         frame = self._bridge_frame(s, st)
         if frame is not None:

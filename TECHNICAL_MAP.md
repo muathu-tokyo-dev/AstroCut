@@ -2,6 +2,11 @@
 
 Đọc khi việc cần hiểu sâu một module. Luôn mở mã nguồn thật trước khi sửa; tài liệu này chỉ chỉ đường. Bối cảnh: [HANDOFF.md](HANDOFF.md). Test: [TEST_GUIDE.md](TEST_GUIDE.md).
 
+### Giai đoạn 5 · bắt đầu Play
+
+- MainWindow._prime_stems chuẩn bị stem rút gọn song song với mở dự án 50–60 Hz, giới hạn 90 giây vùng duy nhất mỗi track, tối đa 4 track và 2.000 clip. Không khởi động thiết bị âm thanh. _finish_prime kiểm lại nội dung. Stop hủy yêu cầu phát, chuyển sequence loại vị trí cũ. Tránh kích hoạt toàn bộ Timeline khi nhận từng thumbnail trong lúc phát dự án lớn, gộp cập nhật ở Stop.
+- Renderer.warm xét những clip nằm trong khoảng mở rộng của transition. StreamReader.start_avc dùng lưới PTS đã kiểm khi seek chưa kịp vẽ. Khi có nhiều lớp, prime_queue chờ chung tối đa 12 ms cho loạt khung đầu. _begin_live trình bày ảnh đầu trước khi giao lại cho timer. Không thay đường xuất.
+
 ### Giai đoạn 4 · phát 60 Hz và xử lý hiệu ứng
 
 - `Renderer._resume_layers` chuyển độc quyền reader AVC đã dừng sang `StreamReader.adopt` nếu nguồn, slot, khung tiếp theo và tốc độ trùng. Chỉ 50–60 Hz đủ điều kiện, không áp dụng cho export. Producer có cờ hủy riêng. Khi đọc lỗi thì khởi động đường FFmpeg. `_TimelineCorner` vẽ nền đục để cập nhật timecode không kéo theo vẽ lại các track.
