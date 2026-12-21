@@ -253,15 +253,10 @@ class TransitionEditor:
         attr = self.attr(c)
         old = getattr(c, attr)
         prev = self.paired(c, self.selected[1])
-        after = max(1, int(c.duration*fps + 1e-6))
-        if prev:
-            before = max(1, int(prev.duration*fps + 1e-6))
-            ratio = (c.audio_before if c.kind == "audio" else old.get("before", .5)) if ratio is None else ratio
-            maximum = min(before/ratio if ratio else float("inf"), after/(1-ratio) if ratio < 1 else float("inf"))
-            frames = min(frames, int(maximum + 1e-6))
-        else:
-            frames = min(frames, after)
-        dur = max(1, frames) / fps
+        from .transitions import bounded_duration
+        if prev and ratio is None:
+            ratio = c.audio_before if c.kind == "audio" else old.get("before", .5)
+        dur = bounded_duration(c, prev, frames, fps, ratio)
         new = dur if c.kind == "audio" else dict(old, dur=dur)
         if prev and c.kind == "audio":
             if old == new and c.audio_before == ratio and prev.audio_fade_out == new:

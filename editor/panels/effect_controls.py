@@ -16,7 +16,7 @@ from ..effects import EFFECT_DEFS, fx_attr
 from ..model import (BLEND_MODES, CURVE_MODES, INTERPOLATIONS, MASK_DEFAULT, POS_ATTRS, SPATIAL_MODES, TRANSITIONS,
                      Clip, key_infl, key_interp, key_tangent, keys_velocity)
 from ..session import Session
-from ..transitions import video_edge, video_target
+from ..transitions import bounded_duration, video_edge, video_target
 from ..widgets import ScrubSpin, Section
 
 FX_MIME = "application/x-astrocut-fx"     # an effect section header dragged to reorder the stack
@@ -1686,8 +1686,9 @@ class EffectControls(QWidget):
                 cur = video_edge(self.s.project, c, attr)
                 cb.setCurrentIndex(max(0, cb.findData(cur["type"] if cur else None)))
                 sp = QDoubleSpinBox()
-                sp.setRange(.001, 600)
                 sp.setDecimals(3)
+                sp.setRange(.001, 600)
+                sp.setToolTip("Duration snaps to whole frames (minimum one frame).")
                 sp.setSingleStep(0.25)
                 sp.setSuffix(" s")
                 sp.setValue(cur["dur"] if cur else 1.0)
@@ -1710,13 +1711,15 @@ class EffectControls(QWidget):
                             # Preserve a legacy one-sided fade at a touching cut.
                             owner, side, label = cc, attr, "Clip end"
                             length = min(sp.value(), cc.duration)
-                        old = getattr(owner, side)
-                        if old and old.get("type") == k:
-                            value = dict(old, dur=length)
-                        else:
-                            value = dict(type=k, dur=length) if k else None
-                        if label == "Between clips":
-                            self.s.project.neighbors(owner)[0].trans_out = None
+                        old = getattr(owner, side) or {}
+                        prev = self.s.project.neighbors(owner)[0] if label == "Between clips" else None
+                        fps = self.s.project.fps
+                        seconds = old.get("dur", sp.value()) if old.get("type") != k else sp.value()
+                        length = bounded_duration(owner, prev, round(seconds * fps), fps,
+                                                  old.get("before", .5))
+                        value = dict(old, type=k, dur=length) if k else None
+                        if prev:
+                            prev.trans_out = None
                         setattr(owner, side, value)
                         changed = True
                     if changed:

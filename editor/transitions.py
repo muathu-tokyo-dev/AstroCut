@@ -24,6 +24,19 @@ def video_edge(project, clip, attr):
     return getattr(clip, attr)
 
 
+def bounded_duration(clip, prev, frames, fps, ratio):
+    """One duration rule for typed seconds, frame counts and Timeline handles."""
+    after = max(1, int(clip.duration * fps + 1e-6))
+    if prev:
+        before = max(1, int(prev.duration * fps + 1e-6))
+        limit = min(before / ratio if ratio else float("inf"),
+                    after / (1 - ratio) if ratio < 1 else float("inf"))
+        frames = min(frames, int(limit + 1e-6))
+    else:
+        frames = min(frames, after)
+    return max(1, frames) / fps
+
+
 def video_target(project, clip, at_start, duration=1.0):
     """Resolve a drop or shortcut to the one clip that owns this edit."""
     if clip.kind == "audio":

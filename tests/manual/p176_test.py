@@ -35,10 +35,11 @@ assert right.trans_in["type"] == "inset" and not left.trans_out
 assert ec._transition_inputs[1][1] is combo
 right.trans_in.update(before=.25, params={"corner": "br"})
 spin.setValue(.75)
-assert right.trans_in == dict(type="inset", before=.25, params={"corner": "br"}, dur=.75)
+snapped = round(.75 * pr.fps) / pr.fps
+assert right.trans_in == dict(type="inset", before=.25, params={"corner": "br"}, dur=snapped)
 tr.locked = True
 combo.setCurrentIndex(0)
-assert combo.currentData() == "inset" and right.trans_in["dur"] == .75
+assert combo.currentData() == "inset" and right.trans_in["dur"] == snapped
 tr.locked = False
 combo.setCurrentIndex(0)
 assert not right.trans_in and not left.trans_out
@@ -54,6 +55,66 @@ assert fx_registry.get("trans:zigzag_blocks").matches("snake wipe")
 assert fx_registry.get("vfx:rgb_split").matches("glitch")
 assert w.apply_effect_to(right, "vfx:exposure")
 assert Project.from_dict(pr.to_dict()).clips[1].effects[-1]["type"] == "exposure"
+from copy import deepcopy
+from editor.model import transition_lead
+w.s.reset(Project(), None)
+s=w.s
+p=s.project
+p.fps=30
+v=p.tracks_of("video")[0].id
+a=Clip("color",v,0.,1.,fill="#ff0000")
+b=Clip("color",v,1.,4.,fill="#0000ff")
+p.clips=[a,b]
+s.structure()
+ed=w.timeline.transitions
+cases=[]
+def span():
+    t=b.trans_in
+    return [round(b.start-transition_lead(t),5), round(b.start-transition_lead(t)+t["dur"],5)]
+for ratio, seconds in [(.5,2.),(1.,2.),(0.,3.),(.75,2.),(.25,3.),(.5,.01)]:
+    original=dict(type="inset",before=ratio,dur=.5,params={"corner":"br","reverse":True})
+    b.trans_in=deepcopy(original)
+    s.changed.emit()
+    s.select([a.id])
+    app.processEvents()
+    left=w.effect_controls._transition_inputs[1]
+    assert left[1].currentData()=="inset"
+    left[2].setValue(seconds)
+    one=deepcopy(b.trans_in)
+    point=span()
+    b.trans_in=deepcopy(original)
+    s.changed.emit()
+    s.select([b.id])
+    app.processEvents()
+    w.effect_controls._transition_inputs[0][2].setValue(seconds)
+    two=deepcopy(b.trans_in)
+    b.trans_in=deepcopy(original)
+    s.changed.emit()
+    ed.select((b.id,"in"))
+    app.processEvents()
+    ed.change(b,round(seconds*30))
+    three=deepcopy(b.trans_in)
+    cases.append([ratio,seconds,one["dur"],two["dur"],three["dur"],point,span()])
+b.trans_in=deepcopy(original)
+b.trans_in["before"]=.25
+s.changed.emit()
+s.select([a.id])
+app.processEvents()
+cb=w.effect_controls._transition_inputs[1][1]
+cb.setCurrentIndex(cb.findData("checkerboard"))
+one=deepcopy(b.trans_in)
+b.trans_in=deepcopy(original)
+b.trans_in["before"]=.25
+s.changed.emit()
+ed.select((b.id,"in"))
+app.processEvents()
+ed.set_type("checkerboard")
+two=deepcopy(b.trans_in)
+for ratio, seconds, end, start, frames, point, actual in cases:
+    assert end == start == frames and point == actual and point[0] >= 0 and point[1] <= 5
+assert one == two and one["before"] == .25 and one["params"]["reverse"]
+assert Project.from_dict(p.to_dict()).clips[1].trans_in == two
+print("PASS six clip edge/editor durations and shared parameters", cases)
 w.s.dirty = False
 w.close()
 print("PASS linked cut controls, lock, clear, undo, search and serialization")
