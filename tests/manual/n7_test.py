@@ -105,6 +105,63 @@ if sub is not None:
     next(a for a in sub.actions() if a.text().startswith("Trim Next")).trigger()
     check(span([vid]) == [(0.0, 1.0)], "menu entry trims")
 
+# The short foreground clip must not collapse the whole music bed or
+# overlap previous edits. Both pieces of a split A/V pair stay linked.
+from editor.model import Clip
+for direction, cut, right_in in (("Previous", 2., 3.), ("Next", 3., 4.)):
+    A, B = setup()
+    bed = s.add_track("audio")
+    overlay = s.add_track("video")
+    held = s.add_track("audio")
+    held.locked = True
+    for kind, tr in (("video",overlay),("audio",bed)):
+        pr().clips.append(Clip(kind, tr.id, 0., 8., path=src, link_id="long"))
+    pr().clips.append(Clip("audio", held.id, 0., 8., path=src))
+    s.razor(2., [pr().clip(i) for i in A])
+    s.structure()
+    s.set_playhead(3.)
+    acts[f"Ripple Trim {direction} Edit to Playhead"].trigger()
+    for tid in [pr().clip(i).track_id for i in B]:
+        lane = pr().clips_on(tid)
+        check([(x.start, x.end) for x in lane] == [(0.,2.), (2.,3.), (3.,7.)], direction+" no overlap")
+    v, a = [pr().clips_on(tr.id) for tr in (overlay, bed)]
+    check(len(v)==len(a)==2 and v[1].link_id and a[1].link_id==v[1].link_id!=v[0].link_id,
+          direction+" linked split across long media")
+    check(all([(x.start, x.end, x.in_point) for x in lane] == [(0.,cut,0.), (cut,7.,right_in)]
+              for lane in (v,a)), direction+" retain outer material")
+    check(pr().clips_on(held.id)[0].duration == 8., direction+" locked bed")
+    s.undo()
+    check(len(pr().clips_on(bed.id))==1 and span(B)==[(4.,8.)], direction+" undo")
+    s.redo()
+    check(len(pr().clips_on(bed.id))==2 and span(B)==[(3.,7.)], direction+" redo")
+
+for edge in ("prev", "next"):
+    A, B = setup()
+    bed = s.add_track("audio")
+    pr().clips.append(Clip("audio", bed.id, 0., 8., path=src))
+    s.structure()
+    for at in (4., 4.+1e-9):
+        s.set_playhead(at)
+        s.ripple_trim(edge)
+        check(span(A)==[(0.,4.)] and span(B)==[(4.,8.)] and len(pr().clips)==5,
+              edge+" on an existing cut with a bed does nothing")
+    for cid in B:
+        s._trim_start(pr().clip(cid), 6.)
+    s.structure()
+    s.set_playhead(5.)
+    s.ripple_trim(edge)
+    check(span(A)==[(0.,4.)] and span(B)==[(5.,7.)] and pr().duration()==7.,
+          edge+" in a gap stops at the nearest boundary")
+    s.undo()
+    check(span(B)==[(6.,8.)], edge+" restore gap")
+
+for edge, pos in (("prev", 4.-1/60), ("next", 1/60)):
+    A, B = setup()
+    pr().fps = 60
+    s.set_playhead(pos)
+    s.ripple_trim(edge)
+    check(all(abs(pr().clip(i).duration-1/60)<1e-6 for i in A) and
+          abs(pr().clip(A[0]).end-pr().clip(B[0]).start)<1e-6, edge+" single frame at 60 fps")
 s.dirty = False
 w.close()
 pump()

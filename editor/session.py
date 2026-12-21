@@ -1320,27 +1320,29 @@ class Session(QObject):
         pr.clips += made
         return made
 
-    def clear_range(self, track_id: str, a: float, b: float, ignore=()):
+    def clear_range(self, track_id: str, a: float, b: float, ignore=(), *, link_map=None):
         """Xóa nội dung trên một track trong khoảng [a, b) (dùng cho ghi đè); `ignore`: clip ids kept."""
         pr = self.project
+        minimum = 0. if link_map is not None else MIN_CLIP
         for c in list(pr.clips):
             if c.id in ignore or c.track_id != track_id or c.end <= a + 1e-6 or c.start >= b - 1e-6:
                 continue
             if c.start >= a - 1e-6 and c.end <= b + 1e-6:
                 pr.clips.remove(c)
             elif c.start < a and c.end > b:
-                right = self._split_clip(c, b)
-                right.link_id = ""
-                self._trim_end(c, a)
+                right = self._split_clip(c, b, link_map)
+                if link_map is None:
+                    right.link_id = ""
+                self._trim_end(c, a, minimum)
             elif c.start < a:
-                self._trim_end(c, a)
+                self._trim_end(c, a, minimum)
                 c.trans_out = None          # its end is gone: so is the transition there (Premiere)
             else:
-                self._trim_start(c, b)
+                self._trim_start(c, b, minimum)
                 c.trans_in = None
 
-    def _trim_end(self, c: Clip, new_end: float):
-        new_dur = max(MIN_CLIP, new_end - c.start)
+    def _trim_end(self, c: Clip, new_end: float, minimum=MIN_CLIP):
+        new_dur = max(minimum, new_end - c.start)
         if c.kind in TIMED_KINDS and c.reverse:
             # backwards: the clip's tail shows the start of its source span
             if new_dur <= c.duration:
@@ -1350,11 +1352,11 @@ class Session(QObject):
             c.in_point = max(0.0, c.in_point + cut * c.speed)
         c.duration = new_dur
 
-    def _trim_start(self, c: Clip, new_start: float):
+    def _trim_start(self, c: Clip, new_start: float, minimum=MIN_CLIP):
         d = new_start - c.start
         src = c.remap_offset(d)
         c.start = new_start
-        c.duration = max(MIN_CLIP, c.duration - d)
+        c.duration = max(minimum, c.duration - d)
         if c.kind in TIMED_KINDS and not c.reverse:      # backwards: the head is the end of the span
             c.in_point += src * c.speed
         self._shift_keys(c, -d)
@@ -1473,26 +1475,27 @@ class Session(QObject):
                 (self._trim_start if which == "prev" else self._trim_end)(c, t)
             self.structure()
             return
+        # Use the nearest edit, not the far end of a music bed. Remove
+        # exactly the same interval on every moving lane, keeping both
+        # sides of clips that straddle it and the links of split A/V pairs.
+        moving = self.ripple_tracks({c.track_id for c in under})
+        # An edit on a moving lane still counts if the playhead is
+        # in its gap. At a cut there is no interval to remove.
+        edges = [x for c in pr.clips if c.track_id in moving for x in (c.start, c.end)]
+        if any(abs(x - t) <= 1e-6 for x in edges):
+            return
         if which == "prev":
-            a = min(c.start for c in under)
-            gap = t - a
-            moving = self.ripple_tracks({c.track_id for c in under})
-            for c in under:
-                self._trim_start(c, t)
-            for c in pr.clips:
-                if c.start >= t - 1e-6 and c.track_id in moving:
-                    c.start -= gap
-            self.set_playhead(a)
+            a, b = max(x for x in edges if x < t), t
         else:
-            b = max(c.end for c in under)
-            gap = b - t
-            moving = self.ripple_tracks({c.track_id for c in under})
-            for c in under:
-                self._trim_end(c, t)
-            for c in pr.clips:
-                if c.start >= b - 1e-6 and c.track_id in moving:
-                    c.start -= gap
-        self.structure()
+            a, b = t, min(x for x in edges if x > t)
+        links = {}
+        for tid in moving:
+            self.clear_range(tid, a, b, link_map=links)
+        for c in pr.clips:
+            if c.track_id in moving and c.start >= b - 1e-6:
+                c.start -= b - a
+        self.set_playhead(a)
+        self._after_range_edit()
 
     def close_gap_at(self, track_id: str, t: float):
         pr = self.project

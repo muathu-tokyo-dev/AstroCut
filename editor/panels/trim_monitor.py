@@ -564,7 +564,10 @@ class FourUp(QWidget):
         self.hide()
         win.program.layout().insertWidget(0, self, 1)
         self.images = {}
+        from ..monitor_seek import LatestSeek
         self.readers = [Renderer() for _ in range(4)]
+        self.seeks = [LatestSeek(self) for _ in self.readers]
+        self.requested = {}
         win.s.projectReset.connect(self.restore)
         win.s.sequencesChanged.connect(self.restore)
 
@@ -573,6 +576,9 @@ class FourUp(QWidget):
             return
         self.hide()
         self.images.clear()
+        self.requested.clear()
+        for seek in self.seeks:
+            seek.cancel()
         for renderer in self.readers:
             renderer.clear()
         self.win.program.view.show()
@@ -597,23 +603,51 @@ class FourUp(QWidget):
         w, h = max(2, round(pr.width * scale)), max(2, round(pr.height * scale))
         for i, (clip, out, label) in enumerate(outer + inner if slip else inner + outer):
             if not clip:
+                self.seeks[i].cancel()
+                self.requested.pop(i, None)
                 self.images.pop(i, None)
                 continue
             t = max(clip.start, clip.end - 1 / pr.clock.fps) if out else clip.start
-            key = (clip.id, t - clip.start, clip.in_point, clip.duration)
-            if i in self.images and key == self.images[i][0]:
+            proxy = self.win.program.proxy.isChecked()
+            key = (clip.id, t - clip.start, clip.in_point, clip.duration, proxy, w, h)
+            if self.requested.get(i) == key:
                 continue
+            self.images.pop(i, None)
+            self.requested[i] = key
             renderer = self.readers[i]
-            renderer.use_proxy = self.win.program.proxy.isChecked()
+            renderer.use_proxy = proxy
             single = copy.copy(pr)
             c = copy.copy(clip)
             c.trans_in = c.trans_out = None
             single.clips = [c]
+            # On a long GOP a single synchronous edge seek can exceed
+            # 200 ms. Decode only the latest request for each pane.
+            targets = renderer.seek_targets(single, t, False)
+            if len(targets) == 1 and targets[0].avc:
+                def ready(frames, args=(i, key, single, t, w, h, label), project=pr):
+                    if (self.isHidden() or self.win.s.project is not project
+                            or self.requested.get(args[0]) != args[1]):
+                        return
+                    # Unsupported seeks fall back to the normal renderer.
+                    self._draw_edge(*args, frames)
+                self.seeks[i].submit(targets, ready)
+            else:
+                self.seeks[i].cancel()
+                self._draw_edge(i, key, single, t, w, h, label)
+        self.update()
+
+    def _draw_edge(self, i, key, single, t, w, h, label, frames=None):
+        renderer = self.readers[i]
+        c = single.clips[0]
+        renderer.seek_frames = frames or {}
+        try:
             img, _ = renderer.render(single, t, w, h)
-            media = pr.media.get(c.path)
-            clock = source_clock(media, pr.clock.mode) if media else pr.clock
-            tc = clock.show(renderer.source_time(pr, c, t))
-            self.images[i] = (key, img.copy(), label, tc)
+        finally:
+            renderer.seek_frames = {}
+        media = single.media.get(c.path)
+        clock = source_clock(media, single.clock.mode) if media else single.clock
+        tc = clock.show(renderer.source_time(single, c, t))
+        self.images[i] = (key, img.copy(), label, tc)
         self.update()
 
     def paintEvent(self, event):
@@ -630,7 +664,7 @@ class FourUp(QWidget):
             p.fillRect(rect, QColor("#070707"))
             if i not in self.images:
                 p.setPen(QColor("#888"))
-                p.drawText(rect, Qt.AlignmentFlag.AlignCenter, "Gap")
+                p.drawText(rect, Qt.AlignmentFlag.AlignCenter, "Loading…" if i in self.requested else "Gap")
                 continue
             _, img, name, tc = self.images[i]
             size = img.size().scaled(rect.size().toSize(), Qt.AspectRatioMode.KeepAspectRatio)

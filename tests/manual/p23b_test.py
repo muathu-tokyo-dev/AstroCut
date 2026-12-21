@@ -106,12 +106,22 @@ for mode in ("slip","slide"):
     QTest.mouseMove(tl,end)
     pump()
     view=tm.four
-    check(view.isVisible() and len(view.images)==4, mode+" four frames")
+    def current_edges():
+        return all(i in view.images and view.images[i][0] == view.requested.get(i)
+                   and not view.images[i][1].isNull() for i in range(4))
+    for _ in range(500):
+        if current_edges():
+            break
+        QTest.qWait(10)
+    check(view.isVisible() and current_edges(), mode+" four current frames")
+    if not current_edges():
+        break
     labels=[view.images[i][2] for i in range(4)]
     check(labels[2:] == (["Clip In","Clip Out"] if mode=="slip" else ["Previous Out","Next In"]), mode+" large pair")
     check(not view.grab().isNull(), "paint "+mode)
     if mode=="slip":
         check(abs(b.in_point-3.7)<.001 and bv.in_point==b.in_point and b.start==2., "linked slip opposite drag")
+        QTest.mouseMove(tl,end+QPoint(15,0))
         QTest.keyClick(tl,Qt.Key.Key_Escape)
         check(b.in_point==4 and s.history.index==h, "Escape restores original trim")
     else:
@@ -119,7 +129,12 @@ for mode in ("slip","slide"):
               "slide keeps all linked boundaries synced")
     QTest.mouseRelease(tl,Qt.MouseButton.LeftButton,pos=end)
     pump()
-    check(view.isHidden() and w.program.view.isVisible(), "back to normal monitor")
+    for _ in range(500):
+        if not any(seek.active for seek in view.seeks):
+            break
+        QTest.qWait(10)
+    check(view.isHidden() and w.program.view.isVisible() and not view.images and not view.requested
+          and not any(seek.active for seek in view.seeks), "back to normal monitor without late frames")
     if mode=="slide":
         check(s.history.index==h+1, "single slide history entry")
 s.dirty = False
