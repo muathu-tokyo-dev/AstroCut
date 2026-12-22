@@ -7,21 +7,16 @@
 Đã duyệt 01, 02, 03, 05, 04, 06, 07, 08 theo thứ tự này. Chốt từng vấn đề. Premiere Pro 2021 (15.4), UI tiếng Anh, báo cáo tiếng Việt. Dữ liệu trong unz/work/stage5.
 
 - G5-01 đạt bốn cặp startCheck. 270 clip 1080p60, CPU offscreen, PCM giả. Chuẩn bị stem ngắn trong lúc mở. Play khi đã chờ preview 263 → 11 ms trung vị. Play ngay sau mở 139–163 ms trong 8 ca, chưa tính 325–416 ms mở và bố trí UI. Cache ấm một lớp 16,8 ms, nhiều lớp 28,95 ms. 0 hụt 30 khung đầu, 181/181, REG_SAME, e2e 90 + AAC.
-- G5-02 đạt bốn cặp priorityP so với f2c152d. Tách các dải vẽ Timeline khỏi lúc trình bày Program, ưu tiên luồng gọi trong một nhịp trên Windows. Đủ 8.400 khung, p95 cao nhất 19,49 ms, đỉnh 28,13 ms, lệch PCM giả p95 tối đa 6,02 ms. 181/181 và e2e. Tiếp G5-03.
+- G5-02 đạt bốn cặp priorityP so với f2c152d. Tách các dải vẽ Timeline khỏi lúc trình bày Program, ưu tiên luồng gọi trong một nhịp trên Windows. Đủ 8.400 khung, p95 cao nhất 19,49 ms, đỉnh 28,13 ms, lệch PCM giả p95 tối đa 6,02 ms. 181/181 và e2e.
+- G5-03 D3D11VA dùng hai luồng lọc. Tắt GPU trả AVC về đường CPU khởi phát nhanh. gpuAB trên Iris Xe, 4.320 khung trùng CPU. 181/181. Tiếp G5-05.
 
 ### Giai đoạn 4
 
 Xem unz/outputs/AstroCut-Stage4-Final-15.4. H.264 ưu tiên CPU, có Prefer GPU for H.264 Playback. Iris Xe D3D11VA nhanh hơn với HEVC 4K và chậm hơn với AVC. 41 FX và 35 chuyển cảnh qua ca thử. 6 tổ hợp FX hụt 1/2.880, mask động lệch PCM p95 18,27 ms. Phiên hơn 60 phút sau lượt ngắt bởi Modern Standby, giải mã 54.000 khung + AAC.
 
-### Sau R6 · năm phản ánh
+### Giai đoạn 3 và sau R6
 
-J/L 1–2–3–4–8×, stereo và giữ pitch mặc định. Zoom ± neo 1/3 vùng clip. Giữ hình chờ decoder, vẫn hiện khoảng trống. Draw Mask và Track Object theo vùng tự khoanh trên Opacity hoặc effect. Không tách nền tự động. Trước G4, p95 lùi 1×/2× từ 180/248 xuống 28/29 ms. Đầu lùi 1× từ 226 lên 476 ms. 4× vẫn có nhịp 97 ms. Xem unz/outputs/AstroCut-Stage4-15.4.
-
-### Giai đoạn 3 · R1–R6
-
-Xem `unz/outputs/AstroCut-Stage3-15.4`. Giữ Clip Mixer qua cut, Q/W có liên kết và khóa, Slip/Slide qua LatestSeek, Paste Attributes phân loại A/V. Phiên 45 phút, từng quá hạn Play một lần chưa rõ nguyên nhân. Sau sửa xuất giới hạn reader, quan sát tối đa 3 tiến trình FFmpeg con thay vì 65. Kiểm Full 100% HD, 21 ảnh trước nén khớp, 4 cấu hình PCM. Giữ giới hạn FX, expander, SDR 8 bit.
-
-P-141/143 giữ thanh zoom, viền chọn, chia hai Timeline theo phiên, sao chép nhóm A/V, đổi tên ở Project hoặc Sequence. Hàng đáy co còn 32 px.
+Xem unz/outputs/AstroCut-Stage3-15.4 và AstroCut-Stage4-15.4. Clip Mixer qua cut, Q/W, Slip/Slide, Paste Attributes, giới hạn reader xuất. J/L, zoom neo 1/3, giữ hình chờ decoder, Draw Mask và Track Object theo vùng tự khoanh. Hai Timeline theo phiên. Không tách nền tự động.
 
 **Kết quả Giai đoạn 2** trên CPU Qt offscreen và PCM giả. Đã đóng B1–B5. Xem `unz/outputs/AstroCut-Stabilization-15.4` và `unz/outputs/AstroCut-B3-15.4`.
 

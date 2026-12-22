@@ -60,6 +60,9 @@ def simulate(label, payload, rc, seconds, both=False):
 
     def fake(cmd, **kwargs):
         accelerated = "mock" in cmd
+        if os.name == "nt" and accelerated:
+            assert cmd[cmd.index("-filter_threads")+1] == "2"
+            assert "-threads" not in cmd
         requested = float(cmd[cmd.index("-ss")+1])
         calls.append((accelerated, requested))
         if accelerated or both:
@@ -132,6 +135,18 @@ assert first is not second and second.path == str(proxy)
 r.clear()
 if os.name == "nt":
     p.media[src].vcodec = "h264"
+    from editor.recent import settings
+    with patch.dict(os.environ):
+        os.environ.pop("ASTROCUT_HW_DECODE", None)
+        settings().setValue("prefer_gpu_avc", True)
+        pb.set_hw_enabled(False)
+        assert not pb.prefer_gpu_avc() and not pb.hw_args()
+        assert r._stream(p, clip).prefer_cpu
+        r.clear()
+        pb.set_hw_enabled(True)
+        assert pb.prefer_gpu_avc()
+        settings().setValue("prefer_gpu_avc", False)
+        assert not pb.prefer_gpu_avc()
     with patch.object(pb, "prefer_gpu_avc", return_value=False):
         assert r._stream(p,clip).prefer_cpu
     r.clear()

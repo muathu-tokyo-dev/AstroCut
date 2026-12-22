@@ -1,9 +1,8 @@
 """Playback decoding: hardware (GPU) decoding and decode-ahead for smooth playback.
 
-* ``StreamReader``: while the sequence plays, each video clip gets an FFmpeg process that decodes on the GPU
-  (D3D11VA on Windows; FFmpeg falls back to the CPU by itself when the GPU cannot decode the file), scales to
-  the preview size inside FFmpeg and runs in its own thread a few frames ahead of the playhead. The UI thread
-  only picks finished frames, so decoding and drawing overlap instead of adding up.
+* ``StreamReader``: decode ahead with PyAV on eligible AVC clips, or an FFmpeg pipe. On Windows,
+  prefer CPU for AVC startup. A GPU request can fall back to software. Scaling, BGR conversion
+  and Qt presentation remain CPU work. Measure both throughput and CPU time on the target device.
 * ``hw_capture``: an OpenCV capture for scrubbing / paused frames. GPU decoding only for HEVC / AV1 / VP9
   (seeks 2× faster there); H.264 and others decode faster on the CPU (OpenCV's D3D11 path copies every
   frame back and its open costs ~100 ms): measured Dec 2026, 1080p H.264 paused frame 11.0 → 6.4 ms, worst
@@ -80,8 +79,10 @@ def set_hw_enabled(on: bool):
 
 def prefer_gpu_avc():
     # Explicit user / environment overrides take priority over automatic routing.
+    if not hw_enabled():
+        return False
     if os.getenv("ASTROCUT_HW_DECODE") is not None:
-        return hw_enabled()
+        return True
     from .recent import settings
     return settings().value("prefer_gpu_avc", False, type=bool)
 
@@ -285,7 +286,13 @@ class StreamReader:
             self.fallback = ""
         self.hw = bool(hw)
         # Leave CPU time for painting and the sequential reader during a cold seek.
-        threads = ["-threads", "4", "-filter_threads", "2"] if self.limit_threads and not hw else []
+        threads = []
+        if hw and os.name == "nt":
+            # D3D11VA returns frames to the CPU for scaling and BGR conversion.
+            # Avoid a full filter thread pool for each simultaneous layer.
+            threads = ["-filter_threads", "2"]
+        elif self.limit_threads and not hw:
+            threads = ["-threads", "4", "-filter_threads", "2"]
         video_filter = f"scale={self.w}:{self.h}:flags=bilinear"
         cadence = []
         if self.stride > 1:

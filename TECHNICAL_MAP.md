@@ -9,6 +9,8 @@
 
 - MainWindow._play_timeout ở 50–60 Hz 1× ngoài trim dùng presentation_priority. Trên Windows chỉ nâng thread đang ở mức thường lên ABOVE_NORMAL trong callback và trả về trong finally. _tick gom pending_strips của Timeline, phát update sau render_program. Vùng vẽ đầu phát dừng ở HEADER_W dưới góc cố định.
 
+- StreamReader.start giới hạn -filter_threads 2 cho D3D11VA, giữ nguyên decoder, bilinear và BGR24. prefer_gpu_avc tôn trọng hw_enabled trước khi đọc tùy chọn riêng. Hardware Decoding tắt không xóa lựa chọn đã lưu.
+
 ### Giai đoạn 4 · phát 60 Hz và xử lý hiệu ứng
 
 - `Renderer._resume_layers` chuyển độc quyền reader AVC đã dừng sang `StreamReader.adopt` nếu nguồn, slot, khung tiếp theo và tốc độ trùng. Chỉ 50–60 Hz đủ điều kiện, không áp dụng cho export. Producer có cờ hủy riêng. Khi đọc lỗi thì khởi động đường FFmpeg. `_TimelineCorner` vẽ nền đục để cập nhật timecode không kéo theo vẽ lại các track.
