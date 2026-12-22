@@ -1242,8 +1242,32 @@ def fmt_db(db: float) -> str:
     return f"{db:+.1f}" if db > 0.04 else f"{db:.1f}".replace("-0.0", "0.0")
 
 
+class PlaybackIndex:
+    # Read-only clip geometry for one high-rate Program callback.
+    @classmethod
+    def for_frame(cls, project, previous):
+        # A trim or undo can change geometry without changing the clip count.
+        signature = [(id(c), c.id, c.track_id, c.start, c.duration) for c in project.clips]
+        if previous is not None and previous.signature == signature:
+            return previous
+        index = cls()
+        index.signature = signature
+        index.by_id = {}
+        index.rows = {}
+        index.finders = {}
+        for c in project.clips:
+            index.by_id.setdefault(c.id, c)
+            index.rows.setdefault(c.track_id, []).append(c)
+        for row in index.rows.values():
+            row.sort(key=lambda c: c.start)
+        index.duration = max((c.end for c in project.clips), default=0.)
+        return index
+
+
 @dataclass
 class Project:
+    _frame_index = None
+
     width: int = 1920
     height: int = 1080
     fps: int = 30
@@ -1553,12 +1577,18 @@ class Project:
     def clip(self, clip_id: str | None) -> Clip | None:
         if not clip_id:
             return None
+        if self._frame_index is not None:
+            return self._frame_index.by_id.get(clip_id)
         return next((c for c in self.clips if c.id == clip_id), None)
 
     def clips_on(self, track_id: str) -> list[Clip]:
+        if self._frame_index is not None:
+            return list(self._frame_index.rows.get(track_id, ()))
         return sorted((c for c in self.clips if c.track_id == track_id), key=lambda c: c.start)
 
     def duration(self) -> float:
+        if self._frame_index is not None:
+            return self._frame_index.duration
         return max((c.end for c in self.clips), default=0.0)
 
     def tracks_of(self, kind: str) -> list[Track]:
@@ -1618,6 +1648,9 @@ class Project:
     def neighbor_finder(self, track_id: str):
         """neighbors() for many clips of one track at once: an index built once (O(n)) instead of a scan of
         every clip per call (O(n²) over a render). Same answers, ties included (the later clip wins)."""
+        index = self._frame_index
+        if index is not None and track_id in index.finders:
+            return index.finders[track_id]
         mine = [c for c in self.clips if c.track_id == track_id]
         order = {id(c): i for i, c in enumerate(mine)}
         ends: dict = {}
@@ -1636,7 +1669,13 @@ class Project:
                         best = o
             return best
 
-        return lambda clip: (pick(ends, clip.start, "end", clip), pick(starts, clip.end, "start", clip))
+
+        def find(clip):
+            return pick(ends, clip.start, "end", clip), pick(starts, clip.end, "start", clip)
+
+        if index is not None:
+            index.finders[track_id] = find
+        return find
 
     def transition_short(self, c: Clip) -> bool:
         """A transition across a cut uses media past both clips' edit points. Without it the frames at

@@ -484,6 +484,26 @@ def composite_adjustment(canvas, result, opacity, *, opaque=False):
         cv2.insertChannel(alpha, canvas, 3)
 
 
+def _adjust_tones(canvas, clip, tk, opacity):
+    """Apply independent byte curves to an opaque preview, including layer opacity."""
+    stack = effects.active(clip)
+    if not stack or any(e["type"] not in ("gamma", "exposure") or e.get("mask") for e in stack):
+        return False
+    if cv2.extractChannel(canvas, 3).min() != 255:
+        return False
+    # Evaluate the same stack and rounding on every possible byte once.
+    ramp = np.repeat(np.arange(256, dtype=np.uint8), 4).reshape(1, 256, 4)
+    ramp[:, :, 3] = 255
+    result = effects.apply_stack(ramp, clip, tk, 1.)
+    composite_adjustment(ramp, result, opacity, opaque=True)
+    if ramp[0, -1, 0] != 255:
+        ramp[0, :, 3] = np.arange(256, dtype=np.uint8)
+        cv2.LUT(canvas, ramp, dst=canvas)
+    else:
+        cv2.LUT(canvas, ramp[0, :, 0].copy(), dst=canvas)
+    return True
+
+
 def mask_alpha(w: int, h: int, m: dict) -> np.ndarray:
     """uint8 alpha (h×w) for an ellipse / rectangle / free-form path mask with feather, expansion,
     opacity and invert."""
@@ -1408,11 +1428,15 @@ class Renderer:
         candidates = []
         reuse = speed == 1. and project.clock.fps >= 50
         for c in project.clips:
-            if c.kind != "video" or not c.enabled or not playback.streamable(c):
+            if c.kind != "video" or not c.enabled:
                 continue
-            if reuse and c.id in self.streams:
+            active = reuse and c.id in self.streams
+            outside = c.start > until + margin or c.end + margin <= t
+            if (outside and not active) or not playback.streamable(c):
+                continue
+            if active:
                 ends[c.track_id, c.end] = c
-            if c.start > until + margin or c.end + margin <= t:
+            if outside:
                 continue
             tr = project.track(c.track_id)
             if tr is not None and tr.hidden:
@@ -1994,6 +2018,9 @@ class Renderer:
                         if not is_identity(c.lumetri):
                             rgb = np.ascontiguousarray(arr[:, :, :3])
                             arr[:, :, :3] = apply_lumetri(rgb, c.lumetri, strength=opacity)
+                        if (has_fx and self.streaming and prepared is None and not self.export
+                                and not self._depth and _adjust_tones(arr, c, tk, opacity)):
+                            has_fx = False
                         if has_fx:     # effects on an adjustment layer change everything below it
                             src = np.ascontiguousarray(arr)
                             # Reuse the worker buffer directly. Calling QImage.bits()
@@ -2402,7 +2429,7 @@ class Renderer:
                 pad = effects.blur_pad(c, tk, k)            # room for a blur to spread past tight bounds
             ready = (self._ahead_layer(c, frame, tk, k)
                      if c.kind == "video" and self.streaming and not self.export
-                     and len(self._frame_readers) == 1 else None)
+                     and len(self._frame_readers) <= 2 else None)
             img = ready if ready is not None else apply_effects(img, c, tk, k, pad)
         if c.mask:
             img = apply_mask(img, c.mask_at(tk), pad)

@@ -13,7 +13,7 @@
 - G5-04 Sửa hủy lặp khi thả. Kéo–thả nguội GOP 240 đạt −23,00% Full, −28,94% 1/2. Nhảy thẳng −1,83%, +0,16%, chưa giảm 20% ở thao tác này. Lùi p95 19,31/19,54 ms, 2–4× có PCM, đúng hình. 181/181.
 - G5-06 41 hiệu ứng, 123 cặp ảnh trùng. Dán giữ khóa track và bỏ phân tích chống rung khác nguồn hoặc khoảng cắt. 181/181.
 - G5-07 Một khung dùng tiến trình 50%. 105/105 ca, 630 ảnh khi phát khớp Export. 181/181.
-- G5-08 90 phút 51 giây, 552 clip, 99 lượt phát. Xuất và giải mã đủ 108.000 khung + AAC. 22/93 lượt dài dưới 55 fps, chưa rõ nguyên nhân. Xem unz/outputs/AstroCut-Stage5-15.4.
+- G5-08 opt9 đạt ổn định với vòng lặp Qt. 90 phút 47 giây, 552 clip, 83 lượt dài từ 57,03 fps. QTest.qWait vẫn chậm. Còn khựng ngắn ở 4K. Xuất trùng SHA-256, full9 181/181. Xem unz/work/stage5-fix.
 
 ### Giai đoạn 4
 

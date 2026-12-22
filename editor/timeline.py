@@ -8,7 +8,7 @@ from bisect import bisect_left, bisect_right
 
 import numpy as np
 from PyQt6.QtCore import QEvent, QPointF, QRect, QTimer, QRectF, QSize, Qt, QUrl, pyqtSignal
-from PyQt6.QtGui import QAction, QBrush, QColor, QCursor, QDesktopServices, QFont, QKeySequence, QPainter, QPainterPath, QPen, QPolygonF, QShortcut
+from PyQt6.QtGui import QAction, QBrush, QColor, QCursor, QDesktopServices, QFont, QKeySequence, QPainter, QPainterPath, QPixmap, QPen, QPolygonF, QShortcut
 from PyQt6.QtWidgets import (QToolTip, QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QScrollArea,
                              QSizePolicy, QSlider, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
@@ -318,13 +318,15 @@ class TimelineCanvas(QWidget):
         session.projectReset.connect(self.update_height)
         session.structureChanged.connect(self.update_height)
         for sig in (session.changed, session.toolChanged):
-            sig.connect(self.update)
+            sig.connect(lambda: self.update())
         session.selectionChanged.connect(self._on_selection)
         session.selectionChanged.connect(lambda: self.s.selected and self.set_gap(None))
         session.projectReset.connect(lambda: self.set_gap(None))
         self._sel_drawn = None      # the selection the clips were last painted with
         session.playheadChanged.connect(self._on_playhead)
         self._index_rows()
+        self._strip_cache = None
+        self._strip_pending = False
         self.pending_strips = None
         self._ph_t = None           # where the playhead was last drawn (time)
 
@@ -934,11 +936,64 @@ class TimelineCanvas(QWidget):
             damage(QRect(x - 9, 0, 19, H) & visible)
 
     # ------------------------------------------------ vẽ
+    def update(self, *args):
+        # Edits, selection, zoom and scroll invalidate the stationary pixels.
+        self.clear_strip()
+        super().update(*args)
+
+    def clear_strip(self):
+        self._strip_cache = None
+        self._strip_pending = False
+
+    def update_strip(self, rect):
+        self._strip_pending = True
+        super().update(rect)
+
     def paintEvent(self, e):
         p = QPainter(self)
-        W, H = self.width(), self.height()
         self._ph_t = self.s.playhead
-        er = e.rect()               # only what needs repainting: clips and rows outside it are skipped
+        er = e.rect()
+        pending, self._strip_pending = self._strip_pending, False
+        # At Fit, a 160 px patch can span several minutes of clips and
+        # cost more than a frame. Paint just the damage at low zoom.
+        if (pending and self.pps >= 12 and 0 < er.width() <= 48 and er.left() >= HEADER_W
+                and not self._drag and not self.pr.no_seq and self.height() <= 4096
+                and not self._drop_hint and not self._temp_track
+                and self.devicePixelRatioF() * 16 % 1 == 0):
+            self._paint_strip(p, er)
+        else:
+            self.clear_strip()
+            self._paint_content(p, er)
+        if not self.pr.no_seq:
+            self._paint_head(p)
+        p.end()
+
+    def _paint_strip(self, p, er):
+        # Only the head moves. Keep a small patch of the timeline beneath it.
+        ratio = self.devicePixelRatioF()
+        key = (self.width(), self.height(), self.ruler_y(), self.pps, self.offset, ratio)
+        cache = self._strip_cache
+        if not cache or cache[0] != key or not cache[1].contains(er):
+            # Align the patch origin with the same physical pixel grid as the
+            # backing store, including fractional Windows display scaling.
+            left = max(0, (er.left() - 12) // 16 * 16)
+            area = QRect(left, 0, min(160, self.width() - left), self.height())
+            image = QPixmap(math.ceil(area.width()*ratio), math.ceil(area.height()*ratio))
+            image.setDevicePixelRatio(ratio)
+            if image.isNull():
+                self._paint_content(p, er)
+                return
+            painter = QPainter(image)
+            painter.translate(-left, 0)
+            try:
+                self._paint_content(painter, area)
+            finally:
+                painter.end()
+            self._strip_cache = cache = (key, area, image)
+        p.drawPixmap(cache[1].topLeft(), cache[2])
+
+    def _paint_content(self, p, er):
+        W, H = self.width(), self.height()
         ex0, ex1, ey0, ey1 = er.left() - 4, er.right() + 4, er.top(), er.bottom()
         p.fillRect(self.rect(), QColor(theme.TIMELINE_BG))
         if self.pr.no_seq:      # the last sequence was deleted: nothing to edit until one is made
@@ -946,7 +1001,6 @@ class TimelineCanvas(QWidget):
             vis = self.visibleRegion().boundingRect()
             p.drawText(vis, Qt.AlignmentFlag.AlignCenter,
                        "(no sequences)\nDrop media here to create a sequence")
-            p.end()
             return
         sel = set(self.s.selected)
         # vùng In/Out
@@ -1073,7 +1127,9 @@ class TimelineCanvas(QWidget):
             p.setPen(QPen(QColor(150, 185, 255), 1))
             p.drawLine(QPointF(a, vy + RULER_H), QPointF(a, H))
             p.drawLine(QPointF(b, vy + RULER_H), QPointF(b, H))
-        # đầu phát
+
+    def _paint_head(self, p):
+        W, H, vy = self.width(), self.height(), self.ruler_y()
         x = math.floor(self.x_of(self.s.playhead))
         if x >= HEADER_W:
             p.setClipRect(QRect(HEADER_W, 0, W - HEADER_W, H))
@@ -1087,7 +1143,6 @@ class TimelineCanvas(QWidget):
             head.addRoundedRect(QRectF(x - 6, 3, 13, 13), 2.5, 2.5)
             head.addPolygon(QPolygonF([QPointF(x - 6, 12), QPointF(x + 7, 12), QPointF(x + 0.5, RULER_ROW - 3)]))
             p.drawPath(head.simplified())
-        p.end()
 
     def ruler_y(self) -> float:
         """Top of the visible area (the canvas sits in a scroll area): where the sticky ruler is drawn."""

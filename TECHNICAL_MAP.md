@@ -21,6 +21,8 @@
 
 - G5-08 dùng cùng mã ứng dụng với e8210ba. session5 ghi thời điểm sau ProgramView.paintEvent cùng bộ nhớ tiến trình chính. Trung vị 59,84 lần vẽ/s trên 93 lượt dài, p95 khoảng cách khung trung vị 23,16 ms. Lượt 30–33 và 37–54 dưới 55 fps rồi phục hồi. Phát lại sáu vị trí trong tiến trình mới đạt 59,25–59,94 fps. Chưa cô lập nguyên nhân. Phép đếm này không kiểm mã từng khung như priorityP.
 
+- G5-08 opt9 dùng FrameAlarm trên Windows cho 50–60 fps và Qt dự phòng. PlaybackIndex kiểm hình học trước nhịp, gỡ trong finally. Tái dùng dải Timeline khi zoom từ 12 px/s. Ở Fit 0,799 px/s, tạo dải 160 px từng mất 30,38 ms. Vẽ vùng hỏng còn tối đa 10,23 ms trên mẫu. Effect Controls tĩnh chỉ cần di chuyển đầu phát. Tra bảng cho Exposure và Gamma trên ảnh đục, vẫn tính mask theo thời gian.
+
 ### Giai đoạn 4 · phát 60 Hz và xử lý hiệu ứng
 
 - `Renderer._resume_layers` chuyển độc quyền reader AVC đã dừng sang `StreamReader.adopt` nếu nguồn, slot, khung tiếp theo và tốc độ trùng. Chỉ 50–60 Hz đủ điều kiện, không áp dụng cho export. Producer có cờ hủy riêng. Khi đọc lỗi thì khởi động đường FFmpeg. `_TimelineCorner` vẽ nền đục để cập nhật timecode không kéo theo vẽ lại các track.

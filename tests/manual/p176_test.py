@@ -16,7 +16,7 @@ out.mkdir()
 os.environ["ASTROCUT_SETTINGS"] = str(out/"guard.ini")
 from editor import avc_seek, effects as fx, ffmpeg_utils as fu, fx_registry, render
 from editor.mainwindow import MainWindow
-from editor.model import Clip, Project, transition_params
+from editor.model import Clip, Project, Track, transition_params
 
 app = QApplication(sys.argv)
 w = MainWindow()
@@ -360,4 +360,40 @@ try:
 finally:
     renderer.clear()
 print("PASS adjustment preview, transforms, resizing, bypass and immutable decoded frames")
+# A moving, masked overlay on a second stream and a partially opaque
+# adjustment must match the unoptimized renderer at the same timestamp.
+overlay = Clip("video", p.tracks_of("video")[-2].id, 0., 2., path=master, fit=True, scale=.35)
+overlay.effects = [fx.new_effect("invert", "inv")]
+overlay.effects[0]["mask"] = dict(MASK_DEFAULT, shape="ellipse", feather=.05)
+overlay.keyframes["fx:inv:mask:x"] = [[0., .15], [1., .83]]
+p.tracks.insert(0, Track("video", "V3"))
+adjust.track_id = p.tracks_of("video")[-3].id
+adjust.effects = [fx.new_effect("exposure", "exp"), fx.new_effect("gamma", "g")]
+p.clips = [base, overlay, adjust]
+renderer = render.Renderer()
+stream = StreamReader(master, 24., 320, 180, 320)
+renderer.streams[overlay.id] = stream
+for i, frame in enumerate(frames):
+    stream.frames.append((i, frame))
+try:
+    for n, stops in enumerate((.2, -1., .7, 0., -.55, .25)):
+        adjust.effects[0]["params"]["stops"] = stops
+        if n == 4:
+            adjust.effects[0]["mask"] = dict(MASK_DEFAULT)
+        if n % 2 == 0:
+            _, stream.last = stream.frames.popleft()
+        readers = {base.id: render._Fixed(frames[n]), overlay.id: render._Fixed(stream.last)}
+        with patch.object(renderer, "_prefetch", return_value=readers):
+            renderer.streaming = False
+            ref_image, expected = renderer._render_raster(p, n / 60., 320, 180, False)
+            renderer.streaming = True
+            image, got = renderer._render_raster(p, n / 60., 320, 180, False)
+            assert np.array_equal(got, expected), (n, stops)
+    transparent = np.zeros((12, 12, 4), np.uint8)
+    adjust.effects[0].pop("mask")
+    assert not render._adjust_tones(transparent, adjust, .2, .5)
+finally:
+    renderer.clear()
+print("PASS moving overlay and partially opaque tone stack")
+
 print("FAILS: 0")

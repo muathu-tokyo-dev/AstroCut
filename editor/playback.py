@@ -27,6 +27,54 @@ import numpy as np
 
 from . import ffmpeg_utils as fu
 
+
+class FrameAlarm:
+    """A local, single-shot Windows deadline. Never change global timer resolution."""
+
+    def __init__(self, parent, callback):
+        import ctypes
+        from PyQt6.QtCore import QWinEventNotifier
+
+        api = ctypes.WinDLL("kernel32", use_last_error=True)
+        create = api.CreateWaitableTimerExW
+        create.restype = ctypes.c_void_p
+        # Auto-reset, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION.
+        handle = ctypes.c_void_p(create(None, None, 2, 0x100002))
+        if not handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            self.notifier = QWinEventNotifier(handle.value, parent)
+            self.notifier.setEnabled(False)
+            self.notifier.activated.connect(self._ready)
+        except Exception:
+            api.CloseHandle(handle)
+            raise
+        self.notifier.destroyed.connect(lambda: api.CloseHandle(handle))
+        self.api, self.handle = api, handle
+        self.callback = callback
+        self.armed = False
+
+    def start(self, seconds):
+        import ctypes
+        due = ctypes.c_longlong(-max(1, math.ceil(seconds * 10_000_000)))
+        if not self.api.SetWaitableTimer(self.handle, ctypes.byref(due), 0, None, None, 0):
+            self.stop()
+            return False
+        self.armed = True
+        self.notifier.setEnabled(True)
+        return True
+
+    def _ready(self, *_):
+        if self.armed:
+            self.armed = False
+            self.callback()
+
+    def stop(self):
+        self.armed = False
+        self.notifier.setEnabled(False)
+        self.api.CancelWaitableTimer(self.handle)
+
+
 @contextmanager
 def presentation_priority():
     """Keep a Windows frame callback ahead of competing decoder workers."""

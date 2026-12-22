@@ -96,6 +96,13 @@ class MainWindow(QMainWindow):
         self.play_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.play_timer.setSingleShot(True)
         self.play_timer.timeout.connect(self._play_timeout)
+        self._frame_alarm = None
+        if os.name == "nt":
+            from .playback import FrameAlarm
+            try:
+                self._frame_alarm = FrameAlarm(self, self._play_timeout)
+            except (ImportError, OSError, AttributeError, TypeError):
+                pass  # Keep the precise Qt timer on unsupported systems.
         self.audio_out = QAudioOutput(self)
         self.audio_out.setVolume(0.85)
         self.player = QMediaPlayer(self)
@@ -3397,7 +3404,7 @@ class MainWindow(QMainWindow):
             self.play_timer.stop()
             self.render_program()
             self._next_frame_time = (playback_frame(pr, self.s.playhead)+1)/pr.clock.fps
-            self.play_timer.start(max(1, math.ceil((self._next_frame_time-self._now())*1000)))
+            self._schedule_frame(self._next_frame_time - self._now())
 
     def _on_mix_ready(self, path, ver, levels):
         self._mixing = False
@@ -3506,6 +3513,12 @@ class MainWindow(QMainWindow):
         self._next_frame_time = None
         self.play_timer.start(1)
 
+    def _schedule_frame(self, remaining):
+        if (self._frame_alarm is not None and 50 <= self.s.project.clock.fps <= 60.1
+                and self._frame_alarm.start(min(.05, max(.0001, remaining)))):
+            return
+        self.play_timer.start(max(1, min(50, math.ceil(remaining * 1000))))
+
     def _play_timeout(self):
         if not self.playing:
             return
@@ -3513,12 +3526,22 @@ class MainWindow(QMainWindow):
         if deadline is not None and self.shuttle == 1. and not self.trim.review:
             remaining = deadline - self._now()
             if 0 < remaining < .05:
-                self.play_timer.start(max(1, math.ceil(remaining*1000)))
+                self._schedule_frame(remaining)
                 return
         self._next_frame_time = None
         if self.shuttle == 1. and not self.trim.review and 50 <= self.s.project.clock.fps <= 60.1:
             with presentation_priority():
-                self._tick()
+                pr = self.s.project
+                if len(pr.clips) >= 100:
+                    from .model import PlaybackIndex
+                    self._play_index = PlaybackIndex.for_frame(pr, getattr(self, "_play_index", None))
+                    pr._frame_index = self._play_index
+                    try:
+                        self._tick()
+                    finally:
+                        pr._frame_index = None
+                else:
+                    self._tick()
         else:
             self._tick()
         if not self.playing:
@@ -3533,7 +3556,8 @@ class MainWindow(QMainWindow):
             fps = self.s.project.clock.fps
             boundary = (playback_frame(self.s.project, self.s.playhead) + 1) / fps
             self._next_frame_time = boundary
-            delay = max(1, min(50, math.ceil((boundary - self._now()) * 1000)))
+            self._schedule_frame(boundary - self._now())
+            return
         self.play_timer.start(delay)
 
     def _now(self):
@@ -3628,9 +3652,16 @@ class MainWindow(QMainWindow):
             if defer:
                 strips, tl.pending_strips = tl.pending_strips, None
                 for rect in strips:
-                    tl.update(rect)
+                    if pr._frame_index is not None:
+                        tl.update_strip(rect)
+                    else:
+                        tl.update(rect)
 
     def stop(self):
+        self._play_index = None
+        self.timeline.clear_strip()
+        if self._frame_alarm is not None:
+            self._frame_alarm.stop()
         self.audio_sync.reset()
         self._seeks.cancel()
         self._release_seek = False

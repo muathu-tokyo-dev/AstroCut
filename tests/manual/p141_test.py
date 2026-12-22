@@ -1,5 +1,6 @@
 """Long sequence zoom, empty marquee and tab gestures."""
 import os
+from unittest.mock import patch
 import sys
 from pathlib import Path
 
@@ -68,6 +69,92 @@ for size in (1520, 1180):
     drag(b, b.thumb_rect().center().toPoint(), QPoint(2, 7))
     check(c.offset == 0, "body left to zero")
 c.zoom_fit()
+# A moving playhead must not leave stale timeline pixels or change geometry.
+from PyQt6.QtGui import QPainter, QPixmap
+from PyQt6.QtCore import QRect
+from editor.model import Project, PlaybackIndex
+
+geometry = Project()
+tid = geometry.tracks_of("video")[0].id
+geometry.clips = [Clip("video", tid, float(i), 1.) for i in range(120)]
+old_index = PlaybackIndex.for_frame(geometry, None)
+for mutation in ("steady", "trim", "move", "replace", "delete"):
+    if mutation == "trim":
+        geometry.clips[2].duration = .5
+    if mutation == "move":
+        geometry.clips[3].start = 2.5
+    if mutation == "replace":
+        from copy import deepcopy
+        geometry.clips[3] = deepcopy(geometry.clips[3])
+    if mutation == "delete":
+        geometry.clips.pop()
+    idx = PlaybackIndex.for_frame(geometry, old_index)
+    assert (idx is old_index) == (mutation == "steady")
+    old_index = idx
+    expected = geometry.clips_on(tid)
+    duration = geometry.duration()
+    geometry._frame_index = idx
+    try:
+        assert geometry.clips_on(tid) == expected and geometry.duration() == duration
+        for item in expected:
+            assert geometry.clip(item.id) is item
+            assert geometry.neighbor_finder(tid)(item) == geometry.neighbors(item)
+    finally:
+        geometry._frame_index = None
+check(True, "live geometry after trim, move, restore and deletion")
+
+
+def strip_pixels(area, cached):
+    ratio = c.devicePixelRatioF()
+    image = QPixmap(round(c.width()*ratio), round(c.height()*ratio))
+    image.setDevicePixelRatio(ratio)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    try:
+        if cached:
+            c._paint_strip(painter, area)
+        else:
+            c._paint_content(painter, area)
+        c._paint_head(painter)
+    finally:
+        painter.end()
+    return image.toImage().copy(round(area.x()*ratio), 0, round(area.width()*ratio), image.height())
+
+
+c.zoom_fit()
+assert c.pps < 12
+c.update_strip(QRect(HEADER_W, 0, 18, c.height()))
+QTest.qWait(30)
+check(c._strip_cache is None, "Fit repaints only the damaged area")
+for zoom in (26., 14.):
+    c.set_zoom(zoom, HEADER_W)
+    c.offset = 1.
+    c.update()
+    for x in (HEADER_W+16, HEADER_W+19, HEADER_W+26, HEADER_W+151):
+        s.playhead = c.t_of(x)
+        area = QRect(x-9, 0, 20, c.height())
+        assert strip_pixels(area, True) == strip_pixels(area, False), (zoom, x)
+    c.update()
+    assert c._strip_cache is None
+s.set_playhead(0)
+c.zoom_fit()
+check(True, "cached timeline under moving playhead matches original")
+# No stale timeout after Stop. Slow/unsupported timers keep the Qt path.
+if w._frame_alarm is not None:
+    with patch.object(w._frame_alarm, "callback") as callback:
+        assert w._frame_alarm.start(.005)
+        w.stop()
+        QTest.qWait(35)
+        assert not callback.called and not w._frame_alarm.armed
+        assert w._frame_alarm.start(.003)
+        QTest.qWait(80)
+        callback.assert_called_once_with()
+    with patch.object(w._frame_alarm, "start", return_value=False):
+        w._schedule_frame(.015)
+        assert w.play_timer.isActive()
+        w.play_timer.stop()
+    check(True, "frame alarm cancellation, restart and fallback")
+
 c.pending_strips = []
 c._ph_t = 0.
 c._on_playhead(2. / c.pps)
@@ -102,7 +189,6 @@ check(not s.selected, "blank click clears")
 QTest.mouseClick(tabs, left, pos=tabs.tabRect(tabs.currentIndex()).center())
 QTest.qWait(50)
 check(not tabs.findChildren(QLineEdit), "press never renames")
-from unittest.mock import patch
 from editor.playback import StreamReader
 from editor.render import image_view
 from editor import ffmpeg_utils as fu

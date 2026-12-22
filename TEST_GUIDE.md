@@ -58,6 +58,10 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 
 **G5-08** unz/work/stage5/longsrc/tests/manual/session5.py trên Qt offscreen và PCM giả. Dự án 30 phút, 552 clip, 4V/4A, hai sequence, lớp 4K có mask và Adjustment Layer. long90 kiểm autosave, Undo/Redo, mở lại và xuất. qc5.py kiểm H.264 1080p60 + AAC stereo 48 kHz, giải mã 108.000 khung và so 18 mã hình với nguồn gốc. replay5.py kiểm lại sáu điểm tụt fps, giữ cả hai bộ số. full7 qua 181/181 trên cùng mã editor. Chưa kiểm màn hình và loa thật.
 
+**G5-08 opt9** trong unz/work/stage5-fix. p141 kiểm chỉ mục sau sửa clip, dải vẽ, hủy và khởi động lại bộ hẹn giờ. p176 so ảnh hai lớp có mask và chỉnh sáng. alarmAB bốn cặp đạt 8.400/8.400, p95 cao nhất 19,05 ms, đỉnh 31,98 ms, lệch PCM p95 tối đa 7,99 ms. Giữ verify có lượt hụt. full9 đạt 181/181 và e2e.
+
+longFinal chạy session5 nguyên bản với QTest.qWait, 79/86 lượt dài dưới 55 fps. liveFinal chạy live90 cùng mã ứng dụng, dùng QEventLoop và QTimer.singleShot trong lúc phát với cùng thời lượng, không đổi kiểm tra. 0/83 dưới 55 fps. Trung vị 20 lượt đầu 58,93 và cuối 59,94 fps. Vẫn có khựng ngắn, hai mẫu 4K đầu phiên 35,66 và 34,82 fps. RSS đỉnh 782,66 MiB, đóng còn 361,42 MiB. Cả hai bản xuất đủ 108.000 khung + AAC, 18/18 mã hình, trùng SHA-256 với long90. Chưa kiểm màn hình và loa thật.
+
 **Giai đoạn 4** dùng lại 181 bài. p41, p91, p176 bổ sung kiểm PCM, chính sách decoder và raster hiệu ứng. Dữ liệu ngoài suite trong `unz/outputs/AstroCut-Stage4-Final-15.4` gồm bốn cặp AB BA AB BA trên dự án thử 270 clip, điểm đo sau paint, PCM mô phỏng và phiên dựng tối thiểu một giờ. Đọc riêng kết quả sáu tổ hợp FX và FFmpeg D3D11VA, không suy ra tốc độ màn hình thật.
 
 **Giai đoạn 3** bổ sung ca trong 181 bài. p41 kiểm đúng clip sau cut. n7 kiểm Q/W qua nhạc nền, khoảng trống, track khóa, khung đơn và Undo. p23b chờ đủ bốn ảnh và kiểm Escape. p25 kiểm thu hồi decoder qua tám cut, giữ lớp phủ. k3 kiểm Paste Attributes khi chọn từ hai phía A/V. p130 kiểm Full 100% và Fit trên HD. Chạy cùng t6 để bảo vệ kích thước giải mã nhỏ khi xuất. Bài dựng 15 phút, kiểm mã sau paint, so ảnh và PCM ngoài suite nằm trong gói chứng cứ Giai đoạn 3.

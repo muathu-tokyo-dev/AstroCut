@@ -1332,7 +1332,7 @@ class EffectControls(QWidget):
         session.structureChanged.connect(self.rebuild)
         session.changed.connect(self.refresh)
         session.changed.connect(self.sync_transitions)
-        session.playheadChanged.connect(lambda _: self.refresh())
+        session.playheadChanged.connect(self._follow_time)
         self.rebuild()
 
     def widget(self) -> QWidget:
@@ -2466,7 +2466,23 @@ class EffectControls(QWidget):
         g.addWidget(self._reset_button("plain:" + key), r, 4)
         self.rows["plain:" + key] = (sp, factor, None, None)
 
+    def _follow_time(self, t):
+        c = self.s.primary()
+        if c is None:
+            return
+        linked = self.s.project.clip(self._aclip) if self._aclip else None
+        if self.s.project._frame_index is None or c.keyframes or (linked and linked.keyframes):
+            self.refresh()
+            return
+        # Only the two playhead guides move for static controls.
+        visible = c.start - 1e-6 <= t <= c.end + 1e-6
+        if visible or getattr(self, "_head_visible", True):
+            self.lanes.update()
+            self.ruler.update()
+        self._head_visible = visible
+
     def refresh(self):
+        self._head_visible = True
         c = self.s.primary()
         if c is None or self._building:
             return
