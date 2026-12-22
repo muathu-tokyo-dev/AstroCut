@@ -160,6 +160,17 @@ class LatestSeek(QObject):
         self.serial += 1
         self.pending = None
 
+    def finish_drag(self, targets, present):
+        """Replace only the presentation callback of an identical pending picture."""
+        if (self.closed or not self.active or self.pending or self.active[0] != self.serial
+                or self.batch is None or self.batch.cancelled.is_set()
+                or tuple(targets) != self.batch):
+            return False
+        self.active = self.serial, self.active[1], present
+        if len(targets) == 1 and targets[0].avc and not targets[0].proxy:
+            self._watch_dispatch()
+        return True
+
     def submit(self, targets, present, *, detach=None):
         if self.closed:
             return
@@ -192,10 +203,14 @@ class LatestSeek(QObject):
         self.active = serial, self.tail, present
         self.timer.start()
         if detach and not targets[0].proxy:
+            self._watch_dispatch()
+        self.tail.add_done_callback(self._notify)
+
+    def _watch_dispatch(self):
+        if self._dispatcher is None:
             self._dispatcher = QAbstractEventDispatcher.instance()
             self._last_wake = monotonic()
             self._dispatcher.awake.connect(self._yield_busy)
-        self.tail.add_done_callback(self._notify)
 
     def _yield_busy(self):
         # An idle Qt loop already sleeps. Only yield on back-to-back

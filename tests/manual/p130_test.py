@@ -80,6 +80,34 @@ try:
         started.set()
         assert resume.wait(5.)
         return original(batch)
+    # Releasing at the same position reuses the running job. A change
+    # of file identity, source, raster or destination must not match it.
+    from dataclasses import replace
+    with patch.object(ms, "decode", side_effect=delayed) as worker:
+        pm.scrub.drag = "seek"
+        w.s.set_playhead(1.)
+        end = perf_counter()+3
+        while not started.is_set() and perf_counter()<end:
+            QTest.qWait(3)
+        try:
+            assert started.is_set()
+            task = w._seeks.batch
+            target, = task
+            for change in (dict(seconds=1.5), dict(proxy=True), dict(width=128), dict(stamp=(0,0,0))):
+                assert not w._seeks.finish_drag([replace(target, **change)], lambda x: None)
+            pm.scrub.drag = None
+            pm.scrub.released.emit()
+            QTest.qWait(25)
+            assert w._seeks.batch is task and not task.cancelled.is_set() and not w._seeks.pending
+        finally:
+            resume.set()
+        while not drained() and perf_counter()<end:
+            QTest.qWait(4)
+        assert drained() and worker.call_count == 1 and w._seeks._dispatcher is None
+        assert w._seeks.slot.reader.last_idx == 30
+    print("PASS reuse only the exact drag target on release")
+    started.clear()
+    resume.clear()
     with patch.object(ms, "decode", delayed):
         w.renderer.clear()
         w.s.set_playhead(2.)

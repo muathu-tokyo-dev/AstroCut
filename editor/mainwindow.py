@@ -1384,7 +1384,13 @@ class MainWindow(QMainWindow):
     def _finish_seek(self):
         self._settle.stop()
         self._release_seek = True
-        self.request_render()
+        # The last drag may still be decoding the exact master we need.
+        # Preserve it until the queued render can compare actual targets.
+        if self._seeks.active and not self._dragging():
+            if not self._render_timer.isActive():
+                self._render_timer.start()
+        else:
+            self.request_render()
 
     def request_render(self):
         self._seeks.cancel()
@@ -2974,7 +2980,8 @@ class MainWindow(QMainWindow):
         return max(2, int(pr.width * sc) // 2 * 2), max(2, int(pr.height * sc) // 2 * 2)
 
     def render_program(self):
-        self._seeks.cancel()
+        if not self._release_seek or self.playing:
+            self._seeks.cancel()
         if not self._seeks.closed:
             self._render_program()
 
@@ -3035,11 +3042,15 @@ class MainWindow(QMainWindow):
                         self.renderer.accept_reader(target, self._seeks.take_avc(sig, target.seconds))
                     self._render_program(frames or {})
 
+                if released and self._seeks.finish_drag(targets, ready):
+                    return
                 if direct:
                     self._seeks.submit(targets, ready, detach=self.renderer.detach_reader)
                 else:
                     self._seeks.submit(targets, ready)
                 return
+        if released:
+            self._seeks.cancel()
         now = time.monotonic()
         scrub = (not self.playing and now - self._paused_at < SETTLE_MS / 1000 + 0.05
                  and abs(t - self._paused_t) * pr.fps > 1.5)
