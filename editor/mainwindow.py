@@ -42,6 +42,7 @@ from .monitor_seek import LatestSeek
 from .audio_sync import AudioSync
 from .session import Session
 from .preview import playback_frame
+from .playback import presentation_priority
 from .timeline import TOOLS, TimelinePanel, fmt_tc
 
 SETTLE_MS = 200     # no new frame asked for this long = the scrubbing stopped: draw from the original
@@ -3504,7 +3505,11 @@ class MainWindow(QMainWindow):
                 self.play_timer.start(max(1, math.ceil(remaining*1000)))
                 return
         self._next_frame_time = None
-        self._tick()
+        if self.shuttle == 1. and not self.trim.review and 50 <= self.s.project.clock.fps <= 60.1:
+            with presentation_priority():
+                self._tick()
+        else:
+            self._tick()
         if not self.playing:
             return
         delay = 15
@@ -3595,14 +3600,24 @@ class MainWindow(QMainWindow):
             self.program.dropped.frame(int(t * pr.clock.fps + 1e-6), 1 if self.shuttle > 0 else -1)
         else:
             self.program.dropped.last = None
-        self._rendering_tick = True
+        # Qt flushes dirty siblings on synchronous Program repaint. Queue
+        # only the timeline strips until the image has reached Program.
+        defer = self.shuttle == 1. and 50 <= pr.clock.fps <= 60.1
+        if defer:
+            tl.pending_strips = []
         try:
-            self.s.set_playhead(t)
+            self._rendering_tick = True
+            try:
+                self.s.set_playhead(t)
+            finally:
+                self._rendering_tick = False
+            self._render_timer.stop()
+            self.render_program()
         finally:
-            self._rendering_tick = False
-        # Render now, absorbing any earlier pending paint.
-        self._render_timer.stop()
-        self.render_program()
+            if defer:
+                strips, tl.pending_strips = tl.pending_strips, None
+                for rect in strips:
+                    tl.update(rect)
 
     def stop(self):
         self.audio_sync.reset()

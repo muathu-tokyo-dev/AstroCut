@@ -17,6 +17,23 @@ from editor.render import Renderer, PipeReader
 from editor.model import Clip, Project, MediaInfo
 
 app = QApplication(sys.argv)
+if os.name == "nt":
+    import ctypes
+    api = ctypes.windll.kernel32
+    current = ctypes.c_void_p(-2)
+    before = api.GetThreadPriority(current)
+    try:
+        with pb.presentation_priority():
+            during = api.GetThreadPriority(current)
+            with pb.presentation_priority():
+                assert api.GetThreadPriority(current) == during
+            assert api.GetThreadPriority(current) == during
+            raise ValueError("frame interrupted")
+    except ValueError:
+        pass
+    assert api.GetThreadPriority(current) == before
+    assert during == (before or 1)
+    print("PASS frame callback restores Windows thread priority")
 report = []
 src = str(out/"synthetic.mp4")
 Path(src).write_bytes(b"version one")

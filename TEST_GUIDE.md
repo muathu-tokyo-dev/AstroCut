@@ -44,6 +44,8 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 
 ## 3. Danh mục test theo chức năng
 
+**G5-02** p141 kiểm biên và hai dải đầu phát khi nhảy xa. p91 kiểm hoàn trả ưu tiên sau ngoại lệ. Trong unz/work/stage5, priorityP so với f2c152d chạy play_edit bốn cặp AB BA AB BA, 10 đoạn mỗi lượt, 270 clip 1080p60. validate.py so từng mã hình và bit proxy sau paint, không tính trùng. Đòi đủ 8.400, p95 từng đoạn ≤20 ms, đỉnh ≤33,4 ms, lệch PCM giả p95 ≤15 ms. Giữ cả thử nghiệm rhythmP vượt 0,1 ms.
+
 **Giai đoạn 4** dùng lại 181 bài. p41, p91, p176 bổ sung kiểm PCM, chính sách decoder và raster hiệu ứng. Dữ liệu ngoài suite trong `unz/outputs/AstroCut-Stage4-Final-15.4` gồm bốn cặp AB BA AB BA trên dự án thử 270 clip, điểm đo sau paint, PCM mô phỏng và phiên dựng tối thiểu một giờ. Đọc riêng kết quả sáu tổ hợp FX và FFmpeg D3D11VA, không suy ra tốc độ màn hình thật.
 
 **Giai đoạn 3** bổ sung ca trong 181 bài. p41 kiểm đúng clip sau cut. n7 kiểm Q/W qua nhạc nền, khoảng trống, track khóa, khung đơn và Undo. p23b chờ đủ bốn ảnh và kiểm Escape. p25 kiểm thu hồi decoder qua tám cut, giữ lớp phủ. k3 kiểm Paste Attributes khi chọn từ hai phía A/V. p130 kiểm Full 100% và Fit trên HD. Chạy cùng t6 để bảo vệ kích thước giải mã nhỏ khi xuất. Bài dựng 15 phút, kiểm mã sau paint, so ảnh và PCM ngoài suite nằm trong gói chứng cứ Giai đoạn 3.

@@ -21,11 +21,30 @@ import subprocess
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 
 import cv2
 import numpy as np
 
 from . import ffmpeg_utils as fu
+
+@contextmanager
+def presentation_priority():
+    """Keep a Windows frame callback ahead of competing decoder workers."""
+    raised = False
+    if os.name == "nt":
+        import ctypes
+        api = ctypes.windll.kernel32
+        thread = ctypes.c_void_p(-2)  # GetCurrentThread pseudo-handle
+        # Respect a non-default priority, including one set by the host.
+        if api.GetThreadPriority(thread) == 0:
+            raised = api.SetThreadPriority(thread, 1)  # ABOVE_NORMAL
+    try:
+        yield
+    finally:
+        if raised:
+            api.SetThreadPriority(thread, 0)
+
 
 AHEAD = 6                   # frames decoded ahead of the playhead
 RESTART_AHEAD_S = 1.5       # a request further ahead than this restarts the decoder at that time

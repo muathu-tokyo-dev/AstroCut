@@ -325,6 +325,7 @@ class TimelineCanvas(QWidget):
         self._sel_drawn = None      # the selection the clips were last painted with
         session.playheadChanged.connect(self._on_playhead)
         self._index_rows()
+        self.pending_strips = None
         self._ph_t = None           # where the playhead was last drawn (time)
 
     @property
@@ -921,12 +922,16 @@ class TimelineCanvas(QWidget):
         self._ph_t = t
         if old == x:
             return
+        # The head is clipped at the sticky corner. Never damage track
+        # controls, even when a long sequence is zoomed all the way out.
+        damage = self.update if self.pending_strips is None else self.pending_strips.append
+        visible = QRect(HEADER_W, 0, max(0, self.width() - HEADER_W), H)
         if old is not None and abs(old - x) < 19:
-            self.update(QRect(min(old, x) - 9, 0, 19 + abs(old - x), H))
+            damage(QRect(min(old, x) - 9, 0, 19 + abs(old - x), H) & visible)
         else:
             if old is not None:
-                self.update(QRect(old - 9, 0, 19, H))
-            self.update(QRect(x - 9, 0, 19, H))
+                damage(QRect(old - 9, 0, 19, H) & visible)
+            damage(QRect(x - 9, 0, 19, H) & visible)
 
     # ------------------------------------------------ vẽ
     def paintEvent(self, e):
@@ -1023,7 +1028,7 @@ class TimelineCanvas(QWidget):
                         p.drawText(tag, Qt.AlignmentFlag.AlignCenter, label)
         p.restore()
         self._paint_mix_band(p, W)
-        if ex0 <= HEADER_W:
+        if er.left() < HEADER_W:
             self._paint_headers(p)
             self._paint_mix_header(p)
         vy = self.ruler_y()
@@ -1071,6 +1076,7 @@ class TimelineCanvas(QWidget):
         # đầu phát
         x = math.floor(self.x_of(self.s.playhead))
         if x >= HEADER_W:
+            p.setClipRect(QRect(HEADER_W, 0, W - HEADER_W, H))
             p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             p.setPen(QPen(QColor(theme.PLAYHEAD), 1))
             p.drawLine(QPointF(x + 0.5, vy + RULER_ROW - 4), QPointF(x + 0.5, H))

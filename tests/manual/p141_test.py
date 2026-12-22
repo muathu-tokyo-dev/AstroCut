@@ -68,6 +68,16 @@ for size in (1520, 1180):
     drag(b, b.thumb_rect().center().toPoint(), QPoint(2, 7))
     check(c.offset == 0, "body left to zero")
 c.zoom_fit()
+c.pending_strips = []
+c._ph_t = 0.
+c._on_playhead(2. / c.pps)
+check(len(c.pending_strips) == 1 and c.pending_strips[0].left() == HEADER_W,
+      "near-zero playhead leaves sticky header untouched")
+c._on_playhead(100. / c.pps)
+check(len(c.pending_strips) == 3 and c.pending_strips[-1].contains(HEADER_W+100, 8),
+      "deferred jump damages both old and new positions")
+c.pending_strips = None
+c.update()
 QTest.qWait(80)
 panel.grab().save(str(out/"long.png"))
 y = int(next(y for t,y,h in c.rows() if t.id == tr.id))
