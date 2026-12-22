@@ -19,6 +19,8 @@
 
 - render_lead giữ mẫu một khung ở trước cut khi căn cuối và ngay cut khi căn giữa hoặc đầu. transition_mods lấy 50% cho cả hai clip. So biên nửa mở với sai số 1 ns, cùng quy tắc lúc tìm lớp và khởi động reader. Đổi phiên bản khóa preview chuyển cảnh, nest và export để bỏ qua ảnh cũ.
 
+- G5-08 dùng cùng mã ứng dụng với e8210ba. session5 ghi thời điểm sau ProgramView.paintEvent cùng bộ nhớ tiến trình chính. Trung vị 59,84 lần vẽ/s trên 93 lượt dài, p95 khoảng cách khung trung vị 23,16 ms. Lượt 30–33 và 37–54 dưới 55 fps rồi phục hồi. Phát lại sáu vị trí trong tiến trình mới đạt 59,25–59,94 fps. Chưa cô lập nguyên nhân. Phép đếm này không kiểm mã từng khung như priorityP.
+
 ### Giai đoạn 4 · phát 60 Hz và xử lý hiệu ứng
 
 - `Renderer._resume_layers` chuyển độc quyền reader AVC đã dừng sang `StreamReader.adopt` nếu nguồn, slot, khung tiếp theo và tốc độ trùng. Chỉ 50–60 Hz đủ điều kiện, không áp dụng cho export. Producer có cờ hủy riêng. Khi đọc lỗi thì khởi động đường FFmpeg. `_TimelineCorner` vẽ nền đục để cập nhật timecode không kéo theo vẽ lại các track.
