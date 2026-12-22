@@ -15,6 +15,20 @@ import numpy as np
 ANALYSIS_W = 480
 
 
+def source_range(clip):
+    """The media interval analyzed, independent of timeline placement."""
+    fields = ("kind", "path", "in_point", "duration", "speed")
+    return tuple(clip.get(k) if isinstance(clip, dict) else getattr(clip, k) for k in fields)
+
+
+def check_pasted_motion(effect, original, destination):
+    if (effect.get("type") == "warp_stabilizer" and effect.get("analysis")
+            and original != source_range(destination)):
+        del effect["analysis"]
+        return True
+    return False
+
+
 def analyze(path: str, t_in: float, t_out: float, progress=None) -> dict | None:
     """Camera path between source times t_in and t_out. Offsets are fractions of the frame size."""
     cap = cv2.VideoCapture(path)

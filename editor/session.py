@@ -2086,6 +2086,8 @@ class Session(QObject):
         aud = ("volume", "pan", "role", "denoise", "enhance", "duck", "duck_amount", "dehum", "deess", "reverb",
                "rumble", "dereverb", "dyn_gate", "dyn_comp", "dyn_limit",
                "reverb_type", "eq")
+        from .stabilize import check_pasted_motion, source_range
+        analyze = False
         for c in self.selected_clips():
             src = sources.get(c.kind == "audio")
             if not src or self.track_locked(c.track_id):
@@ -2099,7 +2101,12 @@ class Session(QObject):
                         c.keyframes[k] = copy.deepcopy(src["keyframes"][k])
                     else:
                         c.keyframes.pop(k, None)
+            elif "effects" in src:
+                for effect in c.effects:
+                    analyze |= check_pasted_motion(effect, source_range(src), c)
         self.commit()
+        if analyze:
+            self.message.emit("Warp Stabilizer: click Analyze for the new source range.", 5000)
 
     # ------------------------------------------------ liên kết
     def link_selected(self):

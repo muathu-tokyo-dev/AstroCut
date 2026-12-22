@@ -1443,7 +1443,9 @@ class EffectControls(QWidget):
             e = c.effect(fid)
             keys = {a[len(f"fx:{fid}:"):]: copy.deepcopy(k) for a, k in c.keyframes.items()
                     if a.startswith(f"fx:{fid}:")}
-            self._clipboard = {"kind": "fx", "effect": copy.deepcopy(e), "keys": keys, "name": EFFECT_DEFS[e["type"]]["name"]}
+            from ..stabilize import source_range
+            self._clipboard = {"kind": "fx", "effect": copy.deepcopy(e), "keys": keys,
+                               "source": source_range(c), "name": EFFECT_DEFS[e["type"]]["name"]}
             return
         attrs = {"motion": MOTION_ATTRS, "opacity": ("opacity",), "remap": ("remap",), "volume": ("volume",)}[what]
         vals = {a: getattr(c, a) for a in attrs}
@@ -1467,9 +1469,15 @@ class EffectControls(QWidget):
                 [c for c in self.s.selected_clips() if c.kind == "audio"]
         else:
             targets = [c for c in self.s.selected_clips() if c.kind != "audio"]
+        targets = [c for c in targets if c is not None and not self.s.track_locked(c.track_id)]
+        if not targets:
+            return
+        from ..stabilize import check_pasted_motion
+        analyze = False
         for c in targets:
             if cb["kind"] == "fx":
                 e = copy.deepcopy(cb["effect"])
+                analyze |= check_pasted_motion(e, cb.get("source"), c)
                 e["id"] = new_id()
                 c.effects.append(e)
                 for k, keys in cb["keys"].items():
@@ -1483,6 +1491,8 @@ class EffectControls(QWidget):
                 c.keyframes[a] = copy.deepcopy(keys)
         self.s.commit()
         self.rebuild()
+        if analyze:
+            self.s.message.emit("Warp Stabilizer: click Analyze for the new source range.", 5000)
 
     def _menu_intrinsic(self, what, title, reset):
         def fill(m):

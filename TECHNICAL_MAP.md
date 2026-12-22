@@ -15,6 +15,8 @@
 
 - MainWindow._finish_seek giữ việc đang giải mã tới lúc so các Target. LatestSeek.finish_drag thay callback khi khớp toàn bộ đường dẫn, dấu file, nguồn, kích thước, thời điểm và serial, không có việc thay thế. Mọi nhánh đổi nguồn vẫn hủy. Không đổi codec hay lưới PTS.
 
+- stabilize.source_range dùng kind, path, in_point, duration và speed. Session.paste_attributes và EffectControls.paste_effect chỉ giữ phân tích Warp Stabilizer trên cùng vùng nguồn. Nếu khác, UI nhắc Analyze. Track khóa không nhận dán.
+
 ### Giai đoạn 4 · phát 60 Hz và xử lý hiệu ứng
 
 - `Renderer._resume_layers` chuyển độc quyền reader AVC đã dừng sang `StreamReader.adopt` nếu nguồn, slot, khung tiếp theo và tốc độ trùng. Chỉ 50–60 Hz đủ điều kiện, không áp dụng cho export. Producer có cờ hủy riêng. Khi đọc lỗi thì khởi động đường FFmpeg. `_TimelineCorner` vẽ nền đục để cập nhật timecode không kéo theo vẽ lại các track.

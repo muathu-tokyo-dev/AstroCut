@@ -118,6 +118,32 @@ ec.rebuild()
 pump()
 btns = [b for b in ec.left.findChildren(QPushButton) if b.text() == "Analyze"]
 check(len(btns) == 1 and btns[0].isEnabled(), "Analyze button")
+original = s.project.clip(clip.id)
+s.select([original.id])
+s.copy_selection()
+ec.copy_effect("fx", original, e["id"])
+dest = Clip("video", v1.id, original.end, 1., path=original.path, in_point=.5)
+s.project.clips.append(dest)
+s.structure()
+s.select([dest.id])
+s.paste_attributes()
+check("analysis" not in dest.effects[-1], "Paste Attributes cannot reuse another interval")
+check(dest.effects[-1]["params"] == e["params"] and original.effects[-1]["analysis"] == data,
+      "keep settings and original trajectory")
+ec.paste_effect()
+check(len(dest.effects) == 2 and "analysis" not in dest.effects[-1], "Effect Controls drops stale motion")
+s.project.track(dest.track_id).locked = True
+ec.paste_effect()
+check(len(dest.effects) == 2, "Effect Controls respects locked tracks")
+s.project.track(dest.track_id).locked = False
+s.undo()
+check(len(s.project.clip(dest.id).effects) == 1, "Undo effect paste")
+s.redo()
+check(len(s.project.clip(dest.id).effects) == 2, "Redo effect paste")
+s.select([dest.id])
+copied = s.project.clip(dest.id).effects[-1]
+check(w.analyze_stabilizer(dest.id, copied["id"]), "can analyze the pasted range")
+check(wait(lambda: copied.get("analysis", {}).get("t0") == .5), "pasted analysis uses destination")
 s.undo()
 pump()
 
