@@ -11,11 +11,12 @@
 - G5-03 D3D11VA dùng hai luồng lọc. Tắt GPU trả AVC về đường CPU khởi phát nhanh. gpuAB trên Iris Xe, 4.320 khung trùng CPU. 181/181.
 - G5-05 9 tổ hợp, 18 đoạn, 4.320/4.320 khung. P95 tối đa 19,81 ms, lệch PCM giả p95 ≤10,67 ms. 181/181.
 - G5-04 Sửa hủy lặp khi thả. Kéo–thả nguội GOP 240 đạt −23,00% Full, −28,94% 1/2. Nhảy thẳng −1,83%, +0,16%, chưa giảm 20% ở thao tác này. Lùi p95 19,31/19,54 ms, 2–4× có PCM, đúng hình. 181/181.
-- G5-06 41 hiệu ứng, 123 cặp ảnh trùng. Dán giữ khóa track và bỏ phân tích chống rung khác nguồn hoặc khoảng cắt. 181/181. Tiếp G5-07.
+- G5-06 41 hiệu ứng, 123 cặp ảnh trùng. Dán giữ khóa track và bỏ phân tích chống rung khác nguồn hoặc khoảng cắt. 181/181.
+- G5-07 Một khung dùng tiến trình 50%. 105/105 ca, 630 ảnh khi phát khớp Export. 181/181. Tiếp G5-08.
 
 ### Giai đoạn 4
 
-Xem unz/outputs/AstroCut-Stage4-Final-15.4. H.264 ưu tiên CPU, có Prefer GPU for H.264 Playback. Iris Xe D3D11VA nhanh hơn với HEVC 4K và chậm hơn với AVC. 41 FX và 35 chuyển cảnh qua ca thử. 6 tổ hợp FX hụt 1/2.880, mask động lệch PCM p95 18,27 ms. Phiên hơn 60 phút sau lượt ngắt bởi Modern Standby, giải mã 54.000 khung + AAC.
+Xem unz/outputs/AstroCut-Stage4-Final-15.4. 60 phút Qt offscreen, 54.000 khung + AAC. G5 thay số liệu hiệu năng.
 
 ### Giai đoạn 3 và sau R6
 

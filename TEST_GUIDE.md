@@ -54,6 +54,8 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 
 **G5-06** k8 kiểm dán khác khoảng nguồn, track khóa, Undo/Redo và phân tích lại. unz/work/stage5/effectsC có matrix.json cho 41 hiệu ứng, 9 thao tác gồm sự kiện thả Qt, mask ellipse, dán giữa hai clip, lưu/mở và 3 ảnh Preview so Export trước nén. Noise phụ thuộc thời gian sequence. Xem Video-Effects.md trong báo cáo G5.
 
+**G5-07** p161 kiểm căn một khung và sai số ở năm điểm cắt. crossC ghép H.264 với MPEG-4 Part 2, 1,5× và 0,75× sát giới hạn nguồn, Invert có mask động, lớp nền, 17 lượt proxy, Reverse khi hỗ trợ. crossqc.py kiểm 630 ảnh khi phát và 245 ảnh tạm dừng so Export. Kiểm thêm 105 cách căn một khung. t1 và p176 kiểm thao tác sửa.
+
 **Giai đoạn 4** dùng lại 181 bài. p41, p91, p176 bổ sung kiểm PCM, chính sách decoder và raster hiệu ứng. Dữ liệu ngoài suite trong `unz/outputs/AstroCut-Stage4-Final-15.4` gồm bốn cặp AB BA AB BA trên dự án thử 270 clip, điểm đo sau paint, PCM mô phỏng và phiên dựng tối thiểu một giờ. Đọc riêng kết quả sáu tổ hợp FX và FFmpeg D3D11VA, không suy ra tốc độ màn hình thật.
 
 **Giai đoạn 3** bổ sung ca trong 181 bài. p41 kiểm đúng clip sau cut. n7 kiểm Q/W qua nhạc nền, khoảng trống, track khóa, khung đơn và Undo. p23b chờ đủ bốn ảnh và kiểm Escape. p25 kiểm thu hồi decoder qua tám cut, giữ lớp phủ. k3 kiểm Paste Attributes khi chọn từ hai phía A/V. p130 kiểm Full 100% và Fit trên HD. Chạy cùng t6 để bảo vệ kích thước giải mã nhỏ khi xuất. Bài dựng 15 phút, kiểm mã sau paint, so ảnh và PCM ngoài suite nằm trong gói chứng cứ Giai đoạn 3.

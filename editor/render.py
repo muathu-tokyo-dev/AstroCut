@@ -984,14 +984,22 @@ def composite_offscreen(arr: np.ndarray, layer: np.ndarray, mods: "Mods", W: int
         arr[rows] = np.clip(out * 255 + 0.5, 0, 255).astype(np.uint8)
 
 
+def render_lead(project, data):
+    """Keep the sole sample on a complete frame, including late timer ticks."""
+    duration = data["dur"]
+    if 0 < duration * project.clock.fps <= 1.00001:
+        return duration if data.get("before", .5) > .5 else 0.
+    return transition_lead(data)
+
+
 def visible_span(project: Project, c: Clip, nb=None) -> tuple[float, float]:
     """Extend each shot by its share of a two-sided transition."""
     prev, nxt = nb if nb is not None else project.neighbors(c)
     vs, ve = c.start, c.end
     if c.kind != "audio" and c.trans_in and prev is not None:
-        vs = c.start - transition_lead(c.trans_in)
+        vs = c.start - render_lead(project, c.trans_in)
     if nxt is not None and nxt.trans_in:
-        ve = c.end + (nxt.trans_in["dur"] - transition_lead(nxt.trans_in))
+        ve = c.end + (nxt.trans_in["dur"] - render_lead(project, nxt.trans_in))
     return vs, ve
 
 
@@ -1003,10 +1011,15 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
     vis_start, vis_end = visible_span(project, c, (prev, nxt))
     tin = c.trans_in if c.kind != "audio" else None
     nin = nxt.trans_in if (nxt is not None and nxt.trans_in) else None
-    if not (vis_start <= t < vis_end):
+    # A cut at 3/30 minus 1/30 can exceed 2/30 by one ULP. Use
+    # the same half-open boundary for both participants and prefetch.
+    if not (vis_start <= t + 1e-9 < vis_end):
         return False, m
 
     def apply(kind, p, role, paired, data):
+        # A single sample at p=0 is indistinguishable from a hard cut.
+        if 0 < data["dur"] * project.clock.fps <= 1.00001:
+            p = .5
         prm = transition_params(data)
         s = _smooth(p)
         if kind == "cross":
@@ -1118,18 +1131,18 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
     if tin:
         d = max(1e-3, tin["dur"])
         w0 = vis_start
-        if w0 <= t < w0 + d:
-            apply(tin["type"], (t - w0) / d, "in", prev is not None, tin)
+        if w0 <= t + 1e-9 < w0 + d:
+            apply(tin["type"], max(0., t - w0) / d, "in", prev is not None, tin)
     if nin:
         d = max(1e-3, nin["dur"])
-        w0 = c.end - transition_lead(nin)
-        if w0 <= t < w0 + d:
-            apply(nin["type"], (t - w0) / d, "out", True, nin)
+        w0 = c.end - render_lead(project, nin)
+        if w0 <= t + 1e-9 < w0 + d:
+            apply(nin["type"], max(0., t - w0) / d, "out", True, nin)
     elif c.trans_out:
         d = max(1e-3, c.trans_out["dur"])
         w0 = c.end - d
-        if w0 <= t < c.end:
-            apply(c.trans_out["type"], (t - w0) / d, "out", False, c.trans_out)
+        if w0 <= t + 1e-9 < c.end:
+            apply(c.trans_out["type"], max(0., t - w0) / d, "out", False, c.trans_out)
     return True, m
 
 
@@ -1409,7 +1422,7 @@ class Renderer:
                 if c.track_id not in finders:
                     finders[c.track_id] = project.neighbor_finder(c.track_id)
                 vs, ve = visible_span(project, c, finders[c.track_id](c))
-            if vs <= t < ve:
+            if vs <= t + 1e-9 < ve:
                 running.add(c.id)
                 candidates.append(c)
             elif t < vs <= until:
@@ -1575,14 +1588,14 @@ class Renderer:
         margin = max((c.trans_in.get("dur", 0.) for c in project.clips if c.trans_in), default=0.)
         finders = {}
         for c in project.clips:
-            if c.kind != "video" or not c.enabled or t < c.start-margin or t >= c.end+margin:
+            if c.kind != "video" or not c.enabled or t + 1e-9 < c.start-margin or t + 1e-9 >= c.end+margin:
                 continue
             vs, ve = c.start, c.end
             if margin:
                 if c.track_id not in finders:
                     finders[c.track_id] = project.neighbor_finder(c.track_id)
                 vs, ve = visible_span(project, c, finders[c.track_id](c))
-            if vs <= t < ve and playback.streamable(c) and not (getattr(project.media.get(c.path), "offline", False) or media_missing(c.path)):
+            if vs <= t + 1e-9 < ve and playback.streamable(c) and not (getattr(project.media.get(c.path), "offline", False) or media_missing(c.path)):
                 tr = project.track(c.track_id)
                 if tr is not None and getattr(tr, "hidden", False):
                     continue
@@ -1832,7 +1845,7 @@ class Renderer:
             margin = max((c.trans_in.get("dur", 0.) for c in clips if c.trans_in), default=0.)
             find = project.neighbor_finder(tr.id) if margin else None
             for c in clips:
-                if c.kind == "audio" or not c.enabled or t < c.start-margin or t >= c.end+margin:
+                if c.kind == "audio" or not c.enabled or t + 1e-9 < c.start-margin or t + 1e-9 >= c.end+margin:
                     continue
                 visible, mods = transition_mods(project, c, t, find(c) if find else (None, None))
                 if visible:

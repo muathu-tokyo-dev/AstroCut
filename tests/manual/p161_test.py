@@ -72,6 +72,37 @@ assert w.apply_effect_to(y, "trans:wipe") and y.trans_in["dur"] <= .200001
 y.duration = 1.
 print("PASS linked audio drop, no stray fade, lock, invalid item, cut ownership, short clip")
 
+# One-frame edits must display an intermediate picture, even at End
+# at Cut. Late playback within that same frame must agree with export.
+from editor.render import transition_mods, visible_span
+for ratio in (0., .5, 1.):
+    y.trans_in = dict(type="cross", dur=1/30, before=ratio)
+    start = (29 if ratio == 1 else 30) / 30
+    assert abs(visible_span(p, y)[0] - start) < 1e-7
+    for delay in (0., .008, .032):
+        active, mod = transition_mods(p, y, start + delay)
+        assert active and mod.opacity == .5
+    assert not transition_mods(p, y, start - .001)[0]
+    assert not transition_mods(p, x, start + 1/30 + .001)[0]
+    check = Renderer(export=True)
+    try:
+        img, arr = check.render(p, start, 320, 180)
+        assert 110 < arr[..., 0].mean() < 145 and 110 < arr[..., 2].mean() < 145
+    finally:
+        check.clear()
+y.trans_in = {}
+for cut in (3, 6, 12, 23, 61):
+    check_project = Project()
+    check_project.fps = 30
+    lane = check_project.tracks_of("video")[0]
+    left = Clip("color", lane.id, 0., cut/30, fill="#ff0000")
+    right = Clip("color", lane.id, cut/30, 1., fill="#0000ff")
+    right.trans_in = dict(type="cross", dur=1/30, before=1.)
+    check_project.clips = [left, right]
+    im, pixels = w.renderer.render(check_project, (cut-1)/30, 32, 18)
+    assert 110 < pixels[..., 0].mean() < 145 and 110 < pixels[..., 2].mean() < 145, cut
+print("PASS one-frame alignment, late timer and exported midpoint")
+
 report = {}
 export = Renderer(export=True)
 r = w.renderer

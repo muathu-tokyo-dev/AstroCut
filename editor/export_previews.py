@@ -12,7 +12,7 @@ from . import preview
 from .packaging import sources
 from .lut_refs import references, fingerprint
 
-VERSION = "export-bgra-opaque-v1"
+VERSION = "export-bgra-opaque-v2"
 
 
 def signature(pr):

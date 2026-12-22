@@ -17,6 +17,8 @@
 
 - stabilize.source_range dùng kind, path, in_point, duration và speed. Session.paste_attributes và EffectControls.paste_effect chỉ giữ phân tích Warp Stabilizer trên cùng vùng nguồn. Nếu khác, UI nhắc Analyze. Track khóa không nhận dán.
 
+- render_lead giữ mẫu một khung ở trước cut khi căn cuối và ngay cut khi căn giữa hoặc đầu. transition_mods lấy 50% cho cả hai clip. So biên nửa mở với sai số 1 ns, cùng quy tắc lúc tìm lớp và khởi động reader. Đổi phiên bản khóa preview chuyển cảnh, nest và export để bỏ qua ảnh cũ.
+
 ### Giai đoạn 4 · phát 60 Hz và xử lý hiệu ứng
 
 - `Renderer._resume_layers` chuyển độc quyền reader AVC đã dừng sang `StreamReader.adopt` nếu nguồn, slot, khung tiếp theo và tốc độ trùng. Chỉ 50–60 Hz đủ điều kiện, không áp dụng cho export. Producer có cờ hủy riêng. Khi đọc lỗi thì khởi động đường FFmpeg. `_TimelineCorner` vẽ nền đục để cập nhật timecode không kéo theo vẽ lại các track.

@@ -15,8 +15,8 @@ import cv2
 from PyQt6.QtCore import QThread, pyqtSignal
 from PyQt6.QtGui import QImage
 
-from .model import Project, asdict, transition_lead
-from .render import Renderer, image_view, visible_span
+from .model import Project, asdict
+from .render import Renderer, image_view, visible_span, render_lead
 
 
 def digest(value):
@@ -62,7 +62,7 @@ def clip_key(pr, c, files, seen):
             from .track_matte import sources
             if ids:=sources(sub):
                 state["matte_ids"]=sorted(ids)
-            state["child"] = (sub.width, sub.height, sub.rate, sub.settings, [
+            state["child"] = (3, sub.width, sub.height, sub.rate, sub.settings, [
                 (asdict(x), clip_key(sub, x, files, seen | {c.seq_ref}))
                 for tr in sub.visual_tracks_bottom_up() if not tr.hidden
                 for x in sub.clips_on(tr.id) if x.enabled])
@@ -110,12 +110,12 @@ def spans(pr, files=None):
             key = clip_key(pr, c, files, {pr.seq_id}) if files is not None else None
             add(a, b, clip_cost(c), key, 1)
             if c.trans_in:
-                add(a, min(b, a + c.trans_in["dur"]), 3, (c.id, "in", c.trans_in, bool(prev), 2), 0)
+                add(a, min(b, a + c.trans_in["dur"]), 3, (c.id, "in", c.trans_in, bool(prev), 3), 0)
             if nxt and nxt.trans_in:
-                x = c.end - transition_lead(nxt.trans_in)
-                add(max(a, x), b, 3, (c.id, "pair", nxt.trans_in, 2), 0)
+                x = c.end - render_lead(pr, nxt.trans_in)
+                add(max(a, x), b, 3, (c.id, "pair", nxt.trans_in, 3), 0)
             elif c.trans_out:
-                add(max(a, b - c.trans_out["dur"]), b, 3, (c.id, "out", c.trans_out, 2), 0)
+                add(max(a, b - c.trans_out["dur"]), b, 3, (c.id, "out", c.trans_out, 3), 0)
     active = set()
     cost = layers = 0
     cuts = sorted(events)
