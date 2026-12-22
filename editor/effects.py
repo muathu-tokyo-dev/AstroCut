@@ -1080,10 +1080,10 @@ def _masked(before: np.ndarray, after: np.ndarray, m: dict, pad: int) -> np.ndar
     return blend_mask(before, after, al)
 
 
-def blend_mask(before, after, alpha):
+def blend_mask(before, after, alpha, *, in_place=False):
     """Round (a * (255-m) + b * m) / 255. No half ties, sum fits uint16."""
     x, y, w, h = cv2.boundingRect(alpha)
-    result = before.copy()
+    result = before if in_place else before.copy()
     if not w or not h:
         return result
     roi = np.s_[y:y+h, x:x+w]

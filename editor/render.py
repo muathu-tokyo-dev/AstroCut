@@ -440,6 +440,50 @@ class _Fixed:
 _mask_cache: "OrderedDict[tuple, np.ndarray]" = OrderedDict()
 
 
+@lru_cache(maxsize=1)
+def _pair_lut():
+    # Older OpenCV builds accept only 8-bit indices. Probe once instead
+    # of depending on the package version or requiring a new dependency.
+    table = np.zeros(65536, np.uint8)
+    table[-1] = 1
+    try:
+        if cv2.LUT(np.array([[65535]], np.uint16), table)[0, 0] == 1:
+            return np.arange(256, dtype=np.float32)
+    except cv2.error:
+        pass
+    return None
+
+
+def composite_adjustment(canvas, result, opacity, *, opaque=False):
+    """Replace BGR only. Preserve the original coverage, including in nested sequences."""
+    alpha = None if opaque else cv2.extractChannel(canvas, 3)
+    if opacity >= .999:
+        canvas[:] = result
+    elif float(opacity * 256).is_integer():
+        # Exact multiples of 1/256. Bias by half a grid step so nearest
+        # rounding agrees with floor(value + .5), including half ties.
+        cv2.addWeighted(canvas, 1 - opacity, result, opacity, 1/512, dst=canvas)
+    elif canvas.size <= 960 * 540 * 4 and (values := _pair_lut()) is not None:
+        # Exact float32 formula for every possible byte pair. Combine
+        # the two bytes numerically, independent of machine byte order.
+        table = (values[:, None] * (1 - opacity) + values * opacity + .5).astype(np.uint8)
+        pairs = cv2.addWeighted(canvas, 256, result, 1, 0, dtype=cv2.CV_16U)
+        cv2.LUT(pairs, table.reshape(-1), dst=canvas)
+    else:
+        # Preserve both float32 products and their order at arbitrary
+        # keyframe values. Bound temporary storage to a few scanlines.
+        for y in range(0, len(canvas), 16):
+            row = canvas[y:y+16]
+            mixed = np.multiply(row, 1 - opacity, dtype=np.float32)
+            mixed += np.multiply(result[y:y+16], opacity, dtype=np.float32)
+            mixed += .5
+            row[:] = mixed
+    if opaque:  # _direct_adjustment over the exact BGR-to-BGRA blit
+        canvas[:, :, 3] = 255
+    else:
+        cv2.insertChannel(alpha, canvas, 3)
+
+
 def mask_alpha(w: int, h: int, m: dict) -> np.ndarray:
     """uint8 alpha (h×w) for an ellipse / rectangle / free-form path mask with feather, expansion,
     opacity and invert."""
@@ -1594,9 +1638,14 @@ class Renderer:
             # Start the first static effect before the playback clock. This
             # shares the normal warm-up deadline, including on slow decoders.
             s = todo[0][0]
-            if len(layers) == 1 and not mattes and time.monotonic() < end:
+            if len(layers) in (1, 2) and not mattes and time.monotonic() < end:
                 clip = layers[0][0]
-                if (clip.fit and clip.effects and self.streams.get(clip.id) is s
+                effect_layer = clip
+                if len(layers) == 2:
+                    if not self._direct_adjustment(project, layers, t):
+                        return ready
+                    effect_layer = layers[1][0]
+                if (clip.fit and effect_layer.effects and self.streams.get(clip.id) is s
                         and not self._depth and hasattr(s, "cond")):
                     with s.cond:
                         frame = s.frames[0][1] if s.frames else None
@@ -1604,7 +1653,9 @@ class Renderer:
                         # Fitted 16:9 or letterboxed video. A different layer
                         # scale at draw time simply misses the cache.
                         k = max(s.w / project.width, s.h / project.height)
-                        self._ahead_layer(clip, frame, t, k, prime_until=end)
+                        if effect_layer is not clip:
+                            k = s.h / max(1, project.height)
+                        self._ahead_layer(effect_layer, frame, t, k, prime_until=end, source=clip)
         return ready
 
     def stop_streams(self):
@@ -1894,7 +1945,17 @@ class Renderer:
         # canvas (no black fill, no QPainter scaling: ~2.5 ms less a 1080p frame)
         blit = (not transparent and layers and self._plain_full(project, layers[0][0], layers[0][1], t)
                 and self._blit(project, layers[0][0], t, arr, W, H))
+        prepared = None
         if blit:
+            if (self.streaming and not self.export and not self._depth and not matte_layers
+                    and self._direct_adjustment(project, layers, t)):
+                base, adjust = layers[0][0], layers[1][0]
+                fixed = frame_readers.get(base.id)
+                if (isinstance(fixed, _Fixed) and fixed.frame is not None
+                        and fixed.frame.shape == (H, W, 3)):
+                    tk = min(max(t, adjust.start), adjust.end - 1e-4)
+                    prepared = self._ahead_layer(adjust, fixed.frame, tk, H / max(1, project.height),
+                                                 source=base)
             if len(layers) == 1 and not self.export and not self._depth:
                 # Nothing remains to paint. No painter setup or output copy.
                 self._frame_readers = saved
@@ -1922,11 +1983,11 @@ class Renderer:
                             arr[:, :, :3] = apply_lumetri(rgb, c.lumetri, strength=opacity)
                         if has_fx:     # effects on an adjustment layer change everything below it
                             src = np.ascontiguousarray(arr)
-                            res = effects.apply_stack(src, c, tk, H / max(1, project.height))
-                            if opacity < 0.999:
-                                res = (src.astype(np.float32) * (1 - opacity) + res.astype(np.float32) * opacity
-                                       + 0.5).astype(np.uint8)
-                            arr[:, :, :3] = res[:, :, :3]
+                            # Reuse the worker buffer directly. Calling QImage.bits()
+                            # on that read-only image would detach the whole frame.
+                            res = (prepared._keep if prepared is not None else
+                                   effects.apply_stack(src, c, tk, H / max(1, project.height)))
+                            composite_adjustment(arr, res, opacity, opaque=prepared is not None)
                         p.begin(canvas)
                         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
                         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -2158,18 +2219,30 @@ class Renderer:
                     region = np.s_[max(0,y-pad):y+h+pad, max(0,x-pad):x+w+pad]
                     part = before[region]
                     filtered = effects.PROCESS[name](part, values, k)
-                    a = before.copy()
-                    a[region] = effects.blend_mask(part, filtered, alpha[region])
+                    # The worker owns its BGRA conversion. No decoded pixels
+                    # or earlier mask result are shared with another frame.
+                    effects.blend_mask(part, filtered, alpha[region], in_place=True)
                     continue
             a = effects.PROCESS[name](a, values, k)
             if alpha is False:  # animated final mask, evaluated at the presentation time
                 return before, a
             if alpha is not None:
-                a = effects.blend_mask(before, a, alpha)
+                a = effects.blend_mask(before, a, alpha, in_place=True)
         return a
 
-    def _ahead_layer(self, clip, frame, tk, k, prime_until=None):
-        stream = self.streams.get(clip.id)
+    def _direct_adjustment(self, project, layers, t):
+        # Only an unmodified full-frame blit can stand in for the composite.
+        # Actual array size and identity are checked again at consumption.
+        if len(layers) != 2 or layers[1][0].kind != "adjust":
+            return False
+        base, mods = layers[0]
+        adjust = layers[1][0]
+        return (base.interp == "sampling" and is_identity(base.lumetri)
+                and is_identity(adjust.lumetri) and bool(effects.active(adjust))
+                and self._plain_full(project, base, mods, t))
+
+    def _ahead_layer(self, clip, frame, tk, k, prime_until=None, source=None):
+        stream = self.streams.get((source or clip).id)
         if (stream is None or (prime_until is None and stream.last is not frame) or frame.ndim != 3 or frame.shape[2] != 3
                 or frame.nbytes > 960 * 540 * 3 or self._depth):
             return None
@@ -2178,9 +2251,11 @@ class Renderer:
                             for e in stack):
             return None
         h, w = frame.shape[:2]
-        animated = bool(clip.keyframes)
+        # Motion and Opacity animate the subsequent painter, not these pixels.
+        fx_keys = [attr for attr in clip.keyframes if attr.startswith("fx:")]
+        animated = bool(fx_keys)
         if animated and (not stack[-1].get("mask") or any(
-                not attr.startswith(f"fx:{stack[-1]['id']}:mask:") for attr in clip.keyframes)):
+                not attr.startswith(f"fx:{stack[-1]['id']}:mask:") for attr in fx_keys)):
             return None
 
         def matte(e):
@@ -2222,7 +2297,8 @@ class Renderer:
             pixels = self._filter_video(frame, steps, k)
         if animated:
             before, after = pixels
-            pixels = effects.blend_mask(before, after, mask_alpha(w, h, clip.fx_mask_at(stack[-1], tk)))
+            alpha = mask_alpha(w, h, clip.fx_mask_at(stack[-1], tk))
+            pixels = effects.blend_mask(before, after, alpha, in_place=True)
         image = QImage(pixels.data, pixels.shape[1], pixels.shape[0], pixels.strides[0],
                        QImage.Format.Format_ARGB32_Premultiplied)
         image._keep = pixels

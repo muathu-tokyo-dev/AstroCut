@@ -258,6 +258,8 @@ renderer.streams[layer.id] = stream
 frames = [rng.integers(0, 256, (180,320,3), dtype=np.uint8) for _ in range(8)]
 for i, frame in enumerate(frames):
     stream.frames.append((i,frame))
+layer.keyframes["pos_y"] = [[0., .4], [1., .6]]
+layer.keyframes["opacity"] = [[0., 1.], [1., .75]]
 mask = layer.effects[-1]["mask"] = dict(MASK_DEFAULT, shape="ellipse", feather=.04)
 try:
     for n in range(7):
@@ -302,4 +304,60 @@ for inner in (False, True):
     assert np.array_equal(actual, ref)
 print("PASS cropped mask feather and translucent tone mapping")
 
+# Cover every possible byte pair at every accelerated opacity, plus
+# fractional keyframes, dissimilar alpha and the original .999 cutoff.
+left, right = np.indices((256, 256), dtype=np.uint8)
+src = np.stack((left, right, left, right), axis=2)
+out = np.stack((right, left, right, left), axis=2)
+amounts = [i / 256 for i in range(257)] + [.01, .33, .47, .612345, .99899, .999]
+for amount in amounts + rng.random(128).tolist():
+    canvas = src.copy()
+    ref = ((src.astype(np.float32)*(1-amount) + out.astype(np.float32)*amount + .5).astype(np.uint8)
+           if amount < .999 else out)
+    render.composite_adjustment(canvas, out, amount)
+    assert np.array_equal(canvas[:, :, :3], ref[:, :, :3]), amount
+    assert np.array_equal(canvas[:, :, 3], src[:, :, 3])
+with patch.object(render, "_pair_lut", return_value=None):
+    canvas = src.copy()
+    ref = (src.astype(np.float32)*.4 + out.astype(np.float32)*.6 + .5).astype(np.uint8)
+    render.composite_adjustment(canvas, out, .6)
+    assert np.array_equal(canvas[:, :, :3], ref[:, :, :3])
+print("PASS exact adjustment opacity and alpha preservation")
+# Verify the actual adjustment render, the post-blit cache and its fallbacks.
+p = Project()
+p.width, p.height, p.fps = 320, 180, 60
+p.media[master] = fu.probe(master)
+p.media[master].width, p.media[master].height = 320, 180
+base = Clip("video", p.tracks_of("video")[-1].id, 0., 2., path=master, fit=True)
+adjust = Clip("adjust", p.tracks_of("video")[-2].id, 0., 2., opacity=.75)
+adjust.effects = [fx.new_effect(name, name) for name in ("gamma", "gaussian_blur")]
+adjust.effects[-1]["mask"] = dict(MASK_DEFAULT, x=.3, w=.4, h=.5, feather=.03)
+adjust.keyframes["opacity"] = [[0., .66], [1., .88]]
+p.clips = [base, adjust]
+renderer = render.Renderer()
+stream = StreamReader(master, 60., 320, 180, 320)
+renderer.streams[base.id] = stream
+for i, frame in enumerate(frames):
+    stream.frames.append((i, frame))
+try:
+    for n in range(6):
+        _, stream.last = stream.frames.popleft()
+        base.scale = 1.1 if n == 3 else 1.
+        if n == 2:
+            adjust.effects[-1]["mask"]["x"] = .6
+        if n == 4:
+            adjust.effects[0]["on"] = False
+        size = (160, 90) if n == 5 else (320, 180)
+        saved = stream.last.copy()
+        with patch.object(renderer, "_prefetch", return_value={base.id:render._Fixed(stream.last)}):
+            renderer.streaming = False
+            ref_image, ref_data = renderer._render_raster(p, n / 60, *size, False)
+            renderer.streaming = True
+            with patch.object(renderer, "_ahead_layer", wraps=renderer._ahead_layer) as ahead:
+                image, data = renderer._render_raster(p, n / 60, *size, False)
+                assert ahead.called == (n not in (3, 5)), n
+            assert np.array_equal(data, ref_data) and np.array_equal(stream.last, saved), n
+finally:
+    renderer.clear()
+print("PASS adjustment preview, transforms, resizing, bypass and immutable decoded frames")
 print("FAILS: 0")

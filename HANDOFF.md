@@ -8,7 +8,8 @@
 
 - G5-01 đạt bốn cặp startCheck. 270 clip 1080p60, CPU offscreen, PCM giả. Chuẩn bị stem ngắn trong lúc mở. Play khi đã chờ preview 263 → 11 ms trung vị. Play ngay sau mở 139–163 ms trong 8 ca, chưa tính 325–416 ms mở và bố trí UI. Cache ấm một lớp 16,8 ms, nhiều lớp 28,95 ms. 0 hụt 30 khung đầu, 181/181, REG_SAME, e2e 90 + AAC.
 - G5-02 đạt bốn cặp priorityP so với f2c152d. Tách các dải vẽ Timeline khỏi lúc trình bày Program, ưu tiên luồng gọi trong một nhịp trên Windows. Đủ 8.400 khung, p95 cao nhất 19,49 ms, đỉnh 28,13 ms, lệch PCM giả p95 tối đa 6,02 ms. 181/181 và e2e.
-- G5-03 D3D11VA dùng hai luồng lọc. Tắt GPU trả AVC về đường CPU khởi phát nhanh. gpuAB trên Iris Xe, 4.320 khung trùng CPU. 181/181. Tiếp G5-05.
+- G5-03 D3D11VA dùng hai luồng lọc. Tắt GPU trả AVC về đường CPU khởi phát nhanh. gpuAB trên Iris Xe, 4.320 khung trùng CPU. 181/181.
+- G5-05 9 tổ hợp, 18 đoạn, 4.320/4.320 khung. P95 tối đa 19,81 ms, lệch PCM giả p95 ≤10,67 ms. 181/181. Tiếp G5-04.
 
 ### Giai đoạn 4
 

@@ -11,6 +11,8 @@
 
 - StreamReader.start giới hạn -filter_threads 2 cho D3D11VA, giữ nguyên decoder, bilinear và BGR24. prefer_gpu_avc tôn trọng hw_enabled trước khi đọc tùy chọn riêng. Hardware Decoding tắt không xóa lựa chọn đã lưu.
 
+- Renderer._ahead_layer tái dùng bộ đệm BGRA riêng của worker. Motion và Opacity được áp dụng sau bộ lọc. _direct_adjustment chỉ chuẩn bị trước trên một lớp BGR đúng kích thước, không biến đổi, không Lumetri. Khớp danh tính frame khi dùng. composite_adjustment giữ alpha, tra cặp byte bằng LUT 16 bit nếu hỗ trợ ở kích thước preview. Có đường float32 theo hàng và quy tắc làm tròn cho bội số 1/256.
+
 ### Giai đoạn 4 · phát 60 Hz và xử lý hiệu ứng
 
 - `Renderer._resume_layers` chuyển độc quyền reader AVC đã dừng sang `StreamReader.adopt` nếu nguồn, slot, khung tiếp theo và tốc độ trùng. Chỉ 50–60 Hz đủ điều kiện, không áp dụng cho export. Producer có cờ hủy riêng. Khi đọc lỗi thì khởi động đường FFmpeg. `_TimelineCorner` vẽ nền đục để cập nhật timecode không kéo theo vẽ lại các track.

@@ -48,6 +48,8 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 
 **G5-03** p91 giả lập cờ GPU, lỗi và đổi đường CPU. Ngoài suite CPU, unz/work/stage5/gpu_final.py so edfeb30 với bản mới trên StreamReader, bốn cặp cho mỗi mẫu, 180 khung 960×540 mỗi lượt. Kiểm FFmpeg debug Format d3d11 chosen, CPU process time, SHA-256 BGR và bit HD. gpu_failure.py yêu cầu decoder không tồn tại rồi kiểm khung 60, 61, 120. REG_SAME.
 
+**G5-05** p176 kiểm 65.536 cặp tại 257 mức cùng 134 hệ số khác, đường không có LUT, alpha, đối chiếu render trực tiếp với hàng đợi khi đổi mask, Motion, bypass, kích thước. combo6 dùng 6 tổ hợp effect4 thêm Motion/Opacity, Adjustment Layer tĩnh và động, đảo thứ tự, 240 khung mỗi lượt. validatefx.py kiểm mã sau paint, kích thước 960×540, bit nguồn và lệch PCM. Giữ cả combo1–5 chưa đạt.
+
 **Giai đoạn 4** dùng lại 181 bài. p41, p91, p176 bổ sung kiểm PCM, chính sách decoder và raster hiệu ứng. Dữ liệu ngoài suite trong `unz/outputs/AstroCut-Stage4-Final-15.4` gồm bốn cặp AB BA AB BA trên dự án thử 270 clip, điểm đo sau paint, PCM mô phỏng và phiên dựng tối thiểu một giờ. Đọc riêng kết quả sáu tổ hợp FX và FFmpeg D3D11VA, không suy ra tốc độ màn hình thật.
 
 **Giai đoạn 3** bổ sung ca trong 181 bài. p41 kiểm đúng clip sau cut. n7 kiểm Q/W qua nhạc nền, khoảng trống, track khóa, khung đơn và Undo. p23b chờ đủ bốn ảnh và kiểm Escape. p25 kiểm thu hồi decoder qua tám cut, giữ lớp phủ. k3 kiểm Paste Attributes khi chọn từ hai phía A/V. p130 kiểm Full 100% và Fit trên HD. Chạy cùng t6 để bảo vệ kích thước giải mã nhỏ khi xuất. Bài dựng 15 phút, kiểm mã sau paint, so ảnh và PCM ngoài suite nằm trong gói chứng cứ Giai đoạn 3.
