@@ -54,7 +54,7 @@ def decode(source,rate,pitch=False):
     data=subprocess.check_output(cmd,creationflags=subprocess.CREATE_NO_WINDOW)
     return np.frombuffer(data,"<i2").reshape(-1,2)
 for player in (source,None):
-    for rate in (.5,1.,2.,-1.):
+    for rate in (.5,1.,2.,3.,4.,8.,-1.,-2.,-3.,-4.,-8.):
         y=decode(player,rate)
         assert abs(len(y)-len(t)/abs(rate))<100
         hz=np.abs(np.fft.rfft(y,axis=0)).argmax(axis=0)*sr/len(y)
@@ -64,7 +64,7 @@ for player in (source,None):
             error=np.max(abs(pulses/sr-((np.arange(3)+(.25 if rate>0 else .75)))))
             print("pulse error (frames)",error*30)
             assert error<=1/30
-    for rate in (2., 3., 4.):
+    for rate in (2., 3., 4., 8.):
         keep=decode(player,rate,True)
         assert abs(len(keep)-len(t)/rate) < sr*.04
         for ch,hz in enumerate((440,880)):

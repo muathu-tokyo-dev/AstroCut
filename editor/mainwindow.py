@@ -3128,7 +3128,7 @@ class MainWindow(QMainWindow):
         if self.renderer.streaming and cached is None:
             # Keep the previous presentation intact when a running decoder
             # missed the deadline. Never publish a mixed-time composite.
-            check_late = self.shuttle == 1. and 50 <= pr.clock.fps <= 60.1
+            check_late = self.shuttle >= 1. and 50 <= pr.clock.fps <= 60.1
             if any(event.get("pending") or (check_late and event.get("late"))
                    for event in self.renderer.stream_events):
                 self.program.dropped.missed()

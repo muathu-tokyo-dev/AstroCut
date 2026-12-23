@@ -351,6 +351,7 @@ def delayed(reader, time, wait):
     return None
 try:
     with patch.object(StreamReader,"frame_at",delayed):
+        stale_pixels = image_view(view.image)[:, :, :3].copy()
         previous=view.image.cacheKey()
         for rate in (1.,2.,3.,4.):
             w.shuttle=rate
@@ -359,11 +360,48 @@ try:
             assert w.program.dropped.count==count+1
             assert w.renderer.stream_events[0]["pending"]
             check(view.image.cacheKey()==previous, "pending frame holds image at "+str(rate))
+        # A decoder that already delivered a frame can return stale pixels
+        # instead of None when its queue misses the next presentation.
+        def stale(reader, time, wait):
+            reader.delivered = reader.missing = True
+            return stale_pixels
+
+        with patch.object(StreamReader, "frame_at", stale):
+            for rate in (2., 3., 4., 8.):
+                w.shuttle = rate
+                count = w.program.dropped.count
+                w.render_program()
+                assert w.program.dropped.count == count + 1
+                assert w.renderer.stream_events[0]["late"]
+                check(view.image.cacheKey() == previous, "late frame holds image at " + str(rate))
         s.set_playhead(2.)
         w.render_program()
         check(not image_view(view.image)[:,:,:3].any(), "intentional gap remains black")
 finally:
     w.stop()
+
+# Keep the full-rate stream on an odd sampling phase, but never reuse
+# a different stride or silently change the decoder's actual stride.
+clip = p.clips[0]
+media = p.media[clip.path]
+old_fps = media.fps
+try:
+    media.fps = 60.
+    renderer = w.renderer
+    renderer.shuttle_stride = 1
+    ready = renderer._stream(p, clip)
+    ready.delivered = True
+    ready.frames.extend((i, bytes([i])) for i in range(6))
+    ready.eof = True
+    renderer.shuttle_stride = 2
+    assert renderer._stream(p, clip) is ready and ready.stride == 1
+    assert [ready.frame_at(i / 60, 0) for i in (1, 3, 5)] == [bytes([i]) for i in (1, 3, 5)]
+    renderer.shuttle_stride = 3
+    assert renderer._stream(p, clip) is not ready
+    check(True, "1x to 2x consumes exact queued frames without reopening the decoder")
+finally:
+    media.fps = old_fps
+    w.renderer.stop_streams()
 
 # Reaching zero from a fractional reverse start must not loop forever.
 w.shuttle = -3.

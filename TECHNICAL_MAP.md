@@ -99,6 +99,8 @@
 
 ## 4. Hình: render, playback, hiệu ứng
 
+- Khi lên 2× ở 50–60 fps cùng nhịp, `Renderer._stream` có thể giữ reader 1× đã giao hình. Giữ nguyên stride thực của decoder để lấy đúng pha chẵn hoặc lẻ theo đích. Tiếp tục kiểm identity, kích thước và fps. `_render_program` giữ nguyên ảnh khi gặp late trong lúc tua tiến ở dải này. Không tăng hàng đợi.
+
 - **Giai đoạn 3.** `ClipMixer.follow` chỉ đổi clip cho từng dải khi track không đổi và không có thao tác đang giữ. `Session.ripple_trim` dùng biên gần nhất trên các track di chuyển, `clear_range` dùng chung bản đồ liên kết khi tách. `FourUp` giữ bốn `LatestSeek` độc lập, hủy khi đổi sequence hoặc rời Slip/Slide.
 - `Renderer.render` chỉ thu hồi reader xuất sau khi hoàn tất cả khung, kể cả nest và matte. Không dọn trong hàm đệ quy. `Renderer._decode_size` và `Target.width` dùng số nguyên để giới hạn chiều rộng, cặp (w, h) cho video lồng AVC tại Full 100%. Dùng cùng kích thước chẵn và bicubic như FFmpeg. PyAV có thể đệm dòng, cần bộ nhớ liên tục cho QImage. Giữ Fit và đường phát cũ.
 - **Stabilization 15.4**. Sửa thời lượng qua `transitions.bounded_duration`. Với nguồn HD lớn hơn sequence nhỏ, `Renderer._native_hd` giữ kích thước giải mã đến bộ ghép để khớp ảnh tĩnh trước nén. Khi phát, `_ahead_layer` chuẩn bị tối đa bốn ảnh cho chuỗi tĩnh được hỗ trợ. So khóa ảnh và thông số trước khi dùng lại.

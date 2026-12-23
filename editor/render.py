@@ -1444,7 +1444,13 @@ class Renderer:
         w, h = (m.width, m.height) if m else (1280, 720)
         size = playback.out_size(w, h, self.stream_w)
         s = self.streams.get(clip.id)
-        if s is not None and (s.stride != self.shuttle_stride or s.identity != playback.source_key(path) or (s.w, s.h) != size
+        # At 2x the running full-rate decoder already has both sampling
+        # phases. Consume alternate frames without restarting at a new GOP.
+        reuse_full = (s is not None and s.stride == 1 and self.shuttle_stride == 2
+                      and 50 <= project.clock.fps <= 60.1 and abs(s.fps - project.clock.fps) < .001
+                      and s.delivered and not s.failure and clip.speed == 1. and clip.remap == 1.)
+        if s is not None and ((s.stride != self.shuttle_stride and not reuse_full)
+                              or s.identity != playback.source_key(path) or (s.w, s.h) != size
                               or (m and m.fps and s.fps != m.fps)):
             s.close()
             s = None

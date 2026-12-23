@@ -156,7 +156,7 @@ longFinal chạy session5 nguyên bản với QTest.qWait, 79/86 lượt dài d�
 | | p62 | Graphic tree, di chuyển, nhân bản, khóa và ẩn lồng nhau, Program, lưu mở. |
 | | p63 | Alpha, Luma, Reverse, gradient, chữ động, khóa preview, reorder, xóa track, so raster trước encode kể cả nest. |
 | | p64 | Sửa chữ Việt, razor, ripple, copy, nest đổi, Review, Undo/Redo, Estimated và SRT In/Out. |
-| | p65 | 440/880 Hz stereo, 0,5×, 1×, 2×, lùi, giữ cao độ 2/3/4×, đoạn phút 14, scrub, đổi hướng và J/L lúc trộn. Sink giả trễ ban đầu 100 ms, 3 xung đúng frame, dừng và mất focus. |
+| | p65 | 440/880 Hz stereo, 0,5×, tiến/lùi 1/2/3/4/8×, giữ cao độ 2/3/4/8×, đoạn phút 14, scrub, đổi hướng và J/L lúc trộn. Sink giả trễ ban đầu 100 ms, 3 xung đúng frame, dừng và mất focus. |
 | | p66 | Đổi sáng, xoay nhẹ, che 8 frame, vật giống nhau. Sai số tâm tối đa 0 px, dừng sớm 0/1 trên mẫu che, 0 key sau mất dấu. Protect, Undo/Redo và hủy giữa hai hướng với Pen. Vẽ mask Invert trong Program, bám qua 20 khung, kiểm riêng Opacity, lưu/mở và dựng hai đường. |
 | | p67 | Ba snapshot, Pause, Duplicate, Skip, thứ tự, gián đoạn encode/QC, Review, MP4 và SRT cũ, lỗi nguồn/LUT, QC đổi file và JSON hỏng. |
 | | p68 | Ba camera và proxy relink, dọc burn/sidecar, 120 giây 20 nest, Render and Replace/Restore, queue gián đoạn, lỗi ghi và recovery. Xem out/p68/acceptance.json và ảnh cùng frame. |
@@ -175,7 +175,7 @@ longFinal chạy session5 nguyên bản với QTest.qWait, 79/86 lượt dài d�
 | | p81 | 12/12 cặp giảm MAE ít nhất 20%, trung bình 18,46 → 1,55. Mean/std cùng vùng 0,97 và tốt hơn ở 7 cặp. Kiểm clipping, Undo, Cancel, alpha, vùng phẳng, chữ ký preview và MP4. |
 | | p82 | PCM mono, stereo và 5.1 so FFmpeg loudnorm, tối đa 0,04 LU và 0,05 dBTP. True peak AAC thấp hơn PCM 1,10 dBTP trên mẫu. Xung từng kênh, đoạn ngắn, im lặng, submix, automation, hủy và chuyển sequence. |
 | | p83 | MP4 60 frame, audio 96.000 sample, SHA-256, mở lại, hủy, JSON không đường dẫn, thay SRT và tệp đồng kích thước, hỏng giữa MP4, cắt WAV, GIF đổi độ trễ, thay khi đo. |
-| | p141 | Kéo hai tay nắm, thân thanh và zoom fit 930,4 giây, kiểm pixel trong vùng chọn và click tab. Kiểm zoom theo playhead, đợi hình 1–4×, khoảng trống và 194 khung lùi qua nhiều cửa sổ. |
+| | p141 | Frame đến trễ ở 2/3/4/8×, giữ hàng đợi 1× khi lên 2× ở pha lẻ. Kéo hai tay nắm, thân thanh và zoom fit 930,4 giây, kiểm pixel trong vùng chọn và click tab. Kiểm zoom theo playhead, đợi hình 1–4×, khoảng trống và 194 khung lùi qua nhiều cửa sổ. |
 | | p143 | Kéo tab bốn hướng, đổi tỷ lệ, gộp, kéo cặp A/V từ cả khung chưa có focus, track khóa, Undo/Redo, lưu mở lại. |
 | | p150 | Chi phí chuẩn bị và chọn lớp khi có nhiều clip, điều kiện dùng lại decoder qua điểm cắt. |
 | | p151 | Tua ấm trực tiếp và khi thả chuột, lặp hoặc quay lại khung khác, xác nhận ảnh và reader. |
