@@ -2,6 +2,13 @@
 
 Đọc khi việc cần hiểu sâu một module. Luôn mở mã nguồn thật trước khi sửa; tài liệu này chỉ chỉ đường. Bối cảnh: [HANDOFF.md](HANDOFF.md). Test: [TEST_GUIDE.md](TEST_GUIDE.md).
 
+### Phản hồi sau G7
+
+- MicRecorder ưu tiên PCM. Nếu định dạng không phù hợp hoặc đầu vào không gửi mẫu, _WaveRecorder dùng QMediaCaptureSession và QMediaRecorder với WAV. Không chuyển qua tệp khác giữa take đã có mẫu. VoiceOver.stateChanged cập nhật ProgramView.recording. Lớp phủ chỉ có trên màn hình xem.
+- MainWindow._remember_tabs giữ ID đang chọn, thứ tự và tab đóng trong QSettings theo đường dẫn chuẩn hóa. Khi chuyển project, ghi trước Session.reset và áp lại sau khi reset. Không đổi định dạng project cho trạng thái tab.
+- TimelineCanvas.displayed_tracks chỉ lọc hiển thị. Không đặt cờ hidden khi bấm CC. TrackZoom dùng chiều cao từng nhóm và thanh cuộn chung. Tay nắm dưới neo ở 40% nếu playhead khác 0 và còn chỗ. Nhấp đúp trên nút track phải xử lý lần bấm thứ hai.
+- MainWindow._text_track tìm track trống đủ thời lượng. Chữ mới có syn_ref đến Graphic lưu trong synthetics. Bản gốc cập nhật mẫu chữ qua Effect Controls. Kéo lại từ Project lấy bản sao độc lập. Vector Motion dùng transform clip có sẵn. Bảng Graphics vẫn cung cấp các điều khiển lớp nâng cao.
+
 ### Giai đoạn 7 · 1080p60 và Timeline
 
 - MainWindow._paced_shuttle hẹn theo nhịp nguồn ở 50–60,1 fps và dùng FrameAlarm nếu có. Căn bước khung từ thời điểm khởi phát, kể cả cắt lệch bước. _Backfill giữ pha theo cửa sổ, quy đổi chỉ số tương đối trước khi gọi FIFO C++. Renderer._prime_reverse chỉ chuẩn bị tối đa một cửa sổ bổ sung cho đoạn AVC trước, dùng chung ngân sách. Dừng phát phải giải phóng cả hai.

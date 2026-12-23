@@ -2,6 +2,10 @@
 
 Đọc khi chạy test, gỡ lỗi, hoặc sửa một chức năng (để biết test nào phủ nó). Bối cảnh chung: [HANDOFF.md](HANDOFF.md). Chi tiết code: [TECHNICAL_MAP.md](TECHNICAL_MAP.md).
 
+### Kiểm VO và giao diện sau G7
+
+Chạy h4_test k6_test q4_test n3_test p143_test qua runner. Cấp nguồn giả cho VO, thử đầu vào lỗi và giữ chặn thiết bị thật. p143 kiểm nút khóa qua chuỗi press và double-click, hai cặp tay nắm dọc, neo 40%, hộp nhập, chữ ở V2 và V3, lưu và mở lại tab. Ảnh text.png và workspace.png ở out/p143, recording.png ở out.
+
 ### Kiểm Giai đoạn 7
 
 Dùng runner bên dưới, từng nhóm một. q4 cấp mẫu giả và giải mã lại WAV, không mở mic. p65 kiểm Mix 5.1 và đầu ra 44,1 kHz. p130 kiểm pha bước lùi, p141 kiểm mốc dừng. p150 kiểm cấp khung trong Nest. m2 và p141 kiểm giới hạn zoom. o2 đặt thêm clip ở phút 10 để kiểm tay nắm trên clip 8,8 px. p143 kéo tab, kiểm hover và đóng tab. t1 kiểm độ rõ khối chuyển cảnh. p154 so vẽ sóng âm toàn vùng và vùng hẹp.
