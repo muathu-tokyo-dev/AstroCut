@@ -2,6 +2,10 @@
 
 Đây là trạng thái chính thức thay cho PROJECT_STATUS. Đọc [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) và [ma trận hiện hành](docs/feature-matrix.md) trước khi đề xuất. Kiểm Git trước khi tin tài liệu. Mở [TECHNICAL_MAP.md](TECHNICAL_MAP.md) theo module và [TEST_GUIDE.md](TEST_GUIDE.md) khi test. Theo skill astrocut-workflow và RTK, giữ log và mã thoát. Một phần hoàn tất → commit đúng tác giả → push → báo cáo.
 
+## R5 · Effect Controls
+
+Khi có đồ thị mở, trang cuộn giữ đủ chiều cao cho phần điều khiển, kể cả khi có audio liên kết. K5 đạt 54 bố cục, 162 cặp kéo và nhập số ở 100/125/150%. WF-05 khớp 53 khung trước nén khi so hai bản AstroCut cùng font. Qt offscreen tự chọn Arial Bold cho tên Arial Black, đã đối chiếu riêng với style Black trong bộ thử.
+
 ## R4 · Program
 
 Chuyển L từ 1× lên 2× tận dụng hàng đợi đủ nhịp khi nguồn và sequence cùng tốc độ 50–60 fps. Tránh công bố hình đến muộn khi tua tiến. Bốn cặp LLKJJK offscreen, master 1080p60 ở +2× từ 7/258 hình sai xuống 0/340. p142 dài đạt 2400/2400. Một số lượt tua ngược chậm hơn, đỉnh bộ nhớ cả phiên đo tăng từ 682 lên 758 MiB khi chuyển sang J. Không suy ra độ trễ màn hình hay loa thật. R5–R6 chưa triển khai.

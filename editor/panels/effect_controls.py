@@ -1600,7 +1600,12 @@ class EffectControls(QWidget):
     def eventFilter(self, obj, e):
         if obj is getattr(self, "_page", None) and e.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Show, QEvent.Type.Resize):
             # The splitter can otherwise compress expanded curves across adjacent controls.
-            self.body.setMinimumHeight(obj.minimumSizeHint().height() + 8)
+            height = obj.minimumSizeHint().height()
+            if self.axes:
+                # Linked audio can lower the page minimum below the combined
+                # section hints. Scroll the page instead of squeezing a graph.
+                height = max(height, obj.sizeHint().height())
+            self.body.setMinimumHeight(height + 8)
         if e.type() in (QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide):
             self.lanes.update()
         return False

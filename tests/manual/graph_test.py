@@ -132,6 +132,32 @@ s.commit()
 pump()
 check(L._vel_scale("scale") > 55 and graph().width() > 0, "negative speed peak between close keys in narrow panel")
 check(not ec.grab().isNull(), "paint Hold discontinuity at narrow width")
+# A linked A/V selection adds audio sections and can compress the graph
+# over the editable field even when the graph alone fits in the viewport.
+from editor import ffmpeg_utils as fu
+src = os.path.join(scratch, "sample.mp4")
+p = Project()
+p.media[src] = fu.probe(src)
+video = Clip("video", p.tracks_of("video")[-1].id, 0., 5., path=src, link_id="av")
+video.keyframes["pos_x"] = [[0., .5, "linear"], [2., .625, "linear"], [4., .5, "linear"]]
+p.clips.extend([video, Clip("audio", p.tracks_of("audio")[0].id, 0., 5., path=src, link_id="av")])
+ec.toggle_graph("scale")
+s.reset(p, None)
+s.select([video.id])
+s.structure()
+s.set_playhead(2.)
+ec.toggle_graph("pos_x")
+for height, delta in ((356, 0), (449, 64), (556, -80)):
+    ec.resize(798, height)
+    axis = ec.axes["pos_x"]
+    L.resize_graph("pos_x", 0, (axis.value_h, axis.velocity_h), delta)
+    QTest.qWait(40)
+    spin = ec.rows["pos_x"][0]
+    check(axis.mapTo(ec, QPoint()).y() >= spin.mapTo(ec, QPoint()).y() + spin.height(),
+          "graph clears Position X at height " + str(height))
+    for fraction in (.2, .5, .8):
+        pt = spin.mapTo(ec, QPoint(spin.width() // 2, int(spin.height() * fraction)))
+        check(ec.childAt(pt) is spin.lineEdit(), "Position X receives the click at " + str(fraction))
 ec.close()
 s.dirty = False
 w.close()

@@ -270,6 +270,8 @@
 
 ## 9. Bẫy đã gặp
 
+- Khi Effect Controls có audio liên kết, minimumSizeHint của trang có thể thấp hơn tổng chiều cao các section. Chỉ tăng minimum của hàng không ngăn Qt ép GraphScale lên ScrubSpin. `EffectControls.eventFilter` dùng thêm sizeHint khi trục mở để phần dư cuộn trong panel.
+
 - Export Settings dùng `_sync_match` để cập nhật control khóa từ `_size` và `_fps`. Giữ riêng giá trị người dùng hoặc preset nhập, chặn phản hồi khi đồng bộ. Preset có Match vẫn lưu null để đi theo sequence khi mở lại.
 
 **Qt / PyQt**
