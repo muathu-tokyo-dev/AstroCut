@@ -198,26 +198,28 @@ class TransitionEditor:
             hot = active or self.hover == key
             p.save()
             p.setClipRect(r, Qt.ClipOperation.IntersectClip)
-            p.fillRect(r, QColor("#b1a67b" if active else "#796e49" if hot else "#59543f"))
+            # Keep the edit legible over thumbnails even at the three-pixel minimum.
+            p.fillRect(r, QColor("#ffb640" if active else "#ffe6a3" if hot else "#f5cf79"))
             if side == "in" and self.cv.pr.transition_short(c):
                 p.setPen(QPen(QColor(236, 85, 69, 185), 2))
                 x = max(r.left(), HEADER_W - r.height())
                 while x < min(self.cv.width(), r.right()):
                     p.drawLine(QPointF(x, r.bottom()), QPointF(x + r.height(), r.top()))
                     x += 7
-            p.setPen(QPen(QColor(20, 20, 20, 140), 1))
+            p.setPen(QPen(QColor(51, 33, 8, 55 if r.width() > 28 else 110), 1))
             p.drawLine(r.bottomLeft() if side == "in" else r.topLeft(), r.topRight() if side == "in" else r.bottomRight())
             if r.width() > 28:
                 f = p.font()
                 f.setPixelSize(11)
                 p.setFont(f)
-                p.setPen(QColor("#111111" if active else "#ffffff"))
+                p.setPen(QColor("#241803"))
                 name = p.fontMetrics().elidedText(self.title(c, side), Qt.TextElideMode.ElideRight, int(r.width()-10))
                 p.drawText(r.adjusted(5, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter, name)
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(QColor("#ffffff" if hot else "#28251c"), 1))
-            p.drawRect(r.adjusted(0, 0, -1, -1))
-            if hot:
+            if r.width() >= 6:
+                p.drawRect(r.adjusted(0, 0, -1, -1))
+            if hot and r.width() >= 9:
                 for x in (r.left(), r.right()-3):
                     p.fillRect(QRectF(x, r.top(), 3, r.height()), QColor("#fafafa"))
             p.restore()

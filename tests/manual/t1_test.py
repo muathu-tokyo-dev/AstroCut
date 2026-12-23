@@ -398,7 +398,15 @@ def gesture(cid, edge, dx, release=True):
 
 check(visible_span(pr(), vA)[1] == 3.5 and visible_span(pr(), vB)[0] == 2.5,
       "old projects centre dissolves")
-r = block(b_id)
+for scale in (3., 90.):
+    cv.pps = scale
+    cv.update()
+    r = block(b_id)
+    shot = cv.grab(r.toAlignedRect()).toImage()
+    pixels = [shot.pixelColor(x, y) for x in range(shot.width()) for y in range(shot.height())]
+    check(sum(px.red() > 220 and px.green() > 175 and px.blue() < 170 for px in pixels)
+          > len(pixels) * .30, f"bright transition across the cut at {scale} pps")
+cv.grab(r.toAlignedRect().adjusted(-120, -24, 120, 42)).save(os.path.join(out, "transition.png"))
 click(cv, r.left()+10, r.center().y())
 check(ed.current() is vB and not s.selected and w.effect_controls.head.text() == "Cross Dissolve",
       "click outgoing half selects incoming transition, not clips")
