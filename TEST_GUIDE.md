@@ -220,7 +220,7 @@ longFinal chạy session5 nguyên bản với QTest.qWait, 79/86 lượt dài d�
 | | p27 | Clip Marker, Synchronize, Merge Clips, Modify, Make Offline |
 | | p26 | Project Panel, tab bin, Find, Search Bin, Label, Copy/Paste, Automate To Sequence và Remove Unused |
 | | p25 | Preview cache, Enter, Render In to Out, hủy, xóa, Undo, nest, LUT, chuyển cảnh, so sánh pixel và tốc độ |
-| | p24 | Timecode DF/NDF, phút 1/10 và giờ 1, Start Time, Timeline/Program, Source và timecode MP4 |
+| | p24 | Timecode DF/NDF, phút 1/10 và giờ 1, Start Time, Timeline/Program, Source và timecode MP4, XMP giới hạn, xung đột, ưu tiên tag, Link Media |
 | | p23b | Loop quanh cut, J/K/L, Esc, Slip/Slide bốn khung, linked A/V và lịch sử |
 | | g2 | Giải mã H.264/AAC tại ba mốc sát biên 60 fps, kiểm số hình, PTS và thời lượng audio. Xuất: MP4 có tiếng, MP4/ProRes chỉ hình (không có luồng audio, không mix, vẫn ghi .srt), GIF, MP3/WAV chỉ tiếng (ffprobe), hủy giữa chừng (Cancelled, không còn file dở, xuất lại được); hộp Export Audio trong dialog (tóm tắt, settings, tắt với WAV/MP3/GIF); dòng lệnh `encode_command` |
 | | f1 | Transition video: mọi loại A ở 0 % / B ở 100 %, loại cũ ở mặc định giữ hình cũ, Film Dissolve (tuyến tính, 25/50 %), Iris Round/Box (tâm, Reverse, viền), Band Wipe (ngang/dọc), Slide vs Push (4 hướng), Split (dọc/ngang), Edge Softness, Border, transition ở cuối clip, adapter params, lưu/mở, preview = export, so pixel matte theo dải, tốc độ 1080p; EC: menu loại + hàng tham số, 1 undo |

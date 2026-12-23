@@ -2,6 +2,10 @@
 
 Đây là trạng thái chính thức thay cho PROJECT_STATUS. Đọc [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) và [ma trận hiện hành](docs/feature-matrix.md) trước khi đề xuất. Kiểm Git trước khi tin tài liệu. Mở [TECHNICAL_MAP.md](TECHNICAL_MAP.md) theo module và [TEST_GUIDE.md](TEST_GUIDE.md) khi test. Theo skill astrocut-workflow và RTK, giữ log và mã thoát. Một phần hoàn tất → commit đúng tác giả → push → báo cáo.
 
+## R6 · Source Monitor
+
+Nếu MP4 không có tag timecode, Source có thể dùng XMP startTimecode hợp lệ khi import. Không tự quét lại project cũ. Link Media cập nhật tag khi đổi giữa nguồn XMP và nguồn có tag. FX-001 hiện 16:20:22:08, bước 5 tới 16:20:22:13 và lùi lại, cùng raster và Program vẫn từ 0. p24 kiểm giới hạn đọc, DF/NDF, tag ưu tiên và relink. Hồi quy R5–R6 đạt 181/181.
+
 ## R5 · Effect Controls
 
 Khi có đồ thị mở, trang cuộn giữ đủ chiều cao cho phần điều khiển, kể cả khi có audio liên kết. K5 đạt 54 bố cục, 162 cặp kéo và nhập số ở 100/125/150%. WF-05 khớp 53 khung trước nén khi so hai bản AstroCut cùng font. Qt offscreen tự chọn Arial Bold cho tên Arial Black, đã đối chiếu riêng với style Black trong bộ thử.

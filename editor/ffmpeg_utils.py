@@ -168,6 +168,11 @@ def probe(path: str) -> MediaInfo:
         info.width, info.height = int(v.get("width", 0)), int(v.get("height", 0))
         average, nominal = _rate(v.get("avg_frame_rate")), _rate(v.get("r_frame_rate"))
         info.fps = average or nominal or 30.0
+        if not info.timecode and (average or nominal) and Path(path).suffix.lower() == ".mp4":
+            from .mp4_xmp import mp4_start_timecode
+            label = mp4_start_timecode(path, info.fps)
+            if label:
+                info.video_format["xmp_start_timecode"] = label
         if average and nominal and abs(average-nominal) > .001:
             # A mismatch is a warning for frame-indexed playback, not proof of CFR otherwise.
             info.video_format["rate_mismatch"] = True

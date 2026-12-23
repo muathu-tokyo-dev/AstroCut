@@ -93,9 +93,13 @@ class FrameClock:
         return (n - self.start) / self.fps
 
 
-def source_clock(media, mode=None):
+def source_clock(media, mode=None, *, use_xmp=False):
     rate = (media.fps if media else 0) or 30
     tag = getattr(media, "timecode", "")
+    if use_xmp and not tag and media:
+        label = media.video_format.get("xmp_start_timecode")
+        if isinstance(label, str):
+            tag = label
     native = DF if ";" in tag and DF in formats(rate) else NDF
     try:
         start = FrameClock(rate, native).parse_label(tag) if tag else 0

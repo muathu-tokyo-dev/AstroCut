@@ -627,7 +627,7 @@ class SourceMonitor(QWidget):
         self._show_time()
 
     def _show_time(self):
-        clock = source_clock(self.media, self.source_mode)
+        clock = source_clock(self.media, self.source_mode, use_xmp=True)
         fps = clock.fps
         self.tc.display(clock, self.t)
         self.dur.setText(clock.show(range_duration(self._dur(), self.in_pt, self.out_pt), duration=True))

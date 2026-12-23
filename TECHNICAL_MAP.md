@@ -270,6 +270,8 @@
 
 ## 9. Bẫy đã gặp
 
+- `mp4_xmp.mp4_start_timecode` chỉ đọc metadata MP4 (UUID XMP hoặc XMP_ trong moov/udta), tối đa 256 box và 256 KiB dữ liệu XMP. `probe` giữ mốc dự phòng trong video_format nếu thiếu tag. Chỉ Source Monitor bật `source_clock(..., use_xmp=True)`. Không gán XMP vào timecode dùng chung với EDL, đồng bộ và xuất. Không quét lại khi load project.
+
 - Khi Effect Controls có audio liên kết, minimumSizeHint của trang có thể thấp hơn tổng chiều cao các section. Chỉ tăng minimum của hàng không ngăn Qt ép GraphScale lên ScrubSpin. `EffectControls.eventFilter` dùng thêm sizeHint khi trục mở để phần dư cuộn trong panel.
 
 - Export Settings dùng `_sync_match` để cập nhật control khóa từ `_size` và `_fps`. Giữ riêng giá trị người dùng hoặc preset nhập, chặn phản hồi khi đồng bộ. Preset có Match vẫn lưu null để đi theo sequence khi mở lại.

@@ -130,4 +130,53 @@ w.grab().save(str(out / "monitors24.png"))
 s.dirty = False
 w.close()
 print("OK export range, exact frame count and source timecode")
+
+# MP4 XMP is a Source Monitor fallback, not a new timeline or export origin.
+from editor.mp4_xmp import mp4_start_timecode
+
+def box(kind, payload):
+    return (len(payload) + 8).to_bytes(4, "big") + kind + payload
+
+def packet(fmt, label):
+    data = (f'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+            f'xmlns:dm="http://ns.adobe.com/xmp/1.0/DynamicMedia/"><rdf:Description>'
+            f'<dm:startTimecode rdf:parseType="Resource"><dm:timeFormat>{fmt}</dm:timeFormat>'
+            f'<dm:timeValue>{label}</dm:timeValue></dm:startTimecode></rdf:Description></rdf:RDF>')
+    return box(b"uuid", bytes.fromhex("be7acfcb97a942e89c71999491e3afac") + data.encode())
+
+xmp = out / "xmp.mp4"
+def read(data, fps=23.976):
+    xmp.write_bytes(data)
+    return mp4_start_timecode(xmp, fps)
+
+tc = "16:20:22:08"
+one = packet("23976Timecode", tc)
+zero = packet("23976Timecode", "00:00:00:00")
+assert read(one + one) == tc and read(zero) == "00:00:00:00"
+assert not read(one + zero) and not read(one, 24)
+assert not read(one[:-1]) and not read(box(b"mdat", one))
+assert not read(packet("23976Timecode", "16:20:22:24"))
+assert not read(packet("2997DropTimecode", "00:01:00;01"), 29.97)
+assert read(packet("2997DropTimecode", "00:01:00;02"), 29.97) == "00:01:00;02"
+assert read(packet("5994DropTimecode", "00:01:00;04"), 59.94) == "00:01:00;04"
+assert read(packet("5994NonDropTimecode", "00:01:00:00"), 59.94) == "00:01:00:00"
+assert not read(box(b"uuid", one[8:24] + b"<!DOCTYPE x>" + one[24:]))
+assert not read(box(b"uuid", one[8:] + b" " * (256 * 1024)))
+assert not read(box(b"free", b"") * 256 + one)
+# Probe actual media with and without a native tag.
+xmp.write_bytes(Path(path).read_bytes() + packet("2997DropTimecode", "02:00:00;00"))
+tagged = fu.probe(str(xmp))
+assert tagged.timecode == media.timecode and "xmp_start_timecode" not in tagged.video_format
+xmp.write_bytes((Path(scratch) / "sample.mp4").read_bytes() + packet("30Timecode", tc))
+plain = fu.probe(str(xmp))
+assert not plain.timecode and source_clock(plain).start == 0
+assert source_clock(plain, use_xmp=True).show(5 / 30) == "16:20:22:13"
+from editor.session import Session
+links = Session()
+links.project.media[plain.path] = plain
+for new, expected in ((path, media.timecode), (str(xmp), tc)):
+    assert links.relink(next(iter(links.project.media)), new)
+    current = next(iter(links.project.media.values()))
+    assert source_clock(current, use_xmp=True).show(0) == expected
+print("OK bounded MP4 XMP, tag priority, relink, conflicts, invalid labels and DF")
 print("FAILS: 0")

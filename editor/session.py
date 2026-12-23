@@ -271,6 +271,10 @@ class Session(QObject):
                 m.path = new
                 m.offline = False
                 if info is not None:
+                    # A stale native tag would mask the newly linked XMP
+                    # label, or leave it without the replacement file's tag.
+                    if "xmp_start_timecode" in m.video_format or "xmp_start_timecode" in info.video_format:
+                        m.timecode = info.timecode
                     for k in ("duration", "width", "height", "fps", "has_audio", "audio_streams", "video_format"):
                         setattr(m, k, getattr(info, k))
                 if m.proxy and not os.path.isfile(m.proxy):
