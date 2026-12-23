@@ -2,6 +2,10 @@
 
 Đây là trạng thái chính thức thay cho PROJECT_STATUS. Đọc [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) và [ma trận hiện hành](docs/feature-matrix.md) trước khi đề xuất. Kiểm Git trước khi tin tài liệu. Mở [TECHNICAL_MAP.md](TECHNICAL_MAP.md) theo module và [TEST_GUIDE.md](TEST_GUIDE.md) khi test. Theo skill astrocut-workflow và RTK, giữ log và mã thoát. Một phần hoàn tất → commit đúng tác giả → push → báo cáo.
 
+## R2 · Export
+
+MP4 H.264 có mix hữu hạn giữ đủ hình trong [In, Out) khi AAC kết thúc giữa frame. G2 kiểm lại bằng decode. CPU và QSV đều đủ 1017 hình ở 16,944783 s và 177 hình ở 1080p60 trong 2,944783 s. Giữ cách dừng cũ cho Optical Flow đổi tốc độ khung hình và codec khác.
+
 ## R1 · Timeline · nền 97e0889
 
 Razor và Add Edit tôn trọng khóa từng track sau khi mở rộng liên kết. Chỉ chọn clip khóa thì không tạo Undo. 64 ca tại 60 và 24000/1001, gồm lưu và mở lại, từ 16 lỗi xuống 0. Hồi quy trong o3.

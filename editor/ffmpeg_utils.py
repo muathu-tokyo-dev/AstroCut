@@ -853,7 +853,9 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
 
     # a silent bed sets the length: apad after amix can stall ffmpeg when one source feeds several
     # branches (split / delay), so the mix is never padded afterwards
-    tail = f"atrim=start={_n(start)}:end={_n(end)},asetpts=PTS-STARTPTS"
+    # The four-decimal filter formatter can shift either range edge by two samples.
+    first, last = round(start * SR), round(end * SR)
+    tail = f"atrim=start_sample={first}:end_sample={last},asetpts=PTS-STARTPTS"
     mk = getattr(project, "mix_keys", None)
     if mk:      # Mix row volume keyframes (dB, sequence time: before the trim), linear in dB like LiveMix
         e = _keyframe_expr(mk, 1.0)
@@ -868,9 +870,9 @@ def _audio_mix(project, out_wav, work_dir, start, end, loudnorm, monitor_solo, m
     if loudnorm is not None:
         tail += f",loudnorm=I={_n(loudnorm)}:TP=-1.5:LRA=11,aresample=48000"
     if g.movie:
-        g.filters.append(f"{g.silence(seconds=end)}anull[bed]")
+        g.filters.append(f"{g.silence(n_samples=last)}anull[bed]")
     else:
-        idx = g.add("__silence", ["-f", "lavfi", "-t", _n(end), "-i", "anullsrc=r=48000:cl=stereo"])
+        idx = g.add("__silence", ["-f", "lavfi", "-t", f"{last / SR:.9f}", "-i", "anullsrc=r=48000:cl=stereo"])
         g.filters.append(f"[{idx}:a]{AFMT}[bed]")
     _mix(g, finals + ["[bed]"], "mixed")
     g.filters.append(f"[mixed]{tail}[aout]")
@@ -1089,5 +1091,8 @@ def encode_command(fmt: str, W: int, H: int, fps: float, out: str, wav: str, crf
     if hevc:
         v += ["-tag:v", "hvc1"]
     a = ["-c:a", "aac", "-b:a", f"{int(abitrate)}k", "-ar", str(int(arate)), *ac] if wav else ["-an"]
+    # A range-trimmed mix can end inside the final scheduled frame. Let both
+    # finite inputs reach EOF, otherwise -shortest may drop that picture.
+    bounded = fmt == "mp4_h264" and o.get("bounded_mix")
     return (base + filt + v + ["-pix_fmt", "yuv420p", *a, *meta, "-movflags", "+faststart"]
-            + (["-shortest"] if wav else []) + [out])
+            + (["-shortest"] if wav and not bounded else []) + [out])

@@ -89,6 +89,27 @@ kinds, dur = streams(os.path.join(work, "av.mp4"))
 check(ok and kinds == ["audio", "video"] and abs(dur - 2.0) < 0.15, f"MP4 video + audio ({kinds}, {dur:.2f} s)")
 check(any(m.startswith("Mixing audio") for m in prog), "the audio is mixed")
 
+# A bounded mix can end partway through the last scheduled frame. Decode the
+# file rather than relying on the input count or the container's duration.
+for name, end, expected in (("partial", 1.944783, 117), ("whole", 1.95, 117),
+                            ("next", 1.95025, 118)):
+    path = os.path.join(work, name + ".mp4")
+    (ok, msg), _ = export(settings("mp4_h264", name + ".mp4", fps=60., range=(0., end)))
+    check(ok, f"{name} export: {msg}")
+    if ok:
+        result = fu.run([fu.FFPROBE, "-v", "error", "-show_frames", "-show_entries",
+                         "frame=media_type,pts:stream=codec_type,time_base,duration_ts",
+                         "-of", "json", path], check=True)
+        data = json.loads(result.stdout)
+        streams_by_type = {x["codec_type"]: x for x in data["streams"]}
+        pts = [x["pts"] for x in data["frames"] if x["media_type"] == "video"]
+        num, den = map(int, streams_by_type["video"]["time_base"].split("/"))
+        check(len(pts) == expected and all(t * num * 60 == i * den for i, t in enumerate(pts)),
+              f"{name}: {len(pts)} frames with continuous PTS, expected {expected}")
+        audio = streams_by_type["audio"]
+        check(audio["time_base"] == "1/48000" and abs(audio["duration_ts"] - round(end * 48000)) <= 1,
+              f"{name}: bounded AAC duration {audio['duration_ts']} samples")
+
 # --- video only
 (ok, msg), prog = export(settings("mp4_h264", "v.mp4", audio=False, srt=True))
 kinds, dur = streams(os.path.join(work, "v.mp4"))

@@ -290,6 +290,8 @@ class ExportJob(QThread):
         log = os.path.join(work, "pass")
         pix = "bgra" if tags else fu.input_pix_fmt(fmt)
         opts["input_pixels"] = pix
+        if wav and not optical:
+            opts["bounded_mix"] = True
         for k, p in enumerate(passes):
             o = dict(opts, **({"pass": (p, log)} if p else {}))
             cmd = fu.encode_command(fmt, W, H, in_fps, tmp, wav, crf=st.get("crf", 19), preset=st.get("preset", "medium"),
