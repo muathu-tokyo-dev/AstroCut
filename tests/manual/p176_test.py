@@ -400,6 +400,34 @@ from editor import native_core as core
 
 if core._lib is not None:
     rng = np.random.default_rng(176)
+    for shape in ("ellipse", "rectangle"):
+        for x in (.07, .5, .93):
+            for inv in (False, True):
+                m = dict(MASK_DEFAULT, shape=shape, x=x, y=.41, opacity=.73,
+                         invert=inv, feather=.087, expansion=.032)
+                render._mask_cache.clear()
+                with patch.object(core, "_lib", None):
+                    expected = render.mask_alpha(961, 541, m)
+                render._mask_cache.clear()
+                actual = render.mask_alpha(961, 541, m)
+                assert np.array_equal(actual, expected)
+    print("PASS animated native mask coverage")
+
+    # Uneven raster and soft border over premultiplied and opaque footage.
+    for solid in (True, False):
+        base, src = [rng.integers(0, 256, (181, 321, 4), np.uint8) for _ in range(2)]
+        if solid:
+            src[..., 3] = 255
+        for edge in (0., 7.5):
+            mods = render.Mods()
+            mods.matte = render._sdf_matte(render._wipe_sdf("top", .43),
+                {"border_width": edge, "border_color": "#05baf1", "softness": 28.})
+            expected, actual = base.copy(), base.copy()
+            with patch.object(core, "_lib", None):
+                render.composite_offscreen(expected, src, mods, 321, 181, 1.)
+            render.composite_offscreen(actual, src, mods, 321, 181, 1.)
+            assert np.array_equal(expected, actual)
+    print("PASS native premultiplied transition and soft edges")
     a, b = [rng.integers(0, 256, (121, 191, 4), np.uint8) for i in range(2)]
     mask = rng.integers(0, 256, a.shape[:2], np.uint8)
     mask[:7] = mask[:, :5] = 0

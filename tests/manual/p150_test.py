@@ -81,5 +81,24 @@ with patch.object(StreamReader, "start", start), patch.object(StreamReader, "clo
         if not profile:
             assert same == (scenario == "continuous"), (scenario, same)
         r.stop_streams()
+# During a high-rate edit, a new eligible clip should not spawn a
+# synchronous FFmpeg process on the UI thread. Other routes stay intact.
+p.clips = [Clip("video", tr.id, 1., 1., path=src, in_point=2.)]
+p.media[src].fps = 60
+for eligible, gpu, speed in [(True, False, 1.), (False, False, 1.), (True, True, 1.), (True, False, 2.)]:
+    r.streaming = True
+    with (patch("editor.render.avc_seek.eligible", return_value=eligible),
+          patch("editor.playback.prefer_gpu_avc", return_value=gpu),
+          patch.object(StreamReader, "start_avc") as queued,
+          patch.object(StreamReader, "start") as launch):
+        r.preroll(p, .1, speed=speed)
+        if eligible and not gpu and speed == 1.:
+            queued.assert_called_once_with(120)
+            launch.assert_not_called()
+        else:
+            launch.assert_called_once_with(2.)
+            queued.assert_not_called()
+        r.stop_streams()
+print("PASS checked AVC preroll and FFmpeg fallback")
 (out/"timings.json").write_text(json.dumps(report, indent=2))
 print("FAILS: 0")

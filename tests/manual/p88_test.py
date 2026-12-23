@@ -28,6 +28,24 @@ r.streaming, r.stream_w = True, 320
 r.stream_wait = .002
 
 
+from editor import native_core as core
+
+if core.playback is not None:
+    from collections import deque
+    for stride in (1, 2, 3, 4):
+        for rate in (23.976, 29.97, 50., 59.94, 60.):
+            frames = deque((j*stride, object()) for j in range(6))
+            original = tuple(frames)
+            for target in (-1, 20):
+                assert core.playback.take(frames, frames.popleft, 20+target*stride/rate,
+                                          20., rate, stride, -1) is None
+                assert tuple(frames) == original
+            hit = core.playback.take(frames, frames.popleft, 20+(3*stride+.9)/rate,
+                                     20., rate, stride, -1)
+            assert hit is original[3] and tuple(frames) == original[4:]
+    print("PASS native queued picture selection across rates and strides")
+
+
 class Dummy:
     def kill(self):
         pass

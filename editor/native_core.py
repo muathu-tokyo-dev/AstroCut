@@ -9,6 +9,8 @@ import numpy as np
 _PTR, _INT = c.c_void_p, c.c_int
 _PATH = Path(__file__).with_name("astro_core.dll")
 _SIGNATURES = {
+    "ac_transition": (_INT, [_PTR]*5 + [_INT]),
+    "ac_shape": (_INT, [_PTR]*3 + [_INT]*2 + [c.c_float]*3 + [_INT]),
     "ac_adjust": (_INT, [_PTR, _PTR, _INT, c.c_float, c.c_float, _INT]),
     "ac_mask": (_INT, [_PTR]*3 + [_INT]*6),
     "ac_film": (_INT, [_PTR]*3 + [_INT]),
@@ -141,3 +143,36 @@ def adjustment(dst, src, opacity, opaque):
         return False
     return _lib.ac_adjust(dst.ctypes.data, src.ctypes.data, dst.size // 4,
                           1 - opacity, opacity, int(opaque))
+
+
+try:
+    if _lib is None:
+        playback = None
+    else:
+        from . import _ac_play as playback
+except ImportError:
+    playback = None
+
+
+def shape(x, y, feather, mask):
+    w, h = x.size, y.size
+    if (_lib is None or w*h < 8192 or max(w, h) > 32768
+            or not _packed(x, np.float32, (1, w)) or not _packed(y, np.float32, (h, 1))):
+        return None
+    dst = np.empty((h, w), np.uint8)
+    flags = int(mask["shape"] == "ellipse") + 2*bool(mask["invert"])
+    if _lib.ac_shape(dst.ctypes.data, x.ctypes.data, y.ctypes.data, w, h,
+                     1 + feather, 2 * feather, float(mask["opacity"]), flags):
+        return dst
+    return None
+
+
+def transition(dst, src, alpha, edge, color):
+    if (_lib is None or dst.size < 16384 or not _pair(dst, src)
+            or not _packed(alpha, np.float32, dst.shape[:2])
+            or (edge is not None and not _packed(edge, np.float32, dst.shape[:2]))
+            or not _packed(color, np.float32, (4,))):
+        return False
+    return _lib.ac_transition(dst.ctypes.data, src.ctypes.data, alpha.ctypes.data,
+                              edge.ctypes.data if edge is not None else None,
+                              color.ctypes.data, alpha.size)

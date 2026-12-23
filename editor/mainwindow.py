@@ -117,6 +117,7 @@ class MainWindow(QMainWindow):
         self.mixReady.connect(self._on_mix_ready)
         # live mix: per-track pre-fader stems, fader / pan / automation / mute / solo applied while playing
         self.live = LiveMix(self.tmp, self)
+        self._defer_program_paint = False
         self._live_on = False
         self._live_checked = -1
         self.stemsReady.connect(self._on_stems_ready)
@@ -3097,8 +3098,9 @@ class MainWindow(QMainWindow):
                 except Exception:
                     view.ref_image = None
         if self.playing and self.shuttle == 1. and 50 <= pr.clock.fps <= 60.1 and view.isVisible():
-            # Deliver Program before another timer can overwrite its image.
-            view.repaint()
+            # During startup the sink must be primed before presenting frame zero.
+            if not self._defer_program_paint:
+                view.repaint()
         else:
             view.update()
         if fs is not None and fs.isVisible():
@@ -3375,13 +3377,27 @@ class MainWindow(QMainWindow):
         self._begin(False)
         self._live_on = True
         self._live_checked = self.s.audio_version
-        self.live.start(self.s.project, self.s.playhead)
         pr = self.s.project
-        if self.shuttle == 1. and not self.trim.review and 50 <= pr.clock.fps <= 60.1:
-            # Do not let a pending event-loop update publish the old picture
-            # or skip frame zero before the first timer callback.
+        high_rate = self.shuttle == 1. and not self.trim.review and 50 <= pr.clock.fps <= 60.1
+        if high_rate:
+            # Prepare the first composite before the sink starts consuming
+            # samples. Do not let a slow first render advance the media clock.
             self.play_timer.stop()
-            self.render_program()
+            if len(pr.clips) >= 100:
+                from .model import PlaybackIndex
+                self._play_index = PlaybackIndex.for_frame(pr, None)
+            self._defer_program_paint = True
+            try:
+                self.render_program()
+            finally:
+                self._defer_program_paint = False
+            if not self.playing:
+                return
+        self.live.start(pr, self.s.playhead)
+        if high_rate:
+            self.clock.restart()
+            if self.program.view.isVisible():
+                self.program.view.repaint()
             self._next_frame_time = (playback_frame(pr, self.s.playhead)+1)/pr.clock.fps
             self._schedule_frame(self._next_frame_time - self._now())
 
@@ -3425,6 +3441,8 @@ class MainWindow(QMainWindow):
             self.player.play()
 
     def _sync_audio_mode(self):
+        if self._frame_alarm is not None and self.shuttle != 1.:
+            self._frame_alarm.end_playback()
         self.audio_sync.reset()
         self._audio_pending = False
         self.audition.stop()
@@ -3493,14 +3511,32 @@ class MainWindow(QMainWindow):
         self.play_timer.start(1)
 
     def _schedule_frame(self, remaining):
+        delay = max(1, min(50, math.ceil(remaining * 1000)))
         if (self._frame_alarm is not None and 50 <= self.s.project.clock.fps <= 60.1
                 and self._frame_alarm.start(min(.05, max(.0001, remaining)))):
-            return
-        self.play_timer.start(max(1, min(50, math.ceil(remaining * 1000))))
+            # The Windows wait callback can sit in the worker queue past
+            # the deadline. Keep an independent Qt wake-up one ms behind.
+            if self.playing:
+                self._frame_alarm.begin_playback()
+            delay += 1
+        self.play_timer.start(delay)
 
     def _play_timeout(self):
+        # Whichever woke us first owns this deadline. A stale notification
+        # still has to pass the media-clock check before it can draw.
+        self.play_timer.stop()
+        if self._frame_alarm is not None and self._frame_alarm.armed:
+            self._frame_alarm.disarm()
         if not self.playing:
             return
+        try:
+            self._dispatch_frame()
+        except Exception:
+            if self._frame_alarm is not None:
+                self._frame_alarm.stop()
+            raise
+
+    def _dispatch_frame(self):
         deadline = self._next_frame_time
         if deadline is not None and self.shuttle == 1. and not self.trim.review:
             remaining = deadline - self._now()

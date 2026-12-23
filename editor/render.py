@@ -559,9 +559,12 @@ def mask_alpha(w: int, h: int, m: dict) -> np.ndarray:
         alpha = _path_alpha(w, h, m)
     else:
         alpha, region = _shape_alpha(w, h, m)
-    if m["invert"]:
-        alpha = 1.0 - alpha
-    a = np.ascontiguousarray(np.clip(alpha * float(m["opacity"]) * 255 + 0.5, 0, 255).astype(np.uint8))
+    if alpha.dtype == np.uint8:  # The native raster includes inversion and opacity.
+        a = alpha
+    else:
+        if m["invert"]:
+            alpha = 1.0 - alpha
+        a = np.ascontiguousarray(np.clip(alpha * float(m["opacity"]) * 255 + 0.5, 0, 255).astype(np.uint8))
     if region is not None:
         base = np.ones(1, np.float32) if m["invert"] else np.zeros(1, np.float32)
         outside = np.clip(base * float(m["opacity"]) * 255 + 0.5, 0, 255).astype(np.uint8)
@@ -617,6 +620,10 @@ def _shape_alpha(w: int, h: int, m: dict):
 
         region = (bounds(ny), bounds(nx))
         ny, nx = ny[region[0], :], nx[:, region[1]]
+        from .native_core import shape
+        pixels = shape(nx, ny, f, m)
+        if pixels is not None:
+            return pixels, region
     d = np.sqrt(nx * nx + ny * ny) if m["shape"] == "ellipse" else np.maximum(np.abs(nx), np.abs(ny))
     t = np.clip((1 + f - d) / (2 * f), 0.0, 1.0)
     return t * t * (3 - 2 * t), region
@@ -1012,6 +1019,9 @@ def composite_offscreen(arr: np.ndarray, layer: np.ndarray, mods: "Mods", W: int
     alpha, border, col = mods.matte(W, H, k)
     # Work in strips to keep the float buffers in cache. Most rows have no border.
     color = np.array([col[0] / 255, col[1] / 255, col[2] / 255, 1.0], np.float32)
+    from . import native_core
+    if native_core.transition(arr, layer, alpha, border, color):
+        return
     # On opaque footage, only the feather and border need float arithmetic.
     if W*H >= 262144 and cv2.extractChannel(layer, 3).min() == 255:
         edge = (alpha > 0) & (alpha < 1)
@@ -1471,7 +1481,10 @@ class Renderer:
         finders, ends = {}, {}
         candidates = []
         reuse = speed == 1. and project.clock.fps >= 50
-        for c in project.clips:
+        index = project._frame_index
+        clips = (index.cuts(t, until, margin, self.streams if reuse else ())
+                 if index is not None and index.window else project.clips)
+        for c in clips:
             if c.kind != "video" or not c.enabled:
                 continue
             active = reuse and c.id in self.streams
@@ -1532,7 +1545,17 @@ class Renderer:
         for start, c in wanted.values():
             stream = self._stream(project, c)
             if stream.proc is None and stream.native is None and not stream.eof:
-                stream.start(self.source_time(project, c, start))
+                # Opening an FFmpeg process on the presentation thread can
+                # exceed a frame budget. Match the checked AVC resume path
+                # for high-rate cuts, including its fallback on decode errors.
+                st = self.source_time(project, c, start)
+                m = project.media[c.path]
+                if (reuse and project.clock.fps <= 60.1 and self.shuttle_stride == 1
+                        and c.speed == 1. and c.remap == 1. and abs(m.fps-project.clock.fps) <= .001
+                        and avc_seek.eligible(m, stream.path) and not playback.prefer_gpu_avc()):
+                    stream.start_avc(max(0, int(st*m.fps+1e-6)))
+                else:
+                    stream.start(st)
 
     def preroll(self, project: Project, t: float, horizon: float = 1.5, speed: float = 1.):
         """While playing: start the streams of clips beginning within `horizon` seconds, so a cut does not
@@ -1708,6 +1731,11 @@ class Renderer:
                 if not s.wait_ready(max(0., min(tm, end - time.monotonic()))):
                     continue
             ready += 1
+        if (ready and bridge and len(todo) == 1 and 50 <= project.clock.fps <= 60.1
+                and todo[0][0].native is not None):
+            # An adopted still can be ready before decoding even starts.
+            # Reserve one moving picture within the existing startup budget.
+            todo[0][0].prime_queue(min(end, time.monotonic() + .008), minimum=2)
         if ready and bridge and len(todo) > 1:
             # A single frame on each layer leaves no slack for the first
             # tick. Share one short allowance, independent of layer count.
@@ -1909,8 +1937,12 @@ class Renderer:
         for tr in project.visual_tracks_bottom_up():
             if tr.hidden:
                 continue
-            clips = project.clips_on(tr.id)
+            index = project._frame_index
+            indexed = index is not None and index.window
+            clips = index.rows.get(tr.id, ()) if indexed else project.clips_on(tr.id)
             margin = max((c.trans_in.get("dur", 0.) for c in clips if c.trans_in), default=0.)
+            if indexed and clips:
+                clips = index.visible(tr.id, t, margin)
             find = project.neighbor_finder(tr.id) if margin else None
             for c in clips:
                 if c.kind == "audio" or not c.enabled or t + 1e-9 < c.start-margin or t + 1e-9 >= c.end+margin:

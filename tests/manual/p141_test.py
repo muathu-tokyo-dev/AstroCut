@@ -101,6 +101,16 @@ for mutation in ("steady", "trim", "move", "replace", "delete"):
             assert geometry.neighbor_finder(tid)(item) == geometry.neighbors(item)
     finally:
         geometry._frame_index = None
+    if idx.window:
+        for when in (-.01, 0., .5, 1., 2.5, 3.0000000001, 50., 119.99):
+            for margin in (0., .33, 1.):
+                active = {geometry.clips[-1].id, geometry.clips[0].id, "retired"}
+                visible = [x for x in expected if x.start-margin <= when+1e-9 < x.end+margin]
+                assert idx.visible(tid, when, margin) == visible
+                soon = [x for x in geometry.clips if x.id in active or
+                        (x.end + margin > when and x.start <= when+1.5+margin)]
+                assert idx.cuts(when, when+1.5, margin, active) == soon
+        assert not idx.visible(tid, 200, 0.)
 check(True, "live geometry after trim, move, restore and deletion")
 
 
@@ -139,6 +149,32 @@ for zoom in (26., 14.):
 s.set_playhead(0)
 c.zoom_fit()
 check(True, "cached timeline under moving playhead matches original")
+# Fit must retain Qt's exact transform, including fractional DPR seams.
+from PyQt6.QtGui import QImage
+from editor.panels.monitors import FrameView
+import numpy as np
+
+fit = FrameView()
+fit.resize(861, 451)
+fit.image = QImage(960, 540, QImage.Format.Format_RGB32)
+colors = np.frombuffer(fit.image.bits().asarray(fit.image.sizeInBytes()), np.uint8).reshape(-1, 4)
+colors[:, :3] = np.random.default_rng(23).integers(0, 256, (len(colors), 3), dtype=np.uint8)
+colors[:, 3] = 255
+for ratio in (1., 1.25, 1.5, 1.75, 2.):
+    def present(bounded):
+        im = QImage(round(fit.width()*ratio), round(fit.height()*ratio), fit.image.format())
+        im.setDevicePixelRatio(ratio)
+        im.fill(0)
+        painter = QPainter(im)
+        try:
+            fit.paint_base(painter, bounded=bounded)
+            assert not painter.hasClipping()
+        finally:
+            painter.end()
+        return im
+    assert present(True) == present(False), ratio
+check(True, "bounded Fit matches full Qt raster at five scale factors")
+
 # No stale timeout after Stop. Slow/unsupported timers keep the Qt path.
 if w._frame_alarm is not None:
     with patch.object(w._frame_alarm, "callback") as callback:
@@ -153,7 +189,89 @@ if w._frame_alarm is not None:
         w._schedule_frame(.015)
         assert w.play_timer.isActive()
         w.play_timer.stop()
+    # Simulate a delayed native notification without depending on OS load.
+    w.playing = True
+    w._next_frame_time = None
+    with patch.object(w, "_tick", side_effect=w.stop) as tick:
+        w._schedule_frame(.04)
+        assert w._frame_alarm.armed and w.play_timer.isActive()
+        w.play_timer.timeout.emit()
+        w._frame_alarm._ready()
+        assert not w._frame_alarm.armed and not w.play_timer.isActive()
+        tick.assert_called_once()
+    w.playing = True
+    w._next_frame_time = None
+    with patch.object(w, "_tick", side_effect=w.stop) as tick:
+        w._schedule_frame(.04)
+        with patch("editor.playback.time.monotonic", return_value=w._frame_alarm._due-.01):
+            w._frame_alarm._on_wake()
+            tick.assert_not_called()
+        w._frame_alarm._due = 0.
+        w._frame_alarm._on_wake()
+        w._frame_alarm._ready()
+        tick.assert_called_once()
+        assert w._frame_alarm._dispatcher is None
+    # A pending Windows message must return to the event loop immediately.
+    alarm = w._frame_alarm
+    w.playing = True
+    w._next_frame_time = None
+    try:
+        w._schedule_frame(.015)
+        w._schedule_frame(.015)
+        with (patch.object(alarm, "_wait", return_value=1) as wait,
+              patch.object(alarm, "callback") as called,
+              patch("editor.playback.time.monotonic", return_value=alarm._due-.005)):
+            alarm._idle()
+            wait.assert_called_once()
+            called.assert_not_called()
+            wait.return_value = 0
+            alarm._idle()
+            called.assert_called_once()
+    finally:
+        w.stop()
+    from unittest.mock import Mock
+    api = Mock()
+    alarm = w._frame_alarm
+    with patch.object(alarm, "_avrt", api):
+        for handle in (123, None):
+            api.reset_mock()
+            api.AvSetMmThreadCharacteristicsW.return_value = handle
+            w.playing = True
+            w._next_frame_time = None
+            w._schedule_frame(.02)
+            w._schedule_frame(.02)
+            api.AvSetMmThreadCharacteristicsW.assert_called_once()
+            with patch.object(w, "_tick", side_effect=ValueError("interrupted")):
+                try:
+                    w._play_timeout()
+                except ValueError as exc:
+                    assert str(exc) == "interrupted"
+                else:
+                    raise AssertionError("tick was not dispatched")
+            w.stop()
+            if handle:
+                api.AvRevertMmThreadCharacteristics.assert_called_once_with(handle)
+            else:
+                api.AvRevertMmThreadCharacteristics.assert_not_called()
+            assert alarm._task is None and not alarm.armed and not w.play_timer.isActive()
     check(True, "frame alarm cancellation, restart and fallback")
+
+# Slow first composites must not advance audio before the first picture.
+order = []
+w.playing = True
+w.shuttle = 1.
+try:
+    with (patch.object(w, "_begin"), patch.object(w, "_schedule_frame"),
+          patch.object(w, "render_program", side_effect=lambda: order.append("prepare")),
+          patch.object(w.live, "start", side_effect=lambda *args: order.append("audio")),
+          patch.object(w.program.view, "isVisible", return_value=True),
+          patch.object(w.program.view, "repaint", side_effect=lambda: order.append("paint"))):
+        w._begin_live()
+        assert order == ["prepare", "audio", "paint"]
+        assert not w._defer_program_paint
+finally:
+    w.stop()
+check(True, "live start prepares the first composite before the audio clock")
 
 c.pending_strips = []
 c._ph_t = 0.

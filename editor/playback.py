@@ -52,16 +52,79 @@ class FrameAlarm:
         self.notifier.destroyed.connect(lambda: api.CloseHandle(handle))
         self.api, self.handle = api, handle
         self.callback = callback
+        self._task = None
+        self._avrt = None
+        try:
+            avrt = ctypes.WinDLL("avrt")
+            avrt.AvSetMmThreadCharacteristicsW.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_ulong)]
+            avrt.AvSetMmThreadCharacteristicsW.restype = ctypes.c_void_p
+            avrt.AvRevertMmThreadCharacteristics.argtypes = [ctypes.c_void_p]
+            self._avrt = avrt
+        except (OSError, AttributeError):
+            pass  # A high-resolution timer also works without MMCSS.
         self.armed = False
+        self._dispatcher = None
+        self._wait = ctypes.WinDLL("user32").MsgWaitForMultipleObjectsEx
+        self._wait.argtypes = [ctypes.c_ulong, ctypes.POINTER(ctypes.c_void_p),
+                               ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+        self._wait.restype = ctypes.c_ulong
+        self._handles = (ctypes.c_void_p * 1)(handle.value)
+        self.notifier.destroyed.connect(self.end_playback)
+
+    def begin_playback(self):
+        if self._dispatcher is None:
+            from PyQt6.QtCore import QAbstractEventDispatcher
+            self._dispatcher = QAbstractEventDispatcher.instance()
+            self._dispatcher.awake.connect(self._on_wake)
+            self._dispatcher.aboutToBlock.connect(self._idle)
+        # Register once on the Qt thread. A boost inside _tick alone cannot
+        # protect the wait between the timer firing and the first callback.
+        if self._task is None and self._avrt is not None:
+            import ctypes
+            index = ctypes.c_ulong()
+            self._task = self._avrt.AvSetMmThreadCharacteristicsW("Playback", ctypes.byref(index)) or 0
+
+    def _idle(self):
+        # In the idle part of the event loop, let the UI thread wait for
+        # either the frame or any Windows message. Never pump nested events.
+        if not self.armed or self.notifier.isEnabled():
+            return
+        left = self._due - time.monotonic()
+        if left > .020:
+            return
+        # QS_ALLINPUT, MWMO_INPUTAVAILABLE. A pending input or timer message
+        # returns immediately to Qt. The precise QTimer remains a backstop.
+        if left > 0 and self._wait(1, self._handles, math.ceil(left*1000), 0x04ff, 4) != 0:
+            return
+        if self.armed and self._dispatcher is not None:
+            self._dispatcher.wakeUp()
+            self._ready()
+
+    def _on_wake(self):
+        # Windows can deliver other messages long before the signalled
+        # handle reaches Qt. Serve an overdue frame on that first wake;
+        # the receiver rechecks the actual media clock before drawing.
+        if self.armed and time.monotonic() >= self._due:
+            self._ready()
+
+    def end_playback(self):
+        if self._dispatcher is not None:
+            self._dispatcher.awake.disconnect(self._on_wake)
+            self._dispatcher.aboutToBlock.disconnect(self._idle)
+            self._dispatcher = None
+        task, self._task = self._task, None
+        if task:
+            self._avrt.AvRevertMmThreadCharacteristics(task)
 
     def start(self, seconds):
         import ctypes
+        self._due = time.monotonic() + seconds
         due = ctypes.c_longlong(-max(1, math.ceil(seconds * 10_000_000)))
         if not self.api.SetWaitableTimer(self.handle, ctypes.byref(due), 0, None, None, 0):
             self.stop()
             return False
         self.armed = True
-        self.notifier.setEnabled(True)
+        self.notifier.setEnabled(self._dispatcher is None or seconds > .020)
         return True
 
     def _ready(self, *_):
@@ -70,6 +133,10 @@ class FrameAlarm:
             self.callback()
 
     def stop(self):
+        self.end_playback()
+        self.disarm()
+
+    def disarm(self):
         self.armed = False
         self.notifier.setEnabled(False)
         self.api.CancelWaitableTimer(self.handle)
@@ -210,6 +277,8 @@ class StreamReader:
         self.capacity = ahead_limit(self.fps, self.size)
         self.cond = threading.Condition()
         self.frames: deque = deque()            # (index, frame) decoded and not yet shown
+        from .native_core import playback
+        self._take_ready = playback.take if playback is not None else None
         self.t0 = 0.0                           # source time of frame index 0 of the running decoder
         self.missing = False
         self.waited = 0.0
@@ -441,6 +510,15 @@ class StreamReader:
     def _take(self, t, deadline):
         with self.cond:
             started = self.proc is not None or self.native is not None or self.eof
+            if self._take_ready and started and self.delivered and not self.failure and self.frames:
+                ready = self._take_ready(self.frames, self.frames.popleft, t, self.t0,
+                                         self.fps, self.stride, self.last_idx)
+                if ready is not None:
+                    self.last_idx, self.last = ready
+                    self.cond.notify_all()
+                    self.waited = time.monotonic() - self.used
+                    self.missing = False
+                    return self.last
             k = math.floor((t - self.t0)*self.fps+1e-6)
             k -= k % self.stride
             head = self.frames[-1][0] if self.frames else self.last_idx
@@ -475,10 +553,10 @@ class StreamReader:
                 return None                         # still starting: the caller shows another reader's frame
             return self.last
 
-    def prime_queue(self, deadline):
+    def prime_queue(self, deadline, minimum=4):
         """Allow the first convert burst to finish before starting the clock."""
         with self.cond:
-            while self.native is not None and not self.eof and len(self.frames) < 4:
+            while self.native is not None and not self.eof and len(self.frames) < minimum:
                 left = deadline - time.monotonic()
                 if left <= 0:
                     break

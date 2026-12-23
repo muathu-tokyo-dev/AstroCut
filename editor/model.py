@@ -1261,7 +1261,28 @@ class PlaybackIndex:
         for row in index.rows.values():
             row.sort(key=lambda c: c.start)
         index.duration = max((c.end for c in project.clips), default=0.)
+        from .native_core import playback
+        index.window = playback.window if playback is not None else None
+        if index.window:
+            from array import array
+
+            def pack(clips):
+                return tuple(clips), array("d", (v for c in clips for v in (c.start, c.end))).tobytes()
+
+            index.all_clips = pack(project.clips)
+            index.positions = {c.id: i for i, c in enumerate(project.clips)}
+            index.spans = {tid: pack(row) for tid, row in index.rows.items()}
+            if len(index.positions) != len(project.clips):
+                index.window = None
         return index
+
+    def cuts(self, t, until, margin, streams):
+        # Retain streams outside the window to hand them across a contiguous cut.
+        keep = tuple(sorted(self.positions[k] for k in streams if k in self.positions))
+        return self.window(*self.all_clips, t, until, margin, False, keep)
+
+    def visible(self, tid, t, margin):
+        return self.window(*self.spans[tid], t + 1e-9, t, margin, True, ())
 
 
 @dataclass

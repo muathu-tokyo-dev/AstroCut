@@ -211,12 +211,25 @@ class FrameView(QWidget):
                 return True
         return super().event(e)
 
-    def paint_base(self, p: QPainter):
+    def paint_base(self, p: QPainter, *, bounded=False):
         p.fillRect(self.rect(), QColor(theme.PANEL))
         r = self.target_rect()
         if self.image is not None:
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-            p.drawImage(r, self.image)
+            if bounded:
+                # A full blit can wait for Qt raster workers longer than a
+                # frame. Use short device-space bands, keeping the original
+                # transform (and therefore the same sampling across seams).
+                rows = max(1, int(48 / p.device().devicePixelRatioF()))
+                p.save()
+                try:
+                    for y in range(0, self.height(), rows):
+                        p.setClipRect(0, y, self.width(), min(rows, self.height()-y))
+                        p.drawImage(r, self.image)
+                finally:
+                    p.restore()
+            else:
+                p.drawImage(r, self.image)
         else:
             p.fillRect(r, QColor(0, 0, 0))
         return r
@@ -1024,7 +1037,10 @@ class ProgramView(FrameView):
 
     def paint_base(self, p: QPainter):
         if not self.compare:
-            return super().paint_base(p)
+            ctl = self.monitor.ctl
+            bounded = (not self.zoom and getattr(ctl, "playing", False)
+                       and ctl.shuttle == 1. and 50 <= self.monitor.session.project.clock.fps <= 60.1)
+            return super().paint_base(p, bounded=bounded)
         p.fillRect(self.rect(), QColor(theme.PANEL))
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         r, rr = self.target_rect(), self.ref_rect()

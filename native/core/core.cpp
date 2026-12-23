@@ -112,3 +112,81 @@ AC_API int ac_adjust(Byte* dst, const Byte* fx, int n, float a, float b, int opa
     }
     return 1;
 }
+
+// Unrotated masks are separable up to the distance operation. The caller
+// supplies the original cropped pixel centres and both rounded feather terms.
+template<bool Ellipse>
+static void raster(Byte* dst, const float* x, const float* y, int w, int h,
+                   float top, float span, float opacity, bool invert) noexcept {
+    for (int j=0; j<h; ++j) {
+        const float yy = y[j];
+        for (int i=0; i<w; ++i) {
+            const float xx = x[i];
+            float d = Ellipse ? std::sqrt(xx*xx + yy*yy) : std::max(std::abs(xx), std::abs(yy));
+            float t = std::clamp((top-d)/span, 0.f, 1.f);
+            float a = t*t*(3.f-2.f*t);
+            if (invert) a = 1.f-a;
+            dst[i] = static_cast<Byte>(std::clamp(a*opacity*255.f+.5f,0.f,255.f));
+        }
+        dst += w;
+    }
+}
+
+AC_API int ac_shape(Byte* dst, const float* x, const float* y, int w, int h,
+                    float top, float span, float opacity, int flags) noexcept {
+    if (!dst || !x || !y || w<=0 || h<=0 || w>32768 || h>32768 ||
+        !std::isfinite(top) || !std::isfinite(span) || span<=0 ||
+        !(opacity>=0 && opacity<=1)) return 0;
+    for (int i=0; i<w; ++i) if (!std::isfinite(x[i])) return 0;
+    for (int j=0; j<h; ++j) if (!std::isfinite(y[j])) return 0;
+    auto fn = flags & 1 ? raster<true> : raster<false>;
+    fn(dst,x,y,w,h,top,span,opacity,flags & 2);
+    return 1;
+}
+
+#include <cstring>
+
+namespace {
+inline __m128 read_bgra(const Byte* p) noexcept {
+    int pixel;
+    std::memcpy(&pixel, p, 4);
+    auto zero = _mm_setzero_si128();
+    auto words = _mm_unpacklo_epi8(_mm_cvtsi32_si128(pixel), zero);
+    return _mm_div_ps(_mm_cvtepi32_ps(_mm_unpacklo_epi16(words,zero)), _mm_set1_ps(255.f));
+}
+
+inline void write_bgra(Byte* dst, __m128 rgba) noexcept {
+    auto x = _mm_add_ps(_mm_mul_ps(rgba, _mm_set1_ps(255.f)), _mm_set1_ps(.5f));
+    auto ints = _mm_cvttps_epi32(x);
+    auto words = _mm_packs_epi32(ints,ints);
+    int pixel = _mm_cvtsi128_si32(_mm_packus_epi16(words,words));
+    std::memcpy(dst, &pixel, 4);
+}
+}
+
+// Premultiplied source-over, then the optional border. Preserve float32
+// operation order through the final quantisation, including alpha.
+AC_API int ac_transition(Byte* dst, const Byte* src, const float* mask,
+                         const float* edge, const float* color, int n) noexcept {
+    if (!dst || !src || !mask || !color || n < 1 || n > (1<<26)) return 0;
+    const auto one = _mm_set1_ps(1.f);
+    const auto border = _mm_loadu_ps(color);
+    for (int i=0; i<n; ++i, dst+=4, src+=4) {
+        const float a = mask[i], b = edge ? edge[i] : 0.f;
+        if (b == 0.f) {
+            if (a == 0.f) continue;
+            if (a == 1.f && src[3] == 255) {
+                std::memcpy(dst,src,4);
+                continue;
+            }
+        }
+        auto layer = _mm_mul_ps(read_bgra(src), _mm_set1_ps(a));
+        auto coverage = _mm_shuffle_ps(layer,layer,_MM_SHUFFLE(3,3,3,3));
+        auto mixed = _mm_add_ps(layer,_mm_mul_ps(read_bgra(dst),_mm_sub_ps(one,coverage)));
+        if (b > 0.f)
+            mixed = _mm_add_ps(_mm_mul_ps(border,_mm_set1_ps(b)),
+                               _mm_mul_ps(mixed,_mm_set1_ps(1.f-b)));
+        write_bgra(dst,mixed);
+    }
+    return 1;
+}
