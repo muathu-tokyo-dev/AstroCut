@@ -869,10 +869,16 @@ class TimelineCanvas(QWidget):
     def visible_seconds(self):
         return max(1, self.width() - HEADER_W) / self.pps
 
+    def zoom_extent(self):
+        # The rail and wheel must agree on the widest possible visible range.
+        # Retain both the editable tail and the margin used by Zoom to Fit.
+        width = max(1, self.width() - HEADER_W)
+        duration = self.pr.duration()
+        return max(duration + 30., max(5., duration * 1.04) * width / max(1, width - 10))
+
     def bounded_zoom(self, pps):
-        # Even a long edit must fit inside the actual clip viewport.
-        floor = min(1., max(1, self.width()-HEADER_W-10) / (self.pr.duration()*1.04 + 30))
-        return max(floor, min(1200., pps))
+        floor = max(1, self.width() - HEADER_W) / self.zoom_extent()
+        return min(1200., max(floor, pps))
 
     def set_zoom(self, pps, anchor_x=None):
         pps = self.bounded_zoom(pps)
@@ -880,7 +886,7 @@ class TimelineCanvas(QWidget):
         at = self.s.playhead if anchor_x is None else self.t_of(anchor_x)
         self.pps = pps
         left = self.visible_seconds() / 3 if anchor_x is None else (anchor_x - HEADER_W) / pps
-        self.offset = max(0.0, at - left)
+        self.offset = max(0., min(at - left, self.zoom_extent() - self.visible_seconds()))
         self.viewChanged.emit()
         self.update()
 
@@ -3155,10 +3161,10 @@ class ZoomScrollBar(QWidget):
             st = max(0.0, min(max(0.0, tot - vis), s0 + dt))
             self.rangeChanged.emit(st, st + vis)
         elif mode == "left":
-            st = 0. if x <= 1 + self.KNOB/2 else max(0.0, min(e0 - min_vis, s0 + dt))
+            st = 0. if dt <= 0 and x <= 1 + self.KNOB/2 else max(0.0, min(e0 - min_vis, s0 + dt))
             self.rangeChanged.emit(st, e0)
         else:
-            en = tot if x >= self.width()-1-self.KNOB/2 else max(s0 + min_vis, e0 + dt)
+            en = tot if dt >= 0 and x >= self.width()-1-self.KNOB/2 else min(tot, max(s0 + min_vis, e0 + dt))
             self.rangeChanged.emit(s0, en)
 
     def mouseReleaseEvent(self, e):
@@ -3453,7 +3459,8 @@ class TimelinePanel(QWidget):
     def _on_zoom_slider(self, v):
         if self._zoom_lock:
             return
-        pps = 1.0 * (1200.0 ** (v / 1000))
+        floor = self.canvas.bounded_zoom(0.)
+        pps = floor * (1200. / floor) ** (v / 1000)
         self.canvas.set_zoom(pps)
 
     def center_tracks(self):
@@ -3501,11 +3508,14 @@ class TimelinePanel(QWidget):
 
     def sync_scroll(self, *, repaint=True):
         c = self.canvas
-        total = max(self.s.project.duration() + 30, c.visible_seconds())
-        total = max(total, c.offset + c.visible_seconds())
+        floor = c.bounded_zoom(0.)
+        if c.pps <= floor:
+            c.pps, c.offset = floor, 0.
+        total = max(c.zoom_extent(), c.offset + c.visible_seconds())
         self.hbar.set_view(total, c.offset, c.offset + c.visible_seconds())
         self._zoom_lock = True
-        self.zoom.setValue(int(1000 * math.log(max(1.0, c.pps)) / math.log(1200.0)))
+        value = math.log(c.pps / floor) / math.log(1200. / floor) if floor < 1200. else 0.
+        self.zoom.setValue(round(1000 * value))
         self._zoom_lock = False
         if repaint:
             c.update()

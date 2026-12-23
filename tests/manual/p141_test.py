@@ -68,6 +68,29 @@ for size in (1520, 1180):
     drag(b, pt, pt+QPoint(90, 0))
     drag(b, b.thumb_rect().center().toPoint(), QPoint(2, 7))
     check(c.offset == 0, "body left to zero")
+from PyQt6.QtGui import QWheelEvent
+for length in (45., 930.4):
+    p.clips[0].duration = length
+    s.playhead = length * .8
+    def wheel(delta):
+        app.sendEvent(c, QWheelEvent(QPoint(400, 30).toPointF(), QPoint().toPointF(),
+                                    QPoint(), QPoint(0, delta), Qt.MouseButton.NoButton,
+                                    Qt.KeyboardModifier.ControlModifier, Qt.ScrollPhase.NoScrollPhase, False))
+    c.set_zoom(90.)
+    for _ in range(65):
+        wheel(-120)
+    floor = c.pps
+    assert abs(b.thumb_rect().width() - b._span()) < .01 and c.offset == 0
+    wheel(-120)
+    assert c.pps == floor and panel.zoom.value() == 0
+    pt = QPoint(round(b.thumb_rect().right()-2), 7)
+    drag(b, pt, pt-QPoint(2, 0))
+    assert c.pps > floor and b.thumb_rect().width() < b._span()-1
+    wheel(-120)
+    wheel(120)
+    assert abs(c.pps - floor*1.2) < .001
+    check(True, "Ctrl-wheel and handles share the same zoom limit")
+s.playhead = 0.
 c.zoom_fit()
 # A moving playhead must not leave stale timeline pixels or change geometry.
 from PyQt6.QtGui import QPainter, QPixmap

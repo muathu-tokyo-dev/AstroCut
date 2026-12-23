@@ -257,8 +257,13 @@ w.insert_paths(["syn:" + it["black"]["id"]], "overwrite")
 check(any(c.syn_ref == it["black"]["id"] and abs(c.start - 40) < 1e-6 for c in pr().clips), "Insert / Overwrite at Playhead")
 
 # ---------------------------------------------------------------- timeline: trim, menu, Properties
-# zoomed far out: the 4 s matte is only a few pixels wide
+# A short timeline now stops at the full rail. Extend the test sequence
+# so Ctrl-wheel and the rail can both reach the narrow 8.8 px matte.
+s.set_playhead(600.)
+w.insert_paths(["syn:" + it["black"]["id"]], "overwrite")
+s.set_playhead(40.)
 cv.set_zoom(2.2)
+check(abs(cv.pps - 2.2) < 1e-6, "narrow trim setup reached 2.2 pixels per second")
 cv.offset = 0.0
 pump()
 c = pr().clip(cmc.id)

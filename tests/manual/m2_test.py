@@ -77,7 +77,8 @@ check(cv.pps > pps0 * 1.1 and abs(en1 - en0) < 0.05, f"dragging the left end zoo
 
 # zoom slider stays in sync
 import math
-exp = int(1000 * math.log(max(1.0, cv.pps)) / math.log(1200.0))
+floor = (cv.width() - tl.HEADER_W) / zb.total
+exp = round(1000 * math.log(cv.pps / floor) / math.log(1200. / floor))
 check(w.timeline_panel.zoom.value() == exp, "zoom slider follows the bar")
 
 # click outside the thumb → jump there
