@@ -91,6 +91,7 @@ def decode(targets):
         reader = slot.open(target) if slot else CvReader(target.path, target.fps, target.width, avc=target.avc)
         try:
             if slot and reader.avc:
+                reader.cap.allow_native = not target.proxy
                 reader.cap.cancel = targets.cancelled
             frame = reader.frame_at(target.seconds)
             if frame is None or reader.last_idx != int(target.seconds*reader.fps + .0001):
@@ -103,6 +104,7 @@ def decode(targets):
         finally:
             if reader.avc:
                 reader.cap.cancel = None
+                reader.cap.allow_native = False
             if not slot:
                 reader.close()
     return result
@@ -124,6 +126,12 @@ class LatestSeek(QObject):
         self.idle.setSingleShot(True)
         self.idle.setInterval(1500)
         self.idle.timeout.connect(self._retire)
+        # A direct seek hands its reader to the renderer before idle retirement.
+        # Reclaim unused allocator pages separately, on the allocating worker.
+        self.trim = QTimer(owner)
+        self.trim.setSingleShot(True)
+        self.trim.setInterval(2200)
+        self.trim.timeout.connect(self._trim)
         self.timer = QTimer(owner)
         self.timer.setInterval(100)  # safety net if Qt delivery is delayed
         self.timer.timeout.connect(self.collect)
@@ -149,6 +157,11 @@ class LatestSeek(QObject):
         r.BACK_FILL = type(r).BACK_FILL
         r._signature = signature
         return r
+
+    def _trim(self):
+        if not self.closed and not self.active:
+            from .avc_native import trim
+            self.tail = self.pool.submit(trim)
 
     def _retire(self):
         if not self.closed and not self.active:
@@ -202,6 +215,7 @@ class LatestSeek(QObject):
         self.tail = self.pool.submit(decode, self.batch)
         self.active = serial, self.tail, present
         self.timer.start()
+        self.trim.stop()
         if detach and not targets[0].proxy:
             self._watch_dispatch()
         self.tail.add_done_callback(self._notify)
@@ -239,6 +253,7 @@ class LatestSeek(QObject):
         self.active = None
         self.timer.stop()
         self.batch = None
+        self.trim.start()
         if self.pending:
             self._start()
         else:
@@ -260,6 +275,7 @@ class LatestSeek(QObject):
         self.cancel()
         self.active = None
         self.timer.stop()
+        self.trim.stop()
         self.idle.stop()
         # QObject destruction can run after the interpreter has stopped accepting
         # executor submissions. Retire after the last operation without starting

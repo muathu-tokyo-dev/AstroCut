@@ -10,7 +10,7 @@
 - G5-02 đạt bốn cặp priorityP so với f2c152d. Tách các dải vẽ Timeline khỏi lúc trình bày Program, ưu tiên luồng gọi trong một nhịp trên Windows. Đủ 8.400 khung, p95 cao nhất 19,49 ms, đỉnh 28,13 ms, lệch PCM giả p95 tối đa 6,02 ms. 181/181 và e2e.
 - G5-03 D3D11VA dùng hai luồng lọc. Tắt GPU trả AVC về đường CPU khởi phát nhanh. gpuAB trên Iris Xe, 4.320 khung trùng CPU. 181/181.
 - G5-05 9 tổ hợp, 18 đoạn, 4.320/4.320 khung. P95 tối đa 19,81 ms, lệch PCM giả p95 ≤10,67 ms. 181/181.
-- G5-04 Sửa hủy lặp khi thả. Kéo–thả nguội GOP 240 đạt −23,00% Full, −28,94% 1/2. Nhảy thẳng −1,83%, +0,16%, chưa giảm 20% ở thao tác này. Lùi p95 19,31/19,54 ms, 2–4× có PCM, đúng hình. 181/181.
+- G5-04 đạt. So 39d9fdf, nhảy thẳng nguội AVC 1080p30 GOP 240 giảm p95 21,80% Full và 20,62% ở 1/2. Kéo–thả giữ kết quả. Đúng 4.800/4.800, 181/181. RAM đỉnh tăng ~77 MiB. Xem unz/outputs/AstroCut-G5-04-native.md.
 - G5-06 41 hiệu ứng, 123 cặp ảnh trùng. Dán giữ khóa track và bỏ phân tích chống rung khác nguồn hoặc khoảng cắt. 181/181.
 - G5-07 Một khung dùng tiến trình 50%. 105/105 ca, 630 ảnh khi phát khớp Export. 181/181.
 - G5-08 opt9 đạt ổn định với vòng lặp Qt. 90 phút 47 giây, 552 clip, 83 lượt dài từ 57,03 fps. QTest.qWait vẫn chậm. Còn khựng ngắn ở 4K. Xuất trùng SHA-256, full9 181/181. Xem unz/work/stage5-fix.

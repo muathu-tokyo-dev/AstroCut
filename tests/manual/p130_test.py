@@ -51,6 +51,32 @@ with patch.object(reader.cap,"seek",interrupt), patch.object(CvReader,"_open_cv"
         raise AssertionError("obsolete seek was not interrupted")
     assert slot.reader is None and not reader.cap.isOpened()
 
+# Exercise the real worker entry, including discardable pictures, backwards
+# seeks, the next frame after transfer and recovery after a native error.
+from editor import avc_native
+
+if avc_native.supported() and os.getenv("ASTROCUT_NATIVE_AVC") != "0":
+    ref = CvReader(path, 30, 960, avc=True)
+    try:
+        for index in (n, n + 1, 70, 71, 132, 133):
+            item = ms.Target.make("v", path, 30, index/30, 960, avc=True)
+            actual = ms.decode(ms._Batch([item], slot))["v"]
+            assert np.array_equal(actual, ref.frame_at(index/30))
+            assert slot.reader.cap.native and slot.reader.cap.index == index + 1
+        with patch.object(avc_native.Decoder, "decode", side_effect=ValueError("injected")):
+            assert np.array_equal(slot.reader.frame_at(134/30), ref.frame_at(134/30))
+        assert slot.reader.avc and slot.reader.cap.native_failed
+        assert np.array_equal(slot.reader.frame_at(135/30), ref.frame_at(135/30))
+        slot.clear()
+        with patch.dict(os.environ, ASTROCUT_NATIVE_AVC="0"):
+            assert np.array_equal(ms.decode(ms._Batch([item], slot))["v"], ref.frame_at(133/30))
+            assert slot.reader.avc and slot.reader.cap.native is None
+        print("PASS native AVC, seek, continuation, exact fallback and opt-out")
+    finally:
+        ref.close()
+        slot.clear()
+        avc_native.trim()
+
 w = MainWindow()
 w.resize(1366,768)
 w.show()

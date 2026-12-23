@@ -52,6 +52,9 @@ class AvcSeek:
         self.frames = None
         self.cancel = None
         self.inset = None
+        self.native = None
+        self.allow_native = False
+        self.native_failed = False
         self.skipped = self.seeks = 0
         # MP4 has an index. Avoid decoding a throwaway picture while FFmpeg
         # probes the tracks. The actual decoder must still decode every
@@ -97,6 +100,9 @@ class AvcSeek:
 
     def release(self):
         self.frames = None
+        if self.native is not None:
+            self.native.close()
+            self.native = None
         if self.container is not None:
             self.container.close()
             self.container = None
@@ -104,11 +110,34 @@ class AvcSeek:
 
     def seek(self, index):
         self.frames = None
+        if self.native is not None:
+            self.native.reset()
         self.container.seek(index*self.step, stream=self.stream, backward=True, any_frame=False)
         self.seeks += 1
         self.index = index
 
     def _decode(self, target):
+        if (self.allow_native and self.native is None and not self.native_failed and self.cancel is not None
+                and target >= 64*self.step and self.stream.codec_context.width > 960
+                and not self.low_delay and self.inset is None):
+            from .avc_native import open_decoder
+            self.native = open_decoder(self.stream.codec_context)
+        try:
+            yield from self._packets(target)
+        except CancelledError:
+            raise
+        except Exception:
+            if self.native is None:
+                raise
+            self.native.close()
+            self.native = None
+            self.native_failed = True
+            # Retry at the next requested PTS using the unmodified PyAV path.
+            target = self.index*self.step
+            self.container.seek(target, stream=self.stream, backward=True, any_frame=False)
+            yield from self._packets(target)
+
+    def _packets(self, target):
         first = True
         for packet in self.container.demux(self.stream):
             if self.cancel is not None and self.cancel.is_set():
@@ -125,6 +154,9 @@ class AvcSeek:
                         and not any(packet.iter_sidedata())):
                     self.skipped += 1
                     continue
+            if self.native is not None:
+                yield from self.native.decode(packet, target)
+                continue
             for frame in packet.decode():
                 if frame.pts is None or frame.is_corrupt:
                     raise ValueError("Missing or damaged AVC picture")
