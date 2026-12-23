@@ -100,5 +100,29 @@ for eligible, gpu, speed in [(True, False, 1.), (False, False, 1.), (True, True,
             queued.assert_not_called()
         r.stop_streams()
 print("PASS checked AVC preroll and FFmpeg fallback")
+# A trimmed parent must schedule on the child clock. At a razor cut
+# keep the same decoder and do not silently substitute a new process.
+from dataclasses import asdict
+inner = [Clip("video", tr.id, i*.5, .5, path=src, in_point=i*.5) for i in range(3)]
+sid = p.add_sequence("Action", {"width": p.width, "height": p.height, "fps": 60,
+                               "tracks": [asdict(tr)], "clips": [asdict(x) for x in inner]})
+nest = Clip("nest", tr.id, 4., 1., seq_ref=sid, in_point=.25)
+p.clips = [nest]
+r.streaming = True
+with (patch.object(StreamReader, "start", start), patch.object(StreamReader, "close", close),
+      patch("editor.render.avc_seek.eligible", return_value=False)):
+    r.warm(p, 4., timeout=0.)
+    stream = r.streams[inner[0].id]
+    assert stream.t0 == .25
+    r.preroll(p, 4.1)
+    r.preroll(p, 4.25)
+    assert r.streams[inner[1].id] is stream
+    nest.speed = 2.
+    assert r._playback_sequence(p, 4.)[0] is p
+    nest.speed = 1.
+    p.clips.append(Clip("text", tr.id, 4., 1.))
+    assert r._playback_sequence(p, 4.)[0] is p
+    r.stop_streams()
+print("PASS nested timing, reuse, retime and overlay fallback")
 (out/"timings.json").write_text(json.dumps(report, indent=2))
 print("FAILS: 0")

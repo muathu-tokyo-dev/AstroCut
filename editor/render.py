@@ -1475,6 +1475,33 @@ class Renderer:
                     and not m.native_fps and stream.fps == m.fps
                     and not (m.video_format.get("rate_mismatch") or m.video_format.get("vfr")))
 
+    def _playback_sequence(self, project, t):
+        # A single 1:1 nest has its own cut list. Only change decoder
+        # scheduling. Keep the actual layer, masks and alpha in the compositor.
+        if project.settings.get("sdr709"):
+            return project, t
+        index = project._frame_index
+        clips = index.visible if index is not None and index.window else None
+        if clips:
+            rows = (clips(tr.id, t, 0.) for tr in project.visual_tracks_bottom_up()
+                    if not tr.hidden and tr.id in index.rows)
+            items = (c for row in rows for c in row)
+        else:
+            items = project.clips
+        for c in items:
+            if c.kind != "nest" or not c.enabled or not c.start <= t < c.end:
+                continue
+            if (c.speed != 1. or c.remap != 1. or c.reverse or c.hold >= 0 or c.camera
+                    or c.trans_in or c.trans_out or c.track_matte or "remap" in c.keyframes):
+                continue
+            layers, mattes = self._layers(project, t)
+            if mattes or len(layers) != 1 or layers[0][0] is not c:
+                break
+            sub = self._nest(project, c)
+            if sub and not sub.settings.get("sdr709") and sub.clock.fps == project.clock.fps:
+                return sub, c.src_time(t)
+        return project, t
+
     def _prepare_cuts(self, project, t, horizon, speed):
         if speed <= 0 or project.settings.get("sdr709"):
             self.stop_streams()
@@ -1580,6 +1607,7 @@ class Renderer:
         if not self.streaming or self.export:
             return
         if self.cut_scheduler:
+            project, t = self._playback_sequence(project, t)
             self._prepare_cuts(project, t, horizon, speed)
             return
         soon = set()
@@ -1689,6 +1717,8 @@ class Renderer:
         self._bridge = None
         if not self.streaming or self.export:
             return 0
+        if self.cut_scheduler:
+            project, t = self._playback_sequence(project, t)
         todo = []
         if bridge and self.cut_scheduler and 50 <= project.clock.fps <= 60.1:
             self._resume_layers(project, t, take_seek)
