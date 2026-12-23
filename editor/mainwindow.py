@@ -3097,7 +3097,7 @@ class MainWindow(QMainWindow):
                     self.renderer.render(pr, t, W, H)    # restore hit boxes for the current frame
                 except Exception:
                     view.ref_image = None
-        if self.playing and self.shuttle == 1. and 50 <= pr.clock.fps <= 60.1 and view.isVisible():
+        if self.playing and (self.shuttle == 1. or self._paced_shuttle()) and 50 <= pr.clock.fps <= 60.1 and view.isVisible():
             # During startup the sink must be primed before presenting frame zero.
             if not self._defer_program_paint:
                 view.repaint()
@@ -3441,6 +3441,7 @@ class MainWindow(QMainWindow):
             self.player.play()
 
     def _sync_audio_mode(self):
+        self._next_frame_time = None
         if self._frame_alarm is not None and self.shuttle != 1.:
             self._frame_alarm.end_playback()
         self.audio_sync.reset()
@@ -3469,6 +3470,9 @@ class MainWindow(QMainWindow):
     def _begin(self, with_audio, pending=False):
         self.program.adaptive.reset(self.program.quality.currentIndex())
         self.audio_sync.reset()
+        if self.shuttle > 1.:
+            # Launch the first audio block while the video decoder warms.
+            self.audition.start(self.shuttle)
         if self.shuttle > 0:
             # GPU decode-ahead streams: start them now and let the clock start when their first frames are in
             pr = self.s.project
@@ -3502,7 +3506,7 @@ class MainWindow(QMainWindow):
         self.program.dropped.reset()       # the dropped frame indicator starts again with each playback
         self.program.set_playing(True)
         self._use_audio = with_audio
-        if self.shuttle != 1.:
+        if self.shuttle < 1.:
             self.audition.start(self.shuttle)
         if with_audio and not pending:
             self.player.setPosition(int(self.play_t0 * 1000))
@@ -3536,15 +3540,19 @@ class MainWindow(QMainWindow):
                 self._frame_alarm.stop()
             raise
 
+    def _paced_shuttle(self):
+        return (not self.trim.review and self.shuttle in (2., 3., 4., 8.)
+                and 50 <= self.s.project.clock.fps <= 60.1)
+
     def _dispatch_frame(self):
         deadline = self._next_frame_time
-        if deadline is not None and self.shuttle == 1. and not self.trim.review:
-            remaining = deadline - self._now()
+        if deadline is not None and (self.shuttle == 1. or self._paced_shuttle()) and not self.trim.review:
+            remaining = (deadline - self._now()) / self.shuttle
             if 0 < remaining < .05:
                 self._schedule_frame(remaining)
                 return
         self._next_frame_time = None
-        if self.shuttle == 1. and not self.trim.review and 50 <= self.s.project.clock.fps <= 60.1:
+        if (self.shuttle == 1. or self._paced_shuttle()) and not self.trim.review and 50 <= self.s.project.clock.fps <= 60.1:
             with presentation_priority():
                 pr = self.s.project
                 if len(pr.clips) >= 100:
@@ -3560,6 +3568,13 @@ class MainWindow(QMainWindow):
         else:
             self._tick()
         if not self.playing:
+            return
+        if self._paced_shuttle():
+            fps = self.s.project.clock.fps
+            step = self.shuttle / fps
+            index = math.floor((self.s.playhead-self.play_t0)/step + 1e-6)
+            self._next_frame_time = self.play_t0 + (index+1)*step
+            self._schedule_frame((self._next_frame_time-self._now())/self.shuttle)
             return
         delay = 15
         if self.shuttle and self.shuttle != 1. and not self.trim.review:
@@ -3599,6 +3614,11 @@ class MainWindow(QMainWindow):
 
     def _tick(self):
         t = self._now()
+        if self._paced_shuttle():
+            # One exact source stride per display interval. Use the elapsed
+            # clock, never accumulate callback or render time in the rate.
+            step = self.shuttle / self.s.project.clock.fps
+            t = self.play_t0 + math.floor((t-self.play_t0)/step + 1e-6)*step
         if self.trim.review and t >= self.trim.review[1]:
             self.audio_sync.reset()
             t = self.play_t0 = self.trim.review[0]
@@ -3652,7 +3672,7 @@ class MainWindow(QMainWindow):
             self.program.dropped.last = None
         # Qt flushes dirty siblings on synchronous Program repaint. Queue
         # only the timeline strips until the image has reached Program.
-        defer = self.shuttle == 1. and 50 <= pr.clock.fps <= 60.1
+        defer = (self.shuttle == 1. or self._paced_shuttle()) and 50 <= pr.clock.fps <= 60.1
         if defer:
             tl.pending_strips = []
         try:

@@ -70,6 +70,17 @@ for player in (source,None):
         for ch,hz in enumerate((440,880)):
             assert abs(np.abs(np.fft.rfft(keep[:,ch])).argmax()*sr/len(keep)-hz)<3
 
+# The stereo master of a routed timeline must still be audible in J/L.
+p.settings["surround"] = {}
+try:
+    for rate in (2., 3., 4., 8.):
+        audio = decode(None, rate, True)
+        assert np.abs(audio).max() > 500
+        assert abs(len(audio)-len(t)/rate) < sr*.04
+finally:
+    del p.settings["surround"]
+print("PASS shuttle downmix at all accelerated rates")
+
 # Audition far from zero must not start with the preceding silent minutes.
 from copy import deepcopy
 late=deepcopy(p.clips[0])
@@ -98,6 +109,25 @@ class Sink:
         self.data.extend(b)
         return len(b)
 a=w.audition
+from PyQt6.QtMultimedia import QAudioFormat
+class FloatSink(Sink):
+    def format(self):
+        form = QAudioFormat()
+        form.setSampleRate(44100)
+        form.setChannelCount(1)
+        form.setSampleFormat(QAudioFormat.SampleFormat.Float)
+        return form
+with patch.object(sh, "output", FloatSink):
+    s.set_playhead(0.)
+    w.slow_play(2.)
+    for _ in range(150):
+        QTest.qWait(10)
+        if a.sink and a.sink.data: break
+    assert a.sink and a.hz == 44100 and a.channels == 1
+    actual = np.frombuffer(bytes(a.sink.data), "<f4")
+    assert .01 < np.abs(actual).max() < 1
+    w.stop()
+print("PASS mono float shuttle on a 44.1 kHz device")
 assert a.enabled and a.pitch and not a.scrub
 a.enabled=a.scrub=True
 with patch.object(sh,"output",Sink):

@@ -1548,6 +1548,14 @@ class Renderer:
                 # Opening an FFmpeg process on the presentation thread can
                 # exceed a frame budget. Match the checked AVC resume path
                 # for high-rate cuts, including its fallback on decode errors.
+                if (speed == self.shuttle_stride and speed > 1 and 50 <= project.clock.fps <= 60.1
+                        and not c.trans_in and c.speed == 1. and c.remap == 1.):
+                    # The first sampled frame after the cut need not be the
+                    # first frame of this clip (e.g. a cut halfway into 8x).
+                    step = speed / project.clock.fps
+                    first = t + math.ceil((start-t)/step - 1e-7)*step
+                    if start < first < c.end:
+                        start = first
                 st = self.source_time(project, c, start)
                 m = project.media[c.path]
                 if (reuse and project.clock.fps <= 60.1 and self.shuttle_stride == 1

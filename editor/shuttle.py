@@ -11,7 +11,7 @@ def next_rate(rate, direction):
     return direction * next((n for n in (1, 2, 3, 4) if n > rate * direction), 8)
 
 
-def command(win, source, lo, hi, rate, pitch):
+def command(win, source, lo, hi, rate, pitch, hz=SR, channels=2, encoding="s16le"):
     chain = ["aresample=48000"]
     if rate < 0:
         chain.append("areverse")
@@ -29,9 +29,9 @@ def command(win, source, lo, hi, rate, pitch):
         i = args.index("-map")
         script = Path(args[i-1])
         with script.open("a",encoding="utf8") as f:
-            f.write(";\n[aout]"+",".join(chain)+"[audition]")
+            f.write(";\n"+args[i+1]+",".join(chain)+"[audition]")
         args = args[:i]+["-map","[audition]"]
-    return args+["-ar",str(SR),"-ac","2","-f","s16le","pipe:1"]
+    return args+["-ar", str(hz), "-ac", str(channels), "-f", encoding, "pipe:1"]
 
 
 def output(parent):
@@ -40,10 +40,14 @@ def output(parent):
     fmt.setChannelCount(2)
     fmt.setSampleFormat(QAudioFormat.SampleFormat.Int16)
     device = QMediaDevices.defaultAudioOutput()
-    if device.isNull() or not device.isFormatSupported(fmt):
+    if device.isNull():
         return None
-    sink = QAudioSink(device,fmt,parent)
-    sink.setBufferSize(SR//20*4)
+    if not device.isFormatSupported(fmt):
+        fmt = device.preferredFormat()
+        if not fmt.isValid():
+            return None
+    sink = QAudioSink(device, fmt, parent)
+    sink.setBufferSize(fmt.bytesForDuration(100000))
     return sink
 
 
@@ -57,6 +61,9 @@ class Shuttle(QObject):
         self.blocks = []
         self.scrub = self.enabled = self.pitch = False
         self.generation = 0
+        self.hz, self.frame_bytes = SR, 4
+        self.encoding = "s16le"
+        self.channels = 2
 
     def stop(self):
         self.generation += 1
@@ -81,7 +88,7 @@ class Shuttle(QObject):
             self.clock = lambda: source.t0 + rate*source.clock.elapsed()/1000
             start = source.t
         else:
-            if not self.win._has_audio() or "surround" in self.win.s.project.settings:
+            if not self.win._has_audio():
                 return
             self.duration = self.win.s.project.duration()
             self.clock = self.win._now
@@ -89,6 +96,13 @@ class Shuttle(QObject):
         self.sink = output(self)
         if not self.sink:
             return
+        self.hz, self.frame_bytes, self.channels, self.encoding = SR, 4, 2, "s16le"
+        if hasattr(self.sink, "format"):
+            fmt = self.sink.format()
+            self.hz, self.frame_bytes = fmt.sampleRate(), fmt.bytesPerFrame()
+            self.channels = fmt.channelCount()
+            self.encoding = {"Int16": "s16le", "Float": "f32le", "Int32": "s32le",
+                             "UInt8": "u8"}[fmt.sampleFormat().name]
         self.sink.setVolume(self.win.audio_out.volume())
         self.dev = self.sink.start()
         if self.dev is None:
@@ -107,7 +121,8 @@ class Shuttle(QObject):
             return
         self.next = b
         try:
-            args = command(self.win,self.source,min(a,b),max(a,b),self.rate,self.pitch)
+            args = command(self.win, self.source, min(a, b), max(a, b), self.rate, self.pitch,
+                           self.hz, self.channels, self.encoding)
         except (OSError,ValueError,RuntimeError):
             self.stop()
             return
@@ -122,8 +137,10 @@ class Shuttle(QObject):
                 self.stop()
                 return
             pcm = bytes(proc.readAllStandardOutput())
-            length = round((b-a)/self.rate*SR)*4
-            self.blocks.append((a,pcm[:length].ljust(length,b"\0")))
+            length = round((b-a)/self.rate*self.hz)*self.frame_bytes
+            silence = bytes([128 if self.encoding == "u8" else 0])
+            self.blocks.append((a, pcm[:length].ljust(length, silence)))
+            self.pump()
         proc.finished.connect(ready)
         proc.errorOccurred.connect(lambda *_: self.stop() if generation==self.generation else None)
         proc.start(args[0],args[1:])
@@ -132,7 +149,8 @@ class Shuttle(QObject):
         if not self.sink:
             return
         free = self.sink.bytesFree()
-        queued = max(0,self.sink.bufferSize()-free)//4
+        step = self.frame_bytes
+        queued = max(0,self.sink.bufferSize()-free)//step
         if not self.proc and not self.once and len(self.blocks)<2:
             self.request()
             if not self.sink:
@@ -143,14 +161,14 @@ class Shuttle(QObject):
             return
         a,data = self.blocks[0]
         if not self.once:
-            due = round((self.clock()-a)/self.rate*SR)+queued
-            if due < -SR//40:
+            due = round((self.clock()-a)/self.rate*self.hz)+queued
+            if due < -self.hz//40:
                 return
-            if due-self.cursor > SR//50:
+            if due-self.cursor > self.hz//50:
                 self.cursor = due
-        buf = data[self.cursor*4:self.cursor*4+free//4*4]
+        buf = data[self.cursor*step:self.cursor*step+free//step*step]
         if buf:
-            self.cursor += max(0,self.dev.write(buf))//4
-        if self.cursor*4>=len(data):
+            self.cursor += max(0,self.dev.write(buf))//step
+        if self.cursor*step>=len(data):
             self.blocks.pop(0)
             self.cursor = 0
