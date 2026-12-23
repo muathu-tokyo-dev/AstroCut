@@ -315,8 +315,6 @@ class MainWindow(QMainWindow):
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(6, 0, 10, 0)
         bl.setSpacing(0)
-        left = QHBoxLayout()
-        left.setSpacing(0)
         home = QToolButton()
         home.setObjectName("HomeButton")
         home.setIcon(theme.icon("home", 18, "#c8c8c8"))
@@ -325,25 +323,7 @@ class MainWindow(QMainWindow):
         home.clicked.connect(self.back_to_start)
         self.home_button = home
         bl.addWidget(home)
-        bl.addLayout(left, 1)
-        left.addSpacing(8)
-        icon_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icon.png")
-        if os.path.exists(icon_path):
-            mark = QLabel()
-            mark.setObjectName("Logo")
-            mark.setPixmap(QPixmap(icon_path).scaled(22, 22, Qt.AspectRatioMode.KeepAspectRatio,
-                                                     Qt.TransformationMode.SmoothTransformation))
-            left.addWidget(mark)
-            left.addSpacing(6)
-        logo = QLabel("<span style='color:#e6e6e6; font-size:13px; font-weight:600'>Astro</span>"
-                      "<span style='color:#9a9a9a; font-size:13px'>Cut</span>")
-        logo.setObjectName("Logo")
-        left.addWidget(logo)
-        left.addSpacing(18)
-        self.project_label = QLabel("")
-        self.project_label.setObjectName("Dim")
-        self.project_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        left.addWidget(self.project_label, 1)
+        bl.addStretch(1)
         self.ws_group = QButtonGroup(self)
         self.ws_buttons = {}
         for name in WORKSPACES:
@@ -1409,7 +1389,6 @@ class MainWindow(QMainWindow):
     def _update_title(self):
         name = os.path.basename(self.s.path) if self.s.path else "Untitled"
         self.setWindowTitle(f"{'*' if self.s.dirty else ''}{name} — AstroCut")
-        self.project_label.setText(f"{name}{' — Edited' if self.s.dirty else ''}  ›  {self.s.project.seq_name}")
         self.update_panel_titles()
 
     # ================================================================ dự án

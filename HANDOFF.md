@@ -4,6 +4,8 @@
 
 ## Giai đoạn 6 · lõi C++20 · nền 4e608a8
 
+Đã dọn thanh Workspace theo yêu cầu. Home, tab, menu và Export còn nguyên. Tên dự án ở tiêu đề cửa sổ và Project. Tên sequence ở Program và Timeline.
+
 Đã chuyển từng phần phát ngược AVC, trộn âm, Track Matte, mask, Film Dissolve và Adjustment Layer. UI vẫn Python. 3.072 khung lùi khớp, 2.100/2.100 playback, 181/181, e2e. GPU Track Matte tùy chọn vì đọc về chậm. Tắt lõi mới bằng `ASTROCUT_CORE=0`. Xem unz/outputs/AstroCut-Stage6-Report.md và unz/work/stage6. Không mặc định đạt 60 fps cho mọi cảnh.
 
 ## Giai đoạn 5 · nền 7afa802 · main riêng tư

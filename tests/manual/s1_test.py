@@ -11,7 +11,7 @@ os.environ["ASTROCUT_SETTINGS"] = os.path.join(out, "s1_settings.ini")
 sys.path.insert(0, app_dir)
 sys.stdout.reconfigure(encoding="utf-8")
 import numpy as np
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QLabel
 app = QApplication(sys.argv)
 from editor.theme import apply_theme
 apply_theme(app)
@@ -85,7 +85,10 @@ tabs.setCurrentIndex(0)
 pump()
 check(pr().seq_id == A and len(pr().clips) == 3 and abs(s.playhead - 1.5) < 1e-9, "clicking a tab opens it (playhead kept)")
 check(len(s.history.labels) == n_hist + 1, "switching is not an undo step")
-check("Sequence 01" in w.project_label.text(), "the title shows the open sequence")
+check(w.docks["program"].windowTitle() == "Program: Sequence 01" and
+      w.docks["timeline"].windowTitle() == "Timeline: Sequence 01", "panels show the open sequence")
+check(not w._ws_bar.findChildren(QLabel) and w.home_button.parent() is w._ws_bar and
+      w._ws_layout.indexOf(w.ws_buttons["Editing"]) >= 0, "workspace row keeps Home and tabs without branding or titles")
 tabs.setCurrentIndex(1)
 pump()
 # nest sequence A into B
