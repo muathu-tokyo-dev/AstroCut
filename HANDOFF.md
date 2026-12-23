@@ -2,6 +2,12 @@
 
 Đây là trạng thái chính thức thay cho PROJECT_STATUS. Đọc [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) và [ma trận hiện hành](docs/feature-matrix.md) trước khi đề xuất. Kiểm Git trước khi tin tài liệu. Mở [TECHNICAL_MAP.md](TECHNICAL_MAP.md) theo module và [TEST_GUIDE.md](TEST_GUIDE.md) khi test. Theo skill astrocut-workflow và RTK, giữ log và mã thoát. Một phần hoàn tất → commit đúng tác giả → push → báo cáo.
 
+## Giai đoạn 7 · nền 2436aef
+
+Voice-over mới ghi WAV từ mẫu Qt gửi, bỏ highpass ngầm. J/L giữ bước qua cut, nạp trước khi lùi và hỗ trợ nghe Mix 5.1. Nest 1:1 dùng lịch đọc clip con. Zoom dùng chung giới hạn. Đã thu hẹp vùng tách tab, thêm gợi ý thả, đổi nút đóng, khối chuyển cảnh và sóng âm.
+
+CPU Qt offscreen, PCM giả, 1080p60. Đúng 1.008 khung tua tiến và 1.264 khung lùi, Nest gốc 360/360, proxy 240/240, phát thường 2.100/2.100. Hồi quy 181/181 và giải mã e2e. Chưa xác minh mic, loa, màn hình thực hoặc khử nhiễu của driver. Xem unz/outputs/AstroCut-Stage7.md và unz/work/stage7. Dừng trong phạm vi đã duyệt.
+
 ## Giai đoạn 6 · lõi C++20 · nền 4e608a8
 
 Đã dọn thanh Workspace theo yêu cầu. Home, tab, menu và Export còn nguyên. Tên dự án ở tiêu đề cửa sổ và Project. Tên sequence ở Program và Timeline.
@@ -16,21 +22,9 @@
 
 Đạt tám hạng mục trong phạm vi đã thử. G5-01 Play đã chờ preview 263 → 11 ms. G5-02 đủ 8.400 khung. G5-03 Iris Xe trùng CPU. G5-05 đạt 4.320 khung. G5-04 so 39d9fdf, nhảy thẳng nguội AVC 1080p30 GOP 240 giảm p95 21,80% Full và 20,62% ở 1/2. Đỉnh RAM tăng ~77 MiB. Xem unz/outputs/AstroCut-G5-04-native.md. G5-06 kiểm 41 effect, G5-07 kiểm 105 ca chuyển cảnh. G5-08 opt9, 90 phút 47 giây, 83 lượt dài từ 57,03 fps. QTest.qWait vẫn chậm. Còn khựng ngắn ở 4K. Xem unz/work/stage5-fix.
 
-### Giai đoạn 4
+### Giai đoạn 2–4
 
-Xem unz/outputs/AstroCut-Stage4-Final-15.4. 60 phút Qt offscreen, 54.000 khung + AAC. G5 thay số liệu hiệu năng.
-
-### Giai đoạn 3 và sau R6
-
-Xem unz/outputs/AstroCut-Stage3-15.4 và AstroCut-Stage4-15.4. Clip Mixer qua cut, Q/W, Slip/Slide, Paste Attributes, giới hạn reader xuất. J/L, zoom neo 1/3, giữ hình chờ decoder, Draw Mask và Track Object theo vùng tự khoanh. Hai Timeline theo phiên. Không tách nền tự động.
-
-**Kết quả Giai đoạn 2** trên CPU Qt offscreen và PCM giả. Đã đóng B1–B5. Xem `unz/outputs/AstroCut-Stabilization-15.4` và `unz/outputs/AstroCut-B3-15.4`.
-
-- B1. Giữ chuẩn khung nguyên và liên kết cho 35 chuyển cảnh.
-- B5. So preview và export trước nén trong mẫu HD, chưa ngoại suy 4K.
-- B2. 41 hiệu ứng. Đạt 11 cửa sổ, lượt dài 2.399/2.400, hụt 1 proxy.
-- B3. So với 6d67591, trung vị bốn tỷ lệ p95 nguội đến hết paint giảm 17,10% Full và 11,75% ở 1/2. 1080p30 GOP 240, CPU, Qt offscreen, cache reader nguội. Tua lặp proxy tăng 2,35% và 4,22%. 3.840/3.840 ảnh khớp mã, nguồn và SHA-256. Đọc nguội trên worker, đổi đích, Undo và đổi sequence loại ảnh cũ. Chưa ngoại suy thiết bị thật.
-- B4. Sequence khóa ba tùy chọn chưa hỗ trợ và giữ giá trị cũ. Bộ dựng 8 bit/kênh.
+Xem unz/outputs/AstroCut-Stabilization-15.4, AstroCut-B3-15.4, AstroCut-Stage3-15.4 và AstroCut-Stage4-Final-15.4. Đã kiểm B1–B5, R1–R6, J/L, Draw Mask và Track Object theo vùng tự khoanh. Hai Timeline theo phiên. Bộ dựng 8 bit/kênh. Không tách nền tự động.
 
 ## Quyết định giữ
 

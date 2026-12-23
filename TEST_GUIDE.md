@@ -2,6 +2,12 @@
 
 Đọc khi chạy test, gỡ lỗi, hoặc sửa một chức năng (để biết test nào phủ nó). Bối cảnh chung: [HANDOFF.md](HANDOFF.md). Chi tiết code: [TECHNICAL_MAP.md](TECHNICAL_MAP.md).
 
+### Kiểm Giai đoạn 7
+
+Dùng runner bên dưới, từng nhóm một. q4 cấp mẫu giả và giải mã lại WAV, không mở mic. p65 kiểm Mix 5.1 và đầu ra 44,1 kHz. p130 kiểm pha bước lùi, p141 kiểm mốc dừng. p150 kiểm cấp khung trong Nest. m2 và p141 kiểm giới hạn zoom. o2 đặt thêm clip ở phút 10 để kiểm tay nắm trên clip 8,8 px. p143 kéo tab, kiểm hover và đóng tab. t1 kiểm độ rõ khối chuyển cảnh. p154 so vẽ sóng âm toàn vùng và vùng hẹp.
+
+Dữ liệu gameplay mô phỏng và log cục bộ ở unz/work/stage7. Đối chiếu ffbase/ff2 và rev0/rev2 bằng mã khung sau paint, p95 và đỉnh giữa hai hình khác nhau, độ trễ PCM đầu tiên và thời gian hụt đệm tiếp theo. nest0/nest1 kiểm riêng gốc và proxy. integrated kiểm 1×. Xem unz/outputs/AstroCut-Stage7.md.
+
 ## 1. Chạy
 
 ```bash
