@@ -176,6 +176,91 @@ s.reset(loaded, path)
 QTest.qWait(80)
 assert tabs.count() == 2 and not panes.other
 print("PASS close, restore, save and reopen")
+
+# Exercise real widgets, including the second click delivered as a Qt double click.
+from editor.timeline import track_h, HEADER_W
+from editor.model import Clip, Project
+from unittest.mock import patch
+from PyQt6.QtWidgets import QFileDialog
+s.reset(Project(), None)
+s.new_sequence("Timeline sample", fps=60)
+c = w.timeline
+panel = w.timeline_panel
+p = s.project
+v1 = p.tracks_of("video")[-1]
+p.clips.append(Clip("color", v1.id, 0., 90.))
+s.add_track("video")
+s.structure()
+QTest.qWait(150)
+_, y, height = next(row for row in c.rows() if row[0] is v1)
+assert height == 26
+lock = next(r.center().toPoint() for k,r,_ in c._header_buttons(v1, y, height) if k == "lock")
+QTest.mouseClick(c, left, pos=lock)
+assert v1.locked
+QTest.mouseDClick(c, left, pos=lock)
+assert not v1.locked
+rail = panel.track_zooms["video"]
+drag(rail, QPoint(7,6), QPoint(7,20))
+assert track_h(v1) > 26 and track_h(p.tracks_of("audio")[0]) == 26
+QTest.mouseDClick(rail, left, pos=QPoint(7,6))
+assert track_h(v1) == 26
+audio_rail = panel.track_zooms["audio"]
+drag(audio_rail, QPoint(7,6), QPoint(7,20))
+assert track_h(v1) == 26 and track_h(p.tracks_of("audio")[0]) > 26
+QTest.mouseDClick(audio_rail, left, pos=QPoint(7,6))
+s.set_playhead(36.)
+c.set_zoom(32.)
+rail = panel.hbar
+knob = QPoint(round(rail.thumb_rect().right()-4), 7)
+drag(rail, knob, knob+QPoint(35, 0))
+assert abs(c.x_of(36.)-HEADER_W-.4*(c.width()-HEADER_W)) < 1.1
+with patch.object(QFileDialog, "getOpenFileNames", return_value=([], "")) as choose:
+    tree = w.project_panel.tree
+    pos = tree.viewport().rect().bottomRight()-QPoint(10,10)
+    assert tree.itemAt(pos) is None
+    QTest.mouseDClick(tree.viewport(), left, pos=pos)
+    QTest.qWait(40)
+    assert choose.call_count == 1
+text = w.new_item("text")
+QTest.qWait(200)
+assert text.track_id == p.tracks_of("video")[-2].id
+field = w.effect_controls.text_field
+assert field.isVisible() and field.hasFocus()
+field.setPlainText("Game highlights")
+QTest.qWait(150)
+assert p.synthetic(text.syn_ref)["style"]["text"] == text.text == "Game highlights"
+w.render_program()
+s.select([])
+w.render_program()
+QTest.mouseDClick(w.program.view, left, pos=w.program.view.target_rect().center().toPoint())
+QTest.qWait(90)
+assert s.primary() is text and w.effect_controls.text_field.hasFocus()
+w.grab().save(str(out/"text.png"))
+assert w.new_item("text", (.5,.2)).track_id == p.tracks_of("video")[-3].id
+w._clip_dbl(text.id)
+QTest.qWait(150)
+assert w.effect_controls.text_field.toPlainText() == text.text
+assert w.effect_controls.text_field.hasFocus()
+w.grab().save(str(out/"workspace.png"))
+copy = s.place_synthetic(text.syn_ref, 55., text.track_id)[0]
+assert copy.kind == "text" and copy.text == text.text
+s.structure()
+for i in range(6):
+    s.new_sequence("Long sequence title for test " + str(i))
+s.close_tab(p.sequence_ids()[1])
+QTest.qWait(150)
+ids = panes.open_ids()
+assert tabs.count() == len(ids) and not tabs.usesScrollButtons()
+assert tabs.tabRect(tabs.count()-1).right() < tabs.width()
+path = str(out/"tabs.hcproj")
+p.save(path)
+s.path = path
+s.dirty = False
+w.new_project()
+assert w.open_project(path, confirm=False)
+QTest.qWait(120)
+assert panes.open_ids() == ids and s.project.synthetic(text.syn_ref)["style"]["text"] == text.text
+print("PASS fast lock, rail, empty Project, text controls, Project graphic and restored tabs")
 s.dirty = False
 w.close()
 QTest.qWait(60)

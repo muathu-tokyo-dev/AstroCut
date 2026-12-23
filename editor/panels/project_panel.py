@@ -590,12 +590,12 @@ def synthetic_thumb(it: dict, w: int = 96, h: int = 54) -> QPixmap:
     if t == "leader":
         return QPixmap.fromImage(sy.leader_image(w, h, sy.LEADER_COUNT_START + 1.35, it["fps"], it["leader"]))
     pm = QPixmap(w, h)
-    if t == "adjust":
+    if t in ("adjust", "text"):
         pm.fill(QColor("#2a2a2a"))
         p = QPainter(pm)
         p.setPen(QPen(QColor("#a68be0"), 2))
         p.drawRect(3, 3, w - 7, h - 7)
-        p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "fx")
+        p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "T" if t == "text" else "fx")
         p.end()
         return pm
     if it.get("color") == sy.TRANSPARENT:     # checkerboard

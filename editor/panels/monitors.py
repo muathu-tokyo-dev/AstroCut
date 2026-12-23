@@ -1381,6 +1381,23 @@ class ProgramView(FrameView):
         self.pick_cb = cb
         self.setCursor(Qt.CursorShape.CrossCursor)
 
+    def mouseDoubleClickEvent(self, e):
+        ctl = self.monitor.ctl
+        if e.button() == Qt.MouseButton.LeftButton and ctl and not ctl.playing:
+            pr = self.monitor.session.project
+            for tr in pr.tracks_of("video"):
+                if tr.hidden or tr.locked:
+                    continue
+                for c in pr.clips_on(tr.id):
+                    box = ctl.renderer.boxes.get(c.id) if c.kind == "text" else None
+                    if box is not None:
+                        pts = [self._to_view(q, self.target_rect()) for q in box]
+                        if QPolygonF(pts).containsPoint(e.position(), Qt.FillRule.OddEvenFill):
+                            self._drag = None
+                            ctl._edit_graphic_text(c)
+                            return
+        super().mouseDoubleClickEvent(e)
+
     def mousePressEvent(self, e):
         mon = self.monitor
         r = self.target_rect()

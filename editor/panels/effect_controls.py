@@ -1286,6 +1286,9 @@ class EffectControls(QWidget):
         top.addWidget(self.head, 1000)
         top.addWidget(self.ruler, 1)
         v.addLayout(top)
+        self._text_update = QTimer(self)
+        self._text_update.setSingleShot(True)
+        self._text_update.timeout.connect(self.s.itemsChanged.emit)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -1551,7 +1554,72 @@ class EffectControls(QWidget):
                 combo.setCurrentIndex(max(0, combo.findData(value["type"] if value else None)))
                 spin.setValue(value["dur"] if value else 1.)
 
+    def focus_text(self):
+        def focus():
+            field = getattr(self, "text_field", None)
+            if field:
+                field.parentWidget().parentWidget().set_open(True)
+            if field and field.isVisible():
+                self.scroll.ensureWidgetVisible(field)
+                field.setFocus()
+                field.selectAll()
+        QTimer.singleShot(0, focus)
+
+    def _text_controls(self, grid, c):
+        from PyQt6.QtWidgets import QPlainTextEdit, QFontComboBox, QSpinBox
+        from .. import synthetic as sy
+        from .text_panels import color_button
+
+        def apply(attr, value):
+            if self.s.primary() is not c or self.s.track_locked(c.track_id):
+                return
+            setattr(c, attr, value)
+            item = self.s.project.synthetic(c.syn_ref)
+            if item and item.get("original") == c.id:
+                item["style"] = sy.text_style(c)
+                item["name"] = c.name
+                self._text_update.start(120)
+            self.s.live()
+
+        field = self.text_field = QPlainTextEdit(c.text)
+        field.setFixedHeight(60)
+        field.textChanged.connect(lambda: apply("text", field.toPlainText()))
+        grid.addWidget(field, 0, 0, 1, 4)
+        font = QFontComboBox()
+        font.setMinimumContentsLength(6)
+        font.setCurrentFont(QFont(c.font_family))
+        font.currentFontChanged.connect(lambda f: apply("font_family", f.family()))
+        grid.addWidget(font, 1, 0, 1, 3)
+        size = QSpinBox()
+        size.setRange(6, 600)
+        size.setValue(c.font_size)
+        size.valueChanged.connect(lambda n: apply("font_size", n))
+        grid.addWidget(size, 1, 3)
+        for i, attr in enumerate(("bold", "italic")):
+            b = QCheckBox(attr.title())
+            b.setChecked(getattr(c, attr))
+            b.toggled.connect(lambda on, key=attr: apply(key, on))
+            grid.addWidget(b, 2, i)
+        grid.addWidget(QLabel("Fill"), 2, 2)
+        grid.addWidget(color_button(lambda: c.color, lambda x: apply("color", x)), 2, 3)
+        stroke = QDoubleSpinBox()
+        stroke.setRange(0, 30)
+        stroke.setSuffix(" px")
+        stroke.setValue(c.outline_width)
+        stroke.valueChanged.connect(lambda value: apply("outline_width", value))
+        grid.addWidget(QLabel("Stroke"), 3, 0)
+        grid.addWidget(stroke, 3, 1)
+        grid.addWidget(color_button(lambda: c.outline_color, lambda x: apply("outline_color", x)), 3, 3)
+        background = QCheckBox("Background")
+        background.setChecked(c.bg_enabled)
+        background.toggled.connect(lambda on: apply("bg_enabled", on))
+        grid.addWidget(background, 4, 0, 1, 2)
+        grid.addWidget(color_button(lambda: c.bg_color, lambda x: apply("bg_color", x)), 4, 3)
+        if self.s.track_locked(c.track_id) or any(l.get("base") and l.get("locked") for l in c.graphic_layers):
+            grid.parentWidget().setEnabled(False)
+
     def rebuild(self):
+        self.text_field = None
         c = self.s.primary()
         # A structure signal may be followed immediately by a selection signal for the same clip.
         key = None
@@ -1649,8 +1717,11 @@ class EffectControls(QWidget):
             return g
 
         if c.kind != "audio":
-            band("Video")
-            g = section("Motion", reset=self._reset_motion,
+            graphic = c.kind == "text"
+            band("Graphics" if graphic else "Video")
+            if graphic:
+                self._text_controls(section("Text", key="GraphicText"), c)
+            g = section("Vector Motion" if graphic else "Motion", reset=self._reset_motion,
                         menu=self._menu_intrinsic("motion", "Motion", self._reset_motion))
             self._row(g, 0, "Position X", "pos_x", -2 * pr.width, 3 * pr.width, 1, 1, factor=pr.width, suffix=" px")
             self._row(g, 1, "Position Y", "pos_y", -2 * pr.height, 3 * pr.height, 1, 1, factor=pr.height, suffix=" px")
@@ -1660,6 +1731,8 @@ class EffectControls(QWidget):
                       suffix=" px")
             self._row(g, 5, "Anchor Point Y", "anchor_y", -2 * pr.height, 3 * pr.height, 1, 1, factor=pr.height,
                       suffix=" px")
+            if graphic:
+                band("Video")
             reset_op = lambda: self._reset_attrs(("opacity",), blend="normal")
             g = section("Opacity", reset=reset_op, menu=self._menu_intrinsic("opacity", "Opacity", reset_op))
             self._row(g, 0, "Opacity", "opacity", 0, 100, 1, 1, factor=100, suffix=" %")

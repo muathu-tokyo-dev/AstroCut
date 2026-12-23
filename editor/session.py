@@ -1310,6 +1310,11 @@ class Session(QObject):
         made = []
         if vt is not None:
             c = Clip(kind, vt.id, t, dur, label=it["name"], syn_ref=sid, link_id=link)
+            if kind == "text":
+                for field in sy.text_style(c):
+                    if field in it.get("style", {}):
+                        setattr(c, field, copy.deepcopy(it["style"][field]))
+                c.label = ""
             if kind == "color":
                 c.fill = it["color"]
             if kind == "leader":

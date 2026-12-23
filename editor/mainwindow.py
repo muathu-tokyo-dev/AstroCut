@@ -2039,11 +2039,19 @@ class MainWindow(QMainWindow):
         self.docks["source"].show()
         self.docks["source"].raise_()
 
+    def _edit_graphic_text(self, c):
+        if self.s.primary() is not c:
+            self.s.select([c.id], linked=False)
+        self.show_panel("effect_controls")
+        self.effect_controls.focus_text()
+
     def _clip_dbl(self, cid):
         c = self.s.project.clip(cid)
         if c is None:
             return
-        if c.syn_ref and self.s.project.synthetic(c.syn_ref) is not None:
+        if c.kind == "text":
+            self._edit_graphic_text(c)
+        elif c.syn_ref and self.s.project.synthetic(c.syn_ref) is not None:
             it = self.s.project.synthetic(c.syn_ref)
             if it["type"] in ("color", "leader"):        # Color Matte: color picker; leader: its setup
                 self.edit_synthetic(c.syn_ref)
@@ -2096,6 +2104,19 @@ class MainWindow(QMainWindow):
         self.request_render()
 
     # ================================================================ đồ họa / mục mới
+    def _text_track(self, t, dur):
+        pr = self.s.project
+        tracks = list(reversed(pr.tracks_of("video")))
+        # Start directly above the highest picture at the playhead.
+        top = max((i for i, tr in enumerate(tracks)
+                   if any(c.enabled and c.start <= t < c.end for c in pr.clips_on(tr.id))), default=-1)
+        for tr in tracks[top+1:]:
+            if not tr.locked and pr.is_free(tr.id, t, dur):
+                return tr
+        tr = Track("video", f"V{len(tracks)+1}")
+        pr.tracks.insert(pr.tracks.index(tracks[-1]) if tracks else 0, tr)
+        return tr
+
     def _free_video_track(self, t, dur) -> Track:
         pr = self.s.project
         for tr in pr.tracks_of("video"):     # từ trên xuống: V cao nhất trước
@@ -2114,7 +2135,7 @@ class MainWindow(QMainWindow):
             tr = next((x for x in vids if self.s.project.is_free(x.id, t, dur)), None) or self._free_video_track(t, dur)
             c = Clip("color", tr.id, t, dur, fill="#1f3a5f")
         else:
-            tr = self._free_video_track(t, dur)
+            tr = self._text_track(t, dur) if key == "text" else self._free_video_track(t, dur)
             if key == "text":
                 c = Clip("text", tr.id, t, dur, text="New Text Layer", shadows=[{"color": "#000000", "dx": 3.0, "dy": 3.0,
                                                                         "blur": 6.0, "opacity": 0.7}])
@@ -2127,11 +2148,19 @@ class MainWindow(QMainWindow):
             c.pos_x, c.pos_y = pos
         if size is not None and c.kind == "shape":
             c.shape_w, c.shape_h = size
+        if key == "text":
+            from . import synthetic as sy
+            pr = self.s.project
+            item = sy.make_item("text", c.name, pr.width, pr.height, pr.fps, dur)
+            item.update(style=sy.text_style(c), bin=self.active_project().cur_bin, original=c.id)
+            c.syn_ref = item["id"]
+            pr.synthetics.append(item)
         self.s.project.clips.append(c)
         self.s.select([c.id])
         self.s.structure()
         if key == "text":
-            self.show_panel("graphics")
+            self.s.itemsChanged.emit()
+            self._edit_graphic_text(c)
         return c
 
     # ---------------------------------------------------------------- synthetic Project items
@@ -2178,6 +2207,11 @@ class MainWindow(QMainWindow):
         it = self.s.project.synthetic(sid)
         if it is None:
             return False
+        if it["type"] == "text":
+            clip = next((c for c in self.s.project.clips if c.syn_ref == sid and c.kind == "text"), None)
+            if clip:
+                self._edit_graphic_text(clip)
+                return True
         if it["type"] == "color":
             if color is None:
                 color = pick_color(self, it["color"], f"{it['name']}: Color")

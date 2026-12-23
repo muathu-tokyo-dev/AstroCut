@@ -19,6 +19,7 @@ from .model import new_id
 
 # type -> (display name, clip kind)
 TYPES = {
+    "text": ("Graphic", "text"),
     "adjust": ("Adjustment Layer", "adjust"),
     "bars": ("Bars and Tone", "bars"),
     "black": ("Black Video", "color"),
@@ -28,6 +29,7 @@ TYPES = {
 }
 ORDER = ("adjust", "bars", "black", "color", "transparent", "leader")     # New Item menu order
 TIPS = {
+    "text": "Reusable text graphic",
     "adjust": "Effects and color on it change every track below it",
     "bars": "Color bars with a 1 kHz reference tone, to calibrate picture and sound",
     "black": "A black clip (fills gaps, fades from / to black)",
@@ -46,6 +48,13 @@ LEADER_FIELDS = (("wipe", "Wipe Color"), ("background", "Background Color"), ("l
                  ("target", "Target Color"), ("numeral", "Numeral Color"))
 LEADER_CUES = (("cue_out", "Cue Blip on Out"), ("cue_2", "Cue Blip on 2"),
                ("cue_all", "Cue Blip at all Second Starts"))
+
+
+def text_style(clip):
+    from copy import deepcopy
+    fields = ("text paragraph_width font_family font_size bold italic color gradient color2 "
+              "outline_color outline_width bg_enabled bg_color bg_opacity shadows pos_x pos_y")
+    return {k: deepcopy(getattr(clip, k)) for k in fields.split()}
 
 
 def type_name(t: str) -> str:
