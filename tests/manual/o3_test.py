@@ -127,6 +127,7 @@ v = next(c for c in pr().clips if c.kind == "video")
 a = next(c for c in pr().clips if c.kind == "audio")
 r = rect(v)
 p0 = QPoint(int(r.right() - 2), int(r.center().y()))
+assert not cv.fade_handle_at(p0.toPointF()) and cv._edge_at(v, r, p0) == "r"
 QTest.mousePress(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p0)
 QTest.mouseMove(cv, p0 + QPoint(-int(2 * cv.pps), 0))
 QTest.mouseRelease(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p0 + QPoint(-int(2 * cv.pps), 0))

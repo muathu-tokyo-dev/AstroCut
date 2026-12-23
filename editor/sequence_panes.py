@@ -13,6 +13,12 @@ class SequenceTabs(QTabBar):
         self.press = None
         self.ghost = None
 
+    def minimumTabSizeHint(self, index):
+        return QSize(32, super().minimumTabSizeHint(index).height())
+
+    def minimumSizeHint(self):
+        return QSize(0, super().minimumSizeHint().height())
+
     def mousePressEvent(self, e):
         i = self.tabAt(e.pos())
         if e.button() == Qt.MouseButton.LeftButton and i >= 0:

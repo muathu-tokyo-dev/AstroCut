@@ -400,11 +400,11 @@ def _draw_icon(name: str, size: int, color: str) -> QPixmap:
         p.fillRect(QRectF(x - w / 2, y1, w, y2 - y1), col)
 
     if name == "select":
-        poly([(5, 3), (5, 16), (8.5, 12.5), (11, 17.5), (13, 16.5), (10.5, 11.5), (15, 11.5)], fill=True)
+        poly([(4, 2), (4, 18), (8, 14), (11, 19), (13, 18), (10, 13), (17, 13)], fill=True)
     elif name == "ripple":
-        line(5, 3, 5, 17)
-        poly([(7, 10), (14, 5), (14, 15)], fill=True)
-        line(15.5, 4, 15.5, 16)
+        bar(10, 2, 18)
+        poly([(1, 10), (8, 6), (8, 14)], fill=True)
+        poly([(19, 10), (12, 6), (12, 14)], fill=True)
     elif name == "rolling":
         line(10, 3, 10, 17)
         poly([(8.5, 10), (3, 6), (3, 14)], fill=True)
@@ -416,16 +416,20 @@ def _draw_icon(name: str, size: int, color: str) -> QPixmap:
         line(3, 4, 3, 16)
         line(17, 4, 17, 16)
     elif name == "razor":
-        p.drawEllipse(QRectF(2.5, 11.5, 5, 5))
-        p.drawEllipse(QRectF(12.5, 11.5, 5, 5))
-        line(6.5, 12, 14, 3)
-        line(13.5, 12, 6, 3)
+        p.save()
+        p.translate(10, 10)
+        p.rotate(43)
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(-8, -4.8, 16, 9.6), 1.5, 1.5)
+        path.addRoundedRect(QRectF(-4, -.85, 8, 1.7), .8, .8)
+        p.fillPath(path, col)
+        p.restore()
     elif name == "slip":
-        p.drawRect(QRectF(5, 6, 10, 8))
-        line(1.5, 10, 4, 10)
-        line(16, 10, 18.5, 10)
-        poly([(1.5, 10), (3.5, 8.5), (3.5, 11.5)], fill=True)
-        poly([(18.5, 10), (16.5, 8.5), (16.5, 11.5)], fill=True)
+        bar(2, 4, 16)
+        bar(18, 4, 16)
+        line(5, 10, 15, 10)
+        for x, dx in ((4, 4), (16, -4)):
+            poly([(x, 10), (x+dx, 7), (x+dx, 13)], fill=True)
     elif name == "slide":
         p.drawRect(QRectF(2, 7, 4, 6))
         p.drawRect(QRectF(14, 7, 4, 6))
@@ -452,10 +456,10 @@ def _draw_icon(name: str, size: int, color: str) -> QPixmap:
         path.lineTo(15, 13)
         path.quadTo(15, 17, 12, 17)
         path.closeSubpath()
-        p.drawPath(path)
+        p.fillPath(path, col)
     elif name == "type":
         f = QFont("Times New Roman")
-        f.setPixelSize(17)
+        f.setPixelSize(19)
         f.setBold(True)
         p.setFont(f)
         p.drawText(QRectF(0, 0, 20, 20), Qt.AlignmentFlag.AlignCenter, "T")
@@ -464,11 +468,13 @@ def _draw_icon(name: str, size: int, color: str) -> QPixmap:
     elif name == "down":
         poly([(10, 14), (15.5, 7), (4.5, 7)], fill=True)
     elif name == "track_fwd":
-        bar(3.5, 4, 16, 1.6)
-        poly([(6, 10), (11, 5.5), (11, 14.5)], fill=True)
-        poly([(11, 10), (16, 5.5), (16, 14.5)], fill=True)
+        p.setPen(QPen(col, 1.2, Qt.PenStyle.DashLine))
+        p.drawRect(QRectF(2, 4, 10, 12))
+        p.setPen(pen)
+        line(6, 10, 17, 10)
+        poly([(17, 10), (13, 7), (13, 13)], fill=True)
     elif name == "rect":
-        p.drawRect(QRectF(3, 5, 14, 10))
+        p.drawRect(QRectF(3, 3, 14, 14))
     elif name == "ellipse":
         p.drawEllipse(QRectF(3, 4.5, 14, 11))
     elif name == "zoom":
@@ -481,7 +487,8 @@ def _draw_icon(name: str, size: int, color: str) -> QPixmap:
         line(5.5, 8, 10.5, 8)
         line(8, 5.5, 8, 10.5)
     elif name == "pen":
-        poly([(4, 16), (6, 10), (13, 3), (17, 7), (10, 14)])
+        poly([(2, 18), (5, 9), (12, 5), (15, 8), (11, 15)], fill=True)
+        line(13, 3, 17, 7)
         line(4, 16, 8, 12)
     elif name == "audio":
         poly([(3, 8), (7, 8), (11, 4), (11, 16), (7, 12), (3, 12)], fill=True)
@@ -600,8 +607,10 @@ def _draw_icon(name: str, size: int, color: str) -> QPixmap:
         poly([(10, 2.5), (6, 7), (14, 7)], fill=True)
         line(10, 7, 10, 10)
     elif name in ("sync", "sync_off"):
-        p.drawRoundedRect(QRectF(3, 4, 9, 7), 1.2, 1.2)
-        p.drawRoundedRect(QRectF(8, 9, 9, 7), 1.2, 1.2)
+        for y in (4, 11):
+            p.drawRect(QRectF(3, y, 11, 4))
+        line(16, 6, 18, 10)
+        line(18, 10, 16, 13)
         if name == "sync_off":
             line(3, 17, 17, 3)
     elif name == "insert":
@@ -615,23 +624,20 @@ def _draw_icon(name: str, size: int, color: str) -> QPixmap:
         poly([(10, 10.5), (6.5, 5), (13.5, 5)], fill=True)
         line(10, 2.5, 10, 6)
     elif name == "snap":
-        path = QPainterPath()
-        path.moveTo(5, 3)
-        path.lineTo(5, 11)
-        path.arcTo(QRectF(5, 6, 10, 10), 180, 180)
-        path.lineTo(15, 3)
-        p.drawPath(path)
-        line(3, 5, 7, 5)
-        line(13, 5, 17, 5)
+        p.save()
+        p.setPen(QPen(col, 3))
+        p.drawArc(QRectF(5, 4, 10, 10), 0, 180*16)
+        for x in (5, 15):
+            line(x, 9, x, 13)
+            line(x, 14.5, x, 17)
+        p.restore()
     elif name == "link":
-        p.drawRoundedRect(QRectF(2, 7, 9, 6), 3, 3)
-        p.drawRoundedRect(QRectF(9, 7, 9, 6), 3, 3)
+        p.drawRect(QRectF(2, 3, 10, 5))
+        p.drawRect(QRectF(2, 12, 10, 5))
+        poly([(9, 7), (18, 11), (14, 12), (12, 16)], fill=True)
     elif name == "wrench":
-        path = QPainterPath()
-        path.moveTo(4, 16)
-        path.lineTo(10.5, 9.5)
-        p.drawPath(path)
-        p.drawArc(QRectF(9.5, 3, 7.5, 7.5), 200 * 16, 290 * 16)
+        poly([(3, 2), (7, 6), (9, 4), (7, 2), (11, 4), (11, 8),
+              (18, 15), (15, 18), (8, 11), (4, 11), (2, 7)], fill=True)
     elif name == "export":
         p.drawRoundedRect(QRectF(3, 8, 14, 9), 1.5, 1.5)
         line(10, 2.5, 10, 12)
@@ -696,8 +702,34 @@ def _draw_icon(name: str, size: int, color: str) -> QPixmap:
         p.drawEllipse(QRectF(3.5, 3.5, 9, 9))
         line(11.2, 11.2, 16.5, 16.5)
     elif name == "home":
-        poly([(3, 10), (10, 3.5), (17, 10)])
-        p.drawRect(QRectF(5.5, 9, 9, 8))
+        path = QPainterPath()
+        path.moveTo(2, 9)
+        path.lineTo(8.5, 2.5)
+        path.quadTo(10, 1, 11.5, 2.5)
+        path.lineTo(18, 9)
+        path.quadTo(20, 11.5, 16.8, 11.5)
+        path.lineTo(16.8, 16.5)
+        path.quadTo(16.8, 18.5, 14.8, 18.5)
+        path.lineTo(12, 18.5)
+        path.lineTo(12, 13)
+        path.quadTo(10, 11, 8, 13)
+        path.lineTo(8, 18.5)
+        path.lineTo(5.2, 18.5)
+        path.quadTo(3.2, 18.5, 3.2, 16.5)
+        path.lineTo(3.2, 11.5)
+        path.quadTo(0, 11.5, 2, 9)
+        p.fillPath(path, col)
+    elif name == "cc_track":
+        p.drawRoundedRect(QRectF(1, 4, 18, 12), 2, 2)
+        font = QFont("Segoe UI")
+        font.setPixelSize(10)
+        font.setBold(True)
+        p.setFont(font)
+        p.drawText(QRectF(0, 0, 20, 19), Qt.AlignmentFlag.AlignCenter, "CC")
+    elif name == "nest_mode":
+        for y in (4, 9, 14):
+            p.fillRect(QRectF(2, y, 6, 3), col)
+        poly([(10, 3), (18, 10), (10, 17)], fill=True)
     elif name == "fx":
         f = QFont("Times New Roman")
         f.setPixelSize(15)

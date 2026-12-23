@@ -485,6 +485,14 @@ class _FileDrop:
     def _internal(self, e):
         return self.panel is not None and e.mimeData().hasFormat(PROJECT_MIME)
 
+    def mouseDoubleClickEvent(self, e):
+        if (self.panel is not None and e.button() == Qt.MouseButton.LeftButton
+                and self.itemAt(e.pos()) is None):
+            e.accept()
+            self.panel.importRequested.emit()
+            return
+        super().mouseDoubleClickEvent(e)
+
     def _key_at(self, pos):
         it = self.itemAt(pos)
         if it is None:

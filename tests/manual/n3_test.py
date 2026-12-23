@@ -96,7 +96,7 @@ pump()
 check(panel.tools_width == 78 and panel.tools_sa.width() == 78, f"dragged 40 px wider ({panel.tools_width})")
 ys = {b.mapTo(panel, b.rect().topLeft()).y() for b in gb}
 xs = {b.mapTo(panel, b.rect().topLeft()).x() for b in gb}
-check(len(xs) == 2 and len(ys) == 4, f"buttons flow into 2 columns ({len(xs)} x {len(ys)})")
+check(len(xs) == 2 and len(ys) == (len(gb)+1)//2, f"buttons flow into 2 columns ({len(xs)} x {len(ys)})")
 check(w.timeline.width() < w_tl0, "the timeline gives up the space (grows toward the timeline)")
 check(int(settings().value("tools_width")) == 78, "width kept in settings")
 mouse(grip, QEvent.Type.MouseButtonPress, 2, 50, 100)

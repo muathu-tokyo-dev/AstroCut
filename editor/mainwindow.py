@@ -1407,8 +1407,19 @@ class MainWindow(QMainWindow):
             return self.save_project()
         return r == QMessageBox.StandardButton.Discard
 
+    def _tab_key(self, path):
+        import hashlib
+        return "sequenceTabs/" + hashlib.sha256(os.path.normcase(os.path.abspath(path)).encode()).hexdigest()
+
+    def _remember_tabs(self):
+        if self.s.path:
+            import json
+            self.settings.setValue(self._tab_key(self.s.path), json.dumps(
+                [self.s.project.seq_id, self.sequence_panes.open_ids(), list(self.s.closed_tabs)]))
+
     def new_project(self):
         if self._confirm_discard():
+            self._remember_tabs()
             self.stop()
             self.s.reset(Project(), None)
 
@@ -1440,7 +1451,20 @@ class MainWindow(QMainWindow):
                 if self._settle_layout.isActive():
                     self._settle_layout.stop()
                     self._finish_workspace()
+        self._remember_tabs()
+        order, closed = [], []
+        if path and not load_from:
+            import json
+            try:
+                current, order, closed = json.loads(self.settings.value(self._tab_key(path), "null"))
+                if current in pr.sequence_ids() and current != pr.seq_id:
+                    pr.switch(current)
+            except (ValueError, TypeError):
+                order, closed = [], []
         self.s.reset(pr, path)
+        self.sequence_panes.order = [sid for sid in order if sid in pr.sequence_ids()]
+        self.s.closed_tabs = (set(closed) & set(pr.sequence_ids())) - {pr.seq_id}
+        self.s.sequencesChanged.emit()
         self._opening_edit = True
         if path:
             self.settings.setValue("last_dir", os.path.dirname(path))
@@ -1670,6 +1694,7 @@ class MainWindow(QMainWindow):
         self.stop()
         self.player.setSource(QUrl())
         self.source.player.setSource(QUrl())
+        self._remember_tabs()
         self.s.reset(Project(), None)
         self.hide()
         self.backToStart.emit()
@@ -1861,6 +1886,7 @@ class MainWindow(QMainWindow):
                 return
             self.queue.cancel_all()
         if self._confirm_discard():
+            self._remember_tabs()
             if hasattr(self, "meter_dialog"):
                 self.meter_dialog.shutdown()
             self.stop()

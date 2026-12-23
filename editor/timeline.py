@@ -23,7 +23,7 @@ RULER_H = 52        # time ruler band (sticky): numbers + ticks on top, markers 
 RULER_ROW = 26      # its left end holds the timecode and the timeline buttons (like Premiere)
 MIX_H = 30          # the "Mix" (master) row under the audio tracks
 MIX_ID = "__mix__"  # _auto_sel / drag "tr" of the Mix row's volume keyframes
-TRACK_H = {"video": 40, "audio": 38, "caption": 30}
+TRACK_H = {"video": 26, "audio": 26, "caption": 30}
 EDGE_PX = 7
 SNAP_PX = 10
 MEDIA_MIME = "application/x-astrocut-media"
@@ -78,7 +78,7 @@ TOOLS = [
 # Tools column groups (like Premiere): one button per group shows the group's last used tool; a small
 # triangle marks groups with more tools, shown in a row when the mouse rests on the button
 TOOL_GROUPS = [["select"], ["track_fwd"], ["ripple", "rolling", "rate"], ["razor"], ["slip", "slide"],
-               ["pen", "rect", "ellipse"], ["hand", "zoom"], ["type"]]
+               ["pen"], ["rect", "ellipse"], ["hand", "zoom"], ["type"]]
 TOOLS_W = (38, 240)     # Tools column width range (dragged by its right edge)
 
 
@@ -335,12 +335,18 @@ class TimelineCanvas(QWidget):
         return self.s.project
 
     # ------------------------------------------------ hình học
+    show_captions = False
+    nest_sequences = True
+
+    def displayed_tracks(self):
+        return [tr for tr in self.pr.tracks if tr.kind != "caption" or self.show_captions]
+
     def pads(self) -> tuple[float, float]:
         """Empty space above the video tracks and under the audio tracks. With few tracks it grows so
         the line between Video 1 and Audio 1 can sit mid-way down the panel (like Premiere); dropping or
         dragging a clip into it adds a track."""
         tmp = self._temp_track
-        vid = sum(track_h(t) for t in self.pr.tracks if t.kind != "audio" and t.id != tmp)
+        vid = sum(track_h(t) for t in self.displayed_tracks() if t.kind != "audio" and t.id != tmp)
         aud = sum(track_h(t) for t in self.pr.tracks if t.kind == "audio" and t.id != tmp)
         half = max(0.0, (self.view_h - RULER_H) / 2)
         top, bot = max(PAD_MIN, half - vid), max(PAD_MIN, half - aud - MIX_H)
@@ -398,7 +404,7 @@ class TimelineCanvas(QWidget):
 
     def rows(self):
         y = RULER_H + self.pads()[0]
-        for tr in self.pr.tracks:
+        for tr in self.displayed_tracks():
             h = track_h(tr)
             yield tr, y, h
             y += h
@@ -406,7 +412,7 @@ class TimelineCanvas(QWidget):
     # ------------------------------------------------ the Mix row (sequence master volume, like Premiere)
     def mix_y(self) -> float:
         """Top of the Mix row: right under the last audio track (the empty space is under it)."""
-        return RULER_H + self.pads()[0] + sum(track_h(t) for t in self.pr.tracks)
+        return RULER_H + self.pads()[0] + sum(track_h(t) for t in self.displayed_tracks())
 
     def mix_value_rect(self) -> QRectF:
         """The scrubbable "0.0" of the Mix row header."""
@@ -1141,13 +1147,13 @@ class TimelineCanvas(QWidget):
             p.setClipRect(QRect(HEADER_W, 0, W - HEADER_W, H))
             p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             p.setPen(QPen(QColor(theme.PLAYHEAD), 1))
-            p.drawLine(QPointF(x + 0.5, vy + RULER_ROW - 4), QPointF(x + 0.5, H))
+            p.drawLine(QPointF(x + 0.5, vy + RULER_H - 4), QPointF(x + 0.5, H))
             p.translate(0, vy)
             p.setBrush(QColor(theme.PLAYHEAD))
             p.setPen(Qt.PenStyle.NoPen)
             head = QPainterPath()
-            head.addRoundedRect(QRectF(x - 6, 3, 13, 13), 2.5, 2.5)
-            head.addPolygon(QPolygonF([QPointF(x - 6, 12), QPointF(x + 7, 12), QPointF(x + 0.5, RULER_ROW - 3)]))
+            head.addRoundedRect(QRectF(x - 5, RULER_H - 16, 11, 8), 2.5, 2.5)
+            head.addPolygon(QPolygonF([QPointF(x - 5, RULER_H - 9), QPointF(x + 6, RULER_H - 9), QPointF(x + .5, RULER_H - 2)]))
             p.drawPath(head.simplified())
 
     def ruler_y(self) -> float:
@@ -1182,7 +1188,8 @@ class TimelineCanvas(QWidget):
         # Keep major ticks on frame boundaries even at NTSC rates.
         frames = max(1, round(step * clock.base))
         step = frames / clock.fps
-        minor = step / next(n for n in (5, 3, 2, 1) if frames % n == 0)
+        divisions = max(1, min(60, int(step*self.pps / 5)))
+        minor = step / next(n for n in range(divisions, 0, -1) if frames % n == 0)
         t = math.floor(self.offset / minor) * minor
         end_t = self.t_of(W)
         f = QFont("Consolas")
@@ -1195,10 +1202,10 @@ class TimelineCanvas(QWidget):
                 continue
             major = abs(t / step - round(t / step)) < 1e-6
             p.setPen(QColor(120, 120, 120) if major else QColor(72, 72, 72))
-            p.drawLine(QPointF(x, RULER_ROW - (10 if major else 5)), QPointF(x, RULER_ROW - 1))
+            p.drawLine(QPointF(x, RULER_H - (14 if major else 8)), QPointF(x, RULER_H - 4))
             if major:
                 p.setPen(QColor(150, 150, 150))
-                p.drawText(QPointF(x + 6, 13), clock.show(t))
+                p.drawText(QPointF(x + 4, RULER_H - 19), clock.show(t))
             t += minor
         p.setFont(self.font())
         # marker
@@ -1210,10 +1217,10 @@ class TimelineCanvas(QWidget):
             if m.get("dur", 0) > 0:                       # duration marker: a bar along the ruler
                 col = QColor(m.get("color", "#5ec75e"))
                 col.setAlpha(150)
-                p.fillRect(QRectF(x, RULER_ROW + 6, self.x_of(m["t"] + m["dur"]) - x, 7), col)
-            p.drawPolygon(QPolygonF([QPointF(x - 5, RULER_ROW + 6), QPointF(x + 5, RULER_ROW + 6),
-                                     QPointF(x + 5, RULER_ROW + 13), QPointF(x, RULER_H - 6),
-                                     QPointF(x - 5, RULER_ROW + 13)]))
+                p.fillRect(QRectF(x, 5, self.x_of(m["t"] + m["dur"]) - x, 7), col)
+            p.drawPolygon(QPolygonF([QPointF(x - 5, 5), QPointF(x + 5, 5),
+                                     QPointF(x + 5, 14), QPointF(x, 20),
+                                     QPointF(x - 5, 14)]))
         p.restore()
         p.fillRect(QRectF(0, RULER_H - 1, W, 1), QColor(20, 20, 20))
 
@@ -1231,15 +1238,15 @@ class TimelineCanvas(QWidget):
         cy = ty + (h - 18) / 2
         if tr.kind in ("video", "audio"):
             out.append(("patch", QRectF(6, ty + (h - 20) / 2, 24, 20), self.pr.patched(tr.kind) is tr))
-        out.append(("target", QRectF(36, ty + (h - 20) / 2, 26, 20), tr.targeted))
-        out.append(("sync", QRectF(68, cy, 18, 18), tr.sync_lock))
-        out.append(("lock", QRectF(90, cy, 18, 18), tr.locked))
+        out.append(("target", QRectF(59, ty + (h - 20) / 2, 26, 20), tr.targeted))
+        out.append(("sync", QRectF(90, cy, 18, 18), tr.sync_lock))
+        out.append(("lock", QRectF(36, cy, 18, 18), tr.locked))
         if tr.kind == "audio":
             vo = getattr(self.window(), "voice", None)
-            out.append(("vo", QRectF(HEADER_W - 74, cy, 20, 18),
+            out.append(("vo", QRectF(HEADER_W - 27, cy, 20, 18),
                         bool(vo and (vo.recording or vo.arming) and vo.track_id == tr.id)))
-            out.append(("mute", QRectF(HEADER_W - 50, cy, 20, 18), tr.muted))
-            out.append(("solo", QRectF(HEADER_W - 27, cy, 20, 18), tr.solo))
+            out.append(("mute", QRectF(HEADER_W - 74, cy, 20, 18), tr.muted))
+            out.append(("solo", QRectF(HEADER_W - 50, cy, 20, 18), tr.solo))
         else:
             out.append(("eye", QRectF(HEADER_W - 27, cy, 18, 18), not tr.hidden))
         return out
@@ -1623,7 +1630,8 @@ class TimelineCanvas(QWidget):
             return None
         name_h = min(16.0, r.height() / 2) if tr.kind != "caption" else r.height()
         for side, hr in self.fade_handles(c, r, name_h).items():
-            if hr.adjusted(-2, -2, 2, 2).contains(pos):
+            # Reserve the centre of even the shortest track for edge trims.
+            if pos.y() < r.center().y()-1 and hr.adjusted(-2, -2, 2, 2).contains(pos):
                 return c, side
         return None
 
@@ -2448,8 +2456,11 @@ class TimelineCanvas(QWidget):
             return
         if pos.x() < HEADER_W and pos.y() >= self.ruler_y() + RULER_H:
             tr, ty, h = self.track_at(pos.y())
-            if tr is not None and not any(rect.contains(pos) for _, rect, _ in self._header_buttons(tr, ty, h)):
-                self.toggle_track_size(tr)
+            if tr is not None and e.button() == Qt.MouseButton.LeftButton:
+                if any(rect.contains(pos) for _, rect, _ in self._header_buttons(tr, ty, h)):
+                    self._header_click(pos, e.modifiers())
+                else:
+                    self.toggle_track_size(tr)
             return
         mk = self.marker_at(pos)
         if mk is not None:
@@ -3044,6 +3055,8 @@ class TimelineCanvas(QWidget):
             if path.startswith("seq:"):     # a sequence dropped in: nest it
                 c = self.s.place_sequence(path[4:], t, tr.id if tr else None, "insert" if insert else "overwrite")
                 made = [c] if c else []
+                if c and not self.nest_sequences:
+                    made = self.s.unnest(c) or made
             elif path.startswith("syn:"):   # Color Matte, Adjustment Layer, Bars and Tone… from the Project panel
                 made = self.s.place_synthetic(path[4:], t, tr.id if tr else None,
                                               "insert" if insert else "overwrite", video=part != "a", audio=part != "v")
@@ -3178,6 +3191,77 @@ class ZoomScrollBar(QWidget):
         self.update()
 
 
+class TrackZoom(QWidget):
+    """Two independent height controls sharing the canvas scroll position."""
+    def __init__(self, panel, kind):
+        super().__init__()
+        self.panel, self.kind = panel, kind
+        self.setFixedWidth(15)
+        self.setMinimumHeight(0)
+        self.setToolTip(f"{kind.title()} tracks · Drag ends to resize, middle to scroll, double-click to reset")
+        self.setCursor(Qt.CursorShape.SizeVerCursor)
+        self.drag = None
+
+    def span(self):
+        tracks = self.panel.s.project.tracks_of(self.kind)
+        size = max((track_h(tr) for tr in tracks), default=TRACK_H_MIN)
+        ratio = (size-TRACK_H_MIN)/(TRACK_H_MAX-TRACK_H_MIN)
+        margin = 6 + max(0, self.height()-26)*ratio/2
+        return margin, self.height()-margin
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("#181818"))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        top, bottom = self.span()
+        p.setPen(QPen(QColor("#616161"), 7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(7.5, top), QPointF(7.5, bottom))
+        p.setPen(QPen(QColor("#c7c7c7"), 1.5))
+        p.setBrush(QColor("#292929"))
+        for y in (top, bottom):
+            p.drawEllipse(QPointF(7.5, y), 4., 4.)
+        p.end()
+
+    def mousePressEvent(self, e):
+        top, bottom = self.span()
+        y = e.position().y()
+        sign = 1 if y <= top+5 else -1 if y >= bottom-5 else 0
+        self.drag = (y, sign, [(tr, track_h(tr)) for tr in self.panel.s.project.tracks_of(self.kind)],
+                     self.panel.track_sa.verticalScrollBar().value())
+
+    def mouseMoveEvent(self, e):
+        if not self.drag:
+            return
+        y, sign, tracks, start = self.drag
+        dy = e.position().y()-y
+        if not sign:
+            bar = self.panel.track_sa.verticalScrollBar()
+            bar.setValue(start + round(dy*bar.maximum()/max(1, self.height())))
+            self.panel._remember_view()
+            return
+        delta = round(2*sign*dy*(TRACK_H_MAX-TRACK_H_MIN)/max(20, self.height()-26))
+        for tr, h in tracks:
+            tr.height = max(TRACK_H_MIN, min(TRACK_H_MAX, h+delta))
+        self.refresh()
+
+    def refresh(self):
+        self.panel.canvas.update_height()
+        self.panel._apply_view()
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        if self.drag and self.drag[1] and any(track_h(tr)!=h for tr,h in self.drag[2]):
+            self.panel.s.commit(audio=False)
+        self.drag = None
+
+    def mouseDoubleClickEvent(self, e):
+        self.drag = None
+        for tr in self.panel.s.project.tracks_of(self.kind):
+            tr.height = 0
+        self.refresh()
+        self.panel.s.commit(audio=False)
+
+
 class TimelinePanel(QWidget):
     """Panel Timeline: thanh công cụ dọc (Tools) + timeline + đồng hồ âm thanh."""
 
@@ -3275,7 +3359,8 @@ class TimelinePanel(QWidget):
         self.seq_tabs.setToolTip("Drag to reorder. Drop near an edge to split the timeline.")
         self.seq_tabs.setDocumentMode(True)
         self.seq_tabs.setExpanding(False)
-        self.seq_tabs.setUsesScrollButtons(True)
+        self.seq_tabs.setUsesScrollButtons(False)
+        self.seq_tabs.setElideMode(Qt.TextElideMode.ElideMiddle)
         self.seq_tabs.tabCloseRequested.connect(   # later: the close button is rebuilt with the tabs
             lambda i: QTimer.singleShot(0, lambda sid=self.seq_tabs.tabData(i): self.s.close_tab(sid)))
         self.seq_tabs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -3310,10 +3395,12 @@ class TimelinePanel(QWidget):
             b.setToolTip(tip)
             b.setCheckable(checkable)
             b.setChecked(checked)
-            b.setFixedSize(28, 24)
+            b.setFixedSize(26, 24)
             b.clicked.connect(fn)
             bl.addWidget(b)
             return b
+        self.btn_nest = tbtn("nest_mode", "Insert Sequences as Nests or Individual Clips",
+                             lambda on: setattr(self.canvas, "nest_sequences", on), True, True)
         self.btn_snap = tbtn("snap", "Snap in Timeline (S)", lambda v: setattr(self.s, "snapping", v), True, True)
         self.btn_link = tbtn("link", "Linked Selection (on: clicking, cutting or trimming a clip takes its linked "
                              "video / audio too; off: each one alone — Alt does the opposite for one click)",
@@ -3321,6 +3408,7 @@ class TimelinePanel(QWidget):
         self.s.linkedSelectionChanged.connect(self.btn_link.setChecked)
         tbtn("marker", "Add Marker (M)", lambda: self.s.add_marker())
         tbtn("wrench", "Timeline Display Settings", self._settings_menu)
+        self.btn_cc = tbtn("cc_track", "Show Caption Tracks", self._toggle_captions, True)
         bl.addStretch(1)
         # the zoom level (not shown: the scroll bar's handles, + / - and the Zoom tool zoom the timeline)
         self.zoom = QSlider(Qt.Orientation.Horizontal, self)
@@ -3334,7 +3422,21 @@ class TimelinePanel(QWidget):
         sa.setWidget(self.canvas)
         sa.setMinimumHeight(0)
         sa.verticalScrollBar().valueChanged.connect(lambda _: self.canvas.update())   # sticky ruler
-        mv.addWidget(sa, 1)
+        tracks = QHBoxLayout()
+        tracks.setSpacing(0)
+        tracks.addWidget(sa, 1)
+        rails = QVBoxLayout()
+        rails.setSpacing(2)
+        rails.setContentsMargins(0, RULER_H, 0, 0)
+        self.track_zooms = {}
+        for kind in ("video", "audio"):
+            rail = self.track_zooms[kind] = TrackZoom(self, kind)
+            rails.addWidget(rail, 1)
+            session.changed.connect(rail.update)
+            session.projectReset.connect(rail.update)
+        sa.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        tracks.addLayout(rails)
+        mv.addLayout(tracks, 1)
         self.track_sa = sa
         bar.setParent(sa)           # above the canvas, at the ruler band's left end (it does not scroll)
         bar.move(0, 0)
@@ -3442,6 +3544,15 @@ class TimelinePanel(QWidget):
             self.s.commit(label="Set Start Time")
             self.s.sequencesChanged.emit()
 
+    def _toggle_captions(self, on):
+        self.canvas.show_captions = on
+        self.canvas.update_height()
+        self._apply_view()
+        if on and not self.s.project.tracks_of("caption"):
+            win = self.window()
+            if hasattr(win, "show_panel"):
+                win.show_panel("captions")
+
     def _settings_menu(self):
         m = QMenu(self)
         m.addAction("Start Time…", self.start_time)
@@ -3531,6 +3642,8 @@ class TimelinePanel(QWidget):
         w = max(1.0, c.width() - HEADER_W)
         pps = c.bounded_zoom(w / max(1e-6, end - start))
         c.pps = pps
+        if self.hbar._drag and self.hbar._drag[0] in ("left", "right") and self.s.playhead > 0:
+            start = min(self.s.playhead - .4*c.visible_seconds(), c.zoom_extent()-c.visible_seconds())
         c.offset = max(0.0, start)
         c.viewChanged.emit()
         c.update()

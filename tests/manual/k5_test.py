@@ -59,7 +59,7 @@ pump()
 a1 = s.project.tracks_of("audio")[0]
 tr_row = next((tr, ty, h) for tr, ty, h in tl.rows() if tr.id == a1.id)
 _, ty, h = tr_row
-check(h >= 30, f"audio track height {h}")
+check(h == 26, f"automation on the compact default audio track ({h} px)")
 
 # geometry
 check(abs(tl.auto_v("volume", tl.auto_y("volume", 1.0, ty, h), ty, h) - 1.0) < 0.01, "volume y <-> value (0 dB)")
