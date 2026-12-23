@@ -51,6 +51,9 @@ def configure(win):
 
 def apply(layer,matte,key):
     # Premultiplied RGB already includes coverage. Scale all four components equally.
+    from . import native_core
+    if native_core.matte(layer, matte, key.get("luma"), key.get("reverse")):
+        return
     if key.get("luma"):
         b,g,r=matte[:,:,:3].astype(np.uint16).transpose(2,0,1)
         coverage=(19*b+183*g+54*r+128)>>8

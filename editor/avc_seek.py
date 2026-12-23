@@ -137,7 +137,19 @@ class AvcSeek:
             self.container.seek(target, stream=self.stream, backward=True, any_frame=False)
             yield from self._packets(target)
 
-    def _packets(self, target):
+    def reverse_frames(self, first, stride):
+        """A private backfill decoder never resumes forward playback."""
+        target = first * self.step
+        for frame in self._packets(target, stride=stride):
+            if frame.pts % (stride * self.step):
+                continue
+            if (frame.pts != target or frame.rotation or frame.interlaced_frame
+                    or frame.format.name != "yuv420p"):
+                raise ValueError("Unexpected reverse picture")
+            yield frame
+            target += stride * self.step
+
+    def _packets(self, target, stride=1):
         first = True
         for packet in self.container.demux(self.stream):
             if self.cancel is not None and self.cancel.is_set():
@@ -150,7 +162,9 @@ class AvcSeek:
                     if not packet.is_keyframe or packet.pts > target or not has_idr(memoryview(packet)):
                         raise ValueError("Missing random access point")
                     first = False
-                if (packet.pts < target and not packet.is_keyframe and disposable(memoryview(packet))
+                off_grid = stride > 1 and packet.pts % (stride * self.step)
+                if ((packet.pts < target or off_grid) and not packet.is_keyframe
+                        and disposable(memoryview(packet))
                         and not any(packet.iter_sidedata())):
                     self.skipped += 1
                     continue

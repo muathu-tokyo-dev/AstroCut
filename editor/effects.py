@@ -1086,6 +1086,9 @@ def blend_mask(before, after, alpha, *, in_place=False):
     result = before if in_place else before.copy()
     if not w or not h:
         return result
+    from . import native_core
+    if native_core.blend_mask(result, after, alpha, x, y, w, h):
+        return result
     roi = np.s_[y:y+h, x:x+w]
     weight = cv2.merge([alpha[roi]]*4)
     a = cv2.multiply(before[roi], cv2.bitwise_not(weight), dtype=cv2.CV_16U)

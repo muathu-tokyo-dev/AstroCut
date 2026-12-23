@@ -77,6 +77,36 @@ if avc_native.supported() and os.getenv("ASTROCUT_NATIVE_AVC") != "0":
         slot.clear()
         avc_native.trim()
 
+from editor import native_core as core, render
+
+if core._lib is not None:
+    assert core._lib.ac_version() == 1
+    with patch.dict(os.environ, ASTROCUT_CORE="0"):
+        assert core._open() is None
+    assert core._open(out/"not-installed.dll") is None
+    with patch.object(core.c, "CDLL") as fake:
+        fake.return_value.ac_version.return_value = 99
+        assert core._open() is None
+
+if core.reverse is not None:
+    def window(stride, impl):
+        r = CvReader(path, 30, 320, avc=True)
+        block = render._Backfill(r, stride)
+        try:
+            with patch.object(core, "reverse", impl):
+                return [block.get(k).copy() for k in range(205//stride*stride, 1, -stride)]
+        finally:
+            block.close()
+            r.close()
+
+    for stride in (1, 2):
+        assert np.array_equal(window(stride, core.reverse), window(stride, None))
+    seen = []
+    core.reverse.fill(iter(range(4)), lambda frame, width: frame, lambda: bool(seen),
+                      lambda i, f: seen.append(i), 0, 3, 1, 320)
+    assert seen == [0]
+    print("PASS native reverse FIFO, stride and cancellation")
+
 w = MainWindow()
 w.resize(1366,768)
 w.show()

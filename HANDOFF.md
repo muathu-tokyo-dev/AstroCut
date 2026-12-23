@@ -2,18 +2,15 @@
 
 Đây là trạng thái chính thức thay cho PROJECT_STATUS. Đọc [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) và [ma trận hiện hành](docs/feature-matrix.md) trước khi đề xuất. Kiểm Git trước khi tin tài liệu. Mở [TECHNICAL_MAP.md](TECHNICAL_MAP.md) theo module và [TEST_GUIDE.md](TEST_GUIDE.md) khi test. Theo skill astrocut-workflow và RTK, giữ log và mã thoát. Một phần hoàn tất → commit đúng tác giả → push → báo cáo.
 
+## Giai đoạn 6 · lõi C++20 · nền 4e608a8
+
+Đã chuyển từng phần phát ngược AVC, trộn âm, Track Matte, mask, Film Dissolve và Adjustment Layer. UI vẫn Python. 3.072 khung lùi khớp, 2.100/2.100 playback, 181/181, e2e. GPU Track Matte tùy chọn vì đọc về chậm. Tắt lõi mới bằng `ASTROCUT_CORE=0`. Xem unz/outputs/AstroCut-Stage6-Report.md và unz/work/stage6. Không mặc định đạt 60 fps cho mọi cảnh.
+
 ## Giai đoạn 5 · nền 7afa802 · main riêng tư
 
 Đã duyệt 01, 02, 03, 05, 04, 06, 07, 08 theo thứ tự này. Chốt từng vấn đề. Premiere Pro 2021 (15.4), UI tiếng Anh, báo cáo tiếng Việt. Dữ liệu trong unz/work/stage5.
 
-- G5-01 đạt bốn cặp startCheck. 270 clip 1080p60, CPU offscreen, PCM giả. Chuẩn bị stem ngắn trong lúc mở. Play khi đã chờ preview 263 → 11 ms trung vị. Play ngay sau mở 139–163 ms trong 8 ca, chưa tính 325–416 ms mở và bố trí UI. Cache ấm một lớp 16,8 ms, nhiều lớp 28,95 ms. 0 hụt 30 khung đầu, 181/181, REG_SAME, e2e 90 + AAC.
-- G5-02 đạt bốn cặp priorityP so với f2c152d. Tách các dải vẽ Timeline khỏi lúc trình bày Program, ưu tiên luồng gọi trong một nhịp trên Windows. Đủ 8.400 khung, p95 cao nhất 19,49 ms, đỉnh 28,13 ms, lệch PCM giả p95 tối đa 6,02 ms. 181/181 và e2e.
-- G5-03 D3D11VA dùng hai luồng lọc. Tắt GPU trả AVC về đường CPU khởi phát nhanh. gpuAB trên Iris Xe, 4.320 khung trùng CPU. 181/181.
-- G5-05 9 tổ hợp, 18 đoạn, 4.320/4.320 khung. P95 tối đa 19,81 ms, lệch PCM giả p95 ≤10,67 ms. 181/181.
-- G5-04 đạt. So 39d9fdf, nhảy thẳng nguội AVC 1080p30 GOP 240 giảm p95 21,80% Full và 20,62% ở 1/2. Kéo–thả giữ kết quả. Đúng 4.800/4.800, 181/181. RAM đỉnh tăng ~77 MiB. Xem unz/outputs/AstroCut-G5-04-native.md.
-- G5-06 41 hiệu ứng, 123 cặp ảnh trùng. Dán giữ khóa track và bỏ phân tích chống rung khác nguồn hoặc khoảng cắt. 181/181.
-- G5-07 Một khung dùng tiến trình 50%. 105/105 ca, 630 ảnh khi phát khớp Export. 181/181.
-- G5-08 opt9 đạt ổn định với vòng lặp Qt. 90 phút 47 giây, 552 clip, 83 lượt dài từ 57,03 fps. QTest.qWait vẫn chậm. Còn khựng ngắn ở 4K. Xuất trùng SHA-256, full9 181/181. Xem unz/work/stage5-fix.
+Đạt tám hạng mục trong phạm vi đã thử. G5-01 Play đã chờ preview 263 → 11 ms. G5-02 đủ 8.400 khung. G5-03 Iris Xe trùng CPU. G5-05 đạt 4.320 khung. G5-04 so 39d9fdf, nhảy thẳng nguội AVC 1080p30 GOP 240 giảm p95 21,80% Full và 20,62% ở 1/2. Đỉnh RAM tăng ~77 MiB. Xem unz/outputs/AstroCut-G5-04-native.md. G5-06 kiểm 41 effect, G5-07 kiểm 105 ca chuyển cảnh. G5-08 opt9, 90 phút 47 giây, 83 lượt dài từ 57,03 fps. QTest.qWait vẫn chậm. Còn khựng ngắn ở 4K. Xem unz/work/stage5-fix.
 
 ### Giai đoạn 4
 

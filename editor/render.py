@@ -67,6 +67,7 @@ class _Backfill:
         self.cancel = Event()
         self.future = None
         self.start = self.end = -1
+        self.prefetch = self.BLOCK
 
     def _fill(self, lo, hi):
         if self.cancel.is_set():
@@ -77,6 +78,22 @@ class _Backfill:
                 cap = avc_seek.AvcSeek(self.path, self.fps)
                 cap.cancel = self.cancel
                 cap.seek(lo)
+                from .native_core import reverse
+                if reverse is not None and 0 <= lo <= hi < 2**31 - 1:
+                    from av.video.reformatter import VideoReformatter
+                    converter = VideoReformatter()
+
+                    def convert(image, width):
+                        w = min(image.width, width)
+                        h = max(1, image.height*w//image.width)
+                        scaled = converter.reformat(image, w, h, "bgr24",
+                                                    interpolation="BILINEAR", threads=4)
+                        return np.ascontiguousarray(scaled.to_ndarray())
+
+                    first = lo + (-lo % self.stride)
+                    frames = cap.reverse_frames(first, self.stride)
+                    return reverse.fill(frames, convert, self.cancel.is_set, self._publish,
+                                        first, hi, self.stride, self.width)
             else:
                 cap = cv2.VideoCapture(cv_path(self.path))
                 if not cap.isOpened() or (lo and not cap.set(cv2.CAP_PROP_POS_FRAMES, lo)):
@@ -101,16 +118,29 @@ class _Backfill:
                     if frame.shape[1] > self.width:
                         h = max(1, frame.shape[0]*self.width//frame.shape[1])
                         frame = cv2.resize(frame, (self.width, h), interpolation=cv2.INTER_AREA)
-                with self.budget.lock:
-                    if self.cancel.is_set():
-                        return
-                    self.budget.put(self, k, frame)
+                if not self._publish(k, frame):
+                    return
         finally:
             if cap is not None:
                 cap.release()
 
+    def _publish(self, index, frame):
+        with self.budget.lock:
+            if self.cancel.is_set():
+                return False
+            self.budget.put(self, index, frame)
+            return True
+
     def _request(self, end):
-        self.start = max(0, end-(self.BLOCK-1)*self.stride)
+        # The first window blocks presentation. Keep the following decode
+        # asynchronous within the existing byte budget.
+        count = self.BLOCK
+        if self.avc:
+            from .native_core import reverse
+            if reverse is not None:
+                count = self.BLOCK // 2 if self.future is None else self.CACHE * 2 // 3
+                self.prefetch = self.CACHE // 3
+        self.start = max(0, end-(count-1)*self.stride)
         self.end = end
         self.future = self.pool.submit(self._fill, self.start, end)
 
@@ -130,7 +160,15 @@ class _Backfill:
                 self._request(k)
             self.future.result()
             hit = self._peek(k)
-        if hit is not None and self.start > 0 and k <= self.end and self.future.done():
+        if (hit is not None and self.start > 0 and k <= self.end and self.future.done()
+                and k < self.start + self.prefetch*self.stride):
+            if self.prefetch < self.BLOCK:
+                # Decode fills low indices first. Keep the unplayed tail
+                # behind already shown frames before the next FIFO eviction.
+                with self.budget.lock:
+                    for i in range(self.start, k+1, self.stride):
+                        if i in self.cache:
+                            self.cache.move_to_end(i)
             self._request(self.start-self.stride)
         return hit
 
@@ -456,6 +494,9 @@ def _pair_lut():
 
 def composite_adjustment(canvas, result, opacity, *, opaque=False):
     """Replace BGR only. Preserve the original coverage, including in nested sequences."""
+    from . import native_core
+    if native_core.adjustment(canvas, result, opacity, opaque):
+        return
     alpha = None if opaque else cv2.extractChannel(canvas, 3)
     if opacity >= .999:
         canvas[:] = result
@@ -949,6 +990,9 @@ def composite_offscreen(arr: np.ndarray, layer: np.ndarray, mods: "Mods", W: int
         return
     if mods.film is not None:
         if cv2.extractChannel(layer, 3).min() == 255 and cv2.extractChannel(arr, 3).min() == 255:
+            from . import native_core
+            if native_core.film(arr, layer, _film_table(mods.film)):
+                return
             # uint16 pair index for each channel, alpha is fully opaque.
             indices = cv2.addWeighted(arr, 256., layer, 1., 0., dtype=cv2.CV_16U)
             arr[:] = _film_table(mods.film)[indices]

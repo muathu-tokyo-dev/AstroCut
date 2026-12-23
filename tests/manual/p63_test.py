@@ -102,4 +102,19 @@ assert nest and not np.array_equal(show(0.),show(.8))
 
 s.dirty=False
 w.close()
+from unittest.mock import patch
+from editor import native_core as core, track_matte
+
+if core._lib is not None:
+    rng = np.random.default_rng(63)
+    layer, mask = [rng.integers(0, 256, (67, 101, 4), np.uint8) for _ in range(2)]
+    for luma in (True, False):
+        for reverse in (True, False):
+            old, new = layer.copy(), layer.copy()
+            with patch.object(core, "_lib", None):
+                track_matte.apply(old, mask, dict(luma=luma, reverse=reverse))
+            assert core.matte(new, mask, luma, reverse) == 1
+            assert np.array_equal(new, old)
+    assert not core.matte(layer[:, ::2], mask[:, ::2], True, True)
+    print("PASS native Track Matte Key")
 print("FAILS: 0")

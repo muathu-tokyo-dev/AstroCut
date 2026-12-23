@@ -396,4 +396,61 @@ finally:
     renderer.clear()
 print("PASS moving overlay and partially opaque tone stack")
 
+from editor import native_core as core
+
+if core._lib is not None:
+    rng = np.random.default_rng(176)
+    a, b = [rng.integers(0, 256, (121, 191, 4), np.uint8) for i in range(2)]
+    mask = rng.integers(0, 256, a.shape[:2], np.uint8)
+    mask[:7] = mask[:, :5] = 0
+    mask[-3:] = 0
+    mask[18:35] = 255
+    with patch.object(core, "_lib", None):
+        expected = fx.blend_mask(a, b, mask)
+    for inplace in (True, False):
+        base = a.copy()
+        result = fx.blend_mask(base, b, mask, in_place=inplace)
+        assert np.array_equal(expected, result)
+        assert np.array_equal(base, expected if inplace else a)
+    for progress in (0., .13, .5, .91, 1.):
+        for opacity in (127, 255):
+            a[:, :, 3] = b[:, :, 3] = opacity
+            mods = render.Mods()
+            mods.film = progress
+            expected, actual = a.copy(), a.copy()
+            with patch.object(core, "_lib", None):
+                render.composite_offscreen(expected, b, mods, 191, 121, 1.)
+            render.composite_offscreen(actual, b, mods, 191, 121, 1.)
+            assert np.array_equal(expected, actual)
+    print("PASS C++ mask edges and Film Dissolve")
+
+    a, b = [rng.integers(0, 256, (721, 1281, 4), np.uint8) for i in range(2)]
+    for opaque in (True, False):
+        expected, actual = a.copy(), a.copy()
+        with patch.object(core, "_lib", None):
+            render.composite_adjustment(expected, b, .373, opaque=opaque)
+        assert core.adjustment(actual, b, .373, opaque)
+        assert np.array_equal(expected, actual)
+
+    # Identical decoded pixels and resolution, separate Preview/Export renderers.
+    p = Project()
+    p.width, p.height, p.fps = 1280, 720, 60
+    base = Clip("color", p.tracks_of("video")[-1].id, 0., 2., fill="#c04395")
+    adjust = Clip("adjust", p.tracks_of("video")[-2].id, 0., 2., opacity=.373)
+    adjust.effects = [fx.new_effect("invert", "invert")]
+    adjust.effects[0]["mask"] = dict(MASK_DEFAULT, x=.3, w=.4, h=.5, feather=.03)
+    p.clips = [base, adjust]
+    images = []
+    for use in (None, core._lib):
+        for export in (False, True):
+            renderer = render.Renderer(export=export)
+            try:
+                with patch.object(core, "_lib", use):
+                    image, data = renderer.render(p, .5, p.width, p.height)
+                    images.append(data.copy())
+            finally:
+                renderer.clear()
+    assert np.ptp(images[0][:,:,0]) > 0
+    assert all(np.array_equal(images[0], im) for im in images[1:])
+    print("PASS C++ Preview/Export masked adjustment parity")
 print("FAILS: 0")

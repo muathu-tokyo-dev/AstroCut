@@ -369,6 +369,9 @@ class LiveMix(QObject):
                  else np.full(m, tr.pan)).clip(-1, 1).astype(np.float32)
             if pre.any():
                 out[:m] += seg @ pre
+            from . import native_core
+            if native_core.mix(out, seg, g, p, post):
+                continue
             left = seg[:, 0] * g * np.minimum(1, 1 - p)
             right = seg[:, 1] * g * np.minimum(1, 1 + p)
             out[:m, 0] += left * post[0, 0] + right * post[1, 0]
@@ -460,5 +463,6 @@ class LiveMix(QObject):
         if (gl, gr) != (1.0, 1.0):
             blk[:, 0] *= gl
             blk[:, 1] *= gr
-        accepted = self._dev.write((np.clip(blk, -1, 1) * 32767).astype(np.int16).tobytes())
+        from .native_core import pcm
+        accepted = self._dev.write(pcm(blk))
         self._cursor += min(frames, max(0, accepted)//4)

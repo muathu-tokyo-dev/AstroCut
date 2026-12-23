@@ -156,4 +156,23 @@ with patch.object(sh,"output",Sink):
 
 s.dirty=False
 w.close()
+from editor import native_core as core
+import numpy as np
+
+if core._lib is not None:
+    rng = np.random.default_rng(65)
+    for n in (800, 4096, 8193):
+        x = rng.standard_normal((n, 2), dtype=np.float32)
+        p = rng.uniform(-1, 1, n).astype(np.float32)
+        post = rng.random((2, 2))
+        for g in (.73, rng.random(n, dtype=np.float32)):
+            ref, actual = x.copy(), x.copy()
+            left = x[:, 0] * g * np.minimum(1, 1-p)
+            right = x[:, 1] * g * np.minimum(1, 1+p)
+            for i in range(2):
+                ref[:, i] += left * post[0, i] + right * post[1, i]
+            assert core.mix(actual, x, g, p, post)
+            assert np.array_equal(actual, ref)
+            assert core.pcm(actual) == (np.clip(ref, -1, 1)*32767).astype(np.int16).tobytes()
+    print("PASS C++ stereo automation and PCM")
 print("FAILS: 0")

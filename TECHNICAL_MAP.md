@@ -2,6 +2,14 @@
 
 Đọc khi việc cần hiểu sâu một module. Luôn mở mã nguồn thật trước khi sửa; tài liệu này chỉ chỉ đường. Bối cảnh: [HANDOFF.md](HANDOFF.md). Test: [TEST_GUIDE.md](TEST_GUIDE.md).
 
+### Giai đoạn 6 · lõi C++20
+
+- Dựng từ gốc repo bằng `bash native/core/build.sh` trong Git Bash với MSYS2 UCRT64 g++ 16.2.0 trên PATH, Python 3.14 x64 trong .venv và header, libs/python3.lib của bản CPython gốc. Đóng ứng dụng trước khi thay DLL. Cờ `-ffp-contract=off` bảo toàn cách làm tròn của NumPy. So SHA và chạy các bài trong TEST_GUIDE trước khi thay bản đã kiểm.
+- `editor/native_core.py` kiểm phiên bản ABI 1 của astro_core.dll, kích thước, kiểu và vùng nhớ liên tục. Lõi mượn buffer trong lúc gọi. Tắt trước khi mở ứng dụng bằng `ASTROCUT_CORE=0`. Công tắc này độc lập với decoder C của G5. Khi thiếu DLL, thiếu extension hoặc không phù hợp, dùng đường cũ.
+- `render._Backfill` dùng _ac_reverse.pyd với CPython limited API. C++ điều khiển vòng lấy, hủy và giao frame, PyAV giữ metadata khi thu nhỏ. AvcSeek.reverse_frames kiểm PTS, chỉ bỏ gói ngoài bước phát khi không là tham chiếu và không kèm side data. Cửa sổ đầu 24, sau 64. Đến khi còn 32 khung, chuyển phần chưa xem về cuối FIFO trước khi nạp tiếp. Giới hạn cục bộ 96 và FrameBudget toàn cục vẫn áp dụng. Không dùng DLL G5 để tạo lại YUV cho nhánh này vì trong thử nghiệm cùng byte YUV vẫn có thể khác BGR sau resize.
+- LiveMix.mix giữ pan automation và pre-send trong Python, C++ cộng gain/pan theo ma trận post, _pump đóng gói PCM. Track Matte dùng ac_matte. Tùy chọn `ASTROCUT_CORE_GPU=1` gọi astro_matte.dll từ 512×512 pixel tới 4096×2160 pixel trên một thiết bị D3D11 mỗi thread. Map thành công mới ghi đích, lỗi quay về CPU. CPU runner không mở GPU. Trên máy thử, tải lên và đọc về làm GPU chậm hơn CPU nên mặc định tắt.
+- `effects.blend_mask` giữ vùng giới hạn OpenCV. Film Dissolve đục tra LUT sẵn có. `render.composite_adjustment` dùng SSE2 ở raster lớn hơn 960×540 với opacity lẻ. Các kernel dùng chung Preview và Export, không đụng encoder, project hoặc lịch sử.
+
 ### Giai đoạn 5 · bắt đầu Play
 
 - MainWindow._prime_stems chuẩn bị stem rút gọn song song với mở dự án 50–60 Hz, giới hạn 90 giây vùng duy nhất mỗi track, tối đa 4 track và 2.000 clip. Không khởi động thiết bị âm thanh. _finish_prime kiểm lại nội dung. Stop hủy yêu cầu phát, chuyển sequence loại vị trí cũ. Tránh kích hoạt toàn bộ Timeline khi nhận từng thumbnail trong lúc phát dự án lớn, gộp cập nhật ở Stop.
