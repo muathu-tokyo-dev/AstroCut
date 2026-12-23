@@ -63,11 +63,6 @@ class EffectsPanel(QWidget):
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._menu)
         v.addWidget(self.tree, 1)
-        hint = QLabel("Drag an effect onto a clip in the timeline (drop near a clip edge for transitions), "
-                      "or select clips and double-click the effect. Right-click: Favorites, presets.")
-        hint.setWordWrap(True)
-        hint.setObjectName("Dim")
-        v.addWidget(hint)
         self.build()
 
     # ------------------------------------------------------------------ tree

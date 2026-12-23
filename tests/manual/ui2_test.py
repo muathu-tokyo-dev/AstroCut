@@ -88,6 +88,24 @@ pump(40)
 pv = w.program.view
 names = [w.program.zoom.itemText(i) for i in range(w.program.zoom.count())]
 check(names[:1] == ["Fit"] and "100%" in names and "25%" in names, f"program zoom list: {names}")
+for combo in (w.source.zoom, w.program.zoom, w.program.quality):
+    check(all(combo.itemData(i, Qt.ItemDataRole.TextAlignmentRole) == Qt.AlignmentFlag.AlignCenter
+              for i in range(combo.count()) if combo.itemText(i)), "monitor choices centered")
+for mon in (w.source, w.program):
+    combo = mon.zoom
+    check(combo.itemText(0) == "Fit" and not combo.model().index(1, 0).flags() & Qt.ItemFlag.ItemIsSelectable,
+          "Fit is separated from percentages")
+    for factor in (8., 16.):
+        combo.setCurrentIndex(combo.findData(factor))
+        check(mon.view.zoom == factor, f"{mon.windowTitle()} supports {factor*100:.0f}%")
+    combo.showPopup()
+    pump()
+    popup = combo.view().window()
+    edge = combo.mapToGlobal(combo.rect().bottomLeft()).y()
+    if combo.screen().availableGeometry().bottom()-edge >= 80:
+        check(popup.y() > edge, "zoom opens below the control even at 1600%")
+    combo.hidePopup()
+    combo.setCurrentIndex(0)
 fit = pv.target_rect()
 w.program.zoom.setCurrentIndex(names.index("100%"))
 pump(40)

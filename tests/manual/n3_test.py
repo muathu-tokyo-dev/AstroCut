@@ -84,7 +84,7 @@ single.show_group()
 check(single.popup is None, "single-tool group has no row")
 
 # --- width: drag the right edge
-grip = panel.findChild(tl._ToolsGrip)
+grip = w.docks["tools"].findChild(tl._ToolsGrip)
 check(grip is not None, "grip at the right edge")
 x0 = grip.mapToGlobal(grip.rect().topLeft()).x()
 check(x0 >= panel.tools_sa.mapToGlobal(panel.tools_sa.rect().topRight()).x(), "grip is right of the column")
@@ -94,8 +94,8 @@ mouse(grip, QEvent.Type.MouseMove, 2, 50, 140)
 mouse(grip, QEvent.Type.MouseButtonRelease, 2, 50, 140)
 pump()
 check(panel.tools_width == 78 and panel.tools_sa.width() == 78, f"dragged 40 px wider ({panel.tools_width})")
-ys = {b.mapTo(panel, b.rect().topLeft()).y() for b in gb}
-xs = {b.mapTo(panel, b.rect().topLeft()).x() for b in gb}
+ys = {b.mapTo(panel.tools_panel, b.rect().topLeft()).y() for b in gb}
+xs = {b.mapTo(panel.tools_panel, b.rect().topLeft()).x() for b in gb}
 check(len(xs) == 2 and len(ys) == (len(gb)+1)//2, f"buttons flow into 2 columns ({len(xs)} x {len(ys)})")
 check(w.timeline.width() < w_tl0, "the timeline gives up the space (grows toward the timeline)")
 check(int(settings().value("tools_width")) == 78, "width kept in settings")
@@ -108,7 +108,7 @@ mouse(grip, QEvent.Type.MouseMove, 2, 50, 2000)
 mouse(grip, QEvent.Type.MouseButtonRelease, 2, 50, 2000)
 check(panel.tools_width == tl.TOOLS_W[1], "capped width")
 pump()
-xs = {b.mapTo(panel, b.rect().topLeft()).x() for b in gb}
+xs = {b.mapTo(panel.tools_panel, b.rect().topLeft()).x() for b in gb}
 check(len(xs) >= 7, f"wide column: one row ({len(xs)} columns)")
 # the buttons stay centred in the column at every width (one column, part-way to two, several)
 for wd in (38, 50, 66, 78, 100, 150, 240):

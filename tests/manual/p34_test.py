@@ -42,7 +42,7 @@ sys.path.insert(0, sys.argv[1])
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtGui import QWheelEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QDockWidget, QTabBar, QToolBar, QToolButton
+from PyQt6.QtWidgets import QApplication, QDockWidget, QPushButton, QTabBar, QToolBar, QToolButton
 from editor.mainwindow import MainWindow
 from editor.theme import apply_theme
 
@@ -83,6 +83,9 @@ def reachable(w):
             ext = tb.findChild(QToolButton, "qt_toolbar_ext_button") if tb else None
             if not (ext and ext.isVisible()):
                 bad.append("workspace " + name)
+    for b in (w.quick_export_button, w.monitor_mute, w.program.btn_fullscreen):
+        if not inside(b, w):
+            bad.append(b.toolTip())
     for mon in (w.program, w.source):
         t = mon.transport
         if mon.isVisible() and not mon.visibleRegion().isEmpty():
@@ -109,10 +112,29 @@ if CHILD:
     sys.exit(1 if bad or not scr.contains(w.frameGeometry()) else 0)
 
 w = MainWindow()
-w.resize(1366, 728)
+w.resize(1024, 601)
 w.show()
 pump(150)
 D = w.docks
+source, program, fx = (D[k] for k in ("source", "program", "effects"))
+widths = [d.width() for d in (source, program, fx)]
+check(w.width() == 1024 and w.height() == 601 and not reachable(w), "compact Editing controls reachable")
+check(source.geometry().right() < program.x() and program.geometry().right() < fx.x()
+      and inside(fx, w) and inside(w.effects.search, w)
+      and all(abs(px / w.width() - ratio) < .035 for px, ratio in zip(widths, (.40, .41, .19))),
+      f"Editing widths at 1024x601: {widths}")
+check(abs(D["timeline"].y() - 400) <= 18, f"Editing divider near 400: {D['timeline'].y()}")
+buttons = sorted(w._ws_bar.findChildren(QPushButton), key=lambda b: b.x())
+check([b.text() for b in buttons] == ["Import", "Edit", "Color", "Export"]
+      and all(b.objectName() == "WsButton" for b in buttons)
+      and all(inside(b, w) for b in buttons[:4]) and buttons[3].geometry().right() < w.width() // 2
+      and w.ws_buttons["Editing"].isChecked(), "primary actions grouped on the left")
+w.resizeDocks([program, fx], [widths[1] - 50, widths[2] + 50], Qt.Orientation.Horizontal)
+pump(120)
+check(fx.width() > widths[2] + 25 and program.width() < widths[1], "Effects splitter resizes Program")
+w.resize(1366, 728)
+w.set_workspace("Editing", reset=True)
+pump(150)
 
 # ---------------------------------------------------------------- tabs: tooltips, >> menu, wheel
 check(w.settings.value("workspace", "Editing") == "Editing" and set(w.tabifiedDockWidgets(D["source"])) >=
@@ -171,7 +193,7 @@ ev = QWheelEvent(pos, QPointF(bar.mapToGlobal(pos.toPoint())), QPoint(0, 0), QPo
 QApplication.sendEvent(bar, ev)
 pump()
 check(bar.currentIndex() != i0, "the wheel over the tabs steps through the panels")
-w.resizeDocks([D["source"], D["program"]], [700, 660], Qt.Orientation.Horizontal)
+w.resizeDocks([D["source"], D["program"], D["effects"]], [720, 456, 180], Qt.Orientation.Horizontal)
 pump(120)
 check(bar.sizeHint().width() <= bar.width() + 1 and not more.isVisible(), "wide enough: no >>")
 
@@ -194,8 +216,9 @@ move_into(D["program"], D["effects"])
 pump(150)
 reset.trigger()
 pump(200)
-check(D["effects"] not in w.tabifiedDockWidgets(D["program"]) and D["effects"] in w.tabifiedDockWidgets(D["project"]),
-      "Reset to Saved Layout puts the panels back")
+check(not w.tabifiedDockWidgets(D["effects"]) and inside(D["effects"], w)
+      and D["effects"].x() > D["program"].geometry().right(),
+      "Reset to Saved Layout restores the independent Effects dock")
 
 # ---------------------------------------------------------------- quit and reopen: same groups and proportions
 move_into(D["program"], D["markers"])

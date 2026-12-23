@@ -941,7 +941,7 @@ class ProjectPanel(QWidget):
         self.browse.customContextMenuRequested.connect(
             lambda pos: self.browse_menu().exec(self.browse.mapToGlobal(pos)))
         tl.addWidget(self.browse)
-        tl.addStretch(1)
+        tl.addStretch()
         tl.addWidget(self.count)
         v.addWidget(top)
 
@@ -973,6 +973,7 @@ class ProjectPanel(QWidget):
         hdr.customContextMenuRequested.connect(self._header_menu)
         self.tree.setAlternatingRowColors(True)
         self.tree.setIconSize(QSize(40, theme.PANEL_ROW))
+        self.tree.setStyleSheet("QTreeView::item { padding: 0 2px; }")
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setDragEnabled(True)
         self.tree.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)

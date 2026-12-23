@@ -91,6 +91,14 @@ for number, key in enumerate(("project", "source", "timeline", "program", "effec
     check(w.chrome.active is dock and w.chrome.isVisible() and w.chrome.geometry().contains(dock.geometry())
           and dock.isAncestorOf(app.focusWidget()), f"Shift+{number}: focus and outline on {key}")
 fx = w.docks["effects"]
+check(not w.tabifiedDockWidgets(fx) and fx.x() > w.docks["program"].x(),
+      "Shift+7 focuses the standalone Effects dock")
+# Exercise tab menus and reopening after the user groups Effects with Project.
+w.removeDockWidget(fx)
+w.addDockWidget(w.dockWidgetArea(w.docks["project"]), fx)
+w.tabifyDockWidget(w.docks["project"], fx)
+w.show_panel("effects")
+pump()
 # processEvents alone leaves Qt's discarded dock strips alive after restoreState.
 # Flush deferred deletion as the normal event loop does before the next click.
 app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
@@ -129,7 +137,31 @@ pr.clips.append(Clip("color", v1.id, 0.0, 5.0, fill="#3060c0"))
 s.structure()
 s.set_playhead(1.0)
 pump()
-check(w.program.btn_fullscreen.toolTip().startswith("Full Screen"), "Full Screen button on the Program Monitor")
+actions = [w.quick_export_button, w.monitor_mute, w.program.btn_fullscreen]
+check(all(b.parent() == w._ws_bar for b in actions) and actions == sorted(actions, key=lambda b: b.x())
+      and "fullscreen" not in w.program.transport.buttons, "Quick Export, audio and Full Screen on the right")
+def preview_levels():
+    return w.audio_out.volume(), w.source.audio.volume(), w.live.volume
+before = preview_levels()
+undo = s.history.index
+w.monitor_mute.click()
+check(preview_levels() == (0., 0., 0.), "mute both monitors and live output")
+w.monitor_mute.click()
+check(preview_levels() == before and s.history.index == undo, "restore preview levels without an edit")
+from editor.panels.export_dialog import ExportDialog
+from unittest.mock import patch
+quick = []
+def inspect_quick(d):
+    d.show()
+    pump()
+    quick.append(d.windowTitle() == "Quick Export" and d.preset.isVisible()
+                 and d.export_btn.isVisible() and not d.preview.isVisible()
+                 and d.collect()["format"] == "mp4_h264")
+    d.reject()
+    return d.result()
+with patch.object(ExportDialog, "exec", inspect_quick), patch.object(w, "_export_now") as encode:
+    w.quick_export_button.click()
+    check(quick == [True] and not encode.called, "cancel Quick Export without encoding")
 acts = {a.text(): a for a in w.findChildren(__import__("PyQt6.QtGui", fromlist=["QAction"]).QAction)}
 check("Full Screen" in acts and acts["Full Screen"].shortcut().toString() == "Ctrl+`", "Ctrl+` shortcut")
 acts["Full Screen"].trigger()

@@ -9,7 +9,7 @@ import time
 import wave
 
 import numpy as np
-from PyQt6.QtCore import QElapsedTimer, QEvent, QPointF, QSettings, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QElapsedTimer, QEvent, QPointF, QSettings, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QAction, QActionGroup, QCursor, QDesktopServices, QKeySequence, QPixmap
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
@@ -202,7 +202,10 @@ class MainWindow(QMainWindow):
         # Every panel may be squeezed down to its title / tab strip (the content clips), so the splitter
         # between the monitors and the Project panel / Timeline can be dragged all the way up or down,
         # and the one between the Project panel and the Timeline all the way left or right.
-        widget.setMinimumSize(1, 1)
+        if key in ("tools", "meters"):
+            widget.setMinimumHeight(1)
+        else:
+            widget.setMinimumSize(1, 1)
         d.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable |
                       QDockWidget.DockWidgetFeature.DockWidgetFloatable |
                       QDockWidget.DockWidgetFeature.DockWidgetClosable)
@@ -233,7 +236,11 @@ class MainWindow(QMainWindow):
         d._base_title = title
         d._label = lab
         d._empty_title = QWidget()
-        d.setTitleBarWidget(title_w)
+        if key in ("tools", "meters"):
+            d._empty_title.setFixedHeight(0)
+            d.setTitleBarWidget(d._empty_title)
+        else:
+            d.setTitleBarWidget(title_w)
         self.docks[key] = d
         return d
 
@@ -252,9 +259,9 @@ class MainWindow(QMainWindow):
         self.source.starting.connect(self.stop)
         self.source.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.program = ProgramMonitor(s, self)
-        self.meter = AudioMeter(solo_buttons=True)
+        self.meter = AudioMeter(width=70, solo_buttons=True)
         self.meter.soloChanged.connect(self._meter_solo)
-        self.timeline_panel = TimelinePanel(s, self.assets, self.meter, self.program.scrub)
+        self.timeline_panel = TimelinePanel(s, self.assets, ruler=self.program.scrub)
         self.timeline_panel.tc.formatChanged.connect(self._time_format)
         self.program.tc.formatChanged.connect(self._time_format)
         self.timeline = self.timeline_panel.canvas
@@ -287,6 +294,7 @@ class MainWindow(QMainWindow):
         for key, title, w in (
             ("project", "Project", self.project_panel), ("source", "Source", self.source),
             ("program", "Program", self.program), ("timeline", "Timeline", self.sequence_panes),
+            ("tools", "Tools", self.timeline_panel.tools_panel), ("meters", "Audio Meters", self.meter),
             ("effect_controls", "Effect Controls", self.effect_controls), ("effects", "Effects", self.effects),
             ("lumetri", "Color", self.lumetri), ("scopes", "Scopes", self.scopes),
             ("essential_sound", "Sound", self.essential_sound), ("mixer", "Audio Track Mixer", self.mixer),
@@ -324,17 +332,32 @@ class MainWindow(QMainWindow):
         home.clicked.connect(self.back_to_start)
         self.home_button = home
         bl.addWidget(home)
-        bl.addStretch(1)
+        bl.addSpacing(8)
+        imp = QPushButton("Import")
+        imp.setObjectName("WsButton")
+        imp.setToolTip("Import Media (Ctrl+I)")
+        imp.clicked.connect(lambda: self.import_dialog())
+        bl.addWidget(imp)
         self.ws_group = QButtonGroup(self)
         self.ws_buttons = {}
-        for name in WORKSPACES:
-            b = QPushButton(name)
+
+        def add_workspace(name):
+            b = QPushButton("Edit" if name == "Editing" else name)
             b.setObjectName("WsButton")
             b.setCheckable(True)
             b.clicked.connect(lambda _, n=name: self.set_workspace(n))
             self.ws_group.addButton(b)
             self.ws_buttons[name] = b
             bl.addWidget(b)
+
+        add_workspace("Editing")
+        add_workspace("Color")
+        exp = QPushButton("Export")
+        exp.setObjectName("WsButton")
+        exp.setToolTip("Export Media (Ctrl+M)")
+        exp.setCursor(Qt.CursorShape.PointingHandCursor)
+        exp.clicked.connect(self.export_video)
+        bl.addWidget(exp)
         self.ws_menu_button = QToolButton()
         self.ws_menu_button.setObjectName("WsMenu")
         self.ws_menu_button.setIcon(theme.icon("menu", 14, "#4da3ff"))
@@ -345,25 +368,47 @@ class MainWindow(QMainWindow):
         self.ws_menu_button.setMenu(wsm)
         bl.addWidget(self.ws_menu_button)
         self._ws_layout = bl
-        right = QHBoxLayout()
-        bl.addLayout(right, 1)
-        right.addStretch(1)
-        exp = QPushButton(" Export")
-        exp.setObjectName("Primary")
-        exp.setIcon(theme.icon("export", 15, "#ffffff"))
-        exp.setToolTip("Export Media (Ctrl+M)")
-        exp.setCursor(Qt.CursorShape.PointingHandCursor)
-        exp.clicked.connect(self.export_video)
-        right.addWidget(exp)
-        bl.addSpacing(home.sizeHint().width())
+        bl.addStretch(1)
+        self.quick_export_button = QToolButton()
+        self.quick_export_button.setIcon(theme.icon("export", 20))
+        self.quick_export_button.setToolTip("Quick Export")
+        self.quick_export_button.clicked.connect(lambda: self.export_video(quick=True))
+        self.monitor_mute = QToolButton()
+        self.monitor_mute.setCheckable(True)
+        self.monitor_mute.setIcon(theme.icon("speaker", 20))
+        self.monitor_mute.setToolTip("Mute Preview Audio")
+        self.monitor_mute.toggled.connect(self._mute_preview)
+        for button in (self.quick_export_button, self.monitor_mute, self.program.btn_fullscreen):
+            button.setObjectName("WorkspaceAction")
+            button.setIconSize(QSize(20, 20))
+            button.setFixedSize(38, 30)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            bl.addWidget(button)
         bar.setFixedHeight(theme.WORKSPACE_HEIGHT)
         bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._ws_bar = bar
+
+    def _mute_preview(self, muted):
+        # Only the listening outputs change. Leave project gain and meters intact.
+        if muted:
+            self._preview_levels = (self.audio_out.volume(), self.source.audio.volume(), self.live.volume)
+        program, source, live = (0., 0., 0.) if muted else self._preview_levels
+        self.audio_out.setVolume(program)
+        self.source.audio.setVolume(source)
+        self.live.volume = live
+        if self.live._sink:
+            self.live._sink.setVolume(live)
+        if self.audition.sink:
+            self.audition.sink.setVolume(program)
+        self.monitor_mute.setIcon(theme.icon("speaker_off" if muted else "speaker", 20))
+        self.monitor_mute.setToolTip("Unmute Preview Audio" if muted else "Mute Preview Audio")
 
     # ================================================================ workspace
     # the panel left of the Timeline in the bottom row (None = the Timeline spans the whole width)
     BOTTOM_LEFT = {"Editing": "project", "Color": "scopes", "Effects": "project", "Audio": "project",
                    "Graphics": "project"}
+    EDITING_BOTTOM = .36
 
     def _bottom_row(self):
         """(timeline height, timeline width) as it is now, or None when the Timeline is not docked at the bottom."""
@@ -389,7 +434,7 @@ class MainWindow(QMainWindow):
                 self.resizeDocks([tl], [max(1, 2 * size - get()) if get() > 1 else size], o)
 
     def set_workspace(self, name: str, reset: bool = False):
-        """Lay out the panels of a workspace. The bottom row (Project | Timeline) keeps the height and the
+        """Lay out the panels of a workspace. The bottom row (Project | Tools | Timeline | Meters) keeps the height and the
         split it has now, so switching workspaces does not move it (like Premiere); `reset` = the preset sizes."""
         if name not in WORKSPACES+self.custom_names():
             name = "Editing"
@@ -433,12 +478,20 @@ class MainWindow(QMainWindow):
             self.splitDockWidget(D[a], D[b], orient)
             D[b].show()
 
+        def timeline_row(left=None):
+            if left:
+                split(left, "tools", H)
+            else:
+                put(B, "tools")
+            split("tools", "timeline", H)
+            split("timeline", "meters", H)
+
         W, Hh = max(1, self.width()), max(1, self.height())
         if name == "Assembly":
             put(L, "project")
             put(R, "source")
             tab("source", "program")
-            put(B, "timeline")
+            timeline_row()
             self.resizeDocks([D["project"], D["source"]], [int(W * 0.55), int(W * 0.45)], H)
             self.resizeDocks([D["project"], D["timeline"]], [int(Hh * 0.62), int(Hh * 0.38)], V)
         elif name == "Editing" or name in self.custom_names():
@@ -446,18 +499,24 @@ class MainWindow(QMainWindow):
             tab("source", "effect_controls", "mixer", "clip_mixer", "text")
             put(R, "program")
             put(B, "project")
-            split("project", "timeline", H)
-            tab("project", "effects", "markers", "history", "info", "queue")
-            D["project"].raise_()
-            self.resizeDocks([D["source"], D["program"]], [int(W * 0.46), int(W * 0.54)], H)
+            timeline_row("project")
+            project_tabs = ("markers", "history", "info", "queue")
+            if name == "Editing":
+                split("program", "effects", H)
+            else:
+                # Preserve the fallback for named layouts without a restorable state.
+                project_tabs = ("effects", *project_tabs)
+                self.resizeDocks([D["source"], D["program"]], [int(W * .46), int(W * .54)], H)
+            tab("project", *project_tabs)
             self.resizeDocks([D["project"], D["timeline"]], [int(W * 0.31), int(W * 0.69)], H)
-            self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.56), int(Hh * 0.44)], V)
+            bottom = round(Hh * (self.EDITING_BOTTOM if name == "Editing" else .44))
+            self.resizeDocks([D["program"], D["timeline"]], [Hh - bottom, bottom], V)
         elif name == "Color":
             put(L, "program")
             put(R, "lumetri")
             tab("lumetri", "effect_controls")
             put(B, "scopes")
-            split("scopes", "timeline", H)
+            timeline_row("scopes")
             self.resizeDocks([D["program"], D["lumetri"]], [int(W * 0.72), int(W * 0.28)], H)
             self.resizeDocks([D["scopes"], D["timeline"]], [int(W * 0.28), int(W * 0.72)], H)
             self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.6), int(Hh * 0.4)], V)
@@ -467,7 +526,7 @@ class MainWindow(QMainWindow):
             put(R, "program")
             split("program", "effects", H)
             put(B, "project")
-            split("project", "timeline", H)
+            timeline_row("project")
             self.resizeDocks([D["effect_controls"], D["program"], D["effects"]],
                              [int(W * 0.3), int(W * 0.48), int(W * 0.22)], H)
             self.resizeDocks([D["project"], D["timeline"]], [int(W * 0.25), int(W * 0.75)], H)
@@ -478,7 +537,7 @@ class MainWindow(QMainWindow):
             put(R, "program")
             split("program", "essential_sound", H)
             put(B, "project")
-            split("project", "timeline", H)
+            timeline_row("project")
             self.resizeDocks([D["mixer"], D["program"], D["essential_sound"]],
                              [int(W * 0.32), int(W * 0.43), int(W * 0.25)], H)
             self.resizeDocks([D["project"], D["timeline"]], [int(W * 0.22), int(W * 0.78)], H)
@@ -488,7 +547,7 @@ class MainWindow(QMainWindow):
             put(R, "graphics")
             tab("graphics", "effect_controls")
             put(B, "project")
-            split("project", "timeline", H)
+            timeline_row("project")
             self.resizeDocks([D["program"], D["graphics"]], [int(W * 0.7), int(W * 0.3)], H)
             self.resizeDocks([D["project"], D["timeline"]], [int(W * 0.22), int(W * 0.78)], H)
             self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.58), int(Hh * 0.42)], V)
@@ -500,7 +559,7 @@ class MainWindow(QMainWindow):
             split("program", "caption_style", H)
             tab("caption_style", "graphics")
             D["caption_style"].raise_()
-            put(B, "timeline")
+            timeline_row()
             self.resizeDocks([D["captions"], D["program"], D["caption_style"]],
                              [int(W * .28), int(W * .5), int(W * .22)], H)
             self.resizeDocks([D["program"], D["timeline"]], [int(Hh * 0.6), int(Hh * 0.4)], V)
@@ -511,11 +570,17 @@ class MainWindow(QMainWindow):
         session = startup and self.settings.value("session/layout/" + name)
         saved = session or self.settings.value("layouts/" + name)
         restored = bool(saved and self.restoreState(saved, 1))
+        # Older layouts saved both side panels inside Timeline. Qt appends unknown
+        # docks at the end, so put them back around the restored sequence once.
+        layout_key = ("session/layout/" if session else "layouts/") + name
+        legacy = restored and not self.settings.value(layout_key + "/sidePanels", False, type=bool)
         if restored and session:
             # Qt shows panels of a tab group that were hidden when the state was saved: hide them again
             shown = self.settings.value("session/visible/" + name, None, type=list)
             if shown:
                 for key, d in D.items():
+                    if legacy and key in ("tools", "meters"):
+                        continue
                     if key not in shown and not d.isHidden():
                         d.hide()
         if restored:
@@ -528,17 +593,36 @@ class MainWindow(QMainWindow):
             self._keep_bottom(keep, both)
         key = "session/collapsed/" if session else "collapsed/"
         self._restore_collapsed = restored and self.settings.value(key+name, False, type=bool)
-        self._layout_request = (name, keep, both, restored)
+        self._layout_request = (name, keep, both, restored, legacy)
         self._settle_layout.start(0)
 
     def _finish_workspace(self):
         # Tab strips and toolbar heights are only available after Qt lays out the docks.
-        name, keep, both, restored = self._layout_request
+        name, keep, both, restored, legacy = self._layout_request
         self._update_titles()
         tl = self.docks["timeline"]
         if self._maximized_state is not None or tl.isHidden() or tl.isFloating():
             return
+        if name == "Editing" and not restored:
+            # Use the final window width, including when maximized after construction.
+            width = self.width() - 2 * theme.DOCK_GAP
+            self.resizeDocks([self.docks[k] for k in ("source", "program", "effects")],
+                             [round(width * ratio) for ratio in (.40, .41, .19)], Qt.Orientation.Horizontal)
         if self.dockWidgetArea(tl) == Qt.DockWidgetArea.BottomDockWidgetArea:
+            if legacy and not self.tabifiedDockWidgets(tl):
+                tools, meters = self.docks["tools"], self.docks["meters"]
+                horizontal = Qt.Orientation.Horizontal
+                left = self.docks[self.BOTTOM_LEFT.get(name, "project")]
+                height, width = tl.height(), left.width()
+                self.splitDockWidget(tl, tools, horizontal)
+                self.splitDockWidget(tools, tl, horizontal)
+                self.splitDockWidget(tl, meters, horizontal)
+                tools.show()
+                meters.show()
+                if self.dockWidgetArea(left) == Qt.DockWidgetArea.BottomDockWidgetArea and not left.isHidden():
+                    free = self.width() - tools.widget().width() - self.meter.width() - 3 * theme.DOCK_GAP
+                    self.resizeDocks([left, tl], [width, max(1, free - width)], horizontal)
+                self._keep_bottom((height, 0), False)
             if keep:
                 self._keep_bottom(keep, both)
             elif self._restore_collapsed:
@@ -546,7 +630,7 @@ class MainWindow(QMainWindow):
             elif name in ("Editing", "Graphics") and not restored:
                 program = self.docks["program"]
                 available = max(2, self.height() - program.y() - theme.DOCK_GAP)
-                bottom = int(available * (0.44 if name == "Editing" else 0.42))
+                bottom = int(available * (self.EDITING_BOTTOM if name == "Editing" else 0.42))
                 self.resizeDocks([program, tl], [available - bottom, bottom], Qt.Orientation.Vertical)
                 self._keep_bottom((bottom, 0), False)
         graphics = self.docks["graphics"]
@@ -579,11 +663,12 @@ class MainWindow(QMainWindow):
 
     def _workspace_label(self,name):
         self.ws_menu_button.setToolTip(name+" · Manage Workspaces")
-        if name not in WORKSPACES:
+        if name not in self.ws_buttons:
             self.ws_group.setExclusive(False)
             for b in self.ws_buttons.values():
                 b.setChecked(False)
             self.ws_group.setExclusive(True)
+        if name not in WORKSPACES:
             self.ws_menu_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
             self.ws_menu_button.setText(name)
             self.ws_menu_button.setFixedWidth(min(200,self.ws_menu_button.fontMetrics().horizontalAdvance(name)+48))
@@ -613,6 +698,7 @@ class MainWindow(QMainWindow):
         name = self.settings.value("workspace", "Editing")
         state = self._maximized_state if self._maximized_state is not None else self.saveState(1)
         self.settings.setValue("session/layout/" + name, state)
+        self.settings.setValue("session/layout/" + name + "/sidePanels", True)
         self.settings.setValue("session/collapsed/"+name, self._row_collapsed())
         self.settings.setValue("session/visible/" + name, [k for k, d in self.docks.items() if not d.isHidden()])
         self.settings.setValue("session/geometry", self.saveGeometry())
@@ -653,6 +739,7 @@ class MainWindow(QMainWindow):
         name = self.settings.value("workspace", "Editing")
         state = self._maximized_state if self._maximized_state is not None else self.saveState(1)
         self.settings.setValue("layouts/" + name, state)
+        self.settings.setValue("layouts/" + name + "/sidePanels", True)
         self.settings.setValue("collapsed/"+name, self._row_collapsed())
         self.settings.remove("session/layout/" + name)
         if name in self.custom_names():
@@ -713,7 +800,8 @@ class MainWindow(QMainWindow):
         """Panel đang ghép tab: ẩn tiêu đề riêng (tab đã hiện tên) — giống Premiere."""
         for d in self.docks.values():
             tabbed = not d.isFloating() and any(not x.isHidden() for x in self.tabifiedDockWidgets(d))
-            title = d._empty_title if tabbed else d._title_widget
+            compact = not d.isFloating() and d.objectName() in ("tools", "meters")
+            title = d._empty_title if tabbed or compact else d._title_widget
             if d.titleBarWidget() is not title:
                 d.setTitleBarWidget(title)
         self.chrome.refresh.start(0)
@@ -1187,6 +1275,7 @@ class MainWindow(QMainWindow):
     def _toggle_snap(self, v=None):
         self.s.snapping = self.snap_action.isChecked()
         self.timeline_panel.btn_snap.setChecked(self.s.snapping)
+        self.timeline._refresh_razor()
 
     def _fill_recent(self):
         self.recent_menu.clear()
@@ -3961,7 +4050,7 @@ class MainWindow(QMainWindow):
         d.exec()
         d.deleteLater()
 
-    def export_video(self):
+    def export_video(self, *, quick=False):
         if not fu.ffmpeg_ok():
             self._warn_ffmpeg()
             return
@@ -3988,6 +4077,8 @@ class MainWindow(QMainWindow):
         pm = QPixmap.fromImage(self.program.view.image) if self.program.view.image is not None else None
         d = ExportDialog(self.s.project, folder, base, pm, self, playhead=self.s.playhead, settings=self.settings,
                          reserved=self.queue.reserved())
+        if quick:
+            d.quick_mode()
         d.queued.connect(self._queue_export)
         d.export_now.connect(self._export_now)
         d.exec()

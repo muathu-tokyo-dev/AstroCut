@@ -9,7 +9,7 @@ from PyQt6.QtCore import QEvent, QElapsedTimer, QMimeData, QPointF, QRectF, QSiz
 from PyQt6.QtGui import QColor, QDrag, QImage, QPainter, QPen, QPixmap, QPolygonF
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PyQt6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMenu, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
-                             QStyle)
+                             QStyle, QStyledItemDelegate, QStyleOptionComboBox, QStylePainter)
 
 from .. import theme, avc_seek
 from .monitor_controls import AdaptivePlayback, DroppedFrames, Scrubber, Timecode, Transport, range_duration
@@ -51,17 +51,28 @@ def _tbtn(icon=None, tip="", parent=None):
     return b
 
 
-def _info_row(*widgets):
+def _info_row(timecode, *controls):
     """Timecode row under a monitor: widgets / None = stretch."""
+    timecode.setStyleSheet("QLabel#Timecode { font-size: 14px; }")
     row = QHBoxLayout()
     row.setContentsMargins(10, 4, 10, 0)
-    row.setSpacing(6)
-    for w in widgets:
+    row.setSpacing(4)
+    row.addWidget(timecode)
+    for w in controls:
         if w is None:
             row.addStretch(1)
         else:
             row.addWidget(w)
     return row
+
+
+def _add_scrubber(layout, scrub):
+    # Keep the ruler and zoom track on the same horizontal scale.
+    for control in (scrub, scrub.bar):
+        row = QHBoxLayout()
+        row.setContentsMargins(12, 0, 12, 0)
+        row.addWidget(control)
+        layout.addLayout(row)
 
 
 def _transport(key, buttons):
@@ -93,16 +104,65 @@ def _settings(monitor):
 RESOLUTIONS = ["Full", "1/2", "1/4", "1/8"]
 
 ZOOM_LEVELS = [("Fit", 0.0), ("10%", 0.1), ("25%", 0.25), ("50%", 0.5), ("75%", 0.75),
-               ("100%", 1.0), ("150%", 1.5), ("200%", 2.0), ("400%", 4.0)]
+               ("100%", 1.0), ("150%", 1.5), ("200%", 2.0), ("400%", 4.0),
+               ("800%", 8.0), ("1600%", 16.0)]
+
+
+class _ZoomDivider(QStyledItemDelegate):
+    def sizeHint(self, option, index):
+        return QSize(1, 7)
+
+    def paint(self, painter, option, index):
+        r = option.rect
+        painter.fillRect(r.left()+6, r.center().y(), r.width()-12, 1, option.palette.text())
+
+
+class _MonitorCombo(QComboBox):
+    def paintEvent(self, event):
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        painter = QStylePainter(self)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
+        arrow = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, option,
+                                            QStyle.SubControl.SC_ComboBoxArrow, self)
+        area = self.rect().adjusted(2, 0, -arrow.width(), 0)
+        painter.setPen(option.palette.buttonText().color())
+        painter.drawText(area, Qt.AlignmentFlag.AlignCenter, option.currentText)
+
+    def center_items(self):
+        # Qt's default combo delegate ignores TextAlignmentRole.
+        self.setItemDelegate(QStyledItemDelegate(self))
+        for row in range(self.count()):
+            self.setItemData(row, Qt.AlignmentFlag.AlignCenter, Qt.ItemDataRole.TextAlignmentRole)
+
+    def showPopup(self):
+        # Qt normally aligns the selected percentage with the button. Keep Fit
+        # at the top and let the list scroll when space below is limited.
+        super().showPopup()
+        view = self.view()
+        popup = view.window()
+        screen = self.screen().availableGeometry()
+        anchor = self.mapToGlobal(self.rect().bottomLeft())
+        top = anchor.y() + 4
+        room = screen.bottom() - top + 1
+        if room >= view.sizeHintForRow(0) * 2 + 8:
+            width = min(screen.width(), max(popup.width(), self.width() + 12))
+            left = max(screen.left(), min(anchor.x(), screen.right() - width + 1))
+            popup.setGeometry(left, top, width, min(room, popup.height()))
+            view.scrollToTop()
 
 
 def _zoom_combo(view) -> QComboBox:
-    """Select Zoom Level combo for a monitor (Fit / 10%…400%)."""
-    cb = QComboBox()
+    """Select Zoom Level combo shared by Source and Program."""
+    cb = _MonitorCombo()
     for name, z in ZOOM_LEVELS:
         cb.addItem(name, z)
     cb.setToolTip("Select Zoom Level — when zoomed in, drag with the middle mouse button to pan")
-    cb.setFixedWidth(70)
+    cb.insertSeparator(1)
+    cb.setMaxVisibleItems(cb.count())
+    cb.center_items()
+    cb.view().setItemDelegateForRow(1, _ZoomDivider(cb))
+    cb.setFixedWidth(76)
     cb.currentIndexChanged.connect(lambda _: view.set_zoom(cb.currentData()))
     return cb
 
@@ -111,7 +171,10 @@ def _compact_zoom(monitor, menu):
     if monitor.zoom.isHidden():
         zoom = menu.addMenu("Zoom Level")
         for i in range(monitor.zoom.count()):
-            a = zoom.addAction(monitor.zoom.itemText(i), lambda i=i: monitor.zoom.setCurrentIndex(i))
+            if monitor.zoom.itemData(i) is None:
+                zoom.addSeparator()
+                continue
+            a = zoom.addAction(monitor.zoom.itemText(i), lambda checked=False, i=i: monitor.zoom.setCurrentIndex(i))
             a.setCheckable(True)
             a.setChecked(i == monitor.zoom.currentIndex())
 
@@ -413,8 +476,7 @@ class SourceMonitor(QWidget):
         self.tc.formatChanged.connect(self._source_format)
         self.scrub.seek.connect(self.cue)
         self.scrub.released.connect(lambda: self._show(released=True))
-        v.addWidget(self.scrub)
-        v.addWidget(self.scrub.bar)
+        _add_scrubber(v, self.scrub)
         self.scrub.marks.connect(self.set_marks)
         self.transport, btns = _transport("source", [
             ("in", "Mark In (I)", self.mark_in),
@@ -438,7 +500,7 @@ class SourceMonitor(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.dur.setVisible(self.width() >= 452 + (0 if self.stream.isHidden() else 102))
+        self.dur.setVisible(self.width() >= 352 + (0 if self.stream.isHidden() else 102))
         self.zoom.setVisible(self.width() >= 338 + (0 if self.stream.isHidden() else 102))
 
     def _fill_settings(self):
@@ -1693,8 +1755,9 @@ class ProgramMonitor(QWidget):
         self.mc.toggled.connect(self.cameras.toggle)
         self.scrub = Scrubber()
         self.tc = Timecode(self.scrub)
-        self.quality = QComboBox()
+        self.quality = _MonitorCombo()
         self.quality.addItems(RESOLUTIONS)
+        self.quality.center_items()
         self.quality.setToolTip("Select Playback Resolution (lower for smoother playback)")
         self.quality.setFixedWidth(74)
         # Paused Resolution (wrench menu): what a still frame is drawn at, apart from playback (like Premiere)
@@ -1755,8 +1818,7 @@ class ProgramMonitor(QWidget):
         self.compare_bar.hide()
         v.addWidget(self.compare_bar)
         self.scrub.seek.connect(lambda t: self.ctl.seek(t))
-        v.addWidget(self.scrub)
-        v.addWidget(self.scrub.bar)
+        _add_scrubber(v, self.scrub)
         self.scrub.marks.connect(self.set_marks)
         self.transport, btns = _transport("program", [
             ("marker", "Add Marker (M)", lambda: self.session.add_marker()),
@@ -1774,9 +1836,9 @@ class ProgramMonitor(QWidget):
             ("camera", "Export Frame (Ctrl+Shift+E)", lambda: self.ctl.export_frame()),
             ("safe", "Safe Margins", self._toggle_safe),
             ("compare", "Comparison View — compare with a reference frame (for shot matching)", self.toggle_compare),
-            ("fullscreen", "Full Screen (Ctrl+`) — Esc to leave", lambda: self.ctl.toggle_fullscreen()),
         ])
-        self.btn_fullscreen = btns["fullscreen"]
+        self.btn_fullscreen = _tbtn("expand_view", "Full Screen (Ctrl+`) — Esc to leave", self)
+        self.btn_fullscreen.clicked.connect(lambda: self.ctl.toggle_fullscreen())
         self.btn_fullscreen.setCheckable(True)
         self.btn_compare = btns["compare"]
         self.btn_compare.setCheckable(True)
@@ -1808,8 +1870,8 @@ class ProgramMonitor(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         # These options also live in Settings. Keep timecode and wrench visible.
-        for control, limit in ((self.dur, 580), (self.proxy, 472), (self.mc, 416),
-                               (self.quality, 360), (self.zoom, 268)):
+        for control, limit in ((self.dur, 310), (self.proxy, 540), (self.mc, 466),
+                               (self.quality, 390), (self.zoom, 268)):
             control.setVisible(self.width() >= limit)
 
     def _fill_settings(self):

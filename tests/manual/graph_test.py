@@ -64,6 +64,7 @@ def drag(start, dx, dy, cancel=False):
     QTest.qWait(30)
 
 check(ec.axes["scale"].isVisible(), "left readout")
+check((graph().height(), L.vel_rect(graph()).height()) == (64, 60), "compact Scale graphs")
 h = s.history.index
 g = graph()
 v = L.vel_rect(g)
@@ -151,8 +152,12 @@ for height, delta in ((356, 0), (449, 64), (556, -80)):
     ec.resize(798, height)
     axis = ec.axes["pos_x"]
     L.resize_graph("pos_x", 0, (axis.value_h, axis.velocity_h), delta)
-    QTest.qWait(40)
+    QTest.qWait(0)
     spin = ec.rows["pos_x"][0]
+    if delta > 0:
+        check(axis.mapTo(ec, QPoint()).y() >= spin.mapTo(ec, QPoint()).y() + spin.height(),
+              "Position X clear on first layout pass after graph growth")
+    QTest.qWait(40)
     check(axis.mapTo(ec, QPoint()).y() >= spin.mapTo(ec, QPoint()).y() + spin.height(),
           "graph clears Position X at height " + str(height))
     for fraction in (.2, .5, .8):

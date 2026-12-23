@@ -1,4 +1,5 @@
 """Real mouse events through tab split, two-way focus and linked clip transfer."""
+import json
 import os
 import sys
 from pathlib import Path
@@ -14,6 +15,15 @@ from editor.mainwindow import MainWindow
 from editor.model import Project
 from editor.theme import apply_theme
 
+# The default 800x800 offscreen display shrinks to 533x533 at 150%.
+# The second pane's close button must be on screen for Qt hover dispatch.
+screen = out / "display.json"
+screen.write_text(json.dumps({"windowFrameMargins": False, "screens": [
+    {"name": "Editor", "x": 0, "y": 0, "width": 2880, "height": 1620,
+     "logicalDpi": 96, "logicalBaseDpi": 96, "dpr": 1.0}]}))
+if screen.resolve().drive.lower() == Path.cwd().drive.lower():
+    # Qt splits platform arguments on colons. Use a drive-relative root.
+    os.environ["QT_QPA_PLATFORM"] = "offscreen:configfile=" + screen.resolve().as_posix()[2:]
 app = QApplication(sys.argv)
 apply_theme(app)
 w = MainWindow()

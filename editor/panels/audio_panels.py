@@ -24,6 +24,8 @@ class AudioMeter(QWidget):
 
     soloChanged = pyqtSignal(bool, bool)     # left, right
     SOLO_H = 16
+    CHANNEL_W = 13
+    STEREO_X = 11
 
     def __init__(self, width=44, solo_buttons=False):
         super().__init__()
@@ -38,7 +40,8 @@ class AudioMeter(QWidget):
 
     def solo_rect(self, i: int) -> QRectF:
         """The S button under channel i (0 left, 1 right)."""
-        return QRectF(2 + i * 17, self.height() - self.SOLO_H - 3, 15, self.SOLO_H)
+        return QRectF(self.STEREO_X + i * self.CHANNEL_W, self.height() - self.SOLO_H - 6,
+                      self.CHANNEL_W, self.SOLO_H)
 
     def set_solo(self, left: bool, right: bool):
         new = [bool(left), bool(right)]
@@ -86,48 +89,62 @@ class AudioMeter(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(theme.PANEL))
-        top, bottom = 8, self.height() - 8 - (self.SOLO_H + 4 if self.solo_buttons else 0)
+        stereo = self.solo_buttons
+        top, bottom = (24, self.height() - 30) if stereo else (8, self.height() - 8)
         h = bottom - top
+        if h <= 0:
+            return
 
         def y_of(db):
             return bottom - h * (max(-60.0, min(0.0, db)) + 60) / 60
 
-        bw = 7
-        x0 = 4
+        bw, x0 = (self.CHANNEL_W, self.STEREO_X) if stereo else (7, 4)
+        if stereo:
+            p.fillRect(x0, top - 10, bw * 2, h + 10, QColor("#030303"))
         grad = QLinearGradient(0, bottom, 0, top)
         grad.setColorAt(0, QColor(40, 170, 70))
         grad.setColorAt(0.75, QColor(200, 200, 40))
         grad.setColorAt(0.95, QColor(220, 60, 40))
         for i in range(2):
-            x = x0 + i * (bw + 2)
-            p.fillRect(QRectF(x, top, bw, h), QColor(14, 14, 14))
+            x = x0 + i * (bw if stereo else bw + 2)
+            if stereo:
+                p.fillRect(x, top - 9, bw, 8, QColor("#e33229" if self.peaks[i] >= 0 else "#101010"))
+            else:
+                p.fillRect(QRectF(x, top, bw, h), QColor(14, 14, 14))
             y = y_of(self.levels[i])
             p.setOpacity(1.0 if self.heard(i) else 0.3)        # a channel muted by the other's S is dimmed
             p.fillRect(QRectF(x, y, bw, bottom - y), grad)
             p.setOpacity(1.0)
-            yp = y_of(self.peaks[i])
-            p.fillRect(QRectF(x, yp, bw, 2), QColor(240, 240, 240) if self.peaks[i] < -0.5 else QColor(255, 40, 40))
-        p.setPen(QColor(128, 128, 128))
+            if not stereo or self.peaks[i] > -60:
+                yp = y_of(self.peaks[i])
+                color = QColor(240, 240, 240) if self.peaks[i] < -0.5 else QColor(255, 40, 40)
+                p.fillRect(QRectF(x, yp, bw, 2), color)
         f = p.font()
-        f.setPixelSize(9)
+        f.setPixelSize(10 if stereo else 9)
         p.setFont(f)
-        for db in (0, -6, -12, -18, -24, -36, -48):
-            y = y_of(db)
-            p.drawText(QRectF(x0 + 2 * (bw + 2) + 1, y - 6, self.width() - x0 - 2 * (bw + 2) - 1, 12),
-                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, str(db))
-        if self.solo_buttons:
-            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            f.setPixelSize(10)
-            f.setBold(True)
-            p.setFont(f)
+        align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        if stereo:
+            p.fillRect(x0 + bw, top - 10, 1, h + 10, QColor(35, 35, 35, 190))
+            right = x0 + 2 * bw
+            p.setPen(QColor("#bcbcbc"))
+            for db in range(0, -60, -2 if h >= 105 else -12):
+                y = round(y_of(db))
+                major = db % 12 == 0
+                p.drawLine(right, y, right + (4 if major else 1), y)
+                if major and h >= 65:
+                    p.drawText(QRectF(right + 8, y - 7, 25, 14), align, str(db))
+            p.drawText(QRectF(right + 8, bottom - 11, 25, 14), align, "dB")
             for i in range(2):
                 r = self.solo_rect(i)
-                on = self.solo[i]
-                p.setPen(QColor(78, 78, 78) if not on else Qt.PenStyle.NoPen)
-                p.setBrush(QColor(222, 186, 52) if on else QColor(38, 38, 38))
-                p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
-                p.setPen(QColor(20, 20, 20) if on else QColor(176, 176, 176))
+                if self.solo[i]:
+                    p.fillRect(r, QColor(222, 186, 52))
+                p.setPen(QColor("#141414" if self.solo[i] else "#b0b0b0"))
                 p.drawText(r, Qt.AlignmentFlag.AlignCenter, "S")
+        else:
+            p.setPen(QColor(128, 128, 128))
+            for db in (0, -6, -12, -18, -24, -36, -48):
+                x = x0 + 2 * (bw + 2) + 1
+                p.drawText(QRectF(x, y_of(db) - 6, self.width() - x, 12), align, str(db))
         p.end()
 
 

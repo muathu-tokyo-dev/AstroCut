@@ -49,6 +49,13 @@ def drag(widget, pts, mods=NM, release=True):
         mouse(widget, QEvent.Type.MouseButtonRelease, *pts[-1], mods)
     pump()
 
+from editor.timecode import FrameClock
+tip_clip = Clip("video", "v1", 1., 2 / 60)
+tip_clip.label = "<Sample>"
+tip = tlm._clip_tooltip(tip_clip, FrameClock(60, start=60))
+check("&lt;Sample&gt;" in tip and "Start: 00:00:02:00" in tip and "End: 00:00:02:01" in tip
+      and "Duration: 00:00:00:02" in tip, "clip tooltip uses inclusive end and unshifted duration")
+
 sample = os.path.join(scratch, "sample.mp4")
 w = MainWindow()
 w.show()
@@ -254,16 +261,39 @@ img = cv.grab().toImage()
 tr = pr().track(vc.track_id)
 ty, h = next((ty, h) for t, ty, h in cv.rows() if t.id == tr.id)
 r = cv.clip_rect(vc, ty, h)
-def yellow(x0, x1):
-    n = 0
-    for xx in range(int(x0), int(x1)):
-        for yy in range(int(r.top()) + 2, int(r.top()) + 14):
-            q = img.pixelColor(xx, yy)
-            if q.red() > 200 and q.green() > 170 and q.blue() < 90:
-                n += 1
-    return n
-check(yellow(r.right() - 40, r.right()) > 20, "fx badge drawn at the right end")
-check(yellow(r.left(), r.left() + 30) == 0, "no fx badge at the left any more")
+def fx_pixels(image, end, rect):
+    scale = image.devicePixelRatio()
+    return [image.pixelColor(x, y) for x in range(round((end-16)*scale), round(end*scale))
+            for y in range(round((rect.top()+2)*scale), round((rect.top()+11)*scale))]
+
+def white(pixels):
+    return sum(min(q.red(), q.green(), q.blue()) > 230 for q in pixels)
+
+colors = fx_pixels(img, r.right()-2, r)
+check(white(colors) > 0, "active fx is white at the right of the video")
+check(not any(q.red()>200 and q.green()>170 and q.blue()<90 for q in colors), "no yellow fx background")
+# Scroll past both ends of the linked pair. The clip name and handles are off screen.
+old_view = cv.offset, cv.pps
+cv.offset, cv.pps = 2., cv.width()
+ac = pr().clip(ac.id)
+audio_row = next((y,h) for t,y,h in cv.rows() if t.id == ac.track_id)
+ar = cv.clip_rect(ac, *audio_row)
+cv.update()
+pump()
+img = cv.grab().toImage()
+right = cv.width()-2
+check(white(fx_pixels(img, right, r)) > 0, "video fx follows the visible right edge")
+idle = fx_pixels(img, right, ar)
+check(white(idle) == 0 and len({q.rgb() for q in idle}) > 1, "audio fx is faint before adding an effect")
+from editor.sound import new_track_fx
+ac.audio_fx.append(new_track_fx("delay","test_delay"))
+cv.update()
+pump()
+check(white(fx_pixels(cv.grab().toImage(), right, ar)) > 0, "audio insert makes fx white")
+ac.audio_fx.pop()
+cv.offset, cv.pps = old_view
+cv.update()
+pump()
 
 # --- 8. tool buttons under the timecode
 snap = tp.btn_snap
@@ -340,7 +370,7 @@ w.set_workspace("Editing", reset=True)
 pump(40)
 tp.set_tools_width(tlm.TOOLS_W[0])
 pump()
-grip = tp.findChild(tlm._ToolsGrip)
+grip = D["tools"].findChild(tlm._ToolsGrip)
 pw0 = D["project"].width()
 g = grip.mapToGlobal(grip.rect().center())
 def gmouse(typ, gx):

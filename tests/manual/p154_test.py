@@ -122,7 +122,9 @@ for scale in (.72, 47., 1200.):
         samples.append(image_view(img).copy())
     assert np.array_equal(*samples), scale
     if scale >= 47.:
-        assert np.count_nonzero(np.all(samples[0][:, :, :3] == 255, axis=2)) > 100, scale
+        green = sum(img.pixelColor(x, y).name() == "#155638"
+                    for x in range(strip.left(), strip.right()+1) for y in range(strip.height()))
+        assert green > 100, scale
 print("PASS dirty region matches full wave at three scales")
 (out/"memory.json").write_text(json.dumps(stats, indent=2))
 # A late 60 Hz decoder must not publish an older raster as a new frame.

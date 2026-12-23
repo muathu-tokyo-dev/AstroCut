@@ -70,6 +70,42 @@ auds = sorted((pr.track(c.track_id).name, c.stream) for c in made if c.kind == "
 check(auds == [("A1", 0), ("A2", 1), ("A3", 2)], f"audio streams go to A1/A2/A3: {auds}")
 check(len({c.link_id for c in made}) == 1 and made[0].link_id, "video + 3 audio clips are linked")
 check(s.project.media[multi].n_audio == 3, "media remembers stream count")
+# A fresh Link must not turn a slipped recording or another file into a synced cut.
+cv = w.timeline
+s.set_tool("razor")
+s.set_linked_selection(True)
+cv.zoom_fit()
+pump()
+def preview_ids(clip):
+    _, y, h = next(row for row in cv.rows() if row[0].id == clip.track_id)
+    pos = QPointF(cv.x_of(2.5), y + h/2)
+    cv._update_cursor(pos)
+    return cv._razor_guide[1] if cv._razor_guide else set()
+
+video, a1, a2, a3 = made
+all_tracks = {c.track_id for c in made}
+check(all(preview_ids(c) == all_tracks for c in made), "all linked streams share the blade")
+s.select([c.id for c in made])
+s.unlink_selected()
+check(all(preview_ids(c) == {c.track_id} for c in made), "unlinked but aligned streams stay independent")
+a1.start += .5
+s.link_selected()
+check(preview_ids(a1) == {a1.track_id} and preview_ids(video) == all_tracks - {a1.track_id},
+      "relink excludes the shifted stream")
+a1.in_point += .5
+check(preview_ids(video) == all_tracks, "trimmed but synced stream rejoins the cut")
+a1.in_point -= .5
+a1.start -= .5
+s.unlink_selected()
+s.link_selected()
+check(preview_ids(a1) == all_tracks, "aligned relink restores the shared guide")
+old_path = a3.path
+a3.path = os.path.join(scratch, "sample.mp4")
+check(preview_ids(a3) == {a3.track_id} and preview_ids(video) == all_tracks - {a3.track_id},
+      "manual link cannot include another source in the cut")
+a3.path = old_path
+s.set_tool("select")
+s.select([])
 # a 4-stream case would add a track; here place again at 10 s with Drag Audio Only on A2 -> A2, A3, A4
 before = len(pr.tracks_of("audio"))
 made2 = s.place_media(multi, 10.0, None, video=False, atrack=V["A2"].id)

@@ -297,6 +297,7 @@ class ExportDialog(QDialog):
         self.warnings = preflight(project)
         self.preflight_btn.setText(f"Preflight ({len(self.warnings)})" if self.warnings else "Preflight…")
         self.preflight_btn.setToolTip("\n".join(self.warnings) or "No offline media, missing fonts or LUTs.")
+        self._quick = False
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(40)
@@ -318,6 +319,35 @@ class ExportDialog(QDialog):
         split.setSizes([760, 520])
         if preview is not None:
             self.preview.img = preview.toImage()
+
+    def quick_mode(self):
+        """Reuse H.264 presets, preflight and conflict handling without the preview."""
+        self._quick = True
+        self.setWindowTitle("Quick Export")
+        self._timer.stop()
+        self.layout().itemAt(0).widget().hide()
+        self.setMinimumSize(0, 0)
+        self.layout().setContentsMargins(18, 16, 18, 16)
+        self.layout().setSpacing(16)
+        form = QFormLayout()
+        form.setSpacing(10)
+        self.layout().addLayout(form)
+        self.range.removeItem(self.range.findData("custom"))
+        self.out_link.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        form.addRow("Output Name", self.out_link)
+        form.addRow("Format", QLabel("H.264 (.mp4)"))
+        form.addRow("Preset", self.preset)
+        form.addRow("Source Range", self.range)
+        form.addRow(self.est_label)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        buttons.addWidget(cancel)
+        self.export_btn.setDefault(True)
+        buttons.addWidget(self.export_btn)
+        self.layout().addLayout(buttons)
+        self.resize(438, self.sizeHint().height())
 
     def _build_left(self) -> QWidget:
         w = QWidget()
@@ -1750,6 +1780,8 @@ class ExportDialog(QDialog):
     def _refresh(self):
         self.tc.setText(self.pr.clock.show(self.t))
         self.ruler.set_state(*self._range(), self.t)
+        if self._quick:
+            return
         self._fit_settings()
         self._timer.start()
 

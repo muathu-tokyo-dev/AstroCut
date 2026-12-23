@@ -527,7 +527,7 @@ class Session(QObject):
                     matte["track"] = tracks[matte["track"]]
                 if clip.get("follow_track"):
                     clip["follow_track"] = tracks.get(clip["follow_track"], "")
-                for field, mapping in (("group_id", groups), ("link_id", links)):
+                for field, mapping in (("group_id", groups), ("link_id", links), ("sync_pair_id", links)):
                     old = clip.get(field)
                     if old:
                         if old not in mapping:
@@ -1405,6 +1405,9 @@ class Session(QObject):
     def _split_clip(self, c: Clip, t: float, link_map: dict | None = None) -> Clip:
         right = copy.deepcopy(c)
         right.id = new_id()
+        if c.sync_pair_id:
+            right.sync_pair_id = (link_map.setdefault(c.sync_pair_id, new_id())
+                                  if link_map is not None else new_id())
         if c.link_id:
             if link_map is not None:
                 right.link_id = link_map.setdefault(c.link_id, new_id())
@@ -1718,6 +1721,8 @@ class Session(QObject):
             c.start = t + d["start"]
             if c.link_id:
                 c.link_id = link_map.setdefault(c.link_id, new_id())
+            if c.sync_pair_id:
+                c.sync_pair_id = link_map.setdefault(c.sync_pair_id, new_id())
             if c.group_id:
                 c.group_id = link_map.setdefault("g" + c.group_id, new_id())
             if tr == "missing":
@@ -1977,7 +1982,7 @@ class Session(QObject):
         made = []
         for c, src in holds:
             h = copy.deepcopy(c)
-            h.id, h.link_id, h.group_id = new_id(), "", ""
+            h.id, h.link_id, h.group_id, h.sync_pair_id = new_id(), "", "", ""
             h.start, h.duration, h.hold, h.keyframes = t, dur, src, {}
             h.trans_in = h.trans_out = None
             pr.clips.append(h)
@@ -2128,12 +2133,15 @@ class Session(QObject):
         lid = new_id()
         for c in clips:
             c.link_id = lid
+            c.sync_pair_id = ""
         from .avsync import mark
         mark(clips)
         self.commit()
 
     def unlink_selected(self):
         for c in self.selected_clips():
+            if c.link_id:
+                c.sync_pair_id = c.link_id
             c.link_id = ""
             c.sync_origin = None
         self.commit()
@@ -2287,6 +2295,8 @@ class Session(QObject):
             c.id = new_id()
             if c.link_id:
                 c.link_id = link_map.setdefault(c.link_id, new_id())
+            if c.sync_pair_id:
+                c.sync_pair_id = link_map.setdefault(c.sync_pair_id, new_id())
             itr = sub.track(c.track_id)
             prefer = c.track_id if pr.track(c.track_id) else None
             kind = "audio" if c.kind == "audio" else c.kind

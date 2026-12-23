@@ -166,14 +166,17 @@ QMenuBar::item:selected {{ background: #2e2e2e; color: white; }}
 QToolBar {{ background: {GUTTER}; border: none; spacing: 0; }}
 #WorkspaceBar, #WorkspaceBar QLabel {{ background: {GUTTER}; }}
 #Logo {{ background: transparent; }}
-#WsButton {{ background: transparent; border: none; color: {TEXT_DIM}; padding: 5px 13px; font-size: 13px;
+#WsButton {{ background: transparent; border: none; color: {TEXT_DIM}; padding: 5px 9px; font-size: 13px;
             border-radius: 0; }}
 #WsButton:hover {{ color: #ffffff; background: transparent; }}
-#WsButton:checked {{ color: {ACCENT_2}; background: transparent; }}
+#WsButton:checked {{ color: {ACCENT_2}; border-bottom: 2px solid {ACCENT_2}; padding-bottom: 3px; }}
 #WsMenu {{ background: transparent; border: none; padding: 2px; margin-left: -6px; margin-right: 6px; }}
 #WsMenu::menu-indicator {{ image: none; width: 0; }}
 #HomeButton {{ background: transparent; border: none; border-radius: 4px; padding: 5px; }}
 #HomeButton:hover {{ background: #2e2e2e; }}
+#WorkspaceAction {{ background: transparent; border: none; padding: 0; border-radius: 4px; }}
+#WorkspaceAction:hover {{ background: #303030; }}
+#WorkspaceAction:pressed {{ background: #414141; }}
 #BrowseButton {{ background: transparent; border: none; border-radius: 4px; padding: 3px; margin-left: 4px; }}
 #BrowseButton:hover {{ background: #2e2e2e; }}
 #MonitorSettings {{ background: transparent; border: none; padding: 3px; }}
@@ -638,6 +641,19 @@ def _draw_icon(name: str, size: int, color: str) -> QPixmap:
     elif name == "wrench":
         poly([(3, 2), (7, 6), (9, 4), (7, 2), (11, 4), (11, 8),
               (18, 15), (15, 18), (8, 11), (4, 11), (2, 7)], fill=True)
+    elif name == "expand_view":
+        for x, y, direction in ((17, 3, -1), (3, 17, 1)):
+            line(x, y, x + 5 * direction, y)
+            line(x, y, x, y - 5 * direction)
+            line(x, y, x + 5 * direction, y - 5 * direction)
+    elif name in ("speaker", "speaker_off"):
+        poly([(2, 8), (5, 8), (10, 4), (10, 16), (5, 12), (2, 12)], fill=True)
+        if name == "speaker_off":
+            line(13, 8, 18, 13)
+            line(13, 13, 18, 8)
+        else:
+            for r in (5, 8):
+                p.drawArc(QRectF(9 - r, 10 - r, 2 * r, 2 * r), -43 * 16, 86 * 16)
     elif name == "export":
         p.drawRoundedRect(QRectF(3, 8, 14, 9), 1.5, 1.5)
         line(10, 2.5, 10, 12)

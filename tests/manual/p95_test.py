@@ -72,7 +72,12 @@ for name in ("Graphics", "Editing"):
             old, split = tl.y(), tl.x()
             shot(w, "before")
             assert top.geometry().bottom()+6 == tl.y()
-            assert tl.x() == left.width()+5
+            tools, meters = w.docks["tools"], w.docks["meters"]
+            assert tools.x() == left.width()+5
+            assert tl.x() == tools.geometry().right()+6
+            assert meters.x() == tl.geometry().right()+6
+            assert tools.y() == tl.y() == meters.y()
+            assert tools.height() == tl.height() == meters.height()
             assert tl.height() >= 120
             drag(w, w.height()-2)
             shot(w, "down")

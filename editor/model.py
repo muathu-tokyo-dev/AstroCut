@@ -741,6 +741,7 @@ class Clip:
     sync_origin: float | None = None
     angle_name: str = ""
     raw_voice: bool = False  # new voice takes keep the mic spectrum, even with a Dialogue tag
+    sync_pair_id: str = ""  # former link for offset display only, never linked editing
 
     @property
     def end(self) -> float:

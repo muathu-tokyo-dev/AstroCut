@@ -41,6 +41,15 @@ def refuse(c,mode):
     except ValueError:pass
     else:assert False
     assert before==p.to_dict()
+from editor.timeline import _sync_label, _clip_tooltip
+from editor.timecode import FrameClock
+clock = FrameClock(60, start=3600)
+assert _sync_label(236, clock) == "+3:56"
+assert _sync_label(-236, clock) == "-3:56"
+assert _sync_label(1267, clock) == "+21:07"
+assert _sync_label(3601, clock) == "+1:00:01"
+assert _sync_label(-1, FrameClock(25)) == "-0:01"
+assert _sync_label(1800, FrameClock(29.97, DF)) == "+1:00:02"
 move,slip="Move Into Sync","Slip Into Sync"
 for base,num,den in [(25,25,1),(30,30000,1001)]:
     rate=num/den
@@ -61,6 +70,37 @@ for base,num,den in [(25,25,1),(30,30000,1001)]:
     v,a=s.place_media(path,t,in_point=t,out_point=3*t,vtrack=p.tracks_of("video")[0].id)
     s.structure()
     assert a.sync_origin==v.sync_origin==0.
+    s.select([v.id,a.id])
+    s.unlink_selected()
+    a.start += 12/rate
+    s.structure()
+    assert w.timeline.sync_badges == {a.id:12, v.id:-12}
+    assert "seconds:frames" in _clip_tooltip(a,p.clock,12)
+    unlinked = str(out/f"unlinked-{base}.hcproj")
+    p.save(unlinked)
+    restored = Project.load(unlinked)
+    rv, ra = restored.clip(v.id), restored.clip(a.id)
+    assert rv.sync_pair_id and rv.sync_pair_id == ra.sync_pair_id
+    assert restored.linked(rv) == [rv] and restored.linked(ra) == [ra]
+    from editor.session import Session
+    from editor.timeline import TimelineCanvas
+    other = Session()
+    other.reset(restored, unlinked)
+    canvas = TimelineCanvas(other, w.assets)
+    canvas.refresh_intervals()
+    assert canvas.sync_badges == {a.id:12, v.id:-12}
+    ra.start = rv.start
+    other.structure()
+    assert not canvas.sync_badges
+    other.undo()
+    assert canvas.sync_badges == {a.id:12, v.id:-12}
+    other.redo()
+    assert not canvas.sync_badges
+    canvas.deleteLater()
+    a.start = t
+    s.link_selected()
+    assert not a.sync_pair_id and not v.sync_pair_id
+    assert not w.timeline.sync_badges
     for shift in (-12,-1,1,12):
         for mode in (move,slip):
             a.start=t+shift/rate

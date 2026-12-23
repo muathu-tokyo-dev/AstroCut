@@ -25,6 +25,7 @@ bash tests/manual/run_all.sh <SCR> k1_test o3_test     # chỉ vài script
 ```
 
 - `<SCR>` là thư mục tạm (vd. scratchpad của phiên). Script tự tạo `<SCR>/sample.mp4` (1280×720, 30 fps, 8 s, testsrc2 + sine 330 Hz) bằng `editor/ffmpeg_utils` nếu chưa có, đặt `ASTROCUT_SETTINGS=<SCR>/out/t.ini`, `QT_QPA_FONTDIR`, `PYTHONIOENCODING=utf-8`, dùng `.venv/Scripts/python.exe -u`.
+- CPU runner kiểm tra đường dẫn INI nằm trong thư mục thử trước khi tạo thiết lập. Git Bash giữ nguyên đối số `/s` của `reg.exe`. Nếu không đọc được khóa AstroCut hoặc kết quả thiếu tiêu đề, bộ chạy dừng với `REG_QUERY_FAILED`. Không dùng hai thông báo lỗi giống nhau để xác nhận registry.
 - Log từng script: `<SCR>/out/run_<tên>.log`. Mỗi dòng in `<tên> rc=<mã> <dòng FAILS/OK cuối>`; cuối cùng in `REG_SAME`/`REG_CHANGED` (so `reg query HKCU\Software\AstroCut` trước/sau) và `FAILED SCRIPTS: <n>`.
 - **Đạt** = `rc=0` **và** dòng `FAILS: 0` hoặc `OK`, cộng `REG_SAME`. Không chỉ grep "FAIL": exception trong `paintEvent` làm PyQt abort cả tiến trình (mã 127) và mất output — trông như "không có lỗi".
 - Ngoại lệ: `e2e.py` không in `FAILS`/`OK` (chỉ xem mã thoát); `home_test.py` nhận đối số 2 là `<SCR>/out` (run_all tự lo).

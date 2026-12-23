@@ -40,9 +40,9 @@ w = MainWindow()
 w.resize(1600, 900)
 w.show()
 pump()
-for clock in (w.source.tc, w.program.tc, w.timeline_panel.tc):
-    check(clock.font().pixelSize() == 18 and clock.palette().windowText().color().name() == theme.ACCENT_2,
-          "timecode style applied after QSS asset URLs")
+for clock, size in ((w.source.tc, 14), (w.program.tc, 14), (w.timeline_panel.tc, 18)):
+    check(clock.font().pixelSize() == size and clock.palette().windowText().color().name() == theme.ACCENT_2,
+          f"timecode style applied after QSS asset URLs ({size}px)")
 check('url("' in app.styleSheet(), "quoted icon paths for special characters in TEMP")
 s = w.s
 pr = lambda: s.project
@@ -136,9 +136,36 @@ s.undo()
 w.link_action.trigger()
 check(s.linked_selection and w.timeline_panel.btn_link.isChecked(), "menu turns it back on (button follows)")
 s.set_tool("razor")
-QTest.mouseClick(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
-                 QPoint(int(cv.x_of(3.0)), int(r.center().y())))
+point = QPoint(int(cv.x_of(3.0)), int(r.center().y()))
+cv._update_cursor(point.toPointF())
+check(cv._razor_guide == (point.x(), {v.track_id, a.track_id}), "razor shows both linked cuts")
+blade = cv.cursor().pixmap().toImage()
+# A sticky ruler must not shift the preview down by the scroll offset.
+scroll = w.timeline_panel.track_sa.verticalScrollBar()
+old_scroll = scroll.value()
+scroll.setValue(min(scroll.maximum(), 18))
+pump()
+cv._update_cursor(point.toPointF())
+image = cv.grab().toImage()
+scale = image.devicePixelRatio()
+def has_guide(y):
+    return any(image.pixelColor(x, int(y * scale)).name() == "#268dff"
+               for x in range(round(point.x() * scale)-1, round(point.x() * scale)+3))
+check(has_guide(rect(v).top()+3) and has_guide(rect(a).center().y())
+      and not has_guide(rect(a).bottom()+3), "razor pixels align with the linked pair after scrolling")
+scroll.setValue(old_scroll)
+pump()
+cv._update_cursor(point.toPointF(), Qt.KeyboardModifier.AltModifier)
+check(cv._razor_guide == (point.x(), {v.track_id}), "Alt previews only the clicked side")
+empty = QPoint(point.x(), round(cv.mix_y() + 8))
+cv._update_cursor(empty.toPointF())
+check(not cv._razor_guide and cv.cursor().pixmap().toImage() != blade, "empty space shows a blocked blade")
+cv._update_cursor(r.topLeft())
+check(not cv._razor_guide and not blade.isNull() and cv.cursor().pixmap().toImage() != blade,
+      "snapped edge has a blocked blade and no cut guide")
+QTest.mouseClick(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
 s.set_tool("select")
+check(not cv._razor_guide, "guide clears after cut")
 check(sum(1 for c in pr().clips if c.kind == "audio") == 2, "on: the razor cuts video and audio")
 QTest.mouseClick(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.AltModifier,
                  QPoint(int(cv.x_of(1.0)), int(r.center().y())))
@@ -164,6 +191,10 @@ for locked_kind in ("audio", "video"):
         index = s.history.index
         if command == "razor":
             s.set_tool("razor")
+            cv._update_cursor(rect(locked).center())
+            check(not cv._razor_guide, "locked track blocks the razor guide")
+            cv._update_cursor(rect(other).center())
+            check(cv._razor_guide and cv._razor_guide[1] == {other.track_id}, "linked locked side excluded")
             QTest.mouseClick(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
                              QPoint(round(cv.x_of(3.0)), round(rect(other).center().y())))
             s.set_tool("select")

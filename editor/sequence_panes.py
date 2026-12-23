@@ -148,9 +148,7 @@ class SequencePanes(QSplitter):
     def make_shadow(self):
         from .timeline import TimelinePanel
         from .session import Session
-        meter = QWidget()
-        meter.setFixedWidth(self.live.window().meter.width())
-        panel = self.shadow = TimelinePanel(Session(), self.live.canvas.assets, meter)
+        panel = self.shadow = TimelinePanel(Session(), self.live.canvas.assets, with_tools=False)
         self.secondary = self.box(panel)
         self.secondary.layout().insertWidget(0, panel.seq_tabs)
         panel.panes = self

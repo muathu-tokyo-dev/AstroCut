@@ -116,6 +116,25 @@ media.QAudioInput = media.QAudioSource = media.QAudioSink = media.QMediaCaptureS
 QDesktopServices.openUrl = blocked
 sys.addaudithook(audit)
 
+from editor import recent
+
+
+# Individual tests may select their own INI. Fail before constructing native settings.
+_original_settings = recent.settings
+_scratch = Path(scratch).resolve()
+
+
+def isolated_settings():
+    path = Path(os.environ.get("ASTROCUT_SETTINGS", "")).resolve()
+    if path.suffix.lower() != ".ini" or not path.is_relative_to(_scratch):
+        raise RuntimeError("Expected an INI inside the test scratch directory")
+    store = _original_settings()
+    if store.format() != recent.QSettings.Format.IniFormat or Path(store.fileName()).resolve() != path:
+        raise RuntimeError("Unexpected settings backend")
+    return store
+
+
+recent.settings = isolated_settings
 from editor import playback, ffmpeg_utils as fu
 import cv2
 

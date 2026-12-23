@@ -215,7 +215,8 @@ class GraphScale(QWidget):
     def __init__(self, ec, key, spacer):
         super().__init__()
         self.ec, self.key, self.spacer = ec, key, spacer
-        self.set_heights(*ec.graph_sizes.get(key, (100, 92)))
+        default = (64, 60) if key == "scale" else (100, 92)
+        self.set_heights(*ec.graph_sizes.get(key, default))
         self.setToolTip("Double-click Velocity to edit a selected keyframe or one at the playhead.")
 
     def set_heights(self, value, velocity):
@@ -680,7 +681,18 @@ class KeyLanes(QWidget):
         new = list(sizes)
         new[index] = max(54, min(520, sizes[index] + round(delta)))
         self.ec.graph_sizes[attr] = tuple(new)
-        self.ec.axes[attr].set_heights(*new)
+        axis = self.ec.axes[attr]
+        axis.set_heights(*new)
+        # Refresh nested size hints before the page can compress a resized
+        # graph over its numeric field for one layout pass.
+        widget = axis.spacer.parentWidget()
+        while widget is not None:
+            if widget.layout() is not None:
+                widget.layout().invalidate()
+            if widget is self.ec._page:
+                self.ec._update_page_height()
+                break
+            widget = widget.parentWidget()
         self.updateGeometry()
         self.update()
 
@@ -1597,15 +1609,17 @@ class EffectControls(QWidget):
         super().resizeEvent(e)
         self._sync()
 
+    def _update_page_height(self):
+        height = self._page.minimumSizeHint().height()
+        if self.axes:
+            # Linked audio can lower the page minimum below the combined
+            # section hints. Scroll the page instead of squeezing a graph.
+            height = max(height, self._page.sizeHint().height())
+        self.body.setMinimumHeight(height + 8)
+
     def eventFilter(self, obj, e):
         if obj is getattr(self, "_page", None) and e.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Show, QEvent.Type.Resize):
-            # The splitter can otherwise compress expanded curves across adjacent controls.
-            height = obj.minimumSizeHint().height()
-            if self.axes:
-                # Linked audio can lower the page minimum below the combined
-                # section hints. Scroll the page instead of squeezing a graph.
-                height = max(height, obj.sizeHint().height())
-            self.body.setMinimumHeight(height + 8)
+            self._update_page_height()
         if e.type() in (QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide):
             self.lanes.update()
         return False
@@ -1820,10 +1834,6 @@ class EffectControls(QWidget):
                 g = section("Time Remapping", reset=reset_rm,
                             menu=self._menu_intrinsic("remap", "Time Remapping", reset_rm))
                 self._row(g, 0, "Speed", "remap", 0, 1000, 5, 1, factor=100, suffix=" %")
-                note = QLabel("Keyframe Speed to ramp or freeze (0 %). Video only — audio keeps the clip speed.")
-                note.setObjectName("Dim")
-                note.setWordWrap(True)
-                g.addWidget(note, 1, 1, 1, 4)
 
             for e in list(c.effects):
                 if e.get("type") in EFFECT_DEFS:
@@ -2382,6 +2392,21 @@ class EffectControls(QWidget):
         else:
             self.expanded.add(attr)
         self.rebuild()
+        if attr in self.axes:
+            axis = self.axes[attr]
+
+            def reveal_graph():
+                if self.axes.get(attr) is not axis or not axis.isVisible():
+                    return
+                # A narrow dock can put the entire curve beyond the viewport.
+                viewport = self.scroll.viewport()
+                if self.lanes.mapTo(viewport, QPoint()).x() + self.lanes.width() // 2 <= viewport.width():
+                    return
+                edge = self.lanes.mapTo(self.body, QPoint(self.lanes.width(), 0)).x()
+                middle = axis.mapTo(self.body, axis.rect().center()).y()
+                self.scroll.ensureVisible(edge, middle, 0, axis.height() // 2)
+
+            QTimer.singleShot(0, reveal_graph)
 
     def _row(self, g, r, label, key, lo, hi, step, dec, factor=1.0, suffix=""):
         """A keyframable property row. key = the property ("@a:volume": of the linked audio clip)."""
