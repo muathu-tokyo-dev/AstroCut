@@ -740,6 +740,7 @@ class Clip:
     track_matte: dict = field(default_factory=dict)
     sync_origin: float | None = None
     angle_name: str = ""
+    raw_voice: bool = False  # new voice takes keep the mic spectrum, even with a Dialogue tag
 
     @property
     def end(self) -> float:

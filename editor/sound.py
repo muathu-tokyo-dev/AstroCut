@@ -179,7 +179,7 @@ def clip_filters(c) -> list[str]:
         if rumble > 0:      # Reduce Rumble: a higher (60..150 Hz), steeper (two-stage) low cut
             f = _n(60 + 90 * rumble)
             ch += [f"highpass=f={f}", f"highpass=f={f}"]
-        else:
+        elif not getattr(c, "raw_voice", False):
             ch.append("highpass=f=80")
         if c.dehum in ("50", "60"):        # the mains frequency and its first harmonics
             f0 = int(c.dehum)

@@ -121,6 +121,12 @@ vo = lambda tid=None: sorted((c for c in s.project.clips if c.track_id == (tid o
 
 record(1.0, 1.0)
 c = vo()[0]
+from editor.sound import clip_filters
+assert not c.denoise and not c.enhance and not clip_filters(c)
+saved = Project.from_dict(w.s.project.to_dict()).clip(c.id)
+assert saved.raw_voice and not clip_filters(saved)
+saved.rumble = 1.
+assert clip_filters(saved) == ["highpass=f=150"]*2
 check(abs(c.start - 1.2) < 1e-6, f"Auto: the take is moved 200 ms later ({c.start})")
 check(abs(w.voice.last_latency - 0.2) < 1e-9 and any("200 ms compensated" in m for m in msgs),
       "status bar says what was compensated")
@@ -148,6 +154,53 @@ time.sleep(1.05)
 record(7.0, 1.0, a2.id)
 check(abs(vo(a2.id)[-1].start - 7.0) < 1e-6 and w.voice.last_latency == 0.0, "Auto with nothing measured: no shift")
 
+# Capture the device byte stream including quiet speech, leading silence,
+# fragmented reads, and a last packet without a readyRead notification.
+from PyQt6.QtMultimedia import QAudioFormat, QAudio
+import subprocess
+from pathlib import Path
+from editor import ffmpeg_utils as fu
+
+class Input(QObject):
+    readyRead = pyqtSignal()
+    data = b""
+    def start(self): return self
+    def stop(self): self.closed = True
+    def setBufferSize(self, size): self.capacity = size
+    def error(self): return QAudio.Error.NoError
+    def state(self): return QAudio.State.ActiveState
+    def readAll(self):
+        data, self.data = self.data, b""
+        return data
+
+for enum, fmt, code, low in (("Int16","s16le","h",1), ("Int32","s32le","i",1),
+                             ("Float","f32le","f",1.e-7)):
+    rate = 48000
+    data = struct.pack("<8"+code, 0,0,low,-low,low,0,-low,low)*12000
+    form = QAudioFormat()
+    form.setSampleRate(rate)
+    form.setChannelCount(2)
+    form.setSampleFormat(getattr(QAudioFormat.SampleFormat, enum))
+    device = Input()
+    capture = voiceover.MicRecorder()
+    path = Path(out)/("quiet-"+enum+".wav")
+    done, errors = [], []
+    capture.stopped.connect(done.append)
+    capture.failed.connect(errors.append)
+    capture._capture(str(path), device, form)
+    for chunk in (data[:1],data[1:313],data[313:-32]):
+        device.data = chunk
+        device.readyRead.emit()
+    device.data = data[-32:]
+    capture.stop()
+    capture.stop()
+    assert done == [str(path)] and device.closed and not errors
+    decoded = subprocess.check_output([fu.FFMPEG, "-v", "error", "-i", str(path), "-f", fmt, "-"],
+                                      creationflags=fu.NO_WINDOW)
+    assert decoded == data, enum
+    capture._capture(str(path), Input(), form)
+    assert len(errors) == 1 and path.read_bytes().endswith(data)
+    print("PASS exact one-second stereo capture", enum)
 w.s.dirty = False
 w.close()
 pump()

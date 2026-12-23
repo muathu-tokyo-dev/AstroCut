@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import math
+import struct
 import os
 import time
 
-from PyQt6.QtCore import QElapsedTimer, QObject, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QElapsedTimer, QObject, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLabel, QSpinBox
 
 from . import recent
@@ -93,7 +94,7 @@ class SettingsDialog(QDialog):
 
 
 class MicRecorder(QObject):
-    """Thin wrapper over QMediaRecorder so the editor (and tests) only see start/stop + signals.
+    """Capture unprocessed interleaved samples delivered by the default input.
     `latency` (s, None until known): how long after the record request the first sound was captured,
     measured from the recorder's own duration: at a moment `now` (ms since the request) the file holds
     `duration` ms, so recording began at now - duration. The smallest estimate of the first 2 s is kept."""
@@ -105,10 +106,11 @@ class MicRecorder(QObject):
         self.latency = None
         self._clock = QElapsedTimer()
         self._rec = None
-        self._session = None
+        self._device = self._file = None
         self._path = ""
-        self._poll = None
-        self._stopping = False
+        self._poll = QTimer(self)
+        self._poll.setInterval(30)
+        self._poll.timeout.connect(self._check)
 
     @staticmethod
     def available() -> bool:
@@ -116,34 +118,64 @@ class MicRecorder(QObject):
         return bool(QMediaDevices.audioInputs())
 
     def start(self, path: str):
-        from PyQt6.QtMultimedia import QAudioInput, QMediaCaptureSession, QMediaFormat, QMediaRecorder
-        self._path = path
-        self._session = QMediaCaptureSession(self)
-        self._input = QAudioInput(self)
-        self._session.setAudioInput(self._input)
-        self._rec = QMediaRecorder(self)
-        self._session.setRecorder(self._rec)
-        fmt = QMediaFormat()
-        fmt.setFileFormat(QMediaFormat.FileFormat.Wave)
-        fmt.setAudioCodec(QMediaFormat.AudioCodec.Wave)
-        self._rec.setMediaFormat(fmt)
-        self._rec.setQuality(QMediaRecorder.Quality.HighQuality)
-        self._rec.setOutputLocation(QUrl.fromLocalFile(path))
-        try:
-            self._rec.durationChanged.connect(self.note_duration)      # qint64: connects (unlike enums)
-        except Exception:
-            pass                                                        # _check polls it anyway
-        # PyQt6 cannot connect QMediaRecorder's enum-typed signals (recorderStateChanged / errorOccurred:
-        # "connect() failed ... unislot()"), so the state is polled instead.
-        self._stopping = False
-        if self._poll is None:
-            self._poll = QTimer(self)
-            self._poll.setInterval(50)
-            self._poll.timeout.connect(self._check)
+        from PyQt6.QtMultimedia import QAudioSource, QMediaDevices
+        device = QMediaDevices.defaultAudioInput()
+        if device.isNull():
+            self.failed.emit("No default recording device.")
+            return
+        fmt = device.preferredFormat()
+        self._capture(path, QAudioSource(device, fmt, self), fmt)
+
+    def _capture(self, path, source, fmt):
+        from PyQt6.QtMultimedia import QAudioFormat
+        self._rec, self._path = source, path
+        self._size = 0
+        self._frame, self._rate = fmt.bytesPerFrame(), fmt.sampleRate()
+        self._channels = fmt.channelCount()
+        self._float = fmt.sampleFormat() == QAudioFormat.SampleFormat.Float
         self.latency = None
-        self._clock.start()
-        self._rec.record()
-        self._poll.start()
+        try:
+            if not fmt.isValid() or self._channels > 2:
+                raise ValueError("Select a mono or stereo input in Windows Sound settings.")
+            self._file = open(path, "xb")
+            self._file.write(self._header())
+            source.setBufferSize(self._frame * self._rate)
+            self._clock.start()
+            self._device = source.start()
+            if self._device is None:
+                raise OSError("Could not start the recording device.")
+            self._device.readyRead.connect(self._check)
+            self._poll.start()
+            self._check()
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._finish(str(exc))
+
+    def _header(self):
+        # Preserve the device format, including IEEE float. No volume,
+        # resampling, silence threshold, channel mix or noise suppression.
+        n = self._size
+        fmt = struct.pack("<HHIIHH", 3 if self._float else 1, self._channels,
+                          self._rate, self._rate*self._frame, self._frame,
+                          self._frame*8//self._channels)
+        fact = b""
+        if self._float:
+            fmt += bytes(2)
+            fact = struct.pack("<4sII", b"fact", 4, n//self._frame)
+        chunks = struct.pack("<4sI", b"fmt ", len(fmt)) + fmt + fact + struct.pack("<4sI", b"data", n)
+        return struct.pack("<4sI4s", b"RIFF", 4+len(chunks)+n+(n & 1), b"WAVE") + chunks
+
+    def _drain(self):
+        if self._device is None:
+            return
+        data = bytes(self._device.readAll())
+        if not data:
+            return
+        if self._size + len(data) > 0xffffffff - 64:
+            raise OSError("WAV size limit reached. Start a new take.")
+        if self._file.write(data) != len(data):
+            raise OSError("Short write while recording.")
+        self._size += len(data)
+        self.note_duration(1000 * self._size / (self._frame*self._rate))
 
     def note_duration(self, dur_ms, now_ms=None):
         """A duration reading of the file being recorded (ms); `now_ms` = ms since the request (tests)."""
@@ -157,26 +189,44 @@ class MicRecorder(QObject):
 
     def stop(self):
         if self._rec is not None:
-            self._stopping = True
-            self._rec.stop()
+            self._check()
+            self._finish()
 
     def _check(self):
-        from PyQt6.QtMultimedia import QMediaRecorder
-        rec = self._rec
-        if rec is None:
-            self._poll.stop()
+        if self._rec is None:
             return
-        self.note_duration(rec.duration())
-        if rec.error() != QMediaRecorder.Error.NoError:
-            self._poll.stop()
-            self._rec = None
-            self.failed.emit(rec.errorString() or "Recording failed")
+        from PyQt6.QtMultimedia import QAudio as QtAudio
+        try:
+            self._drain()
+            if self._rec.error() != QtAudio.Error.NoError or self._rec.state() == QtAudio.State.StoppedState:
+                self._finish("Audio input interrupted. Check the device and the partial WAV.")
+        except (OSError, RuntimeError) as exc:
+            self._finish(str(exc))
+
+    def _finish(self, error=""):
+        if self._rec is None:
             return
-        if self._stopping and rec.recorderState() == QMediaRecorder.RecorderState.StoppedState:
-            self._poll.stop()
-            loc = rec.actualLocation().toLocalFile() or self._path
-            self._rec = None
-            self.stopped.emit(loc)
+        self._poll.stop()
+        source, self._rec = self._rec, None
+        self._device = None
+        source.stop()
+        source.deleteLater()
+        if self._file is not None:
+            file, self._file = self._file, None
+            try:
+                with file:
+                    if self._size & 1:
+                        file.write(bytes(1))
+                    file.seek(0)
+                    file.write(self._header())
+                if self._size % self._frame and not error:
+                    error = "Incomplete sample at end of recording."
+            except OSError as exc:
+                error = str(exc)
+        if error or not self._size:
+            self.failed.emit(error or "No audio samples received.")
+        else:
+            self.stopped.emit(self._path)
 
 
 class VoiceOver(QObject):
@@ -295,6 +345,8 @@ class VoiceOver(QObject):
         self.rec.stopped.connect(self._finished)
         self.rec.failed.connect(self._failed)
         self.rec.start(path)
+        if self.rec is None:  # device or file setup failed synchronously
+            return
         if not (self.w.playing or self.w._mixing):
             self.w.s.set_playhead(self.start_t)
             self.w.toggle_play()            # play the cut while you talk (nothing to play on an empty timeline)
@@ -359,6 +411,7 @@ class VoiceOver(QObject):
         if made:
             for c in made:
                 c.role = "dialogue"
+                c.raw_voice = True
                 if takes:
                     c.takes = takes + [path]
             s.select([c.id for c in made], linked=False)
