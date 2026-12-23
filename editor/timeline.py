@@ -1694,7 +1694,7 @@ class TimelineCanvas(QWidget):
             path.lineTo(x, mid + a)
         path.closeSubpath()
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(14, 53, 43, 230) if not c.color_label else QColor(229, 255, 240, 215))
+        p.setBrush(QColor("#ffffff"))
         p.drawPath(path)
 
     # ------------------------------------------------ hút cạnh
