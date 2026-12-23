@@ -69,6 +69,8 @@ def click_vo(track):
                     return True
     return False
 check(click_vo(a2), "mic button on audio track header")
+assert w.program.view.recording
+w.program.view.grab().save(os.path.join(out, "recording.png"))
 check(w.voice.recording and (w.playing or w._mixing), "recording starts and the timeline plays")
 pump()
 w.docks["timeline"].grab().save(os.path.join(out, "h4_recording.png"))
@@ -78,6 +80,7 @@ t0 = _t.time()
 while w._mixing and _t.time() - t0 < 20:
     pump(5); _t.sleep(0.05)
 pump()
+assert not w.program.view.recording
 check(not w.voice.recording and not w.playing and not w._mixing, "second click stops recording and playback")
 clips = [c for c in s.project.clips if c.track_id == a2.id]
 check(len(clips) == 1 and abs(clips[0].start - 3.0) < 1e-6, "take placed on A2 at the record start")

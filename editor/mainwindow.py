@@ -1269,7 +1269,11 @@ class MainWindow(QMainWindow):
         self.s.graphicSelected.connect(lambda *_: self.program.view.update())
         self.program.compareChanged.connect(self.request_render)
         self.voice = VoiceOver(self)
-        self.voice.stateChanged.connect(lambda *_: self.timeline.update())
+        def recording_changed(*_):
+            self.program.view.recording = self.voice.recording
+            self.program.view.update()
+            self.timeline.update()
+        self.voice.stateChanged.connect(recording_changed)
         self.ref_frame = None
         self.lumetri.reference_time = lambda: self.program.ref_t if self.program.view.compare else None
         self.lumetri.ref_provider = lambda: self.ref_frame if self.program.view.compare else None

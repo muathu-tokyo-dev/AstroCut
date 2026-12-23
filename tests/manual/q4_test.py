@@ -201,6 +201,35 @@ for enum, fmt, code, low in (("Int16","s16le","h",1), ("Int32","s32le","i",1),
     capture._capture(str(path), Input(), form)
     assert len(errors) == 1 and path.read_bytes().endswith(data)
     print("PASS exact one-second stereo capture", enum)
+# A failed direct input must switch to the capture-session writer exactly
+# once. No microphone or system audio endpoint is opened in this test.
+from unittest.mock import patch
+class MissingInput(Input):
+    def start(self): return None
+
+class WaveStub(QObject):
+    failed = pyqtSignal(str)
+    stopped = pyqtSignal(str)
+    latency = .125
+    def start(self, path):
+        self.path = path
+    def stop(self):
+        with wave.open(self.path, "wb") as wav:
+            wav.setparams((1, 2, 48000, 0, "NONE", ""))
+            wav.writeframes(bytes(96000))
+        self.stopped.emit(self.path)
+
+with patch.object(voiceover, "_WaveRecorder", WaveStub):
+    fallback = voiceover.MicRecorder()
+    fallback._retry = True
+    done = []
+    fallback.stopped.connect(done.append)
+    fallback._capture(str(Path(out)/"retry.wav"), MissingInput(), form)
+    fallback.stop()
+    assert len(done) == 1 and fallback.latency == .125
+    with wave.open(done[0]) as wav:
+        assert wav.getnframes() == 48000
+print("PASS direct input failure switches to Wave capture")
 w.s.dirty = False
 w.close()
 pump()

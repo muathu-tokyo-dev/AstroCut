@@ -113,6 +113,16 @@ pump()
 check(len(FakeRecorder.started) == n_started and len(s.project.clips) == n_clips, "nothing recorded")
 check(not (w.playing or w._mixing), "and nothing plays")
 
+voiceover.save_settings(3, 0)
+w.voice.toggle(a2.id)
+for digit in ("3", "2", "1"):
+    assert wait(lambda: w.program.view.overlay_text == digit, 1.6)
+    assert not w.program.view.recording
+assert wait(lambda: w.program.view.recording, 1.6)
+w.voice.stop()
+assert wait(lambda: not w.program.view.recording, 3)
+print("PASS 3 2 1 then Recording, clear after stop")
+
 # ---- no countdown, no pre-roll: immediate (old behaviour)
 voiceover.save_settings(0, 0)
 s.set_playhead(5.0)

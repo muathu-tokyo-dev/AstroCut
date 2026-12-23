@@ -964,6 +964,21 @@ class ProgramView(FrameView):
         return QRectF(p0, QPointF(p0.x() + dx, p0.y() + dy)).normalized()
 
     def _paint_overlay(self, p, r):
+        if getattr(self, "recording", False):
+            p.save()
+            badge = QRectF(12, 12, 118, 30)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(17, 17, 20, 220))
+            p.drawRoundedRect(badge, 6, 6)
+            p.setBrush(QColor("#ff3848"))
+            p.drawEllipse(QRectF(23, 22, 10, 10))
+            f = p.font()
+            f.setBold(True)
+            f.setPixelSize(14)
+            p.setFont(f)
+            p.setPen(QColor("white"))
+            p.drawText(badge.adjusted(21, 0, 0, 0), Qt.AlignmentFlag.AlignCenter, "Recording")
+            p.restore()
         if not self.overlay_text:
             return
         p.save()
