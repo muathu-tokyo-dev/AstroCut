@@ -342,6 +342,16 @@ try:
 finally:
     w.stop()
 
+# Reaching zero from a fractional reverse start must not loop forever.
+w.shuttle = -3.
+w.playing = True
+w.play_t0 = .113
+with patch.object(w, "_now", return_value=0.):
+    w._tick()
+assert not w.playing and w.s.playhead == 0.
+w.shuttle = 1.
+check(True, "reverse stops at zero from a fractional start")
+
 # Each third reverse window used to evict unplayed frames from the second.
 from editor.render import CvReader
 from editor.frame_budget import FrameBudget

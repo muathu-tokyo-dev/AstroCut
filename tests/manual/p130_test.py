@@ -89,18 +89,20 @@ if core._lib is not None:
         assert core._open() is None
 
 if core.reverse is not None:
-    def window(stride, impl):
+    def window(stride, impl, end=205):
         r = CvReader(path, 30, 320, avc=True)
         block = render._Backfill(r, stride)
         try:
             with patch.object(core, "reverse", impl):
-                return [block.get(k).copy() for k in range(205//stride*stride, 1, -stride)]
+                return [block.get(k).copy() for k in range(end, 1, -stride)]
         finally:
             block.close()
             r.close()
 
-    for stride in (1, 2):
-        assert np.array_equal(window(stride, core.reverse), window(stride, None))
+    for stride in (1, 2, 3, 4, 8):
+        reference = window(1, None)
+        assert np.array_equal(window(stride, core.reverse), reference[::stride])
+        assert np.array_equal(window(stride, None), reference[::stride])
     seen = []
     core.reverse.fill(iter(range(4)), lambda frame, width: frame, lambda: bool(seen),
                       lambda i, f: seen.append(i), 0, 3, 1, 320)

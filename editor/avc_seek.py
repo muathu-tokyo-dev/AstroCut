@@ -141,7 +141,7 @@ class AvcSeek:
         """A private backfill decoder never resumes forward playback."""
         target = first * self.step
         for frame in self._packets(target, stride=stride):
-            if frame.pts % (stride * self.step):
+            if (frame.pts-target) % (stride * self.step):
                 continue
             if (frame.pts != target or frame.rotation or frame.interlaced_frame
                     or frame.format.name != "yuv420p"):
@@ -162,7 +162,7 @@ class AvcSeek:
                     if not packet.is_keyframe or packet.pts > target or not has_idr(memoryview(packet)):
                         raise ValueError("Missing random access point")
                     first = False
-                off_grid = stride > 1 and packet.pts % (stride * self.step)
+                off_grid = stride > 1 and (packet.pts-target) % (stride * self.step)
                 if ((packet.pts < target or off_grid) and not packet.is_keyframe
                         and disposable(memoryview(packet))
                         and not any(packet.iter_sidedata())):

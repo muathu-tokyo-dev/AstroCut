@@ -3470,12 +3470,12 @@ class MainWindow(QMainWindow):
     def _begin(self, with_audio, pending=False):
         self.program.adaptive.reset(self.program.quality.currentIndex())
         self.audio_sync.reset()
-        if self.shuttle > 1.:
+        if self.shuttle < 0 or self.shuttle > 1.:
             # Launch the first audio block while the video decoder warms.
             self.audition.start(self.shuttle)
+        pr = self.s.project
         if self.shuttle > 0:
             # GPU decode-ahead streams: start them now and let the clock start when their first frames are in
-            pr = self.s.project
             self.renderer.streaming = True
             self.renderer.shuttle_stride = max(1, int(self.shuttle))
             self.renderer.stream_w = max(320, min(960, self._render_size(True)[0]))
@@ -3506,13 +3506,17 @@ class MainWindow(QMainWindow):
         self.program.dropped.reset()       # the dropped frame indicator starts again with each playback
         self.program.set_playing(True)
         self._use_audio = with_audio
-        if self.shuttle < 1.:
+        if 0 < self.shuttle < 1.:
             self.audition.start(self.shuttle)
         if with_audio and not pending:
             self.player.setPosition(int(self.play_t0 * 1000))
             self.player.play()
         self._next_frame_time = None
-        self.play_timer.start(1)
+        if self.shuttle < 0 and self._paced_shuttle():
+            self._next_frame_time = self.play_t0 + self.shuttle / pr.clock.fps
+            self._schedule_frame(1. / pr.clock.fps)
+        else:
+            self.play_timer.start(1)
 
     def _schedule_frame(self, remaining):
         delay = max(1, min(50, math.ceil(remaining * 1000)))
@@ -3541,7 +3545,7 @@ class MainWindow(QMainWindow):
             raise
 
     def _paced_shuttle(self):
-        return (not self.trim.review and self.shuttle in (2., 3., 4., 8.)
+        return (not self.trim.review and self.shuttle in (-8., -4., -3., -2., -1., 2., 3., 4., 8.)
                 and 50 <= self.s.project.clock.fps <= 60.1)
 
     def _dispatch_frame(self):
@@ -3614,7 +3618,7 @@ class MainWindow(QMainWindow):
 
     def _tick(self):
         t = self._now()
-        if self._paced_shuttle():
+        if self._paced_shuttle() and t > 0.:
             # One exact source stride per display interval. Use the elapsed
             # clock, never accumulate callback or render time in the rate.
             step = self.shuttle / self.s.project.clock.fps

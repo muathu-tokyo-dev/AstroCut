@@ -90,10 +90,14 @@ class _Backfill:
                                                     interpolation="BILINEAR", threads=4)
                         return np.ascontiguousarray(scaled.to_ndarray())
 
-                    first = lo + (-lo % self.stride)
+                    first = lo
                     frames = cap.reverse_frames(first, self.stride)
-                    return reverse.fill(frames, convert, self.cancel.is_set, self._publish,
-                                        first, hi, self.stride, self.width)
+                    # The native FIFO uses an origin of zero. Map relative
+                    # indices back to the sampled source phase at publication.
+                    phase = first % self.stride
+                    publish = self._publish if not phase else lambda i, f: self._publish(i+phase, f)
+                    return reverse.fill(frames, convert, self.cancel.is_set, publish,
+                                        first-phase, hi-phase, self.stride, self.width)
             else:
                 cap = cv2.VideoCapture(cv_path(self.path))
                 if not cap.isOpened() or (lo and not cap.set(cv2.CAP_PROP_POS_FRAMES, lo)):
@@ -101,7 +105,7 @@ class _Backfill:
             for k in range(lo, hi+1):
                 if self.cancel.is_set():
                     return
-                if k % self.stride:
+                if (k-lo) % self.stride:
                     if not cap.grab():
                         return
                     continue
@@ -140,7 +144,10 @@ class _Backfill:
             if reverse is not None:
                 count = self.BLOCK // 2 if self.future is None else self.CACHE * 2 // 3
                 self.prefetch = self.CACHE // 3
-        self.start = max(0, end-(count-1)*self.stride)
+        if self.stride >= 4 and self.avc:
+            count = 36 if self.future is None else self.BLOCK
+            self.prefetch = self.BLOCK
+        self.start = max(end % self.stride, end-(count-1)*self.stride)
         self.end = end
         self.future = self.pool.submit(self._fill, self.start, end)
 
@@ -151,7 +158,8 @@ class _Backfill:
             return self.cache.get(k)
 
     def get(self, k):
-        k -= k % self.stride
+        if self.start >= 0:
+            k -= (k-self.start) % self.stride
         hit = self._peek(k)
         if hit is None:
             if not self.start <= k <= self.end:
@@ -160,7 +168,7 @@ class _Backfill:
                 self._request(k)
             self.future.result()
             hit = self._peek(k)
-        if (hit is not None and self.start > 0 and k <= self.end and self.future.done()
+        if (hit is not None and self.start >= self.stride and k <= self.end and self.future.done()
                 and k < self.start + self.prefetch*self.stride):
             if self.prefetch < self.BLOCK:
                 # Decode fills low indices first. Keep the unplayed tail
@@ -1309,6 +1317,7 @@ class Renderer:
         self.stream_events = []
         self._deadline = 0.
         self.stream_wait = 0.04          # s to wait for a stream's frame before showing its previous one
+        self._reverse_next = None
         self.streams: dict = {}          # clip id -> playback.StreamReader
         self._fx_pool = None
         self._fx_ahead = {}
@@ -1776,6 +1785,9 @@ class Renderer:
         return ready
 
     def stop_streams(self):
+        if self._reverse_next is not None:
+            self._reverse_next[1].close()
+            self._reverse_next = None
         self.backward = False
         self.shuttle_stride = 1
         for reader in self.readers.values():
@@ -2270,6 +2282,8 @@ class Renderer:
                 continue
             r = self._reader(project, c, 0 if self.export else slot)
             if self.backward and not self.export and isinstance(r, CvReader) and playback.streamable(c):
+                if self._depth == 0 and len(layers) == 1 and r.avc:
+                    self._prime_reverse(project, c, r, t)
                 jobs.append((self._backward_job, (r, st, c.id, out)))
             else:
                 out[c.id] = r
@@ -2289,6 +2303,44 @@ class Renderer:
             except Exception:
                 pass
         return out
+
+    def _prime_reverse(self, project, c, reader, t):
+        # A previous take can share the file but need an independent GOP.
+        # Hold at most one additional window, under the shared byte budget.
+        stride = self.shuttle_stride
+        if self._reverse_next is not None:
+            key, ahead = self._reverse_next
+            if key == (c.id, reader._signature, stride):
+                self._reverse_next = None
+                reader.stop_backfill()
+                reader._backfill = ahead
+            elif key[2] != stride:
+                ahead.close()
+                self._reverse_next = None
+        if (self._reverse_next is not None or t-c.start > stride*1.2 or c.trans_in
+                or c.speed != 1. or c.remap != 1. or abs(reader.fps-project.clock.fps) > .001):
+            return
+        prev = project.neighbors(c)[0]
+        if (not prev or prev.end != c.start or prev.trans_out
+                or not prev.enabled or not playback.streamable(prev)
+                or prev.speed != 1. or prev.remap != 1.
+                or (prev.path == c.path and abs(prev.in_point+prev.duration-c.in_point) < 1e-9)):
+            return
+        if prev.path != c.path:
+            media = project.media.get(prev.path)
+            if (not media or media.offline or abs(media.fps-reader.fps) > .001
+                    or not avc_seek.eligible(media, self._preview_path(prev, media, False))):
+                return
+            reader = self._reader(project, prev)
+            if not isinstance(reader, CvReader) or not reader.avc:
+                return
+        step = stride / reader.fps
+        first = t - (math.floor((t-c.start)/step+1e-6)+1)*step
+        if first < prev.start:
+            return
+        ahead = _Backfill(reader, stride)
+        ahead._request(max(0, int(self.source_time(project, prev, first)*reader.fps+1e-4)))
+        self._reverse_next = (prev.id, reader._signature, stride), ahead
 
     def _backward_job(self, reader, st, clip_id, out):
         out[clip_id] = _Fixed(reader.backward(st, self.shuttle_stride))
