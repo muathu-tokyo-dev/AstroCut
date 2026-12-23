@@ -155,7 +155,7 @@ def menu_of(title):
     sec.header.customContextMenuRequested.emit(QPoint(5, 5))
     pump()
     return [a.text() for a in ec._last_menu.actions() if a.text()], ec._last_menu
-names, _ = menu_of("Motion")
+names, _ = menu_of("Vector Motion")
 check(names[:3] == ["Reset Motion", "Copy Motion", "Paste Motion"], f"Motion menu ({names})")
 names, m = menu_of("Gaussian Blur")
 check(names[0] == "Clear" and "Reset Effect" in names and "Copy" in names and "Paste" in names,
@@ -177,7 +177,7 @@ aud = pr().clip(aud.id)
 s.select([vid.id])
 pump()
 vid.pos_x = 0.2
-names, m = menu_of("Motion")
+names, m = menu_of("Vector Motion")
 next(a for a in m.actions() if a.text() == "Copy Motion").trigger()
 s.select([vid2.id])
 pump()
@@ -394,17 +394,21 @@ menus = []
 QMenu.exec = lambda self, *a: menus.append(self)
 L.sel = {id(k) for k in vid.keyframes["opacity"]}
 L.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(2, 2), QPoint(2, 2)))
-subs = [a.menu() for a in menus[-1].actions() if a.menu()]
-check(subs and subs[0].title() == "Temporal Interpolation: Linear (3 keyframes)" and len(subs[0].actions()) == 7,
-      f"keyframe menu: Temporal Interpolation with the current mode and 7 modes ({subs[0].title() if subs else None})")
+from editor.model import INTERPOLATIONS
+def modes():
+    return [a for a in menus[-1].actions() if a.text() in INTERPOLATIONS.values()]
+check([a.text() for a in modes()] == list(INTERPOLATIONS.values()) and
+      [a.text() for a in modes() if a.isChecked()] == ["Linear"], "seven inline modes and current interpolation")
+menus[-1].adjustSize()
+menus[-1].grab().save(os.path.join(out, "options.png"))
+next(a for a in menus[-1].actions() if a.text() == "Signed Velocity").trigger()
+check(L.signed_velocity, "signed graph mode")
 vid.keyframes["opacity"][1][2] = "ease_in"
 L.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(2, 2), QPoint(2, 2)))
-subs = [a.menu() for a in menus[-1].actions() if a.menu()]
-check(subs[0].title().startswith("Temporal Interpolation: Mixed") and not any(a.isChecked() for a in subs[0].actions()),
-      "keys with different modes: Mixed, nothing ticked")
+check(not any(a.isChecked() for a in modes()), "keys with different modes: nothing ticked")
 s.commit()
 h0 = s.history.index
-next(a for a in subs[0].actions() if a.text() == "Hold").trigger()
+next(a for a in modes() if a.text() == "Hold").trigger()
 pump()
 vid = pr().clip(vid.id)
 check(all(key_interp(k) == "hold" for k in vid.keyframes["opacity"]) and s.history.index == h0 + 1,

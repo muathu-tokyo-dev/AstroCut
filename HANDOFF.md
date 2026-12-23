@@ -2,6 +2,10 @@
 
 Đây là trạng thái chính thức thay cho PROJECT_STATUS. Đọc [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) và [ma trận hiện hành](docs/feature-matrix.md) trước khi đề xuất. Kiểm Git trước khi tin tài liệu. Mở [TECHNICAL_MAP.md](TECHNICAL_MAP.md) theo module và [TEST_GUIDE.md](TEST_GUIDE.md) khi test. Theo skill astrocut-workflow và RTK, giữ log và mã thoát. Một phần hoàn tất → commit đúng tác giả → push → báo cáo.
 
+## Effect Controls · nền 38edb4f
+
+Vector Motion đứng đầu, thước tự giãn nhãn, Velocity mặc định hiện độ lớn. Menu chuột phải có Signed Velocity. CPU offscreen 180/181, t7_test trượt tua proxy rồi đạt 3/3 lần chạy riêng. Xem unz/work/ecmotion.
+
 ## Phản hồi sau G7 · nền b050115
 
 Đã sửa luồng VO, chỉ báo Recording, nút khóa, tab theo project, nhập bằng nhấp đúp, Timeline gọn, CC, hai thanh dọc và neo zoom. Chữ mới chọn track trống phía trên, tạo Graphic dùng lại trong Project và sửa ở Effect Controls. 181/181 CPU offscreen, giải mã e2e. Xem unz/work/uiVO. VO đã thử nguồn giả, chưa xác nhận trên mic thật. Không mở mic nếu chưa được phép.

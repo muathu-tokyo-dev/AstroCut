@@ -226,6 +226,8 @@ QTest.qWait(200)
 assert text.track_id == p.tracks_of("video")[-2].id
 field = w.effect_controls.text_field
 assert field.isVisible() and field.hasFocus()
+ec = w.effect_controls
+assert field.mapTo(ec.body, QPoint()).y() > ec.rows["anchor_y"][0].mapTo(ec.body, QPoint()).y()
 field.setPlainText("Game highlights")
 QTest.qWait(150)
 assert p.synthetic(text.syn_ref)["style"]["text"] == text.text == "Game highlights"

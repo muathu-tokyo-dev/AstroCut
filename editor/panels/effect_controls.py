@@ -114,9 +114,36 @@ class EcRuler(QWidget):
     def __init__(self, lanes: "KeyLanes"):
         super().__init__()
         self.lanes = lanes
-        self.setFixedHeight(26)
+        self.setFixedHeight(39)
         self.setMouseTracking(False)
         self._drag = False
+
+    def ticks(self, metrics, clip):
+        """Frame-aligned ticks with independent spacing for measured labels."""
+        lanes, clock = self.lanes, self.lanes.s.project.clock
+        a, b = lanes.span()
+        dx, fps = self._dx(), clock.fps
+        frame_px = lanes.pps() / fps
+        if frame_px <= 0:
+            return
+        width = max(metrics.horizontalAdvance(clock.show(clip.start + t)) for t in (a, b)) + 16
+        steps = [1, 2, 5, 10, 15, 20, 25, 30, 50]
+        steps.extend(clock.base * n for n in (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600))
+        major = next((n for n in sorted(set(steps)) if n * frame_px >= width), steps[-1])
+        while major * frame_px < width:
+            major *= 2
+        count = min(48, max(1, int(major * frame_px / 4)))
+        minor = major // next(n for n in range(count, 0, -1) if major % n == 0)
+        limit = 0
+        for i in range(math.ceil(a * fps / minor - 1e-7) * minor, math.floor(b * fps + 1e-6)+1, minor):
+            x = round(lanes.x_of(i / fps) + dx)
+            label = ""
+            if i % major == 0:
+                text = clock.show(clip.start + i / fps)
+                end = x + 2 + metrics.horizontalAdvance(text)
+                if limit <= x + 2 and end <= self.width():
+                    label, limit = text, end + 12
+            yield x, i % major == 0, label
 
     def _dx(self) -> float:
         return self.lanes.mapToGlobal(QPoint(0, 0)).x() - self.mapToGlobal(QPoint(0, 0)).x()
@@ -130,39 +157,34 @@ class EcRuler(QWidget):
             p.end()
             return
         dx = self._dx()
-        x0, x1 = L.x_of(0) + dx, L.x_of(c.duration) + dx
-        p.fillRect(QRectF(x0, 16, x1 - x0, 9), QColor(58, 138, 150) if c.kind != "audio" else QColor(48, 112, 72))
+        x0, x1 = max(-1., L.x_of(0) + dx), min(self.width()+1., L.x_of(c.duration) + dx)
         f = QFont(theme.UI_FONT)
-        f.setPixelSize(9)
-        f.setBold(True)
+        f.setPixelSize(10)
         p.setFont(f)
-        p.setPen(QColor(235, 235, 235))
-        p.drawText(QRectF(x0 + 4, 15, max(0.0, x1 - x0 - 8), 11), Qt.AlignmentFlag.AlignVCenter, c.name)
-        clock = self.lanes.s.project.clock
-        fps = clock.fps
-        step = next((s for s in (1 / fps, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60) if s * L.pps() >= 70), 120)
-        p.setPen(QColor(150, 150, 150))
-        a, b = L.span()
-        t = math.floor(a / step) * step
-        n = 0
-        while t <= b + 1e-6 and n < 400:
-            x = L.x_of(t) + dx
-            p.drawLine(QPointF(x, 10), QPointF(x, 15))
-            sec = c.start + t
-            lab = clock.show(sec)
-            if 0 <= x + 2 <= self.width() - p.fontMetrics().horizontalAdvance(lab):
-                p.drawText(QPointF(x + 2, 9), lab)
-            t += step
-            n += 1
+        for x, major, label in self.ticks(p.fontMetrics(), c):
+            p.setPen(QColor("#969696" if major else "#565656"))
+            p.drawLine(x, 13 if major else 17, x, 21)
+            if label:
+                p.setPen(QColor("#cccccc"))
+                p.drawText(x + 2, 11, label)
+        if x1 > x0:
+            color = {"audio": "#307048", "text": "#c675bd", "shape": "#c675bd"}.get(c.kind, "#398995")
+            p.fillRect(QRectF(x0, 22, x1-x0, 16), QColor(color))
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(QColor("#161616" if c.kind in ("text", "shape") else "#ffffff"))
+            width = max(0, int(x1-x0-8))
+            p.drawText(QRectF(x0 + 4, 22, width, 16), Qt.AlignmentFlag.AlignVCenter,
+                       p.fontMetrics().elidedText(c.name, Qt.TextElideMode.ElideRight, width))
         ph = self.lanes.s.playhead - c.start
         if -1e-6 <= ph <= c.duration + 1e-6:
             x = L.x_of(ph) + dx
             p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             p.setBrush(QColor(theme.PLAYHEAD))
             p.setPen(Qt.PenStyle.NoPen)
-            p.drawPolygon(QPolygonF([QPointF(x - 5, 0), QPointF(x + 6, 0), QPointF(x + 0.5, 9)]))
+            p.drawPolygon(QPolygonF([QPointF(x - 5, 13), QPointF(x + 6, 13), QPointF(x + 0.5, 22)]))
             p.setPen(QPen(QColor(theme.PLAYHEAD), 1))
-            p.drawLine(QPointF(x + 0.5, 0), QPointF(x + 0.5, self.height()))
+            p.drawLine(QPointF(x + 0.5, 18), QPointF(x + 0.5, self.height()))
         p.end()
 
     def _seek(self, x):
@@ -239,6 +261,8 @@ class GraphScale(QWidget):
             if index is not None:
                 influence = key_tangent(keys, index, side)[0] * 100
         speed = keys_velocity(keys, t, side) * factor
+        if not lanes.signed_velocity:
+            speed = abs(speed)
         p = QPainter(self)
         f = QFont(theme.UI_FONT)
         f.setPixelSize(11)
@@ -246,7 +270,7 @@ class GraphScale(QWidget):
         w = self.width() - 5
         for y, h, name, low, high, readout in (
                 (4, self.value_h, "Value", lo, hi, f"{value:.1f}{spin.suffix()}"),
-                (self.value_h + 16, self.velocity_h, "Velocity", -top, top, f"{speed:.1f} {unit}")):
+                (self.value_h + 16, self.velocity_h, "Velocity", -top if lanes.signed_velocity else 0., top, f"{speed:.1f} {unit}")):
             p.setPen(QColor("#444444"))
             p.drawLine(0, y - 3, self.width(), y - 3)
             p.setPen(QColor("#a9a9a9"))
@@ -280,6 +304,7 @@ class KeyLanes(QWidget):
         self.s = ec.s
         self.setMouseTracking(True)
         self._copied_keys = None
+        self.signed_velocity = False
         self.pinned = True
         self._last_time = 0.
         self.sel: set[int] = set()            # id() of selected key lists
@@ -497,7 +522,7 @@ class KeyLanes(QWidget):
         return [(t, keys_velocity(keys, t)) for t in (t0 + (t1 - t0) * i / max(1, n) for i in range(n + 1))]
 
     def _vel_scale(self, attr: str) -> float:
-        """Largest |speed| shown (the graph is symmetric around 0); kept still while a handle is dragged."""
+        """Largest speed magnitude shown, kept still while a handle is dragged."""
         frozen = getattr(self, "_vel_frozen", None)
         if frozen and attr in frozen:
             return frozen[attr]
@@ -515,13 +540,30 @@ class KeyLanes(QWidget):
         top = max(vals, default=0.0)
         return top * 1.2 if top > 1e-9 else 1.0
 
-    @staticmethod
-    def _vy(vr: QRectF, v: float, top: float) -> float:
-        return vr.center().y() - v / max(1e-12, top) * (vr.height() / 2 - 3)
+    def _vy(self, vr: QRectF, v: float, top: float) -> float:
+        if self.signed_velocity:
+            return vr.center().y() - v / max(1e-12, top) * (vr.height() / 2 - 3)
+        return vr.bottom() - 5 - abs(v) / max(1e-12, top) * (vr.height() - 9)
 
-    @staticmethod
-    def _v_of(vr: QRectF, y: float, top: float) -> float:
-        return (vr.center().y() - y) / max(1.0, vr.height() / 2 - 3) * top
+    def _direction(self, keys, index, side):
+        if self.signed_velocity:
+            return 1
+        speed = Clip.key_speed(keys, index, side)
+        if abs(speed) < 1e-10:
+            j = index if side == "o" else index - 1
+            speed = keys[j+1][1] - keys[j][1]
+        return -1 if speed < 0 else 1
+
+    def _drag_speed(self, speed, dy, height, top, sign):
+        if self.signed_velocity:
+            return speed + dy * top / max(1., height/2-3)
+        return sign * max(0., abs(speed) + dy * top / max(1., height-9))
+
+    def set_signed_velocity(self, on):
+        self.signed_velocity = on
+        for axis in self.ec.axes.values():
+            axis.update()
+        self.update()
 
     def vel_unit(self, attr: str) -> str:
         """Unit of the velocity scale: the property's own unit per second (px/s, %/s, °/s)."""
@@ -581,20 +623,14 @@ class KeyLanes(QWidget):
         path = QPainterPath(points[0])
         for pt in points[1:]:
             path.lineTo(pt)
-        area = QPainterPath(path)
-        baseline = rect.bottom() if zero is None else zero
-        area.lineTo(rect.right(), baseline)
-        area.lineTo(rect.left(), baseline)
-        area.closeSubpath()
-        p.fillPath(area, QColor(185, 185, 185, 50))
-        p.setPen(QPen(QColor("#d4d4d4"), 1.15))
+        p.setPen(QPen(QColor("#ababab"), 1.25))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(path)
 
     def _draw_handles(self, p, handles):
         for k, side, hp, kp in handles:
             selected = id(k) in self.sel
-            color = QColor(theme.ACCENT_2 if selected else "#9caab4")
+            color = QColor(theme.ACCENT_2 if selected else "#438bc1")
             p.setPen(QPen(color, 1.35 if selected else 1))
             p.drawLine(kp, hp)
             p.setBrush(color)
@@ -625,7 +661,7 @@ class KeyLanes(QWidget):
             speeds.append(QPointF(x, self._vy(vr, keys_velocity(keys, t), top)))
         for rect, points, zero, handles in (
                 (g, values, None, self._handles(c, attr, g)),
-                (vr, speeds, vr.center().y(), self._vel_handles(c, attr, g))):
+                (vr, speeds, self._vy(vr, 0., top), self._vel_handles(c, attr, g))):
             p.save()
             p.setClipRect(rect.adjusted(-5, -4, 5, 4))
             self._plot(p, rect, points, zero)
@@ -693,6 +729,7 @@ class KeyLanes(QWidget):
                 self.sel = {id(k)}
             self._drag = {"mode": "vel", "attr": attr, "k": k, "side": side, "g": g, "moved": False,
                           "x0": pos.x(), "y0": pos.y(), "off": hp - pos, "split": split,
+                          "speed": Clip.key_speed(keys, i, side), "sign": self._direction(keys, i, side),
                           "joined": not split and 0 < i < len(keys) - 1 and not Clip.velocity_split(keys, i),
                           "saved": self._snapshot([attr])}
             self.update()
@@ -722,6 +759,7 @@ class KeyLanes(QWidget):
                     self._vel_frozen = {attr: self._vel_scale(attr)}
                     self._drag = {"mode": "speed", "attr": attr, "k": k, "i": i, "side": side,
                                   "y": pos.y(), "moved": False, "speed": Clip.key_speed(keys, i, side),
+                                  "sign": self._direction(keys, i, side),
                                   "influence": key_tangent(keys, i, side)[0],
                                   "joined": not Clip.velocity_split(keys, i), "saved": self._snapshot([attr])}
                 self.update()
@@ -770,7 +808,7 @@ class KeyLanes(QWidget):
             attr = d["attr"]
             cc, a = self.ec.target(attr)
             height = self.ec.axes[attr].velocity_h
-            speed = d["speed"] + delta * self._vel_scale(attr) / (height / 2 - 3)
+            speed = self._drag_speed(d["speed"], delta, height, self._vel_scale(attr), d["sign"])
             Clip.set_velocity(cc.keyframes[a], d["i"], d["side"], d["influence"], speed, d["joined"])
             d["moved"] = True
             self.s.live(audio=a == "volume")
@@ -790,7 +828,8 @@ class KeyLanes(QWidget):
             if not 0 <= j < len(keys):
                 return
             hp = pos + d["off"]
-            speed = self._v_of(self.vel_rect(g), hp.y(), self._vel_scale(attr))
+            speed = self._drag_speed(d["speed"], d["y0"]-pos.y(), self.vel_rect(g).height(),
+                                     self._vel_scale(attr), d["sign"])
             seg = abs(keys[j][0] - k[0]) * self.pps()
             infl = (hp.x() - self.x_of(k[0])) * (1 if side == "o" else -1) / max(1e-6, seg)
             Clip.set_velocity(keys, i, side, infl, speed, d["joined"])
@@ -924,20 +963,33 @@ class KeyLanes(QWidget):
             self.update()
         chosen = [(a, k) for a, k in self.all_keys(c) if id(k) in self.sel]
         m = QMenu(self)
+        history = self.s.history
+        m.addAction("Undo", self.s.undo).setEnabled(history.index > 0)
+        m.addAction("Redo", self.s.redo).setEnabled(history.index + 1 < len(history.states))
+        m.addSeparator()
+
+        def cut_keys():
+            self.copy_keys()
+            self.delete_selected()
+
+        m.addAction("Cut", cut_keys).setEnabled(bool(chosen))
+        m.addAction("Copy", self.copy_keys).setEnabled(bool(chosen))
+        m.addAction("Paste", self.paste_keys).setEnabled(bool(self._copied_keys))
+        m.addAction("Clear", self.delete_selected).setEnabled(bool(chosen))
+        m.addSeparator()
+        m.addAction("Select All", self.select_all)
+        m.addSeparator()
         if chosen:
-            cur = key_interp(chosen[0][1])
             grp = QActionGroup(m)
-            modes = {key_interp(k) for _, k in chosen}
-            now = INTERPOLATIONS[modes.pop()] if len(modes) == 1 else "Mixed"
-            sub = m.addMenu(f"Temporal Interpolation: {now} "
-                            f"({len(chosen)} keyframe{'s' if len(chosen) > 1 else ''})")
-            sub.setToolTip("How the value changes over time between this keyframe and the next")
             for mode, label in INTERPOLATIONS.items():
-                a = sub.addAction(label)
+                if mode == "ease_in":
+                    m.addSeparator()
+                a = m.addAction(label)
                 a.setCheckable(True)
                 a.setChecked(all(key_interp(k) == mode for _, k in chosen))
                 grp.addAction(a)
                 a.triggered.connect(lambda _=False, mode=mode: self.set_interp_selected(mode))
+            m.addSeparator()
             pos = [(a, k) for a, k in chosen if a in POS_ATTRS]
             if pos:                                   # Position keys: the motion path (Program Monitor)
                 sm = {c.spatial_mode(k[0]) for _, k in pos}
@@ -957,11 +1009,10 @@ class KeyLanes(QWidget):
                 cc, a = self.ec.target(chosen[0][0])
                 va.setEnabled(len(cc.keyframes.get(a, [])) > 1 and isinstance(chosen[0][1][1], (int, float)))
             m.addSeparator()
-            m.addAction("Delete", self.delete_selected)
-        m.addAction("Copy Keyframes", self.copy_keys).setEnabled(bool(chosen))
-        m.addAction("Paste Keyframes", self.paste_keys).setEnabled(bool(self._copied_keys))
-        m.addAction("Select All Keyframes (Ctrl+A)", self.select_all)
-        m.addSeparator()
+        signed = m.addAction("Signed Velocity")
+        signed.setCheckable(True)
+        signed.setChecked(self.signed_velocity)
+        signed.toggled.connect(self.set_signed_velocity)
         pin = m.addAction("Pin To Clip")
         pin.setCheckable(True)
         pin.setChecked(self.pinned)
@@ -1264,6 +1315,16 @@ class EffectControls(QWidget):
         self._building = False
         self._confirm_hook = None                # tests: callable(title, text) -> bool instead of the dialog
         self.setObjectName("EffectControls")     # scopes the Effect Controls value-field style (theme.py)
+        self.setStyleSheet("""
+            QMenu, QComboBox QAbstractItemView {
+                background: white; color: #202124; border: 1px solid #bfc2c7;
+                selection-background-color: #d9ebff; selection-color: #14283e;
+            }
+            QMenu::item { padding: 4px 26px; background: transparent; color: #202124; }
+            QMenu::item:selected { background: #d9ebff; }
+            QMenu::item:disabled { color: #85888c; }
+            QMenu::separator { height: 1px; background: #ddd; margin: 3px 7px; }
+        """)
         self._trash = QWidget()                  # holds rebuilt-away widgets until deleteLater runs
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
@@ -1537,6 +1598,9 @@ class EffectControls(QWidget):
         self._sync()
 
     def eventFilter(self, obj, e):
+        if obj is getattr(self, "_page", None) and e.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Show, QEvent.Type.Resize):
+            # The splitter can otherwise compress expanded curves across adjacent controls.
+            self.body.setMinimumHeight(obj.minimumSizeHint().height() + 8)
         if e.type() in (QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide):
             self.lanes.update()
         return False
@@ -1644,7 +1708,8 @@ class EffectControls(QWidget):
                 old.hide()
                 old.setParent(self._trash)       # out of the panel now; Qt deletes it later
                 old.deleteLater()
-        page = QWidget()
+        page = self._page = QWidget()
+        page.installEventFilter(self)
         v = QVBoxLayout(page)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
@@ -1717,11 +1782,9 @@ class EffectControls(QWidget):
             return g
 
         if c.kind != "audio":
-            graphic = c.kind == "text"
+            graphic = c.kind in ("text", "shape")
             band("Graphics" if graphic else "Video")
-            if graphic:
-                self._text_controls(section("Text", key="GraphicText"), c)
-            g = section("Vector Motion" if graphic else "Motion", reset=self._reset_motion,
+            g = section("Vector Motion", key="Vector Motion" if graphic else "Motion", reset=self._reset_motion,
                         menu=self._menu_intrinsic("motion", "Motion", self._reset_motion))
             self._row(g, 0, "Position X", "pos_x", -2 * pr.width, 3 * pr.width, 1, 1, factor=pr.width, suffix=" px")
             self._row(g, 1, "Position Y", "pos_y", -2 * pr.height, 3 * pr.height, 1, 1, factor=pr.height, suffix=" px")
@@ -1731,6 +1794,8 @@ class EffectControls(QWidget):
                       suffix=" px")
             self._row(g, 5, "Anchor Point Y", "anchor_y", -2 * pr.height, 3 * pr.height, 1, 1, factor=pr.height,
                       suffix=" px")
+            if c.kind == "text":
+                self._text_controls(section("Text", key="GraphicText"), c)
             if graphic:
                 band("Video")
             reset_op = lambda: self._reset_attrs(("opacity",), blend="normal")
@@ -2320,10 +2385,10 @@ class EffectControls(QWidget):
         arrow = QToolButton()
         arrow.setObjectName("Twisty")
         open_ = key in self.expanded and not isinstance(c.value(attr, self.s.playhead), list)
-        arrow.setText("▾" if open_ else "▸")
+        arrow.setArrowType(Qt.ArrowType.DownArrow if open_ else Qt.ArrowType.RightArrow)
         arrow.setToolTip("Show or hide Value and Velocity graphs")
         arrow.setFixedSize(16, 20)
-        arrow.setStyleSheet("QToolButton { border:none; color:#b8b8b8; font-size:11px; }")
+        arrow.setStyleSheet("QToolButton { border:none; background:transparent; padding:2px; color:#b8b8b8; }")
         arrow.clicked.connect(lambda: self.toggle_graph(key))
         sw = QToolButton()
         sw.setIcon(theme.icon("stopwatch", 16, "#9a9a9a", theme.ACCENT_2))
@@ -2349,7 +2414,7 @@ class EffectControls(QWidget):
         v0 = c.value(attr, self.s.playhead)
         if isinstance(v0, list):     # Mask Path: the spin box only shows the point count
             arrow.setEnabled(False)
-            arrow.setText("")
+            arrow.setArrowType(Qt.ArrowType.NoArrow)
             sp.setEnabled(False)
             sp.setSuffix(" points")
             sp.setDecimals(0)

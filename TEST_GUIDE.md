@@ -2,6 +2,10 @@
 
 Đọc khi chạy test, gỡ lỗi, hoặc sửa một chức năng (để biết test nào phủ nó). Bối cảnh chung: [HANDOFF.md](HANDOFF.md). Chi tiết code: [TECHNICAL_MAP.md](TECHNICAL_MAP.md).
 
+### Kiểm Effect Controls sau G7
+
+Chạy graph_test, t2_test, p143_test qua runner ở tỉ lệ 100% và 150%. Kiểm tra controls.png và options.png. graph_test kiểm khoảng cách timecode ở 5 giây, 10 phút và 20 giờ, số vạch nhỏ, dấu vận tốc và hàng Rotation dưới đồ thị. t2_test kiểm bảy lựa chọn trực tiếp, nhiều keyframe, hoàn tác và chế độ Signed Velocity. p143_test kiểm thứ tự chữ sau Anchor Point Y.
+
 ### Kiểm VO và giao diện sau G7
 
 Chạy h4_test k6_test q4_test n3_test p143_test qua runner. Cấp nguồn giả cho VO, thử đầu vào lỗi và giữ chặn thiết bị thật. p143 kiểm nút khóa qua chuỗi press và double-click, hai cặp tay nắm dọc, neo 40%, hộp nhập, chữ ở V2 và V3, lưu và mở lại tab. Ảnh text.png và workspace.png ở out/p143, recording.png ở out.

@@ -67,6 +67,29 @@ check(ec.axes["scale"].isVisible(), "left readout")
 h = s.history.index
 g = graph()
 v = L.vel_rect(g)
+top = L._vel_scale("scale")
+check(not L.signed_velocity and L._vy(v, -.5, top) == L._vy(v, .5, top) < L._vy(v, 0, top),
+      "speed rises for both directions")
+check(L._drag_speed(0, 8, v.height(), top, L._direction(keys, 1, "o")) < 0, "falling segment keeps sign")
+ec.grab().save(os.path.join(out, "controls.png"))
+rotation = next(lane for attr, lane, _ in L.lanes() if attr == "rotation")
+check(rotation.top() > v.bottom(), f"rotation below speed graph {rotation.top()} > {v.bottom()}")
+check(ec.axes["scale"].mapTo(L.parentWidget(), QPoint()).y() >=
+      ec.rows["scale"][0].mapTo(L.parentWidget(), QPoint()).y() + ec.rows["scale"][0].height(),
+      "graph readout below control row")
+from PyQt6.QtGui import QFont, QFontMetrics
+from editor import theme
+font = QFont(theme.UI_FONT)
+font.setPixelSize(10)
+metrics = QFontMetrics(font)
+for c.duration in (5, 600, 72000):
+    ticks = list(ec.ruler.ticks(metrics, c))
+    labels = [(x, metrics.horizontalAdvance(text)) for x, _, text in ticks if text]
+    check(len(labels) >= 2 and all(x + width + 12 <= y for (x, width), (y, _) in zip(labels, labels[1:])),
+          f"separated timecodes at {c.duration}s")
+    check(sum(not major for _, major, _ in ticks) > 20, "minor ticks")
+c.duration = 5
+L.set_signed_velocity(True)
 drag(QPoint(int(g.center().x()), round(g.bottom()+6)), 0, 35)
 check(graph().height() == g.height()+35 and L.vel_rect(graph()).height() == v.height(), "resize value only")
 v = L.vel_rect(graph())
