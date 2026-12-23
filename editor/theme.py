@@ -145,6 +145,10 @@ QTabBar::tab {{ background: {PANEL}; color: {TEXT_DIM}; padding: {TAB_PAD}px 8px
 QTabBar::tab:selected {{ background: {PANEL}; color: {TEXT_BRIGHT}; border-bottom: 2px solid #d8d8d8; }}
 QTabBar::tab:hover:!selected {{ color: {TEXT_BRIGHT}; background: {HOVER}; }}
 QTabBar#SequenceTabs {{ background: transparent; }}
+QTabBar#SequenceTabs QToolButton#SequenceClose {{
+    background: transparent; color: #d5d5d5; font-size: 16px; padding: 0; border: none; border-radius: 0;
+}}
+QTabBar#SequenceTabs QToolButton#SequenceClose:hover {{ background: #c42b1c; color: white; }}
 QTabBar#SequenceTabs::tab {{ padding: 5px 10px 4px; background: transparent; }}
 QTabBar#SequenceTabs::tab:selected {{ color: {TEXT_BRIGHT}; border-bottom: 2px solid #d8d8d8; }}
 QTabWidget::pane {{ border: none; }}

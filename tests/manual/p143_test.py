@@ -92,7 +92,7 @@ for edge in ("Left", "Right", "Top", "Bottom"):
         QTest.mouseMove(tabs, dest)
         assert panes.hint.isVisible() and panes.hint.text() == "Join"
         assert panes.hint.rect().contains(panes.hint.mapFromGlobal(tabs.mapToGlobal(dest)))
-        panes.grab().save(str(out/"join.png"))
+        w.grab(panes.geometry().translated(panes.mapTo(w, QPoint())-panes.pos())).save(str(out/"join.png"))
         QTest.mouseRelease(tabs, left, pos=dest)
         QTest.qWait(120)
         assert not panes.other and not panes.hint.isVisible() and tabs.count() == 2
@@ -154,7 +154,22 @@ path = str(out/"roundtrip.hcproj")
 s.project.save(path)
 loaded = Project.load(path)
 assert len(loaded.seq_data(main)["clips"]) == len(loaded.seq_data(rough)["clips"]) == 2
-assert s.close_tab(rough)
+button = panes.shadow.seq_tabs.tabButton(0, tabs.ButtonPosition.RightSide)
+assert panes.other == rough and button.text() == "×"
+def red_area():
+    shot = button.grab().toImage()
+    return sum(shot.pixelColor(x,y).red() > 165 and shot.pixelColor(x,y).green() < 70
+               for x in range(shot.width()) for y in range(shot.height()))
+QTest.mouseMove(tabs, tab(0))
+assert red_area() == 0
+QTest.mouseMove(button, button.rect().center())
+QTest.qWait(40)
+assert red_area() > 100
+panes.grab().save(str(out/"hover.png"))
+QTest.mouseMove(tabs, tab(0))
+QTest.qWait(40)
+assert red_area() == 0
+QTest.mouseClick(button, left)
 QTest.qWait(50)
 assert not panes.other and tabs.count() == 1
 s.reset(loaded, path)

@@ -3276,7 +3276,6 @@ class TimelinePanel(QWidget):
         self.seq_tabs.setDocumentMode(True)
         self.seq_tabs.setExpanding(False)
         self.seq_tabs.setUsesScrollButtons(True)
-        self.seq_tabs.setTabsClosable(True)
         self.seq_tabs.tabCloseRequested.connect(   # later: the close button is rebuilt with the tabs
             lambda i: QTimer.singleShot(0, lambda sid=self.seq_tabs.tabData(i): self.s.close_tab(sid)))
         self.seq_tabs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -3390,11 +3389,17 @@ class TimelinePanel(QWidget):
             clock = pr.seq_clock(m["id"])
             tb.setTabToolTip(i, f"{m['name']} — {clock.show(pr.seq_duration(m['id']), duration=True)} · "
                                 f"{d.get('width')}×{d.get('height')} {clock.rate:g} fps")
-        if tb.count() == 1 and not (self.panes and self.panes.other):
-            for side in (QTabBar.ButtonPosition.RightSide, QTabBar.ButtonPosition.LeftSide):
-                btn = tb.tabButton(0, side)
-                if btn is not None:
-                    btn.hide()
+        if tb.count() > 1 or (self.panes and self.panes.other):
+            for i in range(tb.count()):
+                btn = QToolButton(tb)
+                btn.setObjectName("SequenceClose")
+                btn.setText("×")
+                btn.setToolTip("Close Sequence Tab")
+                btn.setAccessibleName("Close " + tb.tabText(i))
+                btn.setFixedSize(18, 18)
+                btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                btn.clicked.connect(lambda checked=False, index=i: tb.tabCloseRequested.emit(index))
+                tb.setTabButton(i, QTabBar.ButtonPosition.RightSide, btn)
         ids = [tb.tabData(i) for i in range(tb.count())]
         tb.setCurrentIndex(ids.index(pr.seq_id) if pr.seq_id in ids else 0)
         tb.blockSignals(False)
