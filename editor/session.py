@@ -1437,6 +1437,9 @@ class Session(QObject):
         link_map: dict = {}
         n = 0
         for c in list(clips):
+            # Check after selection/linked expansion so a locked selection never falls back to targets.
+            if self.track_locked(c.track_id):
+                continue
             if c.start + MIN_CLIP <= t <= c.end - MIN_CLIP:
                 self._split_clip(c, t, link_map)
                 n += 1

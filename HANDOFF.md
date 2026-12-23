@@ -2,6 +2,10 @@
 
 Đây là trạng thái chính thức thay cho PROJECT_STATUS. Đọc [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) và [ma trận hiện hành](docs/feature-matrix.md) trước khi đề xuất. Kiểm Git trước khi tin tài liệu. Mở [TECHNICAL_MAP.md](TECHNICAL_MAP.md) theo module và [TEST_GUIDE.md](TEST_GUIDE.md) khi test. Theo skill astrocut-workflow và RTK, giữ log và mã thoát. Một phần hoàn tất → commit đúng tác giả → push → báo cáo.
 
+## R1 · Timeline · nền 97e0889
+
+Razor và Add Edit tôn trọng khóa từng track sau khi mở rộng liên kết. Chỉ chọn clip khóa thì không tạo Undo. 64 ca tại 60 và 24000/1001, gồm lưu và mở lại, từ 16 lỗi xuống 0. Hồi quy trong o3.
+
 ## Effect Controls · nền 38edb4f
 
 Vector Motion đứng đầu, thước tự giãn nhãn, Velocity mặc định hiện độ lớn. Menu chuột phải có Signed Velocity. CPU offscreen 180/181, t7_test trượt tua proxy rồi đạt 3/3 lần chạy riêng. Xem unz/work/ecmotion.

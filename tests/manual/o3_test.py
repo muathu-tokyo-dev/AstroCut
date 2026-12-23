@@ -144,6 +144,51 @@ QTest.mouseClick(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.AltModifier,
                  QPoint(int(cv.x_of(1.0)), int(r.center().y())))
 check(len(s.selected) == 1, "on + Alt: one side only")
 
+# Linked expansion and Add Edit can both supply clips on a locked track.
+from copy import deepcopy
+from PyQt6.QtGui import QAction
+add_edit = next(action for action in w.findChildren(QAction) if action.text() == "Add Edit")
+for locked_kind in ("audio", "video"):
+    for command in ("razor", "menu", "shortcut", "only locked"):
+        fresh()
+        s.place_media(src, 0.0)
+        locked = next(c for c in pr().clips if c.kind == locked_kind)
+        other = next(c for c in pr().clips if c.kind != locked_kind)
+        pr().track(locked.track_id).locked = True
+        s.structure()
+        cv.zoom_fit()
+        s.set_playhead(3.0)
+        cv.setFocus()
+        pump()
+        before = deepcopy(pr().clips)
+        index = s.history.index
+        if command == "razor":
+            s.set_tool("razor")
+            QTest.mouseClick(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                             QPoint(round(cv.x_of(3.0)), round(rect(other).center().y())))
+            s.set_tool("select")
+        elif command == "only locked":
+            s.select([locked.id], linked=False)
+            add_edit.trigger()
+            check(pr().clips == before and s.history.index == index, "locked selection never falls back to targets")
+            continue
+        else:
+            s.select([other.id])
+            if command == "shortcut":
+                QTest.keyClick(cv, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
+            else:
+                add_edit.trigger()
+        after = deepcopy(pr().clips)
+        right = [c for c in after if c.start > 0]
+        check(len(after) == 3 and len(right) == 1 and right[0].track_id == other.track_id
+              and right[0].link_id != locked.link_id and other.link_id == locked.link_id
+              and pr().clip(locked.id) == next(c for c in before if c.id == locked.id)
+              and s.history.index == index + 1, f"{command} respects locked {locked_kind}")
+        s.undo()
+        check(pr().clips == before, "one undo restores the pair")
+        s.redo()
+        check(pr().clips == after, "redo keeps the lock boundary")
+
 # ---------------------------------------------------------------- Project panel menu, Browse button
 pp = w.project_panel
 s.import_files([src])

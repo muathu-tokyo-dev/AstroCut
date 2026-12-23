@@ -246,7 +246,7 @@ longFinal chạy session5 nguyên bản với QTest.qWait, 79/86 lượt dài d�
 | | t6 | Export: `export_hw` (GPU chỉ cho HEVC, khung GPU = khung CPU), `rate_arg`, encoder phần cứng được liệt kê đều chạy, lệnh encode (fps, bitrate/sample rate âm thanh, đầu vào YUV / BGRA), ước lượng cỡ file, `popen_out` đủ byte, đường nhanh (OpenCV chép khung toàn màn, PIP giải mã nhỏ, YUV của OpenCV) = khung vẽ bằng QPainter, tốc độ dựng (lỏng), hộp Export (Frame Rate, Summary, Estimated File Size, mặc định phần cứng), xuất 25 fps / 44.1 kHz / 192 kbps thật |
 | Voice-over | h4 / k6 / k14 | Voice-over (bộ ghi giả); đếm ngược, pre-roll, hủy; nhiều take (`Clip.takes`, `Session.set_take`) |
 | Text | m6 | Text-Based Editing |
-| Tổng hợp 17/12 | o3 | Color Matte theo Motion; kéo clip đè = ghi đè; Linked Selection; menu Project (View đầu, Properties cuối); tốc độ video chồng (song song, decoder mỗi clip chồng, bỏ layer bị che — ảnh giống hệt); undo nhẹ; UI kiểu Premiere (Home, ≡ workspace, tiêu đề panel, "1 of N items selected", cột Frame Rate/Media Start, menu cờ lê) |
+| Tổng hợp 17/12 | o3 | Razor và Add Edit (menu, Ctrl+K), khóa một phía, chọn riêng clip khóa, Undo/Redo. Color Matte theo Motion; kéo clip đè = ghi đè; Linked Selection; menu Project (View đầu, Properties cuối); tốc độ video chồng (song song, decoder mỗi clip chồng, bỏ layer bị che — ảnh giống hệt); undo nhẹ; UI kiểu Premiere (Home, ≡ workspace, tiêu đề panel, "1 of N items selected", cột Frame Rate/Media Start, menu cờ lê) |
 | Tổng hợp | l1 | Markers / History / Info |
 
 ## AstroCut · Nghiệm thu P-68

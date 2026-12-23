@@ -89,6 +89,8 @@
 
 ## 3. Session, undo (`session.py`)
 
+- `Session.razor` kiểm khóa từng đích ngay trước khi tách. Lọc selection quá sớm có thể khiến Add Edit rơi vào nhánh không có selection và cắt track khác.
+
 - `commit()` đẩy cả dự án (JSON, trừ `active`) vào History (lưu nén zlib, ~0,15 MB/bước với 600 clip; `History.state(i)` giải nén; chỉ bước hiện tại giữ bản chữ); `live()` = đổi liên tục, commit sau 500 ms (`_hist_timer`); `undo()` commit thay đổi đang chờ trước. `structure()` = commit + `structureChanged`.
 - `restore()` đặt `restoring = True` trong lúc phát `projectReset`: MainWindow không `renderer.clear()`/`zoom_fit`, Effect Controls và `center_tracks` bỏ qua (undo nhẹ, ~35–110 ms).
 - `batch()` (context): `batching` > 0 rồi `batchDone` — Project panel hoãn `rebuild` tới cuối (nhập file, undo/redo). `import_files` ffprobe song song (≤ 8 luồng) rồi thêm theo thứ tự; `ensure_media(path, info)`.
