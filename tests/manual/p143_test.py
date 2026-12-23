@@ -58,6 +58,14 @@ def where(canvas, kind, seconds):
 
 print("open", panes.open_ids(), tabs.count(), flush=True)
 assert tabs.count() == 2
+QTest.mousePress(tabs, left, pos=tab(0))
+QTest.mouseMove(tabs, tab(1))
+assert panes.hint.isVisible() and panes.hint.text() == "Reorder"
+zone = QPoint(panes.width()//5, panes.height()//2)
+QTest.mouseMove(tabs, to(tabs, panes, zone))
+assert not panes.hint.isVisible()
+QTest.mouseRelease(tabs, left, pos=to(tabs, panes, zone))
+assert not panes.other
 drag(tabs, tab(0), tab(1))
 assert tabs.tabData(1) == rough
 s.sequencesChanged.emit()
@@ -77,7 +85,18 @@ for edge in ("Left", "Right", "Top", "Bottom"):
     panes.setSizes([450, 550])
     QTest.qWait(80)
     assert panes.sizes()[0] < panes.sizes()[1]
-    if edge != "Bottom":
+    if edge == "Left":
+        target = panes.shadow.seq_tabs
+        dest = to(tabs, target, target.tabRect(0).center())
+        QTest.mousePress(tabs, left, pos=tab(0))
+        QTest.mouseMove(tabs, dest)
+        assert panes.hint.isVisible() and panes.hint.text() == "Join"
+        assert panes.hint.rect().contains(panes.hint.mapFromGlobal(tabs.mapToGlobal(dest)))
+        panes.grab().save(str(out/"join.png"))
+        QTest.mouseRelease(tabs, left, pos=dest)
+        QTest.qWait(120)
+        assert not panes.other and not panes.hint.isVisible() and tabs.count() == 2
+    elif edge != "Bottom":
         drag(tabs, tab(0), to(tabs, panes, panes.rect().center()))
         assert not panes.other and tabs.count() == 2
 c, other = panes.live.canvas, panes.shadow.canvas

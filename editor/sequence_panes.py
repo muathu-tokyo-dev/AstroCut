@@ -36,7 +36,7 @@ class SequenceTabs(QTabBar):
             self.ghost.adjustSize()
             self.ghost.show()
             self.ghost.raise_()
-        self.ghost.move(self.window().mapFromGlobal(pt)+QPoint(9, 10))
+        self.ghost.move(self.window().mapFromGlobal(pt)+QPoint(9, 22))
         if self.panel.panes:
             self.panel.panes.tab_drag(self, sid, pt, False)
 
@@ -254,9 +254,10 @@ class SequencePanes(QSplitter):
         panel._apply_view()
         self.live.refresh_tabs()
 
-    def indicate(self, rect, text, ok=True):
+    def indicate(self, rect, text, ok=True, *, tab=False):
         color = "#369aff" if ok else "#f16f62"
-        self.hint.setStyleSheet(f"color:white;background:rgba(30,95,156,55);border:2px solid {color}")
+        bg = "#184575" if tab else "rgba(30,95,156,55)"
+        self.hint.setStyleSheet(f"color:white;background:{bg};border:2px solid {color}")
         self.hint.setText(text)
         self.hint.setParent(self.window())
         rect.moveTopLeft(self.mapTo(self.window(), rect.topLeft()))
@@ -265,24 +266,30 @@ class SequencePanes(QSplitter):
         self.hint.raise_()
 
     def tab_drag(self, bar, sid, pt, drop):
+        self.hint.hide()
         for tabs in ([self.live.seq_tabs, self.shadow.seq_tabs] if self.other else [self.live.seq_tabs]):
             local = tabs.mapFromGlobal(pt)
             if not tabs.rect().contains(local):
                 continue
-            if drop:
-                if bar is not tabs:
-                    self.join()
-                    self.activate(sid)
-                else:
-                    ids = self.open_ids()
-                    i = tabs.tabAt(local)
-                    target = tabs.tabData(i) if i >= 0 else ids[-1]
-                    if sid in ids and target in ids:
-                        dest = ids.index(target)
-                        ids.remove(sid)
-                        ids.insert(dest, sid)
-                        self.order = ids
-                        self.live.refresh_tabs()
+            i = tabs.tabAt(local)
+            if not drop:
+                if bar is not tabs or (i >= 0 and tabs.tabData(i) != sid):
+                    rect = tabs.tabRect(i).intersected(tabs.rect()) if i >= 0 else tabs.rect()
+                    rect.moveTopLeft(self.mapFromGlobal(tabs.mapToGlobal(rect.topLeft())))
+                    self.indicate(rect, "Join" if bar is not tabs else "Reorder", tab=True)
+                return
+            if bar is not tabs:
+                self.join()
+                self.activate(sid)
+            else:
+                ids = self.open_ids()
+                target = tabs.tabData(i) if i >= 0 else ids[-1]
+                if sid in ids and target in ids:
+                    dest = ids.index(target)
+                    ids.remove(sid)
+                    ids.insert(dest, sid)
+                    self.order = ids
+                    self.live.refresh_tabs()
             return
         q = self.mapFromGlobal(pt)
         if not self.rect().contains(q) or len(self.open_ids()) < 2:
@@ -291,7 +298,9 @@ class SequencePanes(QSplitter):
         distances = {"Left": x, "Right": 1-x, "Top": y, "Bottom": 1-y}
         edge = min(distances, key=distances.get)
         rect = self.rect()
-        if distances[edge] > .29 and self.other:
+        if distances[edge] > .14:
+            if not self.other:
+                return
             if drop:
                 self.join()
                 self.activate(sid)
