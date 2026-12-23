@@ -268,6 +268,8 @@
 
 ## 9. Bẫy đã gặp
 
+- Export Settings dùng `_sync_match` để cập nhật control khóa từ `_size` và `_fps`. Giữ riêng giá trị người dùng hoặc preset nhập, chặn phản hồi khi đồng bộ. Preset có Match vẫn lưu null để đi theo sequence khi mở lại.
+
 **Qt / PyQt**
 - Giao diện giai đoạn 2 dùng `panel_chrome.PanelChrome` để vẽ viền không nhận chuột và gắn menu cho tab đang mở. Qt giữ một số QTabBar cũ sau restoreState, nên kiểm tra vị trí thanh tab so với dock. `MainWindow._finish_workspace` đợi Qt bố trí xong trước khi chỉnh hàng dưới. `save_layout` lưu saveState phiên bản 1 trong QSettings layouts/<workspace>, độc lập với .hcproj. Phóng to tạm thời không ghi đè bố cục.
 - Theme (phase 1): keep PNG paths quoted in QSS url() because TEMP may contain # and braces. Otherwise Qt can skip all following rules (including Timecode, checked by o3). Only dock tabs use ElideNone with scroll buttons. Keep custom tab bars scoped separately.

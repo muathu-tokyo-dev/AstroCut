@@ -893,11 +893,13 @@ class ExportDialog(QDialog):
         self.maxrate.valueChanged.connect(lambda x: self.maxrate_val.setValue(x))
         self.target_val.valueChanged.connect(self._target_changed)
         self.maxrate_val.valueChanged.connect(self._max_changed)
+        self._custom_size = self._custom_fps = None
+        self.fps.currentIndexChanged.connect(self._fps_edited)
         self.width_.valueChanged.connect(lambda _: self._size_edited("w"))
         self.height_.valueChanged.connect(lambda _: self._size_edited("h"))
         for c in (self.size_match, self.fps_match, self.profile_match, self.level_match, self.key_on, self.chain):
             c.toggled.connect(self._changed)
-        for c in (self.fps, self.profile, self.level, self.hw, self.rate_mode, self.codec):
+        for c in (self.profile, self.level, self.hw, self.rate_mode, self.codec):
             c.currentIndexChanged.connect(self._changed)
         self.key_dist.valueChanged.connect(self._changed)
 
@@ -1186,15 +1188,15 @@ class ExportDialog(QDialog):
                 self.size_match.setChecked(size is None)
                 if size:
                     self.chain.setChecked(False)
+                    self._custom_size = tuple(size)
                     self.width_.setValue(size[0])
                     self.height_.setValue(size[1])
                     self.chain.setChecked(True)
             if "fps" in vals:
                 self.fps_match.setChecked(vals["fps"] is None)
                 if vals["fps"]:
-                    i = self.fps.findData(float(vals["fps"]))
-                    if i >= 0:
-                        self.fps.setCurrentIndex(i)
+                    self._custom_fps = float(vals["fps"])
+                    self._show_rate(self._custom_fps)
             rate = vals.get("rate")
             if rate and fmt in es.BITRATE_FORMATS:
                 mode, t, m = rate
@@ -1421,6 +1423,7 @@ class ExportDialog(QDialog):
         f.setRowVisible(self.codec, fmt == "mov_prores")
         f.setRowVisible(6, br)                       # Profile
         f.setRowVisible(7, fmt == "mp4_h264")       # Level
+        self._sync_match()
         self.width_.setEnabled(not self.size_match.isChecked())
         self.height_.setEnabled(not self.size_match.isChecked())
         self.chain.setEnabled(not self.size_match.isChecked())
@@ -1469,6 +1472,35 @@ class ExportDialog(QDialog):
             self.target_val.setValue(v)
         self._changed()
 
+    def _show_rate(self, rate):
+        for i in range(self.fps.count()):
+            if exact_rate(self.fps.itemData(i)) == exact_rate(rate):
+                self.fps.setCurrentIndex(i)
+                return
+        self.fps.addItem(_rate_text(rate), rate)
+        self.fps.setCurrentIndex(self.fps.count() - 1)
+
+    def _sync_match(self):
+        # Leave the last matched values in place on first unlock. Only a
+        # deliberate edit or an explicit preset can override them later.
+        loading = self._loading
+        self._loading = True
+        try:
+            size = self._size() if self.size_match.isChecked() else self._custom_size
+            if size:
+                self.width_.setValue(size[0])
+                self.height_.setValue(size[1])
+            rate = self._fps() if self.fps_match.isChecked() else self._custom_fps
+            if rate:
+                self._show_rate(rate)
+        finally:
+            self._loading = loading
+
+    def _fps_edited(self, *_):
+        if not self._loading and not self.fps_match.isChecked():
+            self._custom_fps = self.fps.currentData()
+            self._changed()
+
     def _size_edited(self, which: str):
         if self._loading:
             return
@@ -1482,14 +1514,14 @@ class ExportDialog(QDialog):
                     self.width_.setValue(round(self.height_.value() * ar))
             finally:
                 self._loading = False
+        if not self.size_match.isChecked():
+            self._custom_size = self.width_.value(), self.height_.value()
         self._changed()
 
     def _match_source(self):
         self._loading = True
         try:
             self.size_match.setChecked(True)
-            self.width_.setValue(self.pr.width)
-            self.height_.setValue(self.pr.height)
             self.fps_match.setChecked(True)
             self.profile_match.setChecked(True)
             self.level_match.setChecked(True)

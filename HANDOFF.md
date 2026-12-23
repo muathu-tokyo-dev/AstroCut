@@ -2,6 +2,10 @@
 
 Đây là trạng thái chính thức thay cho PROJECT_STATUS. Đọc [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) và [ma trận hiện hành](docs/feature-matrix.md) trước khi đề xuất. Kiểm Git trước khi tin tài liệu. Mở [TECHNICAL_MAP.md](TECHNICAL_MAP.md) theo module và [TEST_GUIDE.md](TEST_GUIDE.md) khi test. Theo skill astrocut-workflow và RTK, giữ log và mã thoát. Một phần hoàn tất → commit đúng tác giả → push → báo cáo.
 
+## R3 · Export Settings
+
+Match hiển thị kích thước hiệu lực sau crop và tốc độ sequence. Khi mở khóa, giữ thông số vừa hiện hoặc phục hồi giá trị tùy chỉnh riêng từng ô. K3 kiểm 60 và 59,94 fps, hai thứ tự bỏ chọn, preset mở lại và 12 file xuất. Hồi quy p33.
+
 ## R2 · Export
 
 MP4 H.264 có mix hữu hạn giữ đủ hình trong [In, Out) khi AAC kết thúc giữa frame. G2 kiểm lại bằng decode. CPU và QSV đều đủ 1017 hình ở 16,944783 s và 177 hình ở 1080p60 trong 2,944783 s. Giữ cách dừng cũ cho Optical Flow đổi tốc độ khung hình và codec khác.
