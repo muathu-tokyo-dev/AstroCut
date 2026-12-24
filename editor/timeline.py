@@ -1813,6 +1813,14 @@ class TimelineCanvas(QWidget):
         p.fillPath(path, QBrush(green))
 
     # ------------------------------------------------ hút cạnh
+    def _ruler_time(self, event):
+        t = self.t_of(event.position().x())
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            t = self._snap(t)
+        # Keep the edit point on the displayed frame, even at fractional zoom.
+        clock = self.pr.clock
+        return clock.frame(t) / clock.fps
+
     def _snap(self, t, ignore=()):
         if not self.s.snapping:
             return t
@@ -1873,8 +1881,7 @@ class TimelineCanvas(QWidget):
             self.transitions.select(None)
         if on_ruler:
             self._drag = {"mode": "playhead"}
-            self.s.set_playhead(self._snap(self.t_of(pos.x())) if e.modifiers() & Qt.KeyboardModifier.ShiftModifier
-                                else self.t_of(pos.x()))
+            self.s.set_playhead(self._ruler_time(e))
             return
         if pos.x() < HEADER_W and self.in_mix_row(pos) and self._track_edge(pos) is None:
             if self.mix_value_rect().adjusted(-6, -4, 6, 4).contains(pos):
@@ -2156,9 +2163,7 @@ class TimelineCanvas(QWidget):
             self.update()
             return
         if d["mode"] == "playhead":
-            t = self.t_of(pos.x())
-            if e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-                t = self._snap(t)
+            t = self._ruler_time(e)
             rate = 1 if t>=self.s.playhead else -1
             self.s.set_playhead(t)
             self.scrubbed.emit(rate)

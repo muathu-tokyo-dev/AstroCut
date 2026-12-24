@@ -24,7 +24,7 @@
 
 ### Dùng bản Windows x64
 
-1. Tải **[AstroCut-1.1.1-Windows-x64.exe](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.1/AstroCut-1.1.1-Windows-x64.exe)** từ [GitHub Releases](https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.1.1).
+1. Tải **[AstroCut-1.1.2-Windows-x64.exe](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.2/AstroCut-1.1.2-Windows-x64.exe)** từ [GitHub Releases](https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.1.2).
 2. Nhấp đúp vào tệp vừa tải. Chọn **New Project** hoặc mở dự án `.hcproj` có sẵn.
 
 **Chỉ cần một tệp EXE.** Bản Windows x64 đã tích hợp Python, FFmpeg và FFprobe. Bạn có thể nhập, xem và xuất video mà không cần cài thêm các công cụ này hay chỉnh `PATH`. Khi khởi động, ứng dụng giải nén các thành phần vào thư mục tạm nên có thể mất vài giây.
@@ -35,7 +35,7 @@
 Tải cả tệp `.exe.sha256` trong cùng Release. Mở PowerShell ở thư mục chứa hai tệp và chạy đoạn sau. Kết quả `True` cho biết mã băm khớp.
 
 ```powershell
-$file = "AstroCut-1.1.1-Windows-x64.exe"
+$file = "AstroCut-1.1.2-Windows-x64.exe"
 $expected = ((Get-Content "$file.sha256" -Raw) -split '\s+')[0]
 (Get-FileHash $file -Algorithm SHA256).Hash -eq $expected
 ```
@@ -92,7 +92,7 @@ Script kiểm tra SHA-256 của hai công cụ, cài PyInstaller trong thư mụ
 
 ### Thành phần đi kèm
 
-FFmpeg và FFprobe chạy dưới dạng hai chương trình riêng trong gói AstroCut. Bản Windows dùng bản dựng tĩnh Gyan 9.1 full, GPLv3. Xem [giấy phép](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.1/FFmpeg-GPLv3.txt), [cấu hình build](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.1/FFmpeg-9.1-build.txt) và [mã nguồn FFmpeg](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.1/FFmpeg-9.1-source.tar.gz).
+FFmpeg và FFprobe chạy dưới dạng hai chương trình riêng trong gói AstroCut. Bản Windows dùng bản dựng tĩnh Gyan 9.1 full, GPLv3. Xem [giấy phép](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.2/FFmpeg-GPLv3.txt), [cấu hình build](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.2/FFmpeg-9.1-build.txt) và [mã nguồn FFmpeg](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.2/FFmpeg-9.1-source.tar.gz).
 
 ### Kiểm thử và đóng góp
 
