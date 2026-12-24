@@ -96,7 +96,12 @@ class FramePlan:
         if self.plain:
             self._keep = img      # arr views this image's pixels: it must outlive the call
             return arr
-        out = arr.copy() if self.direct else es.compose(arr, pr.width, pr.height, self.crop, W, H, self.mode)
+        # Overlay painting already copies pixels into its own QImage. Only
+        # in-place filters need a private direct-render buffer before that.
+        if self.direct:
+            out = arr.copy() if self.lut or self.alpha_only or not self.overlays else arr
+        else:
+            out = es.compose(arr, pr.width, pr.height, self.crop, W, H, self.mode)
         if self.alpha_only:
             out[:, :, :3] = out[:, :, 3:4]
             out[:, :, 3] = 255
