@@ -1473,7 +1473,7 @@ class ProgramView(FrameView):
                 cb((pos.x() - r.x()) / r.width(), (pos.y() - r.y()) / r.height())
             return
         tool = mon.session.tool
-        if tool == "type" and r.contains(pos):
+        if tool == "type" and e.button() == Qt.MouseButton.LeftButton and r.contains(pos):
             self.typeClick.emit((pos.x() - r.x()) / r.width(), (pos.y() - r.y()) / r.height())
             return
         if e.button() == Qt.MouseButton.LeftButton and tool in ("rect", "ellipse") and r.contains(pos):
@@ -1483,6 +1483,34 @@ class ProgramView(FrameView):
             self._pen_press(pos, e.modifiers())
             return
         c = mon.session.primary()
+        if (tool == "select" and e.button() == Qt.MouseButton.LeftButton and r.contains(pos)
+                and mon.ctl and not mon.ctl.playing):
+            # A plain title has a tight rendered box. Layer stacks have a full-frame
+            # canvas and use the existing per-layer alpha hit test below.
+            s = mon.session
+            for tr in s.project.tracks_of("video"):
+                if tr.hidden or tr.locked:
+                    continue
+                for title in s.project.clips_on(tr.id):
+                    if title.kind != "text" or title.graphic_layers or not title.enabled:
+                        continue
+                    box = mon.ctl.renderer.boxes.get(title.id)
+                    if box is None or len(box) < 4:
+                        continue
+                    polygon = QPolygonF([self._to_view(q, r) for q in box])
+                    if polygon.containsPoint(pos, Qt.FillRule.OddEvenFill):
+                        if title is not c:
+                            s.select([title.id])
+                            self._drag = dict(mode="move", p0=pos, r=r, title_id=title.id,
+                                              x0=title.value("pos_x", s.playhead),
+                                              y0=title.value("pos_y", s.playhead))
+                            return
+                        break
+                else:
+                    continue
+                break
+        if c is not None and mon.session.track_locked(c.track_id):
+            return
         if c is None or self.box is None or c.kind == "audio":
             if self.zoom and e.button() == Qt.MouseButton.LeftButton:
                 self.start_pan(pos)
@@ -1673,6 +1701,8 @@ class ProgramView(FrameView):
         t = self.monitor.session.playhead
         r = d["r"]
         if d["mode"] == "move":
+            if d.get("title_id", c.id) != c.id or self.monitor.session.track_locked(c.track_id):
+                return
             nx = d["x0"] + (pos.x() - d["p0"].x()) / r.width()
             ny = d["y0"] + (pos.y() - d["p0"].y()) / r.height()
             if abs(nx - 0.5) < 0.01:
