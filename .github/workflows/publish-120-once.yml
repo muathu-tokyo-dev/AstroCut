@@ -1,0 +1,50 @@
+name: Publish verified AstroCut v1.2.0 once
+on:
+  push:
+    branches: [publish/v1.2.0-17753703382]
+permissions: {}
+jobs:
+  publish:
+    if: github.event.created && github.run_attempt == 1 && github.repository == 'muathu-tokyo-dev/AstroCut'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Check the pinned build and release only v1.2.0
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: muathu-tokyo-dev/AstroCut
+          TARGET: d617faa430cedae9f3b9fee8a2e4d2ed2cb21b55
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/commits/main --jq .sha)" = 'e6e1f7218d1595f0832f64ff2272c761b5539c52'
+          test "$(gh api repos/$GH_REPO/commits/release/1.2.0 --jq .sha)" = "$TARGET"
+          test "$(gh api repos/$GH_REPO/actions/runs/51553237526 --jq .conclusion)" = 'success'
+          test "$(gh api repos/$GH_REPO/git/matching-refs/tags/v1.2.0 --jq 'length')" = 0
+          gh api repos/$GH_REPO/actions/artifacts/17753703382/zip > package.zip
+          echo '79a9537bf0e5e3c855973f7490a2d1365634204510480cd0624ba30e7fb35581  package.zip' | sha256sum -c -
+          unzip -q package.zip -d package
+          cd package
+          exe=AstroCut-1.2.0-Windows-x64.exe
+          cd assets
+          sha256sum -c "$exe.sha256"
+          test "$(sha256sum "$exe")" = "$(tr -d '\r\n' < "$exe.sha256")"
+          cd ..
+          files=("assets/$exe" "assets/$exe.sha256" assets/FFmpeg-9.1-build.txt assets/FFmpeg-9.1-source.tar.gz assets/FFmpeg-GPLv3.txt)
+          test -s notes.md
+          for f in "${files[@]}"; do test -s "$f"; done
+          gh release create v1.2.0 --draft --target "$TARGET" --title 'AstroCut 1.2.0 for Windows x64' --notes-file notes.md "${files[@]}"
+          gh release view v1.2.0 --json isDraft,targetCommitish,assets > draft.json
+          jq -e --arg target "$TARGET" '.isDraft and .targetCommitish == $target and (.assets | length == 5)' draft.json
+          for f in "${files[@]}"; do
+            size=$(stat -c%s "$f")
+            hash=$(sha256sum "$f" | cut -d' ' -f1)
+            jq -e --arg name "$(basename "$f")" --argjson size "$size" --arg hash "sha256:$hash" '.assets[] | select(.name == $name) | .state == "uploaded" and .size == $size and (.digest == $hash or .digest == null or .digest == "")' draft.json
+            echo "$(basename "$f") $size $hash"
+          done
+          gh release edit v1.2.0 --draft=false --latest
+          gh api repos/$GH_REPO/releases/latest --jq '{url: .html_url, tag: .tag_name, draft: .draft, assets: [.assets[].name]}'
+          test "$(gh api repos/$GH_REPO/commits/v1.2.0 --jq .sha)" = "$TARGET"
