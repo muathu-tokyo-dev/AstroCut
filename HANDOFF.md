@@ -2,6 +2,10 @@
 
 This file replaces PROJECT_STATUS. Read [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and the [current matrix](docs/feature-matrix.md) before proposing changes. Check Git first. Consult the [technical map](TECHNICAL_MAP.md) by module and the [test guide](TEST_GUIDE.md) before testing. Follow the astrocut-workflow and RTK skills. Retain logs and exit codes. Commit each approved completed part with accurate attribution, push, and report.
 
+## Windows 1.2.0 · d617faa
+
+[Windows x64 release](https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.2.0) includes title positioning, Ctrl selection, batch effect edits and large-timeline optimizations. [Build 51553237526](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/51553237526) passed o3, r4, p150, p93, p100 and frame_seek with REG_SAME. The unsigned package and the five uploaded assets were checked during [publication](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/51554307690). The full regression suite and end-to-end performance on user media remain unverified for this version.
+
 ## Windows 1.1.2 · 64b550c
 
 Timeline ruler clicks and drags now use the displayed frame after snapping. The regression suite passed 182/182. A 60-second H.264/AAC export from the bundled EXE contained 3,600 frames. All 36 synthetic cues aligned on both channels at 1 ms resolution. The Windows package has included FFmpeg and FFprobe since 1.1.1. See [build instructions](docs/development.md).

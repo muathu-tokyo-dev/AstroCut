@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.2/AstroCut-1.1.2-Windows-x64.exe">Download for Windows x64 · 320 MB</a></strong>
-  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.1.2">What's new in 1.1.2</a>
+  <strong><a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.2.0/AstroCut-1.2.0-Windows-x64.exe">Download for Windows x64 · 323 MB</a></strong>
+  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.2.0">What's new in 1.2.0</a>
   · <a href="docs/README.md">Documentation</a>
 </p>
 
