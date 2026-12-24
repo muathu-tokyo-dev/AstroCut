@@ -1958,9 +1958,8 @@ class TimelineCanvas(QWidget):
         keep = alt and not shift and c.id in self.s.selected
         if (c.id not in self.s.selected or shift or alt) and not keep:
             self.s.select([c.id], add=shift, linked=self.s.linked_selection and not alt, grouped=not alt)
-        snap_all = {x.id: clone(x) for x in self.pr.clips}
         group = [clip for clip in self.s.selected_clips() if not self.s.track_locked(clip.track_id)]
-        d = {"x0": pos.x(), "y0": pos.y(), "clip": c.id, "orig": snap_all, "moved": False,
+        d = {"x0": pos.x(), "y0": pos.y(), "clip": c.id, "moved": False,
              "ids": [x.id for x in group], "edge": edge}
         if tool in SELECT_LIKE:
             d["mode"] = "trim" if edge else "move"
@@ -1983,6 +1982,9 @@ class TimelineCanvas(QWidget):
                 d["mode"] = "trim"
             else:
                 d["pair"] = (other.id, c.id) if edge == "l" else (c.id, other.id)
+        # Move changes only start and track. Trim and ripple can edit neighbours.
+        d["orig"] = ({x.id: copy.copy(x) for x in group} if d["mode"] == "move"
+                     else {x.id: clone(x) for x in self.pr.clips})
         d["was_selected"] = was_selected and not shift
         d["alt_click"] = keep
         d["toggle_from"] = before
@@ -2013,7 +2015,7 @@ class TimelineCanvas(QWidget):
             return
         grab = c if c is not None and c.id in ids else self.pr.clip(min(ids, key=lambda i: self.pr.clip(i).start))
         self._drag = {"mode": "move", "x0": pos.x(), "y0": pos.y(), "clip": grab.id, "moved": False,
-                      "orig": {x.id: clone(x) for x in self.pr.clips}, "ids": ids, "edge": None,
+                      "orig": {x.id: copy.copy(x) for x in self.pr.clips_by_ids(ids)}, "ids": ids, "edge": None,
                       "was_selected": False, "same_track": True}
 
     def event(self, e):
@@ -2243,17 +2245,20 @@ class TimelineCanvas(QWidget):
         """Khôi phục trạng thái gốc trước khi áp dụng độ lệch mới (tránh sai số cộng dồn)."""
         for c in self.pr.clips:
             o = d["orig"].get(c.id)
-            if o is not None and c.__dict__ != o.__dict__:     # only the clips the last move changed
+            if o is not None and d.get("mode") == "move":
+                c.start, c.track_id = o.start, o.track_id
+            elif o is not None and c.__dict__ != o.__dict__:     # only the clips the last move changed
                 c.__dict__.update(clone(o).__dict__)
 
     def _do_move(self, d, dt, pos):
         pr = self.pr
         grabbed = pr.clip(d["clip"])
-        group = [pr.clip(i) for i in d["ids"] if pr.clip(i)]
+        group = pr.clips_by_ids(d["ids"])
+        ids = set(d["ids"])
         o = d["orig"][grabbed.id]
         new_start = max(0.0, o.start + dt)
-        ss = self._snap(new_start, d["ids"])
-        se = self._snap(new_start + o.duration, d["ids"])
+        ss = self._snap(new_start, ids)
+        se = self._snap(new_start + o.duration, ids)
         if ss != new_start:
             new_start = ss
         elif se != new_start + o.duration:
@@ -2284,9 +2289,8 @@ class TimelineCanvas(QWidget):
                         c.track_id = kind_tracks[ni].id
                     else:
                         d["invalid"] = True
-        ids = set(d["ids"])
-        # dropped over other clips: they are overwritten on release (like Premiere), not refused
-        d["overwrite"] = any(not pr.is_free(c.track_id, c.start, c.duration, ids) for c in group)
+        # Dropped over other clips: overwrite on release.
+        d["overwrite"] = pr.move_overlaps(group, ids)
 
     def _trim_one(self, c: Clip, o: Clip, edge, dt, ignore):
         pr = self.pr

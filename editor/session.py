@@ -795,27 +795,35 @@ class Session(QObject):
         return self.project.clip(self.selected[-1]) if self.selected else None
 
     def selected_clips(self) -> list[Clip]:
-        return [c for c in (self.project.clip(i) for i in self.selected) if c]
+        return self.project.clips_by_ids(self.selected)
 
     def selection_ids(self, ids, linked=None, grouped=True):
         linked = self.linked_selection if linked is None else linked
         ids = [i for i in ids if i]
-        if grouped:     # a grouped clip brings the whole group (Alt+click picks one clip)
-            gids = {c.group_id for c in (self.project.clip(i) for i in ids) if c and c.group_id}
+        clips = self.project.clips_by_ids(ids) if grouped or linked else []
+        if grouped:
+            gids = {c.group_id for c in clips if c.group_id}
             if gids:
-                ids = [c.id for c in self.project.clips if c.group_id in gids and c.id not in ids] + ids
+                chosen = set(ids)
+                extra = [c for c in self.project.clips if c.group_id in gids and c.id not in chosen]
+                ids = [c.id for c in extra] + ids
+                clips = extra + clips
         if linked:
-            more = []
-            for i in ids:
-                c = self.project.clip(i)
-                if c:
-                    more += [x.id for x in self.project.linked(c) if x.id != i]
+            links = {c.link_id: [] for c in clips if c.link_id}
+            if links:
+                for c in self.project.clips:
+                    if c.link_id in links:
+                        links[c.link_id].append(c.id)
+            more = [i for c in clips for i in links.get(c.link_id, ()) if i != c.id]
             ids = more + ids    # clip được bấm là "chính" (cuối danh sách)
         return list(dict.fromkeys(ids))
 
     def select(self, ids, add=False, linked=None, grouped=True):
         ids = self.selection_ids(ids, linked, grouped)
-        new = (self.selected + [i for i in ids if i not in self.selected]) if add else ids
+        new = ids
+        if add:
+            selected = set(self.selected)
+            new = self.selected + [i for i in ids if i not in selected]
         if new != self.selected:
             self.selected = new
             self.selectionChanged.emit()
