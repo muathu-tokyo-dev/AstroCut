@@ -75,6 +75,42 @@ cm.keyframes = {"opacity": [[0.0, 0.0], [2.0, 1.0]]}
 _, arr = w.renderer.render(pr(), 1.0, 320, 180)
 check(80 < arr[90, 160][2] < 180, f"opacity keyframes too ({arr[90, 160][:3]})")
 
+# Ctrl-click and marquee selections share the same Effect Controls targets.
+from editor.effects import new_effect
+from editor.model import new_id
+fresh()
+s.place_media(src, 0.0)
+s.structure()
+s.razor(4.0)
+cv.zoom_fit()
+pump()
+pair = sorted((c for c in pr().clips if c.kind == "video"), key=lambda c: c.start)
+for clip in pair:
+    clip.effects = [new_effect("gaussian_blur", new_id()) for _ in range(2)]
+    clip.keyframes["fx:" + clip.effects[1]["id"] + ":blurriness"] = [[0., 25., "linear"]]
+s.commit()
+s.select([pair[0].id])
+for count in (2, 1, 2):
+    QTest.mouseClick(cv, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier,
+                     rect(pair[1]).center().toPoint())
+    pump()
+    check([c.id for c in s.selected_clips() if c.kind == "video"] == [c.id for c in pair[:count]],
+          f"Ctrl-click retains {count} video(s)")
+ec = w.effect_controls
+ec.rows["scale"][0].setValue(125)
+s.commit()
+check(all(c.scale == 1.25 for c in pair), "Scale applies to both selected videos")
+first_ids = [c.effects[0]["id"] for c in pair]
+ec.fx_remove(pair[1].effects[1]["id"])
+check([e["id"] for c in pair for e in c.effects] == first_ids and
+      all(not any(k.startswith("fx:") for k in c.keyframes) for c in pair),
+      "remove only the matching second Blur and its keys on both videos")
+s.undo()
+check(all(len(pr().clip(c.id).effects) == 2 and pr().clip(c.id).scale == 1.25 for c in pair),
+      "one Undo restores both effects without reverting Scale")
+s.redo()
+check(all(len(pr().clip(c.id).effects) == 1 for c in pair), "one Redo removes both effects")
+
 # ---------------------------------------------------------------- a moved clip overwrites
 fresh()
 s.place_media(src, 0.0)

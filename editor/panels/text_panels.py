@@ -228,6 +228,17 @@ class EssentialGraphics(QScrollArea):
         self.layers = LayersBox(session)
         self.rebuild()
 
+    def center_text(self, axis):
+        changed = False
+        for clip in self.targets("text"):
+            if self.s.track_locked(clip.track_id) or any(
+                    layer.get("locked") for layer in clip.graphic_layers):
+                continue
+            clip.set_value(axis, self.s.playhead, 0.5)
+            changed = True
+        if changed:
+            self.s.commit(label="Center Text")
+
     def targets(self, kind=None):
         return [c for c in self.s.selected_clips() if c.kind in ((kind,) if kind else ("text", "shape"))]
 
@@ -263,6 +274,13 @@ class EssentialGraphics(QScrollArea):
             return
         f = QFormLayout()
         f.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        if c.kind == "text":
+            align = QHBoxLayout()
+            for title, axis in (("Center Horizontally", "pos_x"), ("Center Vertically", "pos_y")):
+                button = QPushButton(title)
+                button.clicked.connect(lambda _, a=axis: self.center_text(a))
+                align.addWidget(button)
+            v.addLayout(align)
         from .graphic_layers import LayerStack
         self.stack = LayerStack(self.s, c)
         self.stack.scopeChanged.connect(self.layers.setHidden)
