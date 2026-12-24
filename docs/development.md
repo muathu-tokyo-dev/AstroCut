@@ -1,0 +1,52 @@
+# Running and building AstroCut
+
+For the ready-to-run Windows app, see the [quick start](../README.md). The steps below are for contributors.
+
+## Run from source
+
+Install [64-bit Python 3.11 or later](https://www.python.org/downloads/windows/) and [FFmpeg 5 or later](https://ffmpeg.org/download.html). Put both `ffmpeg.exe` and `ffprobe.exe` on `PATH` or in the checkout's `ffmpeg\bin` folder.
+
+```powershell
+git clone https://github.com/muathu-tokyo-dev/AstroCut.git
+Set-Location AstroCut
+.\setup.bat
+.\run.bat
+```
+
+Setup creates `.venv` and installs the [dependencies](../requirements.txt). Use `run.bat` for subsequent launches.
+
+## Build the Windows executable
+
+Run setup first. The [build script](../scripts/build-release.ps1) expects the **Gyan 9.1 full static x64 build** from [Gyan's FFmpeg builds](https://www.gyan.dev/ffmpeg/builds/). It verifies the SHA-256 hashes of both tools. Other versions may work for editing but will fail that check.
+
+If `ffmpeg.exe` is on `PATH`, run this command from the repository root.
+
+```powershell
+.\scripts\build-release.ps1
+```
+
+For an extracted distribution, pass the directory containing `bin\ffmpeg.exe`, `bin\ffprobe.exe`, `LICENSE`, and `README.txt`.
+
+```powershell
+.\scripts\build-release.ps1 -FFmpegRoot "C:\Tools\ffmpeg-9.1-full_build"
+```
+
+The script installs PyInstaller in a temporary directory, produces a single EXE and a checksum file, then prints the output path.
+
+## Verify a download
+
+Download the EXE and its `.sha256` file from the same [release](https://github.com/muathu-tokyo-dev/AstroCut/releases). In PowerShell, run the following in the download folder. A matching checksum returns `True`.
+
+```powershell
+$file = "AstroCut-1.1.2-Windows-x64.exe"
+$expected = ((Get-Content "$file.sha256" -Raw) -split '\s+')[0]
+(Get-FileHash $file -Algorithm SHA256).Hash -eq $expected
+```
+
+The Windows package runs FFmpeg and FFprobe as separate programs. Release 1.1.2 includes the [GPLv3 license](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.2/FFmpeg-GPLv3.txt), [build configuration](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.2/FFmpeg-9.1-build.txt), and [FFmpeg source archive](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.2/FFmpeg-9.1-source.tar.gz).
+
+## Testing and contributions
+
+Read the [test guide](../TEST_GUIDE.md) before running tests. Include the Windows and AstroCut versions, codec, frame rate, reproduction steps, and expected behavior in bug reports. For playback or export issues, include the preview resolution and the timecode of the problem.
+
+Write GitHub documentation and release notes in English. Keep command names, API identifiers, and measurements intact.

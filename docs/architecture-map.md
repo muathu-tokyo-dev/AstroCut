@@ -1,89 +1,89 @@
-# AstroCut — Architecture Map
+# AstroCut — Architecture map
 
-Mốc: commit `641ce3e`, working tree sạch (18/12/2026). Bổ sung cho [TECHNICAL_MAP.md](../TECHNICAL_MAP.md) (chi tiết symbol); tài liệu này nói về quyền sở hữu dữ liệu, thời gian, trạng thái và luồng.
+Historical snapshot at `641ce3e`, clean checkout, 18 December 2026. This map covers data ownership, time, state, and control flow. See the [technical map](../TECHNICAL_MAP.md) for individual symbols and the [handoff](../HANDOFF.md) for subsequent changes.
 
-## 1. Tầng và công nghệ
+## 1. Layers and technology
 
-Python 3.14, PyQt6 (UI, QPainter), OpenCV + numpy (giải mã xem trước, xử lý hiệu ứng), FFmpeg (probe, trộn tiếng, giải mã khi xuất, encode). Không có backend/web.
+Python 3.14, PyQt6 for the UI and QPainter, OpenCV and NumPy for preview decoding and effects, and FFmpeg for probing, mixing, export decoding, and encoding. The app runs locally without a web backend.
 
 ```
 main.py → app.AppController ─┬─ home.HomeScreen
                              └─ mainwindow.MainWindow
-                                   ├─ session.Session (thao tác + History + signal)
-                                   │     └─ model.Project / Clip / Track / MediaInfo (dữ liệu thuần, JSON)
+                                   ├─ session.Session (operations, History, signals)
+                                   │     └─ model.Project / Clip / Track / MediaInfo (plain data, JSON)
                                    ├─ timeline.TimelinePanel/TimelineCanvas, transition_editor
                                    ├─ panels/* (Project, Source/Program, Effect Controls, Effects, Lumetri, Mixer…)
-                                   ├─ render.Renderer (khung hình: preview = export)
-                                   ├─ livemix.LiveMix (tiếng khi phát) ← ffmpeg_utils.build_audio_mix_command
+                                   ├─ render.Renderer (preview and export frames)
+                                   ├─ livemix.LiveMix (playback audio) ← ffmpeg_utils.build_audio_mix_command
                                    └─ panels/export (ExportQueue → ffmpeg_utils.encode_command + Renderer)
 ```
 
-## 2. Quyền sở hữu dữ liệu (một nguồn sự thật)
+## 2. Data ownership
 
-| Đối tượng | Chủ sở hữu | Lưu | Ghi chú |
-|---|---|---|---|
-| Project | `model.Project` | `.hcproj` v3 JSON (`to_dict`/`from_dict`) | Sequence đang mở được "unpack" vào trường của Project; sequence khác ở `packed[id]`; `seqs` = metadata (id, name, bin). |
-| Media asset | `Project.media[path] → MediaInfo` | có | Khóa = đường dẫn chuẩn hóa (`Session.canon`). Proxy/poster/label/metadata trong MediaInfo. |
-| Bin | `Project.bins` (đường dẫn `A/B`) + trường `bin` của item | có | Giai đoạn 5. |
-| Subclip / synthetic | `Project.subclips`, `Project.synthetics` | có | Khóa `sub:<id>`, `syn:<id>`. |
-| Sequence settings | trường Project (width, height, fps, `settings`) | có | `rate` chính xác ở `settings["rate"]`. |
-| Track | `Track` (+ `effects`, `automation`) | có | — |
-| Clip instance | `Clip` | có | Mọi thuộc tính (Motion, Lumetri, audio, effect stack, keyframe, transition) nằm trên clip. |
-| Effect | `Clip.effects[i]` dict | có | Định nghĩa ở `effects.EFFECT_DEFS` (không lưu trong project — chỉ `type`). |
-| Keyframe | `Clip.keyframes[attr] = [[t, v, interp, infl]]` | có | `t` theo giây **tính từ đầu clip** (thời gian sequence tương đối, không phải thời gian nguồn). |
-| Transition | `trans_in/trans_out` của clip (hình), `audio_fade_in/out` (tiếng) | có | Không có đối tượng/ID riêng (xem §6). |
-| Marker | `Project.markers` (sequence) | có | — |
-| Caption | track caption + clip `kind="caption"` | có | SRT import/export. |
-| Audio routing | Track volume/pan/mute/solo/automation, `master_volume`, `mix_keys` | có | Không send/submix. |
-| Export job | `ExportQueue` (bộ nhớ) | không | Mất khi đóng app. |
-| Workspace layout | QSettings `layouts/<ws>` | QSettings | Không nằm trong project. |
-| Presets | QSettings `fx_presets`; Lumetri `PRESETS` (mã) | QSettings | Không đi theo project. |
+The project file is v3 JSON, serialized by `model.Project.to_dict` and `from_dict`.
 
-Trạng thái UI phụ (selection `Session.selected`, playhead, `cur_bin`, `_expanded`, mức zoom) **không** vào History.
+| Project data | Owner | Representation |
+|---|---|---|
+| Sequences | `model.Project` | Active fields are unpacked. Other sequences live in `packed[id]`. `seqs` holds ID, name, and bin. |
+| Media | `Project.media[path] → MediaInfo` | `Session.canon` normalizes the key. MediaInfo stores proxy, poster, label, and metadata. |
+| Bins | `Project.bins` | Paths such as `A/B` and each item's `bin` field (stage 5) |
+| Subclips and synthetic items | `Project.subclips`, `Project.synthetics` | `sub:<id>`, `syn:<id>` |
+| Sequence settings | Project width, height, fps, `settings` | Exact rate in `settings["rate"]` |
+| Tracks | `Track` | Includes `effects` and `automation` |
+| Clips | `Clip` | Motion, Lumetri, audio, effects, keyframes, and transitions |
+| Effects | `Clip.effects[i]` dictionary | Stores the type reference. Definitions live in `effects.EFFECT_DEFS`. |
+| Keyframes | `Clip.keyframes[attr] = [[t, v, interp, infl]]` | Seconds from clip start in sequence time |
+| Transitions | Clip `trans_in/trans_out`, `audio_fade_in/out` | No separate object or ID at this checkpoint |
+| Markers | `Project.markers` | Sequence markers |
+| Captions | Caption track and `kind="caption"` clips | SRT import/export |
+| Audio routing | Track volume, pan, mute, solo, automation, `master_volume`, `mix_keys` | No sends or submixes at this checkpoint |
 
-## 3. Thời gian
+At this revision, `ExportQueue` held jobs in memory until exit. QSettings stored workspace layouts in `layouts/<ws>` and presets in `fx_presets`. Lumetri `PRESETS` lived in code. History excludes `Session.selected`, playhead, `cur_bin`, `_expanded`, and zoom.
 
-- **Đơn vị: `float` giây** cho mọi thời gian trong model (clip.start, duration, in_point, keyframe t, transition dur). Không có biểu diễn frame nguyên. Snap/khung: `round(t * fps) / fps` tại chỗ (timeline, transition_editor), `round(…, 4)` khi lưu keyframe.
-- **Source vs sequence:** `Clip.start` (sequence), `Clip.duration` (sequence), `Clip.in_point` (nguồn), `speed`, `reverse`, `hold`, `remap`. **`Clip.src_time(t)` là nơi duy nhất** đổi thời gian sequence → nguồn; render, stabilizer, nest dùng chung.
-- **fps:** sequence dùng `fps` nguyên; `rate` thực (29.97) chỉ cho export. Drop-frame chưa có.
-- **Âm thanh:** sample rate cố định `fu.SR`; `build_audio_mix_command` cắt/đệm đúng số mẫu (`_lanes`, test r2) — chính xác mẫu ở tầng trộn dù model lưu giây.
-- **Rủi ro:** tích lũy làm tròn float khi trim/kéo nhiều lần. Đề xuất (không đổi định dạng): hàm tiện ích `frames(t)`/`at_frame(n)` dùng thống nhất khi ghi giá trị mới; test thuộc tính "mọi mép clip nằm trên lưới khung" (đợt G).
+## 3. Time
 
-## 4. State, signal, history
+- The model stores floating-point seconds for clip start, duration, source In, keyframes, and transitions. Timeline and transition_editor snapped locally with `round(t * fps) / fps`. Keyframes used `round(…, 4)`.
+- `Clip.start` and `Clip.duration` use sequence time. `Clip.in_point` uses source time. Rendering, stabilization, and nests share `Clip.src_time(t)` for speed, reverse, hold, and remap.
+- The original sequence used integer `fps` with fractional `rate` such as 29.97 for export only. Drop-frame was pending.
+- Audio uses fixed `fu.SR`. `build_audio_mix_command` trims and pads exact sample counts in `_lanes` (r2).
+- Repeated trims and drags can accumulate rounding errors. Phase G proposed shared `frames(t)` and `at_frame(n)` helpers for new values and a property test for frame-aligned edges without changing the file format.
 
-- `Session` giữ `project`, `selected`, `playhead`, `tool`…; phát `changed`, `structureChanged`, `selectionChanged`, `playheadChanged`, `projectReset`, `itemsChanged`, `sequencesChanged`, `mediaAdded`, `offlineChanged`, `batchDone`.
-- **History** (`model.History`): mỗi `commit()` lưu **toàn bộ project** JSON nén zlib; nhãn từ `describe_change`. `live()` gom thay đổi liên tục rồi commit sau 500 ms; `undo()` commit phần đang chờ trước. `restore()` + `restoring` cho undo nhẹ; `batch()` hoãn rebuild.
-- Hệ quả: mọi thao tác nhất quán (không cần command riêng), chi phí bộ nhớ tỉ lệ cỡ dự án (~0,15 MB/bước với 600 clip). Quy ước: **một thao tác người dùng = một `commit()`**; kéo = `live()` trong lúc kéo + `commit()` khi thả; Esc = khôi phục snapshot (timeline, transition) — cần làm tương tự cho đồ thị (B2).
+## 4. State, signals, and history
 
-## 5. Preview / export
+`Session` owns project, selection, playhead, and tool. It emits `changed`, `structureChanged`, `selectionChanged`, `playheadChanged`, `projectReset`, `itemsChanged`, `sequencesChanged`, `mediaAdded`, `offlineChanged`, and `batchDone`.
 
-- **Hình:** `Renderer.render(project, t, w, h)` dựng cả preview và export (t6 so khung). Chuỗi mỗi clip: giải mã (`CvReader`/`PipeReader`/`StreamReader`/`ReverseReader`) → Lumetri → effect stack (`effects.apply_stack`) → mask → Motion/Opacity/Blend → transition mods (`render.transition_mods`). Keyframe đánh giá bằng `Clip.value` → `keys_value` (cùng hàm cho preview và export).
-- **Tiếng:** `ffmpeg_utils.build_audio_mix_command` (clip: ES filters → volume/keyframe → pan → `afade`; track bus: rack → fader → pan → automation; master: Mix + `mix_keys`). Phát: `livemix` dựng stem pre-fader từ cùng lệnh, áp fader/pan/automation trực tiếp. Xuất: cùng lệnh + `loudnorm` tùy chọn.
-- Nguyên tắc giữ: **mọi effect/transition mới phải đi qua đúng hai điểm này** (Renderer cho hình, `build_audio_mix_command` cho tiếng) — không xử lý riêng ở UI.
+Each `commit()` saves the whole project as zlib-compressed JSON in `model.History` with a `describe_change` label. `live()` coalesces changes for 500 ms. `undo()` commits pending edits first. `restore()` and `restoring` lighten undo. `batch()` defers rebuilds.
 
-## 6. Transition (hiện trạng → hướng)
+This avoids per-operation commands. Memory scales with project size, about 0.15 MB per step for 600 clips. Use one commit per action, live updates during drag, commit on release, and snapshot restore on Esc for Timeline and transitions. B2 proposed the same for graphs.
 
-- Hình: `trans_in` của clip **sau** điểm cắt `{type, dur, before}` (`before` = tỉ lệ nằm trước cắt: 0 Start, 0.5 Center, 1 End). `trans_out` dùng cho fade một phía ở cuối. `transition_lead`, `visible_span`.
-- Tiếng: `audio_fade_in/out` (giây) từng clip, `afade` tuyến tính. Không có crossfade hai nguồn.
-- Hướng (đợt E): lớp adapter `Transition` suy ra từ dữ liệu trên (id = `track:cut-time` hoặc id clip sau), có `type, left_id, right_id, track_id, start/end frame, duration, alignment, params, enabled, version`; ghi ngược vào trường cũ. Tiếng: thêm `audio_trans` trên clip sau tại điểm cắt `{type: constant_gain|constant_power|exponential, dur, before}` và render bằng `acrossfade` hoặc hai `afade` đối xứng với `curve` tương ứng; giữ `audio_fade_in/out` cho fade một phía (dự án cũ render như cũ).
+## 5. Preview and export
+
+- **Video** uses `Renderer.render(project, t, w, h)` (t6). Decode via CvReader, PipeReader, StreamReader, or ReverseReader, then apply Lumetri, `effects.apply_stack`, mask, Motion/Opacity/Blend, and `render.transition_mods`. Both paths evaluate `Clip.value` through `keys_value`.
+- **Audio** uses `ffmpeg_utils.build_audio_mix_command`. Clips run Essential Sound filters, volume and keys, pan, then `afade`. Track buses apply rack, fader, pan, and automation. Master applies Mix and `mix_keys`. Playback uses `livemix` pre-fader stems and applies live controls. Export optionally adds `loudnorm`.
+- Route new effects and transitions through these shared processors. Keep processing out of UI code.
+
+## 6. Transition design at this checkpoint
+
+The incoming clip owns `trans_in` with `{type, dur, before}`. The fraction before the cut is 0 for Start, 0.5 for Center, and 1 for End. `trans_out` handles one-sided end fades. See `transition_lead` and `visible_span`. Audio originally used per-clip `audio_fade_in/out` in seconds with linear `afade` and no two-source crossfade.
+
+Phase E proposed a `Transition` adapter keyed by `track:cut-time` or incoming clip ID, with type, left_id, right_id, track_id, start/end frame, duration, alignment, params, enabled, and version. Write back to the original fields. Store `audio_trans` on the incoming clip with constant_gain, constant_power, or exponential plus dur and before. Use `acrossfade` or paired `afade` curves. Preserve one-sided legacy fades.
 
 ## 7. Migration
 
-- `Project.from_dict`: v1/v2 → v3, `_migrate_nests`, `normalize_bins`, giá trị mặc định cho trường mới (`build(MediaInfo, …)` bỏ qua khóa lạ). Key không có interp = bezier phẳng cũ (`seg_ease`).
-- Quy ước cho trường mới: **mặc định = hành vi cũ**, không đổi số `version` trừ khi cấu trúc đổi; thêm test "dự án cũ cho kết quả render như cũ".
+`Project.from_dict` upgrades v1/v2 to v3 using `_migrate_nests`, `normalize_bins`, and defaults. `build(MediaInfo, …)` ignores unknown keys. Missing interpolation keeps the old flat Bezier via `seg_ease`. Default new fields to legacy behavior, change `version` only for structural changes, and test old renders.
 
-## 8. Hiệu năng (đã đo, xem HANDOFF/commit)
+## 8. Performance
 
-- Render: song song giải mã layer (≤ 4), bỏ layer bị che (`_covers`), blit OpenCV cho layer phủ kín; seek proxy; `CvReader` cache lùi khung.
-- Timeline: vẽ lại vùng hẹp (playhead, selection), `render_segments` O(n log n), snapshot `clone` khi kéo.
-- Effect Controls: một trang, `rebuild` dời widget; `refresh()` chỉ cập nhật giá trị khi playhead đổi.
-- Điểm cần theo dõi: `History.push` serialize cả project mỗi commit (lớn khi dự án lớn); Effect Controls `rebuild` sau mỗi commit có thể nặng với nhiều effect (đo ở đợt G).
+- Decode up to four layers concurrently, skip occluded layers with `_covers`, blit full coverage with OpenCV, use seek proxies and the CvReader reverse cache.
+- Timeline repaints narrow playhead and selection regions. `render_segments` costs O(n log n). Drags use a `clone` snapshot.
+- Effect Controls uses one page. `rebuild` moves widgets and `refresh()` updates values on playhead changes.
+- Phase G measurement targets included whole-project serialization in `History.push` and repeated Effect Controls rebuilds on large stacks.
 
-## 9. Quan hệ module (ai gọi ai)
+## 9. Module dependencies
 
-| Module | Phụ thuộc | Được dùng bởi |
+| Module | Dependencies | Consumers |
 |---|---|---|
-| `model.py` | numpy-free, không Qt | mọi nơi |
+| `model.py` | No NumPy or Qt | All layers |
 | `session.py` | model, ffmpeg_utils, sound | UI |
 | `render.py` | model, effects, color, graphics, playback, stabilize | MainWindow (preview), export |
 | `effects.py` | cv2, numpy | render, effect_controls, color_fx, fx_presets |

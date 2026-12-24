@@ -1,209 +1,209 @@
 # AstroCut — System Audit
 
-Mốc kiểm kê: commit `641ce3e` (main = origin/main), working tree sạch, 18/12/2026. Phương pháp: đọc mã (đường dẫn + symbol), đối chiếu danh mục test `TEST_GUIDE.md` (71 script, đạt ở `641ce3e` trong phiên giai đoạn 5), probe riêng khi cần. Không coi nút/menu là bằng chứng chức năng.
+Audit at `641ce3e` on 18 December 2026, clean main matching origin/main. The review traced code by file and symbol, checked the 71 scripts that passed in stage 5 against TEST_GUIDE.md, and ran focused probes. A visible button alone did not establish behavior. Later updates below may supersede the original rows.
 
-**Ký hiệu** — ✅ đã xác minh (test/probe) · 🟢 có mã, đọc được đường xử lý, chưa có test riêng · 🟡 một phần · 🎭 chỉ có UI / tên sai · ❌ hỏng · ⬜ thiếu · ❓ chưa rõ.
+✅ verified by test or probe · 🟢 implemented without a dedicated test · 🟡 partial · 🎭 UI only or mislabeled · ❌ broken · ⬜ missing · ❓ unknown
 
-Chi tiết hiệu ứng/transition/preset: [effects-system-audit.md](effects-system-audit.md). Kiến trúc: [architecture-map.md](architecture-map.md).
+See the [effects audit](effects-system-audit.md) and [architecture map](architecture-map.md).
 
 ## A. Project management
 
-| Tính năng | TT | Bằng chứng (file / symbol / test) | Vấn đề / thiếu |
+| Feature | Status | Evidence (file, symbol, test) | Gaps |
 |---|---|---|---|
-| Khởi động, Home | ✅ | `app.py` `AppController`, `home.py`; home_test | — |
+| Startup and Home | ✅ | `app.py` `AppController`, `home.py`; home_test | — |
 | New / Open / Recent | ✅ | `MainWindow.new_project` (Ctrl+Alt+N), `open_project`, `recent.py`; home_test | — |
-| Project templates | ⬜ | — | Không có mẫu dự án |
-| Tên + nơi lưu | ✅ | `save_project` (hỏi khi chưa có path, đuôi `.hcproj`) | Không hỏi nơi lưu khi tạo mới (Premiere hỏi ngay) |
-| Project settings | 🟡 | Sequence Settings (t4); không có Project Settings riêng (scratch disk, renderer) | — |
-| Save / Save As | ✅ | `save_project`, `Project.save`; nhiều test lưu/mở (ui5, q1, o1…) | — |
+| Project templates | ⬜ | — | No project templates |
+| Name and location | ✅ | `save_project` asks for a missing path and uses `.hcproj` | Location requested on first save rather than at creation |
+| Project settings | 🟡 | Sequence Settings (t4). No separate Project Settings for scratch disks or renderer | — |
+| Save / Save As | ✅ | `save_project`, `Project.save`, round-trips in ui5, q1, o1 | — |
 | Auto Save + recovery | ✅ | `MainWindow._autosave`, `recent.autosave_path`; home_test | — |
-| Migration v1/v2 → v3 | ✅ | `Project.from_dict`, `_migrate_v1`, `_migrate_nests`, `normalize_bins`; ui5 (bin cũ) | Không có trường `version` cho từng đối tượng (effect/transition) |
-| Dependencies (media ngoài) | 🟡 | Media Offline + Link Media (o1) | Không liệt kê font/LUT/IR phụ thuộc |
-| Đóng / mở lại | ✅ | `_confirm_discard`, `back_to_start` | — |
+| Migration v1/v2 → v3 | ✅ | `Project.from_dict`, `_migrate_v1`, `_migrate_nests`, `normalize_bins`, ui5 (legacy bins) | No per-effect or transition `version` |
+| External media dependencies | 🟡 | Media Offline + Link Media (o1) | Missing font, LUT, and IR inventory |
+| Close and reopen | ✅ | `_confirm_discard`, `back_to_start` | — |
 
 ## B. Workspace & panels
 
-| Tính năng | TT | Bằng chứng | Vấn đề / thiếu |
+| Feature | Status | Evidence | Gaps |
 |---|---|---|---|
-| Dock, resize, đóng/mở, phóng to | ✅ | `mainwindow._dock`, `panel_chrome.py`, `toggle_maximize`; n5, u1 | Chưa thử nhiều màn hình thật |
-| Workspace preset, lưu/khôi phục, reset | ✅ | `set_workspace`, `save_layout`; n5, t1 | Workspace đặt tên riêng ✅ p30 |
-| Panel menu, tab tràn | ✅ | `fill_panel_menu`, n5 | — |
-| Tìm trong panel | 🟡 | Project (ô tìm + lọc), Effects (tìm tên) | Effect Controls / Shortcuts có; History không |
-| Phím tắt sửa được | ✅ | `shortcuts.py` `Registry`; n6 | — |
-| Properties | 🟡 | `PropertiesDialog` (hộp thoại, t3) | Không phải panel |
+| Dock, resize, close, reopen, maximize | ✅ | `mainwindow._dock`, `panel_chrome.py`, `toggle_maximize`; n5, u1 | Physical multiple monitors untested |
+| Workspace presets, save, restore, reset | ✅ | `set_workspace`, `save_layout`; n5, t1 | Custom names ✅ p30 |
+| Panel menu and tab overflow | ✅ | `fill_panel_menu`, n5 | — |
+| Panel search | 🟡 | Project search and filter, Effects name search | Available in Effect Controls and Shortcuts, absent in History |
+| Editable shortcuts | ✅ | `shortcuts.py` `Registry`; n6 | — |
+| Properties | 🟡 | `PropertiesDialog` (t3) | Dialog only |
 | Audio Controls / Color / Graphics / History / Export | ✅ | AudioMixer (l4), Lumetri (p4), Graphics (m5), History (l1), Export Queue (t6) | — |
 
 ## C. Media import & asset management
 
-| Tính năng | TT | Bằng chứng | Vấn đề / thiếu |
+| Feature | Status | Evidence | Gaps |
 |---|---|---|---|
-| Import file / thư mục / kéo thả Explorer | ✅ | `Session.import_files` (song song), `dropped_files`; ui2, r3, ui5 | — |
-| Video / audio / ảnh | ✅ | `media_kind_from_ext`, `fu.probe` | Ảnh động (GIF làm clip), PSD/AI, project file khác ⬜ |
-| Metadata (cột, Properties) | ✅ | `COLUMNS`, `META_COLS`, t3, l5 | — |
+| Import files, folders, Explorer drops | ✅ | Parallel `Session.import_files`, `dropped_files`, ui2, r3, ui5 | — |
+| Video, audio, images | ✅ | `media_kind_from_ext`, `fu.probe` | Animated images as clips, PSD/AI, and other projects ⬜ |
+| Metadata columns and Properties | ✅ | `COLUMNS`, `META_COLS`, t3, l5 | — |
 | Thumbnail, hover scrub, poster | ✅ | `Assets`, `_scrub`, k4, l5, ui5 | — |
 | Waveform | ✅ | `fu.waveform`; ui3, r5 | — |
 | Interpret Footage (fps/alpha) | ⬜ | — | — |
 | Relink / offline | ✅ | `relink`, `LinkMediaDialog`; o1 | — |
-| Trùng file | 🟡 | `import_files` bỏ qua đường dẫn đã có (`canon`) | Không phát hiện trùng nội dung khác đường dẫn |
-| Đổi tên, nhãn màu item | 🟡 | Đổi tên ✅ ui5; nhãn = màu theo loại cố định | Label tùy chọn cho item ⬜ |
-| Bins lồng nhau, List/Icon/Freeform, tìm/lọc | ✅ | ui5, l5, k13 | Tab bin, Find, Search Bin, Label, Automate và Remove Unused ✅ (p26) |
-| Metadata View riêng | 🟡 | List View có cột metadata | — |
-| Proxy | 🟡 | `Assets.make_proxy`, `MediaInfo.proxy`; seek proxy tự động t7 | Toggle proxy/full khi xuất ❓, quản lý proxy ✅ p32 |
-| Media cache | 🟡 | thumbnail/IR/seek cache (`tempfiles`, `seekproxy.prune`) | Dọn preview sequence qua Media Cache and Proxies (p32) |
-| Remove unused | ⬜ | (Clear chặn media đang dùng) | Lệnh Remove Unused ⬜ |
-| Collect / consolidate | ✅ | p20, p32 | → module O |
+| Duplicate detection | 🟡 | `import_files` skips existing paths via `canon` | Identical content at different paths goes undetected |
+| Item names and label colors | 🟡 | Rename ✅ ui5. Fixed colors by type | Custom item labels ⬜ |
+| Nested bins, List/Icon/Freeform, search and filters | ✅ | ui5, l5, k13 | Bin tabs, Find, Search Bin, Label, Automate and Remove Unused ✅ p26 |
+| Dedicated Metadata View | 🟡 | List View includes metadata columns | — |
+| Proxy | 🟡 | `Assets.make_proxy`, `MediaInfo.proxy`, automatic seek proxy t7 | Export proxy/full switch ❓, proxy management ✅ p32 |
+| Media cache | 🟡 | Thumbnail, IR and seek caches (`tempfiles`, `seekproxy.prune`) | Clear sequence previews via Media Cache and Proxies (p32) |
+| Remove unused | ⬜ | Clear protects media in use | Remove Unused command ⬜ |
+| Collect / consolidate | ✅ | p20, p32 | See module O |
 
 ## D. Sequence management
 
-| Tính năng | TT | Bằng chứng | Vấn đề / thiếu |
+| Feature | Status | Evidence | Gaps |
 |---|---|---|---|
-| Nhiều sequence, chuyển, tab, đóng/mở | ✅ | `Project.seqs/packed`, `switch_sequence`; s1, s2 | — |
-| New Sequence + presets, Sequence Settings | ✅ | `new_sequence.py`; t4 | PAR, fields, color space, sample rate chỉ lưu, không tác dụng |
+| Multiple sequences, switching, tabs, open and close | ✅ | `Project.seqs/packed`, `switch_sequence`; s1, s2 | — |
+| New Sequence + presets, Sequence Settings | ✅ | `new_sequence.py`; t4 | PAR, fields, color space, and sample rate stored only |
 | Rename / Delete / From Clip / Nest | ✅ | n4, t3, l2, s2 | — |
 | Duplicate Sequence | ✅ | Session.duplicate_sequences, p17_test | P1 |
-| Start timecode | ✅ | Start Time trong Timeline và Sequence Settings (p24) | Timecode nguồn đọc khi nhập |
-| fps lẻ | ✅ | `FrameClock` 23.976, 29.97/59.94 DF và NDF (p24) | Tag xuất MP4/MOV cùng tốc độ |
-| Sample rate / channel layout | 🟡 | mix cố định `fu.SR` stereo | — |
+| Start timecode | ✅ | Start Time in Timeline and Sequence Settings (p24) | Source timecode read at import |
+| Fractional frame rates | ✅ | `FrameClock` 23.976, 29.97/59.94 DF and NDF (p24) | MP4/MOV tags at matching rates |
+| Sample rate / channel layout | 🟡 | Fixed `fu.SR` stereo mix | — |
 
 ## E. Source Monitor
 
-| Tính năng | TT | Bằng chứng | Vấn đề / thiếu |
+| Feature | Status | Evidence | Gaps |
 |---|---|---|---|
-| Nạp clip, phát, bước, tua, timecode | ✅ | `SourceMonitor`, `monitor_controls.py`; ui2, ui4 (phase 4) | Phát ngược/nhanh tắt tiếng |
-| In/Out, Clear, độ dài khoảng | ✅ | ui4 | — |
-| Insert / Overwrite / kéo sang Timeline | ✅ | `insertRequested`, `_source_insert`, drag `MEDIA_MIME` | — |
+| Load, play, step, shuttle, timecode | ✅ | `SourceMonitor`, `monitor_controls.py`; ui2, ui4 (phase 4) | Reverse and fast playback muted |
+| In/Out, Clear, range duration | ✅ | ui4 | — |
+| Insert, Overwrite, drag to Timeline | ✅ | `insertRequested`, `_source_insert`, drag `MEDIA_MIME` | — |
 | Subclip | ✅ | `make_subclip` (Ctrl+U); l2 | — |
 | Zoom/Fit, Safe Margins | ✅ | ui4 | — |
-| Thả item từ Project | ✅ | `SourceMonitor.openRequested`; ui5 | — |
+| Drop from Project | ✅ | `SourceMonitor.openRequested`; ui5 | — |
 
 ## F. Program Monitor
 
-| Tính năng | TT | Bằng chứng | Vấn đề / thiếu |
+| Feature | Status | Evidence | Gaps |
 |---|---|---|---|
-| Render preview video | ✅ | `preview.py`, `render_preview.py`, p25 | PNG tối đa 960 px cạnh dài, export độc lập, chưa có Render Audio riêng |
-| Preview thật (render chung với export) | ✅ | `render.py` `Renderer.render`; e2e, t6 (khung đường nhanh = QPainter) | — |
-| Phát, bước, timecode, độ phân giải phát | ✅ | ui2, ui4, o5 | Độ trễ/đồng bộ trên máy thật chưa đánh giá |
+| Render preview video | ✅ | `preview.py`, `render_preview.py`, p25 | PNG up to 960 px on the long edge. Independent export. No separate Render Audio |
+| Shared preview and export renderer | ✅ | `render.py` `Renderer.render`, e2e, t6 (fast path matches QPainter) | — |
+| Playback, stepping, timecode, playback resolution | ✅ | ui2, ui4, o5 | Physical latency and sync unmeasured |
 | Zoom/Fit, Safe Margins | ✅ | ui2, ui4 | Rulers/Guides ⬜ |
 | Full screen, Export Frame | ✅ | n5; `export_frame` | — |
 | Comparison (before/after) | ✅ | h1 | — |
-| Tay nắm Motion (vị trí/scale/xoay) | ✅ | `ProgramView`; h1 | Tay nắm Crop ⬜; đường Position (spatial) ⬜ → B3 |
-| Mask vẽ/sửa | ✅ | k1, k7, k11 | Mask path không xoay (§10) |
+| Motion handles for position, scale, rotation | ✅ | `ProgramView`; h1 | Crop handles ⬜, spatial Position path ⬜ → B3 |
+| Draw and edit masks | ✅ | k1, k7, k11 | No mask path rotation (§10) |
 
 ## G. Timeline
 
-| Tính năng | TT | Bằng chứng | Vấn đề / thiếu |
+| Feature | Status | Evidence | Gaps |
 |---|---|---|---|
-| Track V/A, tên, cao, ẩn, khóa, mute/solo, target, sync lock | ✅ | p2, ui3, t1 | — |
-| Playhead, thước, zoom, cuộn, snap | ✅ | m2, t1 | — |
-| Marker (sequence/clip) | 🟡 | Marker sequence ✅ n4; clip marker ✅ p27 | — |
-| In/Out sequence | ✅ | p2, ui4 | Work Area ⬜ |
-| Chọn/move/copy/paste/delete/razor/trim | ✅ | interact, t1, n7 | Duplicate (Alt+kéo) ❓ |
+| Video/audio tracks, names, height, visibility, locks, mute/solo, targeting, sync lock | ✅ | p2, ui3, t1 | — |
+| Playhead, ruler, zoom, scroll, snapping | ✅ | m2, t1 | — |
+| Marker (sequence/clip) | 🟡 | Sequence markers ✅ n4, clip markers ✅ p27 | — |
+| Sequence In/Out | ✅ | p2, ui4 | Work Area ⬜ |
+| Select, move, copy, paste, delete, razor, trim | ✅ | interact, t1, n7 | Duplicate via Alt+drag ❓ |
 | Link/unlink, group, enable/disable | ✅ | o3, l2, t5 | — |
 | Speed/Duration, reverse, freeze frame | ✅ | t5 | — |
-| Nest | ✅ | l2, s2 | Nest mới có track audio (p28) |
+| Nest | ✅ | l2, s2 | New nests include an audio track (p28) |
 | Insert/Overwrite/Lift/Extract/Ripple Delete/gap | ✅ | p2, t1 | Append ❓, Replace Edit ✅, Match Frame ✅ (`p16_test`) |
-| Công cụ: Selection, Track Select, Ripple, Rolling, Rate Stretch, Razor, Slip, Slide, Pen, Hand, Zoom, Type | 🟢/✅ | `timeline.TOOLS`; m3 (Track Select, Zoom, Pen), t1 | Ripple/Rolling/Slip/Slide (g1), Trim Mode hai khung (p23a). Loop, J/K/L, Slip/Slide bốn hình (p23b) |
+| Selection, Track Select, Ripple, Rolling, Rate Stretch, Razor, Slip, Slide, Pen, Hand, Zoom, Type | 🟢/✅ | `timeline.TOOLS`; m3 (Track Select, Zoom, Pen), t1 | Ripple/Rolling/Slip/Slide (g1), two-up Trim Mode (p23a), loop, J/K/L, four-up Slip/Slide (p23b) |
 
 ## H. Motion, compositing, keyframes
 
-| Tính năng | TT | Bằng chứng | Vấn đề / thiếu |
+| Feature | Status | Evidence | Gaps |
 |---|---|---|---|
-| Position/Scale/Rotation/Anchor/Opacity | ✅ | EC `_row`; p3, t2 | Scale không âm (không Flip) |
+| Position/Scale/Rotation/Anchor/Opacity | ✅ | EC `_row`; p3, t2 | Nonnegative scale. No flip via scale |
 | Crop, Transform, Blend modes, Mask | ✅ | m4, k8, p3, k1 | — |
 | PIP, Adjustment Layer, Nest | ✅ | o3, t1, s2 | — |
-| Bật/tắt keyframe | 🟡 | `Clip.toggle_animation`; tắt **không hỏi** | → B1 |
-| Thêm/xóa, prev/next, kéo, chọn nhiều | ✅ | t2, ui4 | — |
+| Toggle keyframing | 🟡 | `Clip.toggle_animation` disabled without confirmation | B1 |
+| Add, delete, previous, next, drag, multi-select | ✅ | t2, ui4 | — |
 | Copy/Paste keyframe | ✅ | `KeyLanes` | P-04, `p04_test` |
-| 7 mode nội suy thời gian | ✅ | `INTERPOLATIONS`, `curve_value`; t2 | Chỉ ở menu chuột phải → B1 |
+| Seven temporal interpolation modes | ✅ | `INTERPOLATIONS`, `curve_value`; t2 | Context menu only → B1 |
 | Spatial interpolation | ✅ | Position, t2 | B3 |
-| Value Graph + tay cầm | ✅ | `KeyLanes._hit_handle`, `Clip.set_handle`; t2 | — |
-| Velocity Graph chỉnh trực tiếp | ✅ | KeyLanes, GraphScale, graph_test, t2 | B2 |
+| Value Graph and handles | ✅ | `KeyLanes._hit_handle`, `Clip.set_handle`; t2 | — |
+| Direct Velocity Graph editing | ✅ | KeyLanes, GraphScale, graph_test, t2 | B2 |
 
 ## I. Effects & transitions
 
-Xem [effects-system-audit.md](effects-system-audit.md). Tóm tắt: 17 effect video có xử lý thật ✅; effect audio cấp clip là Essential Sound + Volume/Pan, cấp track 7 loại; 6 transition hình (Cross Dissolve xác minh pixel, 5 loại còn lại chưa so pixel riêng); Constant Power đã có crossfade (e1, p28); preset lưu/áp được nhưng chưa quản lý.
+See the [effects audit](effects-system-audit.md). The original review found 17 working video effects, clip Essential Sound with volume/pan, seven track audio effects, and six video transitions. Only Cross Dissolve had a dedicated pixel comparison. Constant Power gained a crossfade in e1/p28. Presets could be saved and applied but lacked management.
 
 ## J. Audio post
 
-| Tính năng | TT | Bằng chứng | Vấn đề / thiếu |
+| Feature | Status | Evidence | Gaps |
 |---|---|---|---|
-| Waveform, volume/gain/pan clip, keyframe volume | ✅ | n1, t5, q2 | Pan keyframe cấp clip ❓ |
-| Fade in/out | ✅ | `afade` (tuyến tính), fade handle t1 | Đường cong khác ⬜ |
-| Crossfade thực | ⬜ | — | → E |
-| EQ / Comp / Limiter / Noise reduction / Reverb | 🟡 | ES + track FX (l3, k9, k12, l4) | Tham số rút gọn; Delay ⬜ |
+| Waveform, clip volume/gain/pan, volume keyframes | ✅ | n1, t5, q2 | Clip pan keyframes ❓ |
+| Fade in/out | ✅ | Linear `afade`, fade handle t1 | Other curves ⬜ |
+| Two-source crossfade | ⬜ | — | → E |
+| EQ / Comp / Limiter / Noise reduction / Reverb | 🟡 | ES + track FX (l3, k9, k12, l4) | Reduced parameters, Delay ⬜ |
 | Meter, Track Mixer, Master, automation | ✅ | o4, l4, k5, k15 | Audio Clip Mixer ✅ p28 |
-| Live mix khi phát | ✅ | `livemix.py`; k9 | Ducking khác track → WAV trộn sẵn |
-| Đa kênh | 🟡 | chọn stream (k9) | Layout 5.1 xuất ⬜ |
+| Live playback mix | ✅ | `livemix.py`; k9 | Cross-track ducking uses a premixed WAV |
+| Multichannel | 🟡 | Stream selection (k9) | 5.1 export ⬜ |
 
 ## K. Graphics, titles, captions
 
-| Tính năng | TT | Bằng chứng | Vấn đề / thiếu |
+| Feature | Status | Evidence | Gaps |
 |---|---|---|---|
-| Text (point), shape (rect/ellipse), layers | ✅ | `graphics.py`, `text_panels.py`; m5 | Paragraph, Pen, nhiều layer ✅ p30. Line riêng ⬜ |
-| Font, cỡ, căn, fill, stroke, shadow, nền | 🟢 | `text_panels.py` | Letter/line spacing ⬜ ❓ |
-| Caption track, sửa, SRT import/export | ✅ | `make_srt`/`parse_srt`, `import_srt`/`export_srt`; ❓ test riêng | — |
+| Text (point), shape (rect/ellipse), layers | ✅ | `graphics.py`, `text_panels.py`; m5 | Paragraph, Pen, multiple layers ✅ p30. Separate Line ⬜ |
+| Font, size, alignment, fill, stroke, shadow, background | 🟢 | `text_panels.py` | Letter/line spacing ⬜ ❓ |
+| Caption tracks, editing, SRT import/export | ✅ | `make_srt`/`parse_srt`, `import_srt`/`export_srt`, dedicated test ❓ | — |
 | Text-based editing | ✅ | m6 | — |
 
 ## L. Color
 
-| Tính năng | TT | Bằng chứng | Vấn đề / thiếu |
+| Feature | Status | Evidence | Gaps |
 |---|---|---|---|
 | Basic (WB, exposure, contrast, highlights…), saturation, vibrance | ✅ | `color.py`, `LumetriPanel`; p4 | — |
 | Curves RGB, Color Wheels, HSL Secondary, LUT, Vignette | ✅ | p4, h2 | Hue vs Hue/Sat ⬜ |
-| Scopes | ✅ | `ScopesPanel` | ❓ test riêng |
-| Color Match | 🟡 | h2 (trung bình/tương phản) | — |
-| Color management | ⬜ | (color space chỉ lưu) | P3 |
+| Scopes | ✅ | `ScopesPanel` | Dedicated test ❓ |
+| Color Match | 🟡 | h2 (mean and contrast) | — |
+| Color management | ⬜ | Color space stored only | P3 |
 
 ## M. Review & QC
 
-| Tính năng | TT | Bằng chứng | Vấn đề / thiếu |
+| Feature | Status | Evidence | Gaps |
 |---|---|---|---|
-| Cảnh báo media offline khi xuất | ✅ | o1 | — |
-| Thiếu handles transition | ✅ | `transition_short`, t2 | — |
-| Black frames / gap / overlap / clip tắt / clipping / im lặng / cấu hình xuất | 🟡 | p32 | Preflight và quét giảm độ phân giải trước xuất |
+| Offline media warning at export | ✅ | o1 | — |
+| Missing transition handles | ✅ | `transition_short`, t2 | — |
+| Black frames, gaps, overlaps, disabled clips, clipping, silence, export settings | 🟡 | p32 | Preflight and reduced-resolution scan before export |
 
 ## N. Export
 
-| Tính năng | TT | Bằng chứng | Vấn đề / thiếu |
+| Feature | Status | Evidence | Gaps |
 |---|---|---|---|
-| Xuất sequence, khoảng In/Out | ✅ | `ExportPanel.range`; t6, e2e | — |
+| Sequence and In/Out export | ✅ | `ExportPanel.range`; t6, e2e | — |
 | Codec H.264/HEVC/ProRes/GIF, GPU encoder | ✅ | `available_encoders`, `encode_command`; t6 | — |
-| Resolution, fps, bitrate, audio settings, ước lượng cỡ | ✅ | t6 | — |
-| Queue, tiến độ, hủy | ✅ | `ExportQueue`, `cancel_all`; t6, g2, p19 | Retry ⬜, log lỗi ✅ `encoder_log.txt` |
+| Resolution, frame rate, bitrate, audio settings, estimated size | ✅ | t6 | — |
+| Queue, progress, cancellation | ✅ | `ExportQueue`, `cancel_all`; t6, g2, p19 | Retry ⬜, error log ✅ `encoder_log.txt` |
 | Audio only / video only | ✅ | g2, p19 | — |
-| QC sau export | ✅ | p19, ffprobe, EBU R128 | Không phân tích hình từng khung |
-| Xuất từng clip, batch nhiều sequence | 🟡 | p32 | Batch theo sequence, chưa xuất từng clip |
-| Loudness normalize | ✅ | `loudnorm` tùy chọn | — |
-| Color space đầu ra | ⬜ | — | P3 |
+| Post-export QC | ✅ | p19, ffprobe, EBU R128 | No frame-by-frame picture analysis |
+| Individual clips and sequence batches | 🟡 | p32 | Sequence batches only |
+| Loudness normalize | ✅ | Optional `loudnorm` | — |
+| Output color space | ⬜ | — | P3 |
 
 ## O. Packaging & archiving
 
-| Tính năng | TT | Ghi chú |
+| Feature | Status | Notes |
 |---|---|---|
-| Collect / package / restore | ✅ | Project Manager (p20), relink trong gói, trim và ProRes p32. |
+| Collect / package / restore | ✅ | Project Manager (p20), package relinking, trim and ProRes (p32) |
 
-## Vấn đề xác nhận (ưu tiên)
+## Priority findings and follow-ups
 
-1. ✅ Constant Power có crossfade hai phía (e1), chỉnh Alignment (p28).
-2. ✅ Tắt stopwatch có xác nhận trước khi xóa keyframe (t2).
-3. ❌ **Ô số Effect Controls hiện viền khi rê** (`theme.py` `#Value:hover`). P1, B1.
-4. ✅ Velocity Graph và Spatial Interpolation (t2, graph_test).
-5. ✅ Transition có tham số riêng và kiểm thử hình ảnh (f1, p29).
-6. ✅ QC trước xuất và đóng gói ProRes (p32).
-7. 🟡 Thời gian là `float` giây trong model (không phải frame nguyên) — rủi ro tích lũy làm tròn; hiện bù bằng `round(…, 4)` và snap theo khung. Theo dõi, không đổi định dạng (xem architecture-map).
+1. ✅ Constant Power crossfades both sides (e1) and supports Alignment (p28).
+2. ✅ Disabling the stopwatch prompts before deleting keys (t2).
+3. ❌ Effect Controls numeric fields showed a hover border (`theme.py` `#Value:hover`, P1, B1).
+4. ✅ Velocity Graph and Spatial Interpolation (t2, graph_test).
+5. ✅ Per-transition parameters and image tests (f1, p29).
+6. ✅ Preflight QC and ProRes packaging (p32).
+7. 🟡 Floating-point seconds can accumulate rounding errors. Existing mitigations include `round(…, 4)` and frame snapping. Monitor without changing the file format (see architecture map).
 
-## Chưa rõ (cần probe)
+## Open questions at the checkpoint
 
-Pan keyframe cấp clip; Append edit; ngữ nghĩa Ripple/Rolling/Slip/Slide có test riêng hay không; SRT round-trip có test riêng; Scopes.
+Clip pan keyframes, Append edit, dedicated Ripple/Rolling/Slip/Slide semantics and SRT round-trip tests, and scopes.
 
-**P-27 Clip Marker và Synchronize** (p27_test). M, Scene Edit Detection, Synchronize, Merge Clips, Modify và Make Offline. Waveform so 180 giây đầu trên UI thread. Merge là sequence, kênh tối đa stereo. Field dùng nội suy một trường. Chưa kiểm thử footage interlaced thật.
+**P-27 · Clip Marker and Synchronize** (`p27_test`). M, Scene Edit Detection, Synchronize, Merge Clips, Modify, and Make Offline. Waveform matching compares the first 180 seconds on the UI thread. Merge creates a sequence with at most stereo audio. Field processing interpolates one field. Real interlaced footage was untested.
 
-**P-28 Nest và Audio Clip Mixer** (p28_test). Nest mới có audio liên kết, waveform, Mix con. Crossfade có Alignment. Clip Mixer có FX, preset, một send sau fader và một return stereo. Nest cũ dùng đường trộn cũ. Chưa hỗ trợ nhiều bus hay FX trên bus.
+**P-28 · Nest and Audio Clip Mixer** (`p28_test`). New nests link audio and show waveforms with a child Mix. Crossfades support Alignment. Clip Mixer includes FX, presets, one post-fader send, and a stereo return. Legacy nests retain their original mix path. Multiple buses and bus FX were unsupported.
 
-**P-29 Program và Effects** (p29_test). Crop, Corner Pin, Levels RGB, tâm Zoom, Dip to Color, Clock và Radial Wipe, Pen mask, thư mục preset và làm mờ hiệu ứng. Tracking xoay và scale áp cho mask clip có đủ chi tiết, có thể trượt khi bị che.
+**P-29 · Program and Effects** (`p29_test`). Crop, Corner Pin, RGB Levels, Zoom center, Dip to Color, Clock and Radial Wipe, Pen masks, preset folders, and effect fading. Rotation and scale tracking require detailed clip masks and can drift under occlusion.
 
-**P-30 Workspace và Graphics** (p30_test). Workspace đặt tên, phím theo focus, graphic nhiều lớp, nhóm, đoạn văn và Pen. Chưa kiểm tra nhiều màn hình thật. Nhóm phẳng, chưa có keyframe riêng từng lớp.
+**P-30 · Workspace and Graphics** (`p30_test`). Named workspaces, focus-sensitive shortcuts, layered graphics, groups, paragraphs, and Pen. Physical multiple displays were untested. Groups were flat and individual layers lacked independent keyframes.
 
-**P-31 Multi-Camera** (p31_test). MC có góc độc lập theo đoạn và một nguồn audio master. Hình xem các góc thu nhỏ cập nhật bất đồng bộ. Chưa có audio follows video hay kiểm tra nhiều camera 4K thật.
+**P-31 · Multi-Camera** (`p31_test`). Each segment has its own angle with one master audio source. Angle thumbnails update asynchronously. Audio did not follow video. Multiple real 4K cameras were untested.
 
-**P-32 Bàn giao dự án** (p32_test). Batch, Retry, proxy, preview, cảnh báo font, QC, Project Manager. Scan tối đa 320 px, âm thanh đo trước mã hóa. ProRes 422 giữ một khoảng liên tục mỗi video phù hợp. Chưa có quản lý màu hay trộn đa kênh.
+**P-32 · Project delivery** (`p32_test`). Batch, Retry, proxies, previews, font warnings, QC, and Project Manager. Scans were limited to 320 px. Audio was measured before encoding. ProRes 422 kept one continuous range per eligible video. Color management and multichannel mixing were unavailable.

@@ -1,69 +1,51 @@
-# AstroCut — Prompt Backlog
+# AstroCut — Historical task backlog
 
-Mốc: commit `641ce3e` (18/12/2026). Mỗi prompt độc lập, một việc, theo thứ tự phụ thuộc. Mỗi prompt ngầm gồm: đọc HANDOFF/CLAUDE.md, giữ quy tắc test (`.venv`, `ASTROCUT_SETTINGS` tạm, offscreen, REG_SAME), commit → push → báo cáo tiếng Việt, UI tiếng Anh.
+Snapshot at `641ce3e`, 18 December 2026. These were independent tasks in dependency order. Each assumed reading HANDOFF and CLAUDE.md, testing in `.venv` with temporary `ASTROCUT_SETTINGS`, offscreen Qt and REG_SAME, then committing, pushing, and reporting in Vietnamese. The UI uses English.
 
-**P-01 (B1) Effect Controls UX + bảo vệ keyframe.** Trong Effect Controls: rê chuột lên ô giá trị chỉ đổi con trỏ, không viền/nền (giới hạn style trong EC); tắt stopwatch khi có key → hộp thoại tiếng Anh nêu thuộc tính + số key, Cancel mặc định; OK giữ giá trị tại playhead, một undo phục hồi; không hỏi khi bật/nút hình thoi/rebuild; thử linked audio và tham số fx. Đổi menu thành "Temporal Interpolation", hiện mode của key. Test trong `t2_test.py`.
+## Controls and effects
 
-**P-02 (B2) Velocity Graph chỉnh trực tiếp.** Dùng `Clip.set_handle`, `key_tangent`, `keys_value`. Marker key đồng bộ với value graph, tay nắm In/Out, thang có đơn vị, mốc 0. Kéo dọc = vận tốc, ngang = influence, Ctrl tách, Ctrl+click nối; ô nhập số; Esc hủy; thả = 1 undo. Vận tốc khớp đạo hàm số. Test Position X/Y, Scale, Rotation, Opacity, fx, ≥ 3 key.
+- **P-01 (B1)** Limit hover styling to the Effect Controls cursor. When disabling a stopwatch with keys, show an English dialog naming the property and key count. Default to Cancel. OK keeps the playhead value and one Undo restores the keys. No prompt on enable, diamond, or rebuild. Test linked audio and FX parameters. Rename the menu “Temporal Interpolation” and show the key mode. Cover in `t2_test.py`.
+- **P-02 (B2)** Edit Velocity Graph via `Clip.set_handle`, `key_tangent`, and `keys_value`. Match Value Graph markers, show In/Out handles, units, and zero. Drag vertically for velocity and horizontally for influence. Ctrl separates handles, Ctrl+click joins. Support numeric input, Esc cancellation, and one undo on release. Compare against numerical derivatives for Position X/Y, Scale, Rotation, Opacity, and FX with at least three keys.
+- **P-03 (B3)** Spatial Position with Linear/Bezier paths and Program handles, asynchronous X/Y keys, unchanged legacy output until enabled, preview/export agreement, persistence, and undo.
+- **P-04** Completed multi-property keyframe copy/paste at the playhead between compatible types in EC via Ctrl+C/V (`p04_test`).
+- **P-05 (C)** Central registry with stable ID, category, parameters, version, common processing for preview/export, migration, and old-project tests.
+- **P-06 (C)** Effects Browser favorites, recent items, and name/tag search. Persist via QSettings with `ASTROCUT_SETTINGS`.
+- **P-07 (C)** Multi-effect presets with keyframes, file exchange, and application across clips (`k2_test`).
+- **P-08 (D)** Implement Flip, Corner Pin, Directional/Radial Blur, Unsharp Mask, Levels, Color Key, and Luma Key in `effects.PROCESS` with pixel and keyframe tests.
+- **P-09 (D)** Implement Delay/Echo, Distortion, Chorus, Stereo Width, Noise Gate, and Parametric EQ via FFmpeg filters in `build_audio_mix_command`. Measure results.
 
-**P-03 (B3) Spatial Interpolation cho Position.** Đường đi Linear/Bezier với tay nắm trong Program Monitor; X/Y key lệch thời điểm; dự án cũ không đổi khi chưa bật; preview = export; lưu/mở, undo.
+## Transitions and integration
 
-**P-04 Copy/Paste keyframe** (đã xong, `p04_test`) trong EC (Ctrl+C/V tại playhead, nhiều thuộc tính, cùng loại).
+- **P-10 (E)** Two-sided Constant Power, Constant Gain, and Exponential Fade. Preserve `audio_fade_in/out`. Measure sine gain (0.707 at the Constant Power midpoint) with `t1_test`/r2.
+- **P-11 (E)** Transition adapter with ID, left/right, track, alignment, parameters, and version. Write back to `trans_in`/`trans_out` without changing old projects.
+- **P-12 (F)** Direction, border width/color, softness, and reverse in transition_editor and render.
+- **P-13 (F)** Iris Round/Box, Slide, Split, Band Wipe, and Film Dissolve pixel checks at 0/50/100%.
+- **P-14 (G)** Dedicated pixel checks for dip_black/white, push, wipe, and zoom.
+- **P-15 (G)** Verify Ripple, Rolling, Slip, and Slide positions, in_point, length, and neighbors.
+- **P-16** Replace Edit and Match Frame completed (`p16_test`).
+- **P-17** Duplicate Sequence completed (`p17_test`).
+- **P-18 (G)** Audio-only and video-only exports and job cancellation tests.
+- **P-19** Post-export QC completed (`p19_test`, ffprobe and EBU R128).
+- **P-20** Project packaging completed (`p20_test`, Collect Files and relink).
+- **P-21 (G)** SRT round-trip test.
+- **P-22 (G)** Measure EC rebuild and History on large projects. Optimize if over threshold.
 
-**P-05 (C) Registry effect.** Một registry (id ổn định, category, params, version, preview/export cùng hàm); migration id cũ; test mở project cũ.
+## Completed editing workflows
 
-**P-06 (C) Effects Browser** Favorites, Recently Used, tìm theo tên/tag; lưu QSettings với `ASTROCUT_SETTINGS`.
+- **P-23A** Two-up Trim Mode, Ripple, Rolling, regular trim, Shift+T (`p23a_test`).
+- **P-23B** Loop around cuts, J/K/L, four-up Slip/Slide (`p23b_test`).
+- **P-24** Sequence Settings, Start Time, DF/NDF, Timeline and Program sync, source timecode and matching-rate export (`p24_test`).
+- **P-25** Playback cache, color bar, Enter, In/Out, selection, progress, cancel, and delete previews (`p25_test`).
+- **P-26** Find, Search Bin, independent bin tabs, Label, clipboard, Automate To Sequence, and Remove Unused (`p26_test`).
 
-**P-07 (C) Preset** lưu nhiều effect + keyframe, import/export file, áp lên nhiều clip; test `k2_test`.
+**P-27 · Clip Marker and Synchronize** (`p27_test`). M, Scene Edit Detection, Synchronize, Merge Clips, Modify, and Make Offline. Waveform matching compares the first 180 seconds on the UI thread. Merge creates a sequence with at most stereo audio. Field processing interpolates one field. Real interlaced footage was untested.
 
-**P-08 (D) Effect video mới** (Flip, Corner Pin, Directional/Radial Blur, Unsharp Mask, Levels, Color Key, Luma Key) — mỗi cái xử lý thật trong `effects.PROCESS`, test pixel + keyframe.
+**P-28 · Nest and Audio Clip Mixer** (`p28_test`). New nests link audio and show waveforms with a child Mix. Crossfades support Alignment. Clip Mixer includes FX, presets, one post-fader send, and a stereo return. Legacy nests retain their original mix path. Multiple buses and bus FX were unsupported.
 
-**P-09 (D) Audio effect mới** (Delay/Echo, Distortion, Chorus, Stereo Width, Noise Gate, Parametric EQ) qua FFmpeg filter trong `build_audio_mix_command`; test số đo.
+**P-29 · Program and Effects** (`p29_test`). Crop, Corner Pin, RGB Levels, Zoom center, Dip to Color, Clock and Radial Wipe, Pen masks, preset folders, and effect fading. Rotation and scale tracking require detailed clip masks and can drift under occlusion.
 
-**P-10 (E) Audio crossfade thật.** Constant Power / Constant Gain / Exponential Fade tại điểm cắt hai clip (cả hai phía), giữ `audio_fade_in/out` cũ; đo gain bằng sine (0.707 ở giữa cho Constant Power). Test `t1_test`/r2.
+**P-30 · Workspace and Graphics** (`p30_test`). Named workspaces, focus-sensitive shortcuts, layered graphics, groups, paragraphs, and Pen. Physical multiple displays were untested. Groups were flat and individual layers lacked independent keyframes.
 
-**P-11 (E) Mô hình transition adapter** (id, left/right, track, align, params, version) ghi ngược vào `trans_in`/`trans_out`; dự án cũ không đổi.
+**P-31 · Multi-Camera** (`p31_test`). Each segment has its own angle with one master audio source. Angle thumbnails update asynchronously. Audio did not follow video. Multiple real 4K cameras were untested.
 
-**P-12 (F) Tham số transition** (direction, border width/color, softness, reverse) trong transition_editor + render.
-
-**P-13 (F) Transition video mới** (Iris Round/Box, Slide, Split, Band Wipe, Film Dissolve) — test pixel 0/50/100 %.
-
-**P-14 (G) Test pixel riêng** cho dip_black/white, push, wipe, zoom.
-
-**P-15 (G) Test ngữ nghĩa** Ripple/Rolling/Slip/Slide (vị trí, in_point, độ dài, clip lân cận).
-
-**P-16 Replace Edit + Match Frame.** Đã xong, `p16_test`.
-
-**P-17 Duplicate Sequence** (đã xong, `p17_test`).
-
-**P-18 (G) Export** audio-only/video-only và hủy job có test.
-
-**P-19 QC sau export** (đã xong, `p19_test`, ffprobe + EBU R128).
-
-**P-20 Project packaging** (đã xong, `p20_test`, Collect Files + relink).
-
-**P-21 (G) SRT round-trip test.**
-
-**P-22 (G) Đo hiệu năng** EC rebuild và History với dự án lớn; tối ưu nếu vượt ngưỡng.
-
-**P-23A Trim Mode** đã xong (`p23a_test`). Hai hình, Ripple, Rolling, trim thường, Shift+T.
-
-**P-32 Bàn giao dự án** (`p32_test`). Batch, Retry, proxy, preview, cảnh báo font, QC, Project Manager. Scan tối đa 320 px, âm thanh đo trước mã hóa. ProRes 422 giữ một khoảng liên tục mỗi video phù hợp. Chưa có quản lý màu hay trộn đa kênh.
-
-**P-31 Multi-Camera** (`p31_test`). MC có góc độc lập theo đoạn và một nguồn audio master. Hình xem các góc thu nhỏ cập nhật bất đồng bộ. Chưa có audio follows video hay kiểm tra nhiều camera 4K thật.
-
-**P-30 Workspace và Graphics** (`p30_test`). Workspace đặt tên, phím theo focus, graphic nhiều lớp, nhóm, đoạn văn và Pen. Chưa kiểm tra nhiều màn hình thật. Nhóm phẳng, chưa có keyframe riêng từng lớp.
-
-**P-29 Program và Effects** (`p29_test`). Crop, Corner Pin, Levels RGB, tâm Zoom, Dip to Color, Clock và Radial Wipe, Pen mask, thư mục preset và làm mờ hiệu ứng. Tracking xoay và scale áp cho mask clip có đủ chi tiết, có thể trượt khi bị che.
-
-**P-28 Nest và Audio Clip Mixer** (`p28_test`). Nest mới có audio liên kết, waveform, Mix con. Crossfade có Alignment. Clip Mixer có FX, preset, một send sau fader và một return stereo. Nest cũ dùng đường trộn cũ. Chưa hỗ trợ nhiều bus hay FX trên bus.
-
-**P-27 Clip Marker và Synchronize** (`p27_test`). M, Scene Edit Detection, Synchronize, Merge Clips, Modify và Make Offline. Waveform so 180 giây đầu trên UI thread. Merge là sequence, kênh tối đa stereo. Field dùng nội suy một trường. Chưa kiểm thử footage interlaced thật.
-
-**P-26 Project Panel** đã xong (`p26_test`). Find, Search Bin, tab bin độc lập, Label, clipboard, Automate To Sequence, Remove Unused.
-
-**P-25 Render Preview** đã xong (`p25_test`). Cache phát video, thanh màu, Enter, In/Out, vùng chọn, tiến độ, hủy và xóa.
-
-**P-24 Sequence Settings và Timecode** đã xong (`p24_test`). Start Time, DF/NDF, Timeline và Program đồng bộ, timecode nguồn và xuất cùng rate.
-
-**P-23B Dynamic Trimming** đã xong (`p23b_test`). Xem lặp quanh cut, J/K/L và Slip/Slide bốn hình.
+**P-32 · Project delivery** (`p32_test`). Batch, Retry, proxies, previews, font warnings, QC, and Project Manager. Scans were limited to 320 px. Audio was measured before encoding. ProRes 422 kept one continuous range per eligible video. Color management and multichannel mixing were unavailable.

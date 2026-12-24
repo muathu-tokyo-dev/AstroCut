@@ -1,42 +1,44 @@
-# AstroCut — Product Workflow Map
+# AstroCut — Product workflow
 
-Mốc kiểm kê: commit `641ce3e`, working tree sạch (18/12/2026). Trạng thái: ✅ đã xác minh bằng test · 🟢 có mã, chưa có test riêng · 🟡 một phần · 🎭 chỉ có UI/nhãn · ❌ hỏng · ⬜ thiếu · ❓ chưa rõ. Chi tiết bằng chứng: [system-audit.md](system-audit.md).
+Snapshot at `641ce3e`, clean checkout, 18 December 2026. See the [system audit](system-audit.md) for evidence. Later milestones appear below the table.
 
-Luồng chính của người dùng (Premiere-style), từ đầu đến cuối:
+✅ verified by test or probe · 🟢 implemented without a dedicated test · 🟡 partial · 🎭 UI only or mislabeled · ❌ broken · ⬜ missing · ❓ unknown
 
-| Bước | Module | Người dùng làm | Trạng thái | Ghi chú |
+| Step | Module | User action | Status | Notes at the time |
 |---|---|---|---|---|
-| 1 | A. Home / Project | New/Open/Recent, autosave, Save As | ✅ | Autosave + khôi phục; Project Manager đóng gói, relink (p20), trim và ProRes (p32). |
-| 2 | B. Import / Media | Import file/thư mục, kéo thả, proxy, relink offline | ✅ | Metadata/label ✅; Replace Footage 🟢. |
-| 3 | C. Project Panel | Bin lồng nhau, List/Icon, sort/filter, rename, kéo vào bin | ✅ | Giai đoạn 5 (ui5). Tab bin, Find, Search Bin động, Label, Copy/Paste, Automate và dọn media (p26). |
-| 4 | D. Source Monitor | Mở clip, In/Out, Insert/Overwrite, subclip | ✅ | Match Frame ✅ (F). |
-| 5 | E. Sequence | New/Nest/settings, nhiều sequence | ✅ | Duplicate Sequence ✅ (Ctrl+Shift+/). Start Time, DF/NDF, Frames, Feet + Frames (p24). Render Effects In to Out, Render In to Out, Render Selection và xóa preview (p25). |
-| 6 | F. Timeline edit | Selection/Razor/Ripple/Rolling/Slip/Slide, snap, link, track target | 🟡 | Ripple/Rolling/Slip/Slide (g1), Replace Edit (p16), Trim Mode hai khung (p23a). Dynamic Trimming và Slip/Slide bốn hình (p23b). |
-| 7 | G. Program Monitor | Phát, J/K/L, In/Out sequence, safe margins, chỉnh Motion trên màn hình | ✅ | Đường đi Position ✅ (B3). |
-| 8 | H. Effect Controls | Motion/Opacity/Time Remap/Volume/effect, keyframe, đồ thị | ✅ | Stopwatch có xác nhận, chỉnh Value / Velocity, Spatial Position (t2, graph, keynav). |
-| 9 | I. Effects / presets | Duyệt cây, tìm, kéo lên clip, preset | 🟡 | Không Favorites/Recently Used (C); 17 effect video (D thiếu một số). |
-| 10 | J. Transitions | Cross/Dip/Push/Wipe/Zoom, sửa tại cắt | 🟡 | Ít tham số (F); audio "Constant Power" là fade tuyến tính một phía 🎭 (E). |
-| 11 | K. Color (Lumetri) | Basic/Creative/Curves/Wheels/HSL/Vignette, LUT, scopes | 🟡 | Scopes ❓. |
-| 12 | L. Audio | Clip gain/volume, Essential Sound, Track FX, Mixer, automation, ghi âm | ✅ | Clip Mixer ⬜; audio effect còn ít (D). |
-| 13 | M. Captions / Graphics | Text, caption track, SRT in/out | 🟡 | SRT round-trip ❓. |
-| 14 | N. Export | Preset, In/Out range, queue, loudnorm | ✅ | Audio-only/video-only, hủy job (g2), QC sau export (p19). |
-| 15 | O. Workspace / settings | Workspace layout, keyboard, preferences | ✅ | — |
+| 1 | A. Home / Project | New, Open, Recent, autosave, Save As | ✅ | Recovery, Project Manager packaging and relink (p20), trim and ProRes (p32) |
+| 2 | B. Import / Media | Import files or folders, drag, proxy, relink | ✅ | Metadata and labels ✅, Replace Footage 🟢 |
+| 3 | C. Project | Nest bins, switch List/Icon, sort, filter, rename, drag into bins | ✅ | Stage 5 (ui5). Bin tabs, Find, live Search Bins, labels, copy/paste, Automate, cleanup (p26) |
+| 4 | D. Source | Open clips, set In/Out, insert, overwrite, make subclips | ✅ | Match Frame ✅ (F) |
+| 5 | E. Sequence | Create, nest, configure, switch sequences | ✅ | Duplicate via Ctrl+Shift+/. Start Time, DF/NDF, Frames, Feet + Frames (p24). Render Effects In to Out, Render In to Out, Render Selection, delete previews (p25) |
+| 6 | F. Timeline | Select, Razor, Ripple, Rolling, Slip, Slide, snap, link, target tracks | 🟡 | Trim tools (g1), Replace Edit (p16), two-up Trim Mode (p23a), dynamic trimming and four-up Slip/Slide (p23b) |
+| 7 | G. Program | Play, J/K/L, sequence In/Out, safe margins, onscreen Motion | ✅ | Position path ✅ (B3) |
+| 8 | H. Effect Controls | Animate Motion, Opacity, Time Remap, Volume, and effects | ✅ | Stopwatch confirmation, Value and Velocity editing, Spatial Position (t2, graph, keynav) |
+| 9 | I. Effects | Browse, search, apply, use presets | 🟡 | Favorites and Recently Used missing (C), 17 video effects with D gaps |
+| 10 | J. Transitions | Edit Cross, Dip, Push, Wipe, Zoom at cuts | 🟡 | Few parameters (F). Constant Power was a one-sided linear fade 🎭 (E) |
+| 11 | K. Lumetri | Basic, Creative, Curves, Wheels, HSL, Vignette, LUT, scopes | 🟡 | Scopes ❓ |
+| 12 | L. Audio | Gain, volume, Essential Sound, track FX, Mixer, automation, recording | ✅ | Clip Mixer ⬜, limited audio effects (D) |
+| 13 | M. Captions / Graphics | Text, captions, SRT import/export | 🟡 | SRT round-trip ❓ |
+| 14 | N. Export | Presets, In/Out, queue, loudnorm | ✅ | Separate audio/video exports, cancellation (g2), output QC (p19) |
+| 15 | O. Workspace | Layouts, keyboard, preferences | ✅ | — |
 
-## Điểm gãy ưu tiên trên luồng
+## Original priorities
 
-1. **H (keyframe)** — mất dữ liệu khi tắt stopwatch (P0) → B1.
-2. **J (audio)** — nhãn Constant Power sai (P0) → E.
-3. **H (đồ thị)** — ✅ Velocity Graph và đường đi Position (B2, B3).
-4. **F** — test ngữ nghĩa các công cụ trim; Replace Edit, Match Frame → `p16_test` ✅.
+1. H · Disabling the stopwatch could lose keys (P0, B1).
+2. J · Incorrect Constant Power label (P0, E).
+3. H · Velocity Graph and Position path verified (B2, B3).
+4. F · Check trim semantics, Replace Edit and Match Frame. `p16_test` passed.
 
-**P-27 Clip Marker và Synchronize** (p27_test). M, Scene Edit Detection, Synchronize, Merge Clips, Modify và Make Offline. Waveform so 180 giây đầu trên UI thread. Merge là sequence, kênh tối đa stereo. Field dùng nội suy một trường. Chưa kiểm thử footage interlaced thật.
+## Subsequent workflow checks
 
-**P-28 Nest và Audio Clip Mixer** (p28_test). Nest mới có audio liên kết, waveform, Mix con. Crossfade có Alignment. Clip Mixer có FX, preset, một send sau fader và một return stereo. Nest cũ dùng đường trộn cũ. Chưa hỗ trợ nhiều bus hay FX trên bus.
+**P-27 · Clip Marker and Synchronize** (`p27_test`). M, Scene Edit Detection, Synchronize, Merge Clips, Modify, and Make Offline. Waveform matching compares the first 180 seconds on the UI thread. Merge creates a sequence with at most stereo audio. Field processing interpolates one field. Real interlaced footage was untested.
 
-**P-29 Program và Effects** (p29_test). Crop, Corner Pin, Levels RGB, tâm Zoom, Dip to Color, Clock và Radial Wipe, Pen mask, thư mục preset và làm mờ hiệu ứng. Tracking xoay và scale áp cho mask clip có đủ chi tiết, có thể trượt khi bị che.
+**P-28 · Nest and Audio Clip Mixer** (`p28_test`). New nests link audio and show waveforms with a child Mix. Crossfades support Alignment. Clip Mixer includes FX, presets, one post-fader send, and a stereo return. Legacy nests retain their original mix path. Multiple buses and bus FX were unsupported.
 
-**P-30 Workspace và Graphics** (p30_test). Workspace đặt tên, phím theo focus, graphic nhiều lớp, nhóm, đoạn văn và Pen. Chưa kiểm tra nhiều màn hình thật. Nhóm phẳng, chưa có keyframe riêng từng lớp.
+**P-29 · Program and Effects** (`p29_test`). Crop, Corner Pin, RGB Levels, Zoom center, Dip to Color, Clock and Radial Wipe, Pen masks, preset folders, and effect fading. Rotation and scale tracking require detailed clip masks and can drift under occlusion.
 
-**P-31 Multi-Camera** (p31_test). MC có góc độc lập theo đoạn và một nguồn audio master. Hình xem các góc thu nhỏ cập nhật bất đồng bộ. Chưa có audio follows video hay kiểm tra nhiều camera 4K thật.
+**P-30 · Workspace and Graphics** (`p30_test`). Named workspaces, focus-sensitive shortcuts, layered graphics, groups, paragraphs, and Pen. Physical multiple displays were untested. Groups were flat and individual layers lacked independent keyframes.
 
-**P-32 Bàn giao dự án** (p32_test). Batch, Retry, proxy, preview, cảnh báo font, QC, Project Manager. Scan tối đa 320 px, âm thanh đo trước mã hóa. ProRes 422 giữ một khoảng liên tục mỗi video phù hợp. Chưa có quản lý màu hay trộn đa kênh.
+**P-31 · Multi-Camera** (`p31_test`). Each segment has its own angle with one master audio source. Angle thumbnails update asynchronously. Audio did not follow video. Multiple real 4K cameras were untested.
+
+**P-32 · Project delivery** (`p32_test`). Batch, Retry, proxies, previews, font warnings, QC, and Project Manager. Scans were limited to 320 px. Audio was measured before encoding. ProRes 422 kept one continuous range per eligible video. Color management and multichannel mixing were unavailable.
