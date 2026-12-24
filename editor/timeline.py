@@ -1939,6 +1939,10 @@ class TimelineCanvas(QWidget):
         shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         t = self.t_of(pos.x())
         edge = self._edge_at(c, r, pos)
+        # Decide on release. Ctrl-drag still inserts the original drag group.
+        toggle = (tool == "select" and not shift and not alt
+                  and bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier))
+        before = list(self.s.selected) if toggle else None
         was_selected = c.id in self.s.selected and len(self.s.selected) > len(self.pr.linked(c))
         if tool == "select" and shift and c.id in self.s.selected:
             remove = {c.id}
@@ -1981,6 +1985,7 @@ class TimelineCanvas(QWidget):
                 d["pair"] = (other.id, c.id) if edge == "l" else (c.id, other.id)
         d["was_selected"] = was_selected and not shift
         d["alt_click"] = keep
+        d["toggle_from"] = before
         if d["mode"] in ("trim", "ripple", "rate"):
             # các clip liên kết có cùng cạnh sẽ cắt theo
             et = c.start if edge == "l" else c.end
@@ -2187,8 +2192,14 @@ class TimelineCanvas(QWidget):
                 self.s.live(audio=c.kind == "audio")
                 self.update()
             return
-        if not d["moved"] and abs(pos.x() - d["x0"]) < 3 and abs(pos.y() - d["y0"]) < 4:
-            return
+        if not d["moved"]:
+            dx, dy = abs(pos.x() - d["x0"]), abs(pos.y() - d["y0"])
+            if d["mode"] == "move":
+                from PyQt6.QtWidgets import QApplication
+                if dx + dy < QApplication.startDragDistance():
+                    return
+            elif dx < 3 and dy < 4:
+                return
         d["moved"] = True
         self._restore(d)
         dt = (pos.x() - d["x0"]) / self.pps
@@ -2518,6 +2529,15 @@ class TimelineCanvas(QWidget):
                 self.s.commit()
             return
         if not d["moved"]:
+            if d.get("toggle_from") is not None:
+                before = d["toggle_from"]
+                group = self.s.selection_ids([d["clip"]])
+                if d["clip"] in before:
+                    ids = [i for i in before if i not in group]
+                else:
+                    ids = before + group
+                self.s.select(ids, linked=False, grouped=False)
+                return
             if d.get("alt_click"):
                 self.s.select([d["clip"]], linked=False, grouped=False)
                 return
@@ -2532,7 +2552,14 @@ class TimelineCanvas(QWidget):
             self.s.changed.emit()
             return
         if d["mode"] == "move" and e.modifiers() & Qt.KeyboardModifier.AltModifier:
-            self._duplicate_moved(d)            # Alt+drag: copies land there, the originals stay
+            # A snapped-back Alt drag must not replace the originals with copies.
+            if all(c.track_id == d["orig"][c.id].track_id
+                   and abs(c.start - d["orig"][c.id].start) < 1e-9
+                   for c in (self.pr.clip(i) for i in d["ids"])):
+                self._restore(d)
+                self.s.changed.emit()
+                return
+            self._duplicate_moved(d)
         if d["mode"] == "move" and e.modifiers() & Qt.KeyboardModifier.ControlModifier:
             ids = set(d["ids"])
             clips = [c for c in self.pr.clips if c.id in ids]
