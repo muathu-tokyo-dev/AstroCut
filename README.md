@@ -24,13 +24,10 @@
 
 ### Dùng bản Windows x64
 
-1. Tải **[AstroCut-1.1.0-Windows-x64.exe](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.0/AstroCut-1.1.0-Windows-x64.exe)** từ [GitHub Releases](https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.1.0). Bản này đã có Python, PyQt6, OpenCV, NumPy và PyAV.
-2. Cài [FFmpeg](https://ffmpeg.org/download.html) phiên bản 5 trở lên nếu máy chưa có `ffmpeg` và `ffprobe`. Có thể dùng PowerShell với lệnh dưới đây.
-3. Mở lại PowerShell sau khi cài. Kiểm tra `ffmpeg -version` và `ffprobe -version`, rồi chạy tệp `.exe` và chọn **New Project**.
+1. Tải **[AstroCut-1.1.1-Windows-x64.exe](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.1/AstroCut-1.1.1-Windows-x64.exe)** từ [GitHub Releases](https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.1.1).
+2. Nhấp đúp vào tệp vừa tải. Chọn **New Project** hoặc mở dự án `.hcproj` có sẵn.
 
-```powershell
-winget install -e --id Gyan.FFmpeg
-```
+**Chỉ cần một tệp EXE.** Bản Windows x64 đã tích hợp Python, FFmpeg và FFprobe. Bạn có thể nhập, xem và xuất video mà không cần cài thêm các công cụ này hay chỉnh `PATH`. Khi khởi động, ứng dụng giải nén các thành phần vào thư mục tạm nên có thể mất vài giây.
 
 <details>
 <summary>Kiểm tra tệp tải xuống bằng SHA-256</summary>
@@ -38,7 +35,7 @@ winget install -e --id Gyan.FFmpeg
 Tải cả tệp `.exe.sha256` trong cùng Release. Mở PowerShell ở thư mục chứa hai tệp và chạy đoạn sau. Kết quả `True` cho biết mã băm khớp.
 
 ```powershell
-$file = "AstroCut-1.1.0-Windows-x64.exe"
+$file = "AstroCut-1.1.1-Windows-x64.exe"
 $expected = ((Get-Content "$file.sha256" -Raw) -split '\s+')[0]
 (Get-FileHash $file -Algorithm SHA256).Hash -eq $expected
 ```
@@ -83,13 +80,19 @@ Set-Location AstroCut
 
 ### Đóng gói
 
-Sau khi chạy setup, mở PowerShell tại thư mục repo và chạy lệnh sau.
+Chỉ cần bước này nếu bạn tự tạo bản phát hành. Sau khi chạy setup, chuẩn bị [FFmpeg 9.1 full build x64 của Gyan](https://www.gyan.dev/ffmpeg/builds/). Mở PowerShell tại thư mục repo. Nếu `ffmpeg.exe` đã có trong `PATH`, chạy lệnh sau.
 
 ```powershell
 .\scripts\build-release.ps1
 ```
 
-Script cài PyInstaller vào thư mục tạm riêng, tạo tệp thực thi và mã SHA-256, rồi in đường dẫn kết quả. FFmpeg và FFprobe cần được cài riêng trên máy chạy ứng dụng.
+Nếu tự giải nén gói Gyan, dùng `.\scripts\build-release.ps1 -FFmpegRoot "C:\Tools\ffmpeg-9.1-full_build"`. Thư mục này cần có `bin\ffmpeg.exe`, `bin\ffprobe.exe`, `LICENSE` và `README.txt`.
+
+Script kiểm tra SHA-256 của hai công cụ, cài PyInstaller trong thư mục tạm riêng, tạo một tệp EXE kèm tệp đối chiếu SHA-256 rồi in đường dẫn kết quả.
+
+### Thành phần đi kèm
+
+FFmpeg và FFprobe chạy dưới dạng hai chương trình riêng trong gói AstroCut. Bản Windows dùng bản dựng tĩnh Gyan 9.1 full, GPLv3. Xem [giấy phép](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.1/FFmpeg-GPLv3.txt), [cấu hình build](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.1/FFmpeg-9.1-build.txt) và [mã nguồn FFmpeg](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.1/FFmpeg-9.1-source.tar.gz).
 
 ### Kiểm thử và đóng góp
 
