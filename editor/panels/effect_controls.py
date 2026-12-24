@@ -1483,12 +1483,11 @@ class EffectControls(QWidget):
         dv = self.default_value(c, a)
         if dv is None:
             return
-        if key.startswith("plain:"):
-            setattr(c, a, dv)
-        elif c.animated(a):
-            c.set_value(a, self.s.playhead, dv)
-        else:
-            c.set_base(a, dv)
+        for target, prop in self._edit_targets(c, a):
+            if key.startswith("plain:"):
+                setattr(target, prop, dv)
+            else:
+                target.set_value(prop, self.s.playhead, dv)
         self.s.commit()
         self.refresh()
 
@@ -1502,6 +1501,8 @@ class EffectControls(QWidget):
     def _reset_attrs(self, attrs, clip=None, **extra):
         cs = [clip] if clip is not None else [c for c in self.s.selected_clips() if c.kind != "audio"]
         for c in cs:
+            if self.s.track_locked(c.track_id):
+                continue
             for a in attrs:
                 c.keyframes.pop(a, None)
                 setattr(c, a, DEFAULTS[a])
@@ -1997,7 +1998,7 @@ class EffectControls(QWidget):
             extra.append(b)
         dl = QToolButton()
         dl.setIcon(theme.icon("trash", 14, "#a8a8a8"))
-        dl.setToolTip("Remove effect")
+        dl.setToolTip("Remove matching effect from selected clips")
         dl.clicked.connect(lambda: self.fx_remove(fid))
         extra.append(dl)
         pb = QToolButton()
@@ -2337,22 +2338,50 @@ class EffectControls(QWidget):
         c = self.s.primary()
         return (c, c.effect(fid)) if c is not None and c.effect(fid) is not None else (None, None)
 
+    def _matching_effects(self, fid):
+        """Resolve the same occurrence of an effect, even when stacks differ."""
+        primary, effect = self._fx_target(fid)
+        if effect is None:
+            return []
+        kind = effect["type"]
+        index = [e for e in primary.effects if e["type"] == kind].index(effect)
+        matches = []
+        for clip in self.s.selected_clips():
+            if self.s.track_locked(clip.track_id) or (clip.kind == "audio") != (primary.kind == "audio"):
+                continue
+            peers = [e for e in clip.effects if e["type"] == kind]
+            if index < len(peers):
+                matches.append((clip, peers[index]))
+        return matches
+
+    def _edit_targets(self, clip, attr):
+        if attr in ("pos_x", "pos_y", "scale", "rotation", "anchor_x", "anchor_y", "opacity"):
+            return [(c, attr) for c in self.s.selected_clips()
+                    if c.kind != "audio" and not self.s.track_locked(c.track_id)]
+        if attr.startswith("fx:"):
+            _, fid, param = attr.split(":", 2)
+            if not param.startswith("mask:"):
+                return [(c, f"fx:{e['id']}:{param}") for c, e in self._matching_effects(fid)]
+        return [(clip, attr)] if clip and not self.s.track_locked(clip.track_id) else []
+
     def fx_set(self, fid, key, value):
         """Set a non-keyframed effect setting (checkbox / list / color)."""
         if self._building:
             return
-        c, e = self._fx_target(fid)
-        if e is not None:
-            e["params"][key] = value
+        matches = self._matching_effects(fid)
+        for _, e in matches:
+            e["params"][key] = copy.deepcopy(value)
+        if matches:
             self.s.commit()
             self.rebuild()
 
     def fx_enable(self, fid, on):
         if self._building:
             return
-        c, e = self._fx_target(fid)
-        if e is not None:
+        matches = self._matching_effects(fid)
+        for _, e in matches:
             e["on"] = bool(on)
+        if matches:
             self.s.commit()
 
     def fx_move(self, fid, step):
@@ -2367,22 +2396,28 @@ class EffectControls(QWidget):
             self.rebuild()
 
     def fx_remove(self, fid):
-        c, e = self._fx_target(fid)
-        if e is None:
+        matches = self._matching_effects(fid)
+        if not matches:
             return
-        c.effects.remove(e)
-        for a in [a for a in c.keyframes if a.startswith(f"fx:{fid}:")]:
-            c.keyframes.pop(a, None)
+        for c, e in matches:
+            c.effects.remove(e)
+            prefix = f"fx:{e['id']}:"
+            for a in list(c.keyframes):
+                if a.startswith(prefix):
+                    del c.keyframes[a]
+            if getattr(self.s, "geometry_focus", None) == (c.id, e["id"]):
+                self.s.geometry_focus = None
         self.s.commit()
         self.rebuild()
 
     def fx_reset(self, fid):
-        c, e = self._fx_target(fid)
-        if e is None:
+        matches = self._matching_effects(fid)
+        if not matches:
             return
-        for p in EFFECT_DEFS[e["type"]]["params"]:
-            e["params"][p["key"]] = p["default"]
-            c.keyframes.pop(fx_attr(e, p["key"]), None)
+        for c, e in matches:
+            for p in EFFECT_DEFS[e["type"]]["params"]:
+                e["params"][p["key"]] = copy.deepcopy(p["default"])
+                c.keyframes.pop(fx_attr(e, p["key"]), None)
         self.s.commit()
         self.rebuild()
 
@@ -2493,7 +2528,8 @@ class EffectControls(QWidget):
             if self._building:
                 return
             cc = self.target(key)[0]
-            cc.set_value(attr, self.s.playhead, v / factor)
+            for target, prop in self._edit_targets(cc, attr):
+                target.set_value(prop, self.s.playhead, v / factor)
             self.s.live(audio=attr == "volume")
 
         def on_sw(on):
@@ -2624,7 +2660,7 @@ class EffectControls(QWidget):
             if self._building:
                 return
             for cc in self.s.selected_clips():
-                if cc.kind == c.kind:
+                if cc.kind == c.kind and not self.s.track_locked(cc.track_id):
                     setattr(cc, attr, v / factor)
             self.s.live(audio=audio)
         sp.valueChanged.connect(on)
@@ -2690,7 +2726,7 @@ class EffectControls(QWidget):
 
     def _reset_motion(self):
         for c in self.s.selected_clips():
-            if c.kind == "audio":
+            if c.kind == "audio" or self.s.track_locked(c.track_id):
                 continue
             for a in ("pos_x", "pos_y", "scale", "rotation", "anchor_x", "anchor_y"):
                 c.keyframes.pop(a, None)
@@ -2771,7 +2807,7 @@ class EffectControls(QWidget):
             return
         mode = self.blend.currentData()
         for c in self.s.selected_clips():
-            if c.kind != "audio":
+            if c.kind != "audio" and not self.s.track_locked(c.track_id):
                 c.blend = mode
         self.s.commit()
 
