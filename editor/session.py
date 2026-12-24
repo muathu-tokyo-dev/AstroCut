@@ -39,6 +39,8 @@ class Session(QObject):
     offlineChanged = pyqtSignal()        # a media file went missing (Media Offline) or came back
     linkedSelectionChanged = pyqtSignal(bool)
     projectOpened = pyqtSignal()
+    sequenceLeaving = pyqtSignal()
+    sequenceEntered = pyqtSignal()
     binMoved = pyqtSignal(str, str)
     mediaRenamed = pyqtSignal(str)
     itemsChanged = pyqtSignal()          # a synthetic Project item was added or edited
@@ -473,6 +475,7 @@ class Session(QObject):
             return False
         if self._hist_timer.isActive():
             self.commit()
+        self.sequenceLeaving.emit()
         self._playheads[pr.seq_id] = self.playhead
         self.closed_tabs.discard(sid)
         pr.switch(sid)
@@ -483,6 +486,7 @@ class Session(QObject):
         self.selectionChanged.emit()
         self.playheadChanged.emit(self.playhead)
         self.sequencesChanged.emit()
+        self.sequenceEntered.emit()
         return True
 
     def _unique_seq_name(self, base: str) -> str:

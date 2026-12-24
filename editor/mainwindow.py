@@ -1330,6 +1330,10 @@ class MainWindow(QMainWindow):
         for sig in (s.changed, s.projectReset, s.sequencesChanged):
             sig.connect(self.previews.invalidate)
         s.changed.connect(self._on_changed)
+        self._timeline_views = {}
+        s.projectOpened.connect(self._timeline_views.clear)
+        s.sequenceLeaving.connect(self._capture_timeline)
+        s.sequenceEntered.connect(self._restore_timeline)
         s.projectReset.connect(self._on_reset)
         for sig in (s.changed, s.structureChanged, s.projectReset):
             sig.connect(self._seek_timer.start)
@@ -1418,8 +1422,12 @@ class MainWindow(QMainWindow):
             self.request_render()
             return
         self.renderer.clear()
+        token = self._pending_fit = object()
         if pr.clips and not self.sequence_panes.other:
-            QTimer.singleShot(0, self.timeline.zoom_fit)
+            def fit():
+                if self._pending_fit is token:
+                    self.timeline.zoom_fit()
+            QTimer.singleShot(0, fit)
         self._update_title()
         self.request_render()
 
@@ -1500,9 +1508,54 @@ class MainWindow(QMainWindow):
         import hashlib
         return "sequenceTabs/" + hashlib.sha256(os.path.normcase(os.path.abspath(path)).encode()).hexdigest()
 
+    def _capture_timeline(self):
+        c = self.timeline
+        self._timeline_views[self.s.project.seq_id] = (c.pps, c.offset, self.s.playhead)
+        panes = self.sequence_panes
+        if panes.other:
+            c = panes.shadow.canvas
+            self._timeline_views[panes.other] = (c.pps, c.offset, panes.shadow.s.playhead)
+
+    def _load_timeline_views(self, path):
+        import json
+        import math
+        try:
+            views = json.loads(self.settings.value("timeline/" + self._tab_key(path), "{}"))
+        except (TypeError, ValueError):
+            return
+        if not isinstance(views, dict):
+            return
+        for sid in self.s.project.sequence_ids():
+            try:
+                zoom, left, head = map(float, views[sid])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+            if zoom > 0 and all(math.isfinite(v) and v >= 0 for v in (zoom, left, head)):
+                self._timeline_views[sid] = (zoom, left, head)
+                self.s._playheads[sid] = head
+        self._restore_timeline()
+
+    def _restore_timeline(self):
+        pr = self.s.project
+        view = self._timeline_views.get(pr.seq_id)
+        if view is None or self.sequence_panes.other:
+            return
+        self._pending_fit = None
+        zoom, left, head = view
+        # Seeking scrolls the canvas. Apply the independent viewport last.
+        self.s.set_playhead(min(head, pr.duration()))
+        c = self.timeline
+        c.pps = c.bounded_zoom(zoom)
+        c.offset = max(0., min(left, c.zoom_extent() - c.visible_seconds()))
+        c.viewChanged.emit()
+
     def _remember_tabs(self):
         if self.s.path:
             import json
+            self._capture_timeline()
+            views = {sid: self._timeline_views[sid] for sid in self.s.project.sequence_ids()
+                     if sid in self._timeline_views}
+            self.settings.setValue("timeline/" + self._tab_key(self.s.path), json.dumps(views))
             self.settings.setValue(self._tab_key(self.s.path), json.dumps(
                 [self.s.project.seq_id, self.sequence_panes.open_ids(), list(self.s.closed_tabs)]))
 
@@ -1554,6 +1607,8 @@ class MainWindow(QMainWindow):
         self.sequence_panes.order = [sid for sid in order if sid in pr.sequence_ids()]
         self.s.closed_tabs = (set(closed) & set(pr.sequence_ids())) - {pr.seq_id}
         self.s.sequencesChanged.emit()
+        if path and not load_from:
+            self._load_timeline_views(path)
         self._opening_edit = True
         if path:
             self.settings.setValue("last_dir", os.path.dirname(path))
@@ -1834,6 +1889,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Error", f"Could not save:\n{ex}")
             return False
         self.previews.saved_as(path)
+        self._remember_tabs()
         self.s.dirty = False
         self.settings.setValue("last_dir", os.path.dirname(path))
         self._add_recent(path, thumb=True)

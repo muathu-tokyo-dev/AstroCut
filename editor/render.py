@@ -15,7 +15,7 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor
 import cv2
 import numpy as np
 
-from . import effects, avc_seek
+from . import effects, avc_seek, optical
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter, QPolygonF, QTransform
 
@@ -732,7 +732,7 @@ def _smooth(p):
 
 
 class Mods:
-    __slots__ = ("opacity", "overlay", "overlay_color", "dx", "dy", "scale", "wipe", "matte", "pieces", "film", "additive", "non_additive")
+    __slots__ = ("opacity", "overlay", "overlay_color", "dx", "dy", "scale", "wipe", "matte", "pieces", "film", "additive", "non_additive", "optical")
 
     def __init__(self):
         self.opacity = 1.0
@@ -744,13 +744,15 @@ class Mods:
         self.wipe = None   # (from, to) theo tỉ lệ chiều ngang
         self.matte = None  # callable(W, H, k) -> (alpha HxW float, border HxW float | None, border BGR): drawn offscreen
         self.pieces = None # [(QRectF in frame px, dx px, dy px)]: the layer drawn once per piece, moved and clipped
+        self.optical = None
         self.additive = None
         self.non_additive = None
         self.film = None   # Film Dissolve: the layer's weight, blended with what is below in linear light
 
     @property
     def offscreen(self) -> bool:
-        return self.matte is not None or self.film is not None or self.additive is not None or self.non_additive is not None
+        return (self.optical is not None or self.matte is not None or self.film is not None
+                or self.additive is not None or self.non_additive is not None)
 
     @property
     def moved(self) -> bool:
@@ -1104,7 +1106,9 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
             p = .5
         prm = transition_params(data)
         s = _smooth(p)
-        if kind == "cross":
+        if kind in optical.KINDS:
+            m.optical = (role, data, optical.phase(data, p), prm)
+        elif kind == "cross":
             if role == "in":
                 m.opacity *= p
             elif not paired:
@@ -2140,7 +2144,8 @@ class Renderer:
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         try:
-            for c, mods in layers:
+            outgoing = None
+            for index, (c, mods) in enumerate(layers):
                 tk = min(max(t, c.start), c.end - 1e-4)
                 opacity = max(0.0, min(1.0, c.value("opacity", tk))) * mods.opacity
                 if c.kind == "adjust":
@@ -2164,7 +2169,7 @@ class Renderer:
                         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
                         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
                     continue
-                if opacity <= 0.001:
+                if opacity <= 0.001 and mods.optical is None:
                     continue
                 if c.track_matte:
                     tid=c.track_matte.get("track")
@@ -2193,6 +2198,26 @@ class Renderer:
                         p.drawImage(0,0,lay)
                         p.restore()
                         continue
+                if mods.optical is not None:
+                    role, data, progress, params = mods.optical
+                    if not c.track_matte:
+                        lay = self._isolated(project, c, t, tk, W, H, opacity, mods)
+                    # The renderer enumerates each track in cut order. Only combine
+                    # layers that share the exact same transition, never lower tracks.
+                    if role == "out":
+                        following = layers[index+1][1].optical if index+1 < len(layers) else None
+                        if following and following[1] is data and layers[index+1][0].kind != "adjust":
+                            outgoing = data, lay
+                            continue
+                        a, b = image_view(lay), None
+                    else:
+                        a = image_view(outgoing[1]) if outgoing and outgoing[0] is data else None
+                        b = image_view(lay)
+                    result = optical.process(a, b, data["type"], progress, params)
+                    image = QImage(result.data, W, H, result.strides[0], QImage.Format.Format_ARGB32_Premultiplied)
+                    p.drawImage(0, 0, image)
+                    outgoing = None
+                    continue
                 if mods.offscreen:                   # matte / Film Dissolve: draw alone, then composite
                     p.end()
                     if not c.track_matte:
@@ -2210,6 +2235,9 @@ class Renderer:
 
     def _isolated(self,project,c,t,tk,W,H,opacity,mods):
         lay=QImage(W,H,QImage.Format.Format_ARGB32_Premultiplied)
+        if (mods.optical is not None and opacity == 1 and self._plain_full(project, c, mods.drawn_part(), t)
+                and self._blit(project, c, t, image_view(lay), W, H)):
+            return lay
         lay.fill(Qt.GlobalColor.transparent)
         q=QPainter(lay)
         try:

@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1440" height="400" viewBox="0 0 1440 400" role="img" aria-labelledby="title">
+  <title id="title">AstroCut · Multitrack video editor for Windows</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#0e122c"/><stop offset=".53" stop-color="#493475"/><stop offset="1" stop-color="#f17771"/>
+    </linearGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#fff2b5"/><stop offset="1" stop-color="#ff6239"/>
+    </linearGradient>
+    <linearGradient id="shade">
+      <stop stop-color="#090f21"/><stop offset=".42" stop-color="#0b1229" stop-opacity=".94"/><stop offset="1" stop-color="#101934" stop-opacity="0"/>
+    </linearGradient>
+    <path id="star" d="M0-9L2-2 9 0 2 2 0 9-2 2-9 0-2-2Z" fill="#fff6c8"/>
+  </defs>
+  <rect width="1440" height="400" fill="url(#sky)"/>
+  <g fill="#ffedde">
+    <circle cx="7" cy="14" r="1.6"/>
+    <circle cx="544" cy="84" r="1"/>
+    <circle cx="1081" cy="40" r="1"/>
+    <circle cx="178" cy="122" r="1.6"/>
+    <circle cx="715" cy="90" r="1"/>
+    <circle cx="1252" cy="184" r="1"/>
+    <circle cx="349" cy="164" r="1.6"/>
+    <circle cx="886" cy="30" r="1"/>
+    <circle cx="1423" cy="22" r="1"/>
+    <circle cx="520" cy="140" r="1.6"/>
+    <circle cx="1057" cy="144" r="1"/>
+    <circle cx="154" cy="34" r="1"/>
+    <circle cx="691" cy="50" r="1.6"/>
+    <circle cx="1228" cy="192" r="1"/>
+    <circle cx="325" cy="220" r="1"/>
+    <circle cx="862" cy="134" r="1.6"/>
+    <circle cx="1399" cy="174" r="1"/>
+    <circle cx="496" cy="100" r="1"/>
+    <circle cx="1033" cy="152" r="1.6"/>
+    <circle cx="130" cy="90" r="1"/>
+    <circle cx="667" cy="154" r="1"/>
+    <circle cx="1204" cy="104" r="1.6"/>
+    <circle cx="301" cy="180" r="1"/>
+    <circle cx="838" cy="142" r="1"/>
+    <circle cx="1375" cy="230" r="1.6"/>
+    <circle cx="472" cy="204" r="1"/>
+    <circle cx="1009" cy="64" r="1"/>
+    <circle cx="106" cy="50" r="1.6"/>
+    <circle cx="643" cy="162" r="1"/>
+    <circle cx="1180" cy="160" r="1"/>
+    <circle cx="277" cy="44" r="1.6"/>
+    <circle cx="814" cy="54" r="1"/>
+    <circle cx="1351" cy="190" r="1"/>
+    <circle cx="448" cy="212" r="1.6"/>
+    <circle cx="985" cy="120" r="1"/>
+    <circle cx="82" cy="154" r="1"/>
+    <circle cx="619" cy="74" r="1.6"/>
+    <circle cx="1156" cy="120" r="1"/>
+    <circle cx="253" cy="52" r="1"/>
+    <circle cx="790" cy="110" r="1.6"/>
+    <circle cx="1327" cy="54" r="1"/>
+    <circle cx="424" cy="124" r="1"/>
+    <circle cx="961" cy="80" r="1.6"/>
+    <circle cx="58" cy="162" r="1"/>
+    <circle cx="595" cy="130" r="1"/>
+    <circle cx="1132" cy="224" r="1.6"/>
+    <circle cx="229" cy="204" r="1"/>
+    <circle cx="766" cy="70" r="1"/>
+    <circle cx="1303" cy="62" r="1.6"/>
+    <circle cx="400" cy="180" r="1"/>
+    <circle cx="937" cy="184" r="1"/>
+    <circle cx="34" cy="74" r="1.6"/>
+    <circle cx="571" cy="90" r="1"/>
+    <circle cx="1108" cy="232" r="1"/>
+    <circle cx="205" cy="20" r="1.6"/>
+    <circle cx="742" cy="174" r="1"/>
+  </g>
+  <use xlink:href="#star" x="806" y="111"/><use xlink:href="#star" x="1300" y="61"/>
+  <circle cx="1080" cy="203" r="149" fill="#ff896c" opacity=".095"/>
+  <circle cx="1080" cy="203" r="127" fill="#ff9663" opacity=".14"/>
+  <circle cx="1080" cy="203" r="108" fill="url(#sun)"/>
+  <path d="M855 233L1243 168M881 244L1194 192M793 99L984 33" stroke="#fff6dc" stroke-width="2" opacity=".65"/>
+  <path d="M0 318L540 210 690 262 835 189 906 249 985 225 1060 270 1238 205 1295 211 1440 155V400H0Z" fill="#aa5478"/>
+  <path d="M0 257L604 272 743 215 840 271 905 235 1050 310 1187 253 1233 261 1370 171 1440 199V400H0Z" fill="#553767"/>
+  <path d="M0 373L654 160 812 259 834 250 928 313 1021 333 1142 292 1189 306 1333 211 1369 222 1440 182V400H0Z" fill="#271e4a"/>
+  <path d="M0 400V250L653 259 755 316 796 307 895 350 1062 376 1202 329 1242 333 1352 261 1440 231V400Z" fill="#101329"/>
+  <rect width="1040" height="400" fill="url(#shade)"/>
+  <g font-family="Segoe UI,Arial,sans-serif">
+    <text x="90" y="104" fill="#ffb892" font-size="20" font-weight="bold" letter-spacing="5">VIDEO EDITOR  /  WINDOWS</text>
+    <text x="82" y="235" fill="#fff9f1" font-size="136" font-weight="bold" letter-spacing="-6">Astro<tspan fill="#ff935f">Cut</tspan></text>
+  </g>
+  <path stroke="#60799d" stroke-width="9" stroke-dasharray="2 12" d="M91 282H624"/>
+  <path stroke="#8b95f9" stroke-width="13" d="M91 304H246M250 304H427M431 304H615"/>
+  <path stroke="#6ac8ab" stroke-width="9" d="M91 321H246M250 321H615"/>
+  <path fill="#ff935f" d="M366 266H386V276L378 284V342H374V284L366 276Z"/>
+</svg>

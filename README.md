@@ -1,29 +1,103 @@
-# AstroCut
+<p align="center">
+  <img src="docs/banner.svg" alt="AstroCut — trình dựng video đa track cho Windows" width="100%">
+</p>
 
-AstroCut là trình dựng video đa track trên Windows dành cho gameplay, livestream và video YouTube.
+<h1 align="center"><img src="assets/icon.png" alt="" width="40" height="40"> AstroCut</h1>
 
-- **Dựng video** · Cắt ghép, đặt marker và mở hai sequence cạnh nhau để chọn highlight.
-- **Hình ảnh** · Thêm chữ, chỉnh màu, tạo chuyển cảnh và điều khiển chuyển động bằng keyframe.
-- **Âm thanh và phụ đề** · Thu lời bình, trộn âm và nhập hoặc xuất phụ đề SRT.
-- **Xuất video** · Xếp hàng nhiều sequence và kiểm tra thông số tệp sau khi xuất.
+<p align="center">
+  Dựng highlight từ gameplay, livestream và video dài trên Windows.<br>
+  Cắt nhiều track, chỉnh màu, trộn âm và xuất video trong cùng một dự án.
+</p>
 
-## Bắt đầu nhanh
+<p align="center">
+  <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/latest"><strong>Tải bản Windows x64</strong></a> ·
+  <a href="#bắt-đầu">Bắt đầu</a> ·
+  <a href="#dựng-video-đầu-tiên">Dựng video đầu tiên</a> ·
+  <a href="#phát-triển">Phát triển</a>
+</p>
 
-Cài [Python 3.11 trở lên](https://www.python.org/downloads/windows/) và [FFmpeg 5 trở lên](https://ffmpeg.org/download.html). Đảm bảo `ffmpeg` và `ffprobe` có trong `PATH` hoặc đặt cả hai tệp `.exe` vào `ffmpeg\bin` trong thư mục AstroCut.
+![Giao diện Edit của AstroCut với dự án Solar Ridge, hiệu ứng Glow và hai track hình ảnh](docs/editor.png)
 
-Mở PowerShell tại thư mục dự án và chạy lần lượt hai lệnh sau.
+*Solar Ridge trong workspace Edit. Chỉnh Glow ở bên trái, xem kết quả trên Program và đặt chuyển cảnh giữa các clip ở Timeline.*
+
+## Bắt đầu
+
+### Dùng bản Windows x64
+
+1. Tải **[AstroCut-1.1.0-Windows-x64.exe](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.1.0/AstroCut-1.1.0-Windows-x64.exe)** từ [GitHub Releases](https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.1.0). Bản này đã có Python, PyQt6, OpenCV, NumPy và PyAV.
+2. Cài [FFmpeg](https://ffmpeg.org/download.html) phiên bản 5 trở lên nếu máy chưa có `ffmpeg` và `ffprobe`. Có thể dùng PowerShell với lệnh dưới đây.
+3. Mở lại PowerShell sau khi cài. Kiểm tra `ffmpeg -version` và `ffprobe -version`, rồi chạy tệp `.exe` và chọn **New Project**.
 
 ```powershell
+winget install -e --id Gyan.FFmpeg
+```
+
+<details>
+<summary>Kiểm tra tệp tải xuống bằng SHA-256</summary>
+
+Tải cả tệp `.exe.sha256` trong cùng Release. Mở PowerShell ở thư mục chứa hai tệp và chạy đoạn sau. Kết quả `True` cho biết mã băm khớp.
+
+```powershell
+$file = "AstroCut-1.1.0-Windows-x64.exe"
+$expected = ((Get-Content "$file.sha256" -Raw) -split '\s+')[0]
+(Get-FileHash $file -Algorithm SHA256).Hash -eq $expected
+```
+
+</details>
+
+## Dựng video đầu tiên
+
+| Thao tác | Cách làm |
+| --- | --- |
+| Nhập nguồn | Nhấn <kbd>Ctrl</kbd> + <kbd>I</kbd>, chọn media rồi kéo clip từ **Project** xuống **Timeline**. |
+| Chọn highlight | Dùng <kbd>Space</kbd> để phát hoặc dừng. Nhấn <kbd>C</kbd> để cắt bằng Razor, <kbd>V</kbd> để trở về Selection. |
+| Nối hai cảnh | Kéo **Blur Dissolve** từ **Effects → Video Transitions** vào điểm cắt. Chọn chuyển cảnh để chỉnh thời lượng và tiến trình. |
+| Chỉnh hình | Thêm **Glow** vào clip rồi chỉnh ngưỡng sáng, bán kính và cường độ trong **Effect Controls**. |
+| Lưu dự án | Nhấn <kbd>Ctrl</kbd> + <kbd>S</kbd> để lưu `.hcproj`. Giữ lại các tệp nguồn để lần sau mở được đầy đủ media. |
+| Xuất video | Nhấn <kbd>Ctrl</kbd> + <kbd>M</kbd>, kiểm tra vùng xuất, định dạng và đường dẫn trước khi xuất. |
+
+## Có gì trong AstroCut?
+
+- **Timeline đa track** · Đặt marker, mở hai sequence cạnh nhau và theo dõi độ lệch hình–tiếng sau khi Unlink. Mở lại cùng đường dẫn dự án trên máy này để tiếp tục với tab, mức zoom, vùng nhìn và playhead đã lưu.
+- **Chuyển cảnh** · Crash Zoom, Swish Pan, Blur Dissolve và Light Leaks Dissolve hỗ trợ tiến trình tự động hoặc keyframe theo thời lượng.
+- **Hình ảnh và màu sắc** · Dùng mask và keyframe cho hiệu ứng, chỉnh vùng tối, trung và sáng bằng Lumetri, hoặc dùng ASC CDL trong chuỗi hiệu ứng. Camera Shake và Video Glitch có seed để giữ mẫu chuyển động khi tua lại.
+- **Âm thanh và lời thoại** · Trộn nhiều track, thu lời bình, theo dõi mức âm stereo và nhập hoặc xuất phụ đề SRT.
+- **Xuất hàng loạt** · Thêm nhiều sequence vào Export Queue và kiểm tra thông số tệp sau khi xuất.
+
+> **Mẹo khi dựng 1080p60** — Nếu đoạn có nhiều hiệu ứng phát chưa mượt, thử giảm độ phân giải xem trước từ **Full** xuống **1/2** hoặc dùng proxy. Chọn độ phân giải đầu ra riêng trong Export.
+
+## Phát triển
+
+### Chạy từ mã nguồn
+
+Cài [Python 3.11+](https://www.python.org/downloads/windows/) bản x64 và FFmpeg. Với bản mã nguồn, có thể đặt `ffmpeg.exe` và `ffprobe.exe` trong `ffmpeg\bin` của repo thay vì thêm vào `PATH`.
+
+```powershell
+git clone https://github.com/muathu-tokyo-dev/AstroCut.git
+Set-Location AstroCut
 .\setup.bat
 .\run.bat
 ```
 
-`setup.bat` tạo môi trường `.venv` và cài thư viện. Những lần sau chỉ cần chạy `run.bat`.
+`setup.bat` tạo môi trường `.venv` và cài các thư viện trong [requirements.txt](requirements.txt). Những lần sau chỉ cần chạy `run.bat`.
 
-## Dựng video đầu tiên
+### Đóng gói
 
-Tạo dự án, nhấn **Ctrl+I** để nhập video rồi kéo clip từ **Project** xuống **Timeline**. Nhấn **Ctrl+S** để lưu dự án `.hcproj` và **Ctrl+M** để xuất video.
+Sau khi chạy setup, mở PowerShell tại thư mục repo và chạy lệnh sau.
 
-## Tài liệu
+```powershell
+.\scripts\build-release.ps1
+```
 
-[Hướng dẫn sử dụng bản trước](https://github.com/muathu-tokyo-dev/AstroCut/blob/004a5d33e06ab6b80f351927105f8e854653dad6/README.md) · [Tính năng](docs/feature-matrix.md) · [Kiến trúc](TECHNICAL_MAP.md) · [Kiểm thử](TEST_GUIDE.md)
+Script cài PyInstaller vào thư mục tạm riêng, tạo tệp thực thi và mã SHA-256, rồi in đường dẫn kết quả. FFmpeg và FFprobe cần được cài riêng trên máy chạy ứng dụng.
+
+### Kiểm thử và đóng góp
+
+Đọc [hướng dẫn kiểm thử](TEST_GUIDE.md) trước khi chạy thử. Khi báo lỗi, ghi rõ phiên bản Windows, phiên bản AstroCut, codec, FPS, các bước tái hiện và kết quả mong đợi. Nếu lỗi chỉ xuất hiện lúc phát hoặc xuất, ghi thêm độ phân giải xem trước và mốc thời gian xảy ra lỗi.
+
+| Tài liệu | Nội dung |
+| --- | --- |
+| [Hướng dẫn sử dụng bản trước](https://github.com/muathu-tokyo-dev/AstroCut/blob/004a5d33e06ab6b80f351927105f8e854653dad6/README.md) | Hướng dẫn chi tiết cho phiên bản cũ. Một số thao tác có thể đã thay đổi. |
+| [Ma trận tính năng](docs/feature-matrix.md) | Phạm vi đã kiểm chứng và các giới hạn. |
+| [Bản đồ kỹ thuật](TECHNICAL_MAP.md) | Các module, luồng xử lý và điểm bắt đầu khi đọc mã. |
+| [Kiểm thử](TEST_GUIDE.md) | Môi trường cách ly và quy trình hồi quy. |

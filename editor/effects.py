@@ -128,7 +128,9 @@ EFFECT_DEFS = {
     "directional_blur": {
         "name": "Directional Blur", "cat": "Blur & Sharpen",
         "params": [_num("direction", "Direction", -3600, 3600, 0.0, 1, 1, " °"),
-                   _num("length", "Blur Length", 0, 1000, 10.0, 1, 1, " px")]},
+                   _num("length", "Blur Length", 0, 1000, 10.0, 1, 1, " px"),
+                   {"key": "edge", "label": "Edges", "kind": "choice", "default": "transparent",
+                    "choices": [("transparent", "Transparent"), ("repeat", "Repeat"), ("mirror", "Mirror")]}]},
     "radial_blur": {
         "name": "Radial Blur", "cat": "Blur & Sharpen",
         "params": [_num("amount", "Amount", 0, 100, 10.0, 0.5, 1),
@@ -282,6 +284,44 @@ _INFO.update({
     "linear_wipe": ("Animate a soft edge to reveal the layer below.", ("angle", "alpha", "transition")),
 })
 
+EFFECT_DEFS["camera_shake"] = {
+    "name": "Camera Shake", "cat": "Distort",
+    "params": [
+        _num("amount", "Amplitude", 0, 300, 75),
+        _num("x", "Horizontal (%)", 0, 30, 2, 0.1),
+        _num("y", "Vertical (%)", 0, 30, 2, 0.1),
+        _num("speed", "Speed", 0, 30, 4, 0.1),
+        _num("roll", "Roll (degrees)", 0, 45, 1, 0.1),
+        _num("zoom", "Zoom (%)", 0, 50, 1, 0.1),
+        _num("scale", "Post Scale (%)", 50, 200, 100),
+        _num("seed", "Seed", 0, 9999, 7, 1, 0),
+        {"key": "edge", "label": "Edges", "kind": "choice", "default": "mirror",
+         "choices": [("mirror", "Mirror"), ("repeat", "Repeat"), ("wrap", "Wrap"), ("transparent", "Transparent")]}]}
+_INFO["camera_shake"] = ("Animate handheld motion with repeatable translation, roll and zoom.", ("impact", "handheld", "jitter"))
+
+EFFECT_DEFS["glow"] = {
+    "name": "Glow", "cat": "Stylize",
+    "params": [
+        _num("threshold", "Threshold (%)", 0, 100, 65),
+        _num("radius", "Radius (px)", 0, 250, 18),
+        _num("intensity", "Intensity (%)", 0, 500, 120),
+        {"key": "blend", "label": "Blend", "kind": "choice", "default": "screen",
+         "choices": [("screen", "Screen"), ("add", "Add")]}]}
+_INFO["glow"] = ("Bloom bright areas and text over transparent backgrounds.", ("bloom", "halo", "light"))
+
+EFFECT_DEFS["video_glitch"] = {
+    "name": "Video Glitch", "cat": "Stylize",
+    "params": [
+        _num("amount", "Intensity (%)", 0, 100, 75),
+        _num("interval", "Interval (s)", 0.05, 10, 0.5, 0.05, 2),
+        _num("duration", "Duration (%)", 0, 100, 45),
+        _num("bands", "Bands", 1, 30, 8, 1, 0),
+        _num("shift", "Displacement (%)", 0, 50, 9, 0.1),
+        _num("split", "RGB Split (px)", 0, 100, 8),
+        _num("rate", "Changes per Second", 0, 60, 15),
+        _num("seed", "Seed", 0, 9999, 2, 1, 0)]}
+_INFO["video_glitch"] = ("Trigger repeatable bursts of horizontal tearing and channel offsets.", ("rgb split", "digital", "tear"))
+
 for _k, _d in EFFECT_DEFS.items():
     _d.setdefault("version", 1)
     _d["desc"], _d["keywords"] = _INFO.get(_k, ("", ()))
@@ -346,6 +386,8 @@ def blur_pad(clip, tk: float, k: float) -> int:
         elif e["type"] == "drop_shadow":
             p = resolved_params(clip, e, tk)
             pad += int(math.ceil((p["distance"] + 1.5 * p["softness"]) * k))
+        elif e["type"] == "glow":
+            pad += math.ceil(3 * resolved_params(clip, e, tk)["radius"] * k)
         elif e["type"] == "directional_blur":
             pad += int(math.ceil(resolved_params(clip, e, tk)["length"] * k / 2)) + 1
     return min(pad, 2000)
@@ -700,14 +742,19 @@ def directional_blur(a, p, k):
     if length < 1.0:
         return a
     ang = math.radians(p["direction"] - 90)
+    border = {"repeat": cv2.BORDER_REPLICATE, "mirror": cv2.BORDER_REFLECT_101}.get(
+        p.get("edge"), cv2.BORDER_CONSTANT)
+    if border != cv2.BORDER_CONSTANT and p["direction"] % 90 == 0:
+        n = int(round(length)) | 1
+        return cv2.blur(a, (n, 1) if p["direction"] % 180 else (1, n), borderType=border)
     h, w = a.shape[:2]
     f = max(1.0, length / 24.0)                      # long blurs: work on a smaller copy
     if f > 1.0:
         sw, sh = max(1, int(round(w / f))), max(1, int(round(h / f)))
         small = cv2.resize(a, (sw, sh), interpolation=cv2.INTER_AREA)
-        small = cv2.filter2D(small, -1, _line_kernel(length / f, ang), borderType=cv2.BORDER_CONSTANT)
+        small = cv2.filter2D(small, -1, _line_kernel(length / f, ang), borderType=border)
         return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
-    return cv2.filter2D(a, -1, _line_kernel(length, ang), borderType=cv2.BORDER_CONSTANT)
+    return cv2.filter2D(a, -1, _line_kernel(length, ang), borderType=border)
 
 
 def radial_blur(a, p, k):
@@ -879,6 +926,12 @@ def asc_cdl(a, p, k):
         v = values*p["slope_"+ch]+p["offset_"+ch]
         curves.append(np.clip(v, 0., 1.)**p["power_"+ch])
     table = np.stack(curves, axis=1).reshape(256, 1, 3)
+    if p["saturation"] == 1. and cv2.minMaxLoc(cv2.extractChannel(a, 3))[0] == 255:
+        # Opaque footage needs neither unpremultiplication nor a float frame.
+        lut = np.empty((256, 1, 4), np.uint8)
+        lut[:, :, :3] = (table * 255. + .5).astype(np.uint8)
+        lut[:, :, 3] = 255
+        return cv2.LUT(a, lut)
     rgb, alpha = _unpremul(a)
     graded = cv2.LUT((rgb+.5).astype(np.uint8), table)
     if p["saturation"] != 1.:
@@ -1034,7 +1087,65 @@ def linear_wipe(a, p, k):
     return _with_alpha(a, mask)
 
 
-PROCESS = {"fast_box_blur": fast_box_blur, "focus_blur": focus_blur, "replicate": replicate,
+def camera_shake(a, p, k, tk=0.):
+    h, w = a.shape[:2]
+    amount = p["amount"] / 100
+    if not amount and p["scale"] == 100:
+        return a
+    # Band-limited motion sampled directly at timeline time, with no seek history.
+    rng = np.random.default_rng(int(p["seed"]))
+    def wave():
+        return sum(weight*math.sin(phase + tk*p["speed"]*math.tau*freq)
+                   for weight, phase, freq in zip((.56, .29, .15), rng.uniform(0, math.tau, 3),
+                                                  rng.uniform(.28, 1.55, 3))) * amount
+    scale = p["scale"]*.01 * max(.1, 1 + wave()*p["zoom"]*.01)
+    mat = cv2.getRotationMatrix2D(((w-1)*.5, (h-1)*.5), wave()*p["roll"], scale)
+    mat[0, 2] += wave()*w*p["x"]*.01
+    mat[1, 2] += wave()*h*p["y"]*.01
+    edge = {"mirror": cv2.BORDER_REFLECT_101, "repeat": cv2.BORDER_REPLICATE,
+            "wrap": cv2.BORDER_WRAP, "transparent": cv2.BORDER_CONSTANT}
+    return cv2.warpAffine(a, mat, (w,h), borderMode=edge[p["edge"]])
+
+def glow(a, p, k):
+    if not p["intensity"] or p["threshold"] >= 100:
+        return a
+    # A soft luminance key on premultiplied pixels limits energy from faint edges.
+    threshold = p["threshold"] * 2.55
+    ramp = np.clip((np.arange(256)-threshold)*255/(255-threshold), 0, 255).astype(np.uint8)
+    key = cv2.LUT(cv2.cvtColor(a, cv2.COLOR_BGRA2GRAY), ramp)
+    r = p["radius"]*k
+    light = cv2.convertScaleAbs(_blur(key, r, r, cv2.BORDER_CONSTANT), alpha=p["intensity"]*.01)
+    # Apply the same monotone function to alpha so colour never exceeds coverage.
+    halo = cv2.merge([light]*4)
+    if p["blend"] == "add":
+        return cv2.add(a, halo)
+    return cv2.add(a, cv2.multiply(cv2.bitwise_not(a), halo, scale=1/255))
+
+def video_glitch(a, p, k, tk=0.):
+    cycles = max(0.,tk) / max(.05,p["interval"]) + 1e-8
+    index = math.floor(cycles)
+    phase = cycles-index
+    strength = p["amount"]*.01
+    if not strength or phase >= p["duration"]*.01:
+        return a
+    step = int(phase*p["interval"]*p["rate"])
+    rng = np.random.default_rng([int(p["seed"]), index, step])
+    h, w = a.shape[:2]
+    result = a.copy()
+    for _ in range(round(p["bands"])):
+        top = int(h*rng.random())
+        bottom = min(h, top + max(1,round(h*rng.uniform(.008,.09))))
+        offset = rng.uniform(-1.,1.)*strength
+        band = np.roll(a[top:bottom], round(w*offset*p["shift"]*.01), axis=1)
+        if p["split"]:
+            band = rgb_split(band, {"x": p["split"]*offset, "y": 0}, k)
+        result[top:bottom] = band
+    return result
+
+PROCESS = {"video_glitch": video_glitch,
+           "glow": glow,
+           "camera_shake": camera_shake,
+           "fast_box_blur": fast_box_blur, "focus_blur": focus_blur, "replicate": replicate,
            "threshold": threshold, "solarize": solarize, "exposure": exposure,
            "gamma": gamma, "rgb_split": rgb_split, "channel_mixer": channel_mixer,
            "edge_feather": edge_feather, "linear_wipe": linear_wipe,
@@ -1046,7 +1157,7 @@ PROCESS = {"fast_box_blur": fast_box_blur, "focus_blur": focus_blur, "replicate"
            "drop_shadow": drop_shadow, "horizontal_flip": horizontal_flip, "vertical_flip": vertical_flip,
            "corner_pin": corner_pin, "directional_blur": directional_blur, "radial_blur": radial_blur,
            "unsharp_mask": unsharp_mask, "levels": levels, "color_key": color_key, "luma_key": luma_key}
-TIME_AWARE = {"noise"}          # processors that also take the clip time (tk)
+TIME_AWARE = {"noise", "video_glitch", "camera_shake"}          # processors that also take the clip time (tk)
 
 
 def apply_stack(arr: np.ndarray, clip, tk: float, k: float, pad: int = 0) -> np.ndarray:
@@ -1060,7 +1171,8 @@ def apply_stack(arr: np.ndarray, clip, tk: float, k: float, pad: int = 0) -> np.
         else:
             fn = PROCESS[e["type"]]
             p = resolved_params(clip, e, tk)
-            a = np.ascontiguousarray(fn(a, p, k, tk) if e["type"] in TIME_AWARE else fn(a, p, k))
+            time = tk - clip.start if e["type"] in ("video_glitch", "camera_shake") else tk
+            a = np.ascontiguousarray(fn(a, p, k, time) if e["type"] in TIME_AWARE else fn(a, p, k))
         if e.get("mask"):
             a = _masked(before, a, clip.fx_mask_at(e, tk), pad)
     return a

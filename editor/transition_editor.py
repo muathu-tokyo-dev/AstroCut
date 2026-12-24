@@ -310,6 +310,74 @@ class TransitionEditor:
         self.cv.update()
         return True
 
+    def set_progress_keys(self, keys):
+        from .optical import KINDS
+        c = self.current()
+        if not c or c.kind == "audio" or self.s.track_locked(c.track_id):
+            return False
+        attr = self.attr(c)
+        old = getattr(c, attr)
+        if old.get("type") not in KINDS:
+            return False
+        points = sorted([float(t), float(v)] for t, v in keys)
+        if (any(not 0 < t < 1 or not 0 <= v <= 1 for t, v in points)
+                or len({t for t, _ in points}) != len(points)):
+            return False
+        data = dict(old)
+        if points:
+            data["progress_keys"] = points
+        else:
+            data.pop("progress_keys", None)
+        if data != old:
+            setattr(c, attr, data)
+            self.s.commit()
+            self.s.selectionChanged.emit()
+        return True
+
+    def _edit_progress(self):
+        from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QDoubleSpinBox, QHBoxLayout,
+                                     QMessageBox, QTableWidget, QVBoxLayout)
+        c = self.current()
+        if not c:
+            return
+        dialog = QDialog(self.cv)
+        dialog.setWindowTitle("Transition Progress")
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("Start and end are fixed at 0% and 100%. Clear all keys for Auto."))
+        table = QTableWidget(0, 2)
+        table.setHorizontalHeaderLabels(["Time (%)", "Progress (%)"])
+        table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(table)
+
+        def add(t=.5, v=.5):
+            row = table.rowCount()
+            table.insertRow(row)
+            for col, val in enumerate((t, v)):
+                spin = QDoubleSpinBox()
+                spin.setRange(0. if col else .01, 100. if col else 99.99)
+                spin.setValue(100 * val)
+                table.setCellWidget(row, col, spin)
+            table.setCurrentCell(row, 0)
+
+        for point in getattr(c, self.attr(c)).get("progress_keys", []):
+            add(*point)
+        actions = QHBoxLayout()
+        layout.addLayout(actions)
+        for title, fn in (("Add Key", lambda: add()), ("Remove", lambda: table.removeRow(table.currentRow())),
+                          ("Auto", lambda: table.setRowCount(0))):
+            button = QPushButton(title)
+            button.clicked.connect(fn)
+            actions.addWidget(button)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        layout.addWidget(buttons)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        while dialog.exec() and self.current() is c:
+            keys = [[table.cellWidget(i, j).value()/100 for j in range(2)] for i in range(table.rowCount())]
+            if self.set_progress_keys(keys):
+                break
+            QMessageBox.warning(dialog, "Progress", "Choose distinct key times on an unlocked track.")
+
     def _param_rows(self, form, c, side):
         from PyQt6.QtWidgets import QCheckBox, QDoubleSpinBox
         data = getattr(c, self.attr(c))
@@ -320,6 +388,12 @@ class TransitionEditor:
         kind.setCurrentIndex(max(0, kind.findData(data.get("type"))))
         kind.activated.connect(lambda i: self.set_type(kind.itemData(i)))
         form.addRow("Transition", kind)
+        from .optical import KINDS
+        if data.get("type") in KINDS:
+            count = len(data.get("progress_keys", []))
+            progress = QPushButton(f"{count} keyframes…" if count else "Auto…")
+            progress.clicked.connect(self._edit_progress)
+            form.addRow("Progress", progress)
         prm = transition_params(data)
         for q in TRANSITION_PARAMS.get(data.get("type"), []):
             key = q["key"]
