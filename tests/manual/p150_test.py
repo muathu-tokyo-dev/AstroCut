@@ -125,4 +125,39 @@ with (patch.object(StreamReader, "start", start), patch.object(StreamReader, "cl
     r.stop_streams()
 print("PASS nested timing, reuse, retime and overlay fallback")
 (out/"timings.json").write_text(json.dumps(report, indent=2))
+# Compare the frozen export lookup with the live renderer at cuts and in
+# reverse request order. A nested project must not use the parent index.
+from editor.export_layers import ExportLayers
+from editor.export_settings import frame_count, seq_frame_times
+
+
+def check_export_lookup():
+    project = Project(width=320, height=180, fps=30)
+    tid = project.tracks_of("video")[-1].id
+    first = Clip("color", tid, 0., 1., fill="#ff0000")
+    second = Clip("color", tid, 1., 1., fill="#0000ff")
+    second.trans_in = {"type": "cross", "dur": .2}
+    overlay = Clip("text", tid, .25, 1.25, text="Title")
+    project.clips = [second, first, overlay]
+    live, frozen = Renderer(export=True), Renderer(export=True)
+    try:
+        frozen.export_layers = ExportLayers(project)
+        for t in (0., .25, .89, .9, 1.-1e-9, 1., 1.1, 1.5, 2., .3):
+            a = live.render(project, t, 320, 180)[1].copy()
+            b = frozen.render(project, t, 320, 180)[1]
+            assert np.array_equal(a, b), t
+        assert frozen._layers(Project(), .5) == ([], {})
+    finally:
+        live.clear()
+        frozen.clear()
+    for fps in (24., 30000/1001, 60.):
+        for mode in ("sampling", "blending"):
+            args = (.3, 3.71, fps, 30., mode)
+            times = list(seq_frame_times(*args))
+            assert len(times) == frame_count(*args[:3])
+            assert times == list(seq_frame_times(*args))
+
+
+check_export_lookup()
+print("PASS export layer pixels, independent projects and repeatable pass timing")
 print("FAILS: 0")

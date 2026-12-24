@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QApplication, QHeader
                              QWidget)
 
 from .. import export_settings as es
+from ..export_layers import ExportLayers
 from .. import queue_store as store
 from ..output_verify import FullCheck, versions
 from copy import deepcopy
@@ -287,9 +288,9 @@ class ExportJob(QThread):
         vf.extend(filters)
         if vf:
             opts["vf"] = vf
-        times = list(es.seq_frame_times(a, b, in_fps, seq_fps, "sampling" if optical else interp))
-        n = len(times)
+        n = es.frame_count(a, b, in_fps)
         plan = FramePlan(pr, st, W, H)
+        layers = ExportLayers(plan.pr)
         rate = st.get("rate")
         passes = [1, 2] if rate and rate[0] == "vbr2" and fmt in es.BITRATE_FORMATS else [0]
         log = os.path.join(work, "pass")
@@ -317,9 +318,11 @@ class ExportJob(QThread):
                                cwd=work)
             rend = Renderer(export=True)
             rend.review_paths = self.review_paths
+            rend.export_layers = layers
             t_start = time.time()
             label = f"Pass {k + 1} of {len(passes)} • " if len(passes) > 1 else ""
             try:
+                times = es.seq_frame_times(a, b, in_fps, seq_fps, "sampling" if optical else interp)
                 for i, (t0, t1, w) in enumerate(times):
                     if self.cancelled:
                         raise InterruptedError()

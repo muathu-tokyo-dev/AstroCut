@@ -513,11 +513,15 @@ def frame_blend(a: np.ndarray, b: np.ndarray, w: float) -> np.ndarray:
     return cv2.addWeighted(a, 1 - w, b, w, 0)
 
 
+def frame_count(a: float, b: float, out_fps: float) -> int:
+    return max(1, int(math.ceil((b - a) * out_fps - 1e-6)))
+
+
 def seq_frame_times(a: float, b: float, out_fps: float, seq_fps: float, interp: str):
     """For each output frame: (t0, t1, w) — the sequence times to render and the blend weight of t1.
     Frame Sampling: the nearest earlier sequence frame. Frame Blending / Optical Flow (FFmpeg minterpolate
     does the flow, here blending is the fallback): the two neighbours."""
-    n = max(1, int(math.ceil((b - a) * out_fps - 1e-6)))
+    n = frame_count(a, b, out_fps)
     for i in range(n):
         t = a + i / out_fps
         if interp == "sampling" or abs(out_fps - seq_fps) < 1e-6:
