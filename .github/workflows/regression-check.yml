@@ -1,0 +1,142 @@
+name: AstroCut Windows regression
+on:
+  push:
+    branches: [checks/windows-182-f3b8bd9]
+permissions:
+  contents: read
+jobs:
+  tests:
+    if: github.event.created && github.run_attempt == 1
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [0, 1, 2, 3, 4, 5]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: f3b8bd91eacdfc36b19315e258a86ca179d19b9b
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Test isolated editor
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: 'f3b8bd91eacdfc36b19315e258a86ca179d19b9b'
+          SLOT: ${{ matrix.slot }}
+          TOTAL: '6'
+          ONLY_TESTS: ''
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $Stage = Join-Path $env:RUNNER_TEMP 'suite'
+          $repo = 'muathu-tokyo-dev/AstroCut'
+          $release = $env:SOURCE_SHA
+          if ((git rev-parse HEAD) -ne $release) { throw 'Unexpected release commit' }
+          if (git status --porcelain --untracked-files=no) { throw 'Dirty release sources' }
+          New-Item -ItemType Directory -Path $Stage | Out-Null
+          $Stage = (Resolve-Path -LiteralPath $Stage).Path
+          $ff = Join-Path $Stage 'ffmpeg'
+          
+          $checks = Join-Path $Stage 'checks'
+          New-Item -ItemType Directory -Path "$ff/bin","$checks/out" | Out-Null
+          $previous = 'AstroCut-1.1.2-Windows-x64.exe'
+          $hashes = @{
+              $previous = '4BEE324D66ECA9687A58598D9D87EFC732568858654D73B0D9299FE58DF13BFF'
+          }
+          gh release download v1.1.2 --repo $repo --dir $Stage -p $previous
+          if ($LASTEXITCODE) { throw 'Previous release download failed' }
+          foreach ($file in $hashes.Keys) {
+              if ((Get-FileHash -LiteralPath "$Stage/$file").Hash -ne $hashes[$file]) { throw "Wrong hash for $file" }
+          
+          }
+          Remove-Item Env:GH_TOKEN
+          python -m venv .venv
+          if ($LASTEXITCODE) { throw 'venv failed' }
+          $py = (Resolve-Path .venv/Scripts/python.exe).Path
+          & $py -m pip install --only-binary=:all: -r requirements.txt pyinstaller==6.22.3
+          if ($LASTEXITCODE) { throw 'Dependencies failed' }
+          @'
+          import sys
+          from pathlib import Path
+          from PyInstaller.archive.readers import CArchiveReader
+          arc = CArchiveReader(sys.argv[1])
+          for name in ('ffmpeg.exe', 'ffprobe.exe'):
+              key, = [k for k in arc.toc if k.replace(chr(92), '/') == 'ffmpeg/bin/' + name]
+              (Path(sys.argv[2])/name).write_bytes(arc.extract(key))
+          '@ | & $py - "$Stage/$previous" "$ff/bin"
+          if ($LASTEXITCODE) { throw 'FFmpeg extraction failed' }
+          foreach ($tool in 'ffmpeg','ffprobe') {
+              if (!(Select-String -LiteralPath scripts/build-release.ps1 -SimpleMatch (Get-FileHash "$ff/bin/$tool.exe").Hash -Quiet)) {
+                  throw "Unexpected $tool build"
+              }
+          }
+          $env:PATH = "$ff\bin;$env:PATH"
+          $env:ASTROCUT_SETTINGS = "$checks/out/t.ini"
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:QT_QPA_FONTDIR = 'C:\Windows\Fonts'
+          $env:PYTHONIOENCODING = 'utf-8'
+          $env:ASTROCUT_SEEK_PROXY = '0'
+          $env:ASTROCUT_HW_DECODE = '0'
+          $env:OPENCV_OPENCL_RUNTIME = 'disabled'
+          function Get-AstroRegistrySnapshot {
+              $parent = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software')
+              if (!$parent) { throw 'Cannot read registry' }
+              try {
+                  if ('AstroCut' -notin $parent.GetSubKeyNames()) { return 'Key absent' }
+              } finally { $parent.Close() }
+              $lines = reg.exe query 'HKCU\Software\AstroCut' /s
+              if ($LASTEXITCODE -or !($lines -match '^HKEY_CURRENT_USER')) { throw 'Registry read failed' }
+              return ($lines -join [Environment]::NewLine)
+          }
+          $before = Get-AstroRegistrySnapshot
+          & "$ff/bin/ffmpeg.exe" -v error -f lavfi -i testsrc2=size=1280x720:rate=30:duration=8 -f lavfi -i sine=frequency=330:duration=8 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest "$checks/sample.mp4"
+          if ($LASTEXITCODE) { throw 'Sample generation failed' }
+          
+          @'
+          from pathlib import Path
+          import os,sys,time,subprocess
+          scratch=Path(sys.argv[1])
+          manifest=Path('tests/manual/run_all.sh').read_text(encoding='utf8')
+          names=manifest.split('ALL="',1)[1].split('"',1)[0].split()
+          assert len(set(names))==len(names)==182 and 'mic_test' not in names
+          subset=os.environ['ONLY_TESTS'].split() or names
+          assert set(subset)<=set(names)
+          tests=subset[int(os.environ['SLOT'])::int(os.environ['TOTAL'])]
+          bad=[]
+          for case in tests:
+              start=time.monotonic()
+              path=scratch/'out'/('run_'+case+'.log')
+              target=scratch/'out' if case=='home_test' else scratch
+              with path.open('wb') as output:
+                  proc=subprocess.Popen([sys.executable,'-u','tests/cpu_runner.py','tests/manual/'+case+'.py',str(Path.cwd()),str(target)], stdout=output,stderr=subprocess.STDOUT)
+                  try:
+                      rc=proc.wait(timeout=420)
+                  except subprocess.TimeoutExpired:
+                      subprocess.run(['taskkill','/PID',str(proc.pid),'/T','/F'])
+                      rc=124
+              lines=path.read_text(encoding='utf8',errors='replace').splitlines()
+              marks=[x for x in lines if 'FAILS' in x or x.startswith('OK')]
+              ok=(rc==0 and any(x.startswith('CPU_RUNNER ') for x in lines)
+                  and not any(x.startswith('DEVICE_BLOCKED') for x in lines)
+                  and (case=='e2e' or (marks and marks[-1] in ('FAILS: 0','OK'))))
+              print('CASE',case,'PASS' if ok else 'FAIL','rc',rc,'duration',round(time.monotonic()-start,2),flush=True)
+              if not ok:
+                  bad.append(case)
+                  for line in lines[-50:]: print('LOG',line[:500])
+          print('TOTAL',len(tests),'FAILED',len(bad),*bad)
+          sys.exit(bool(bad))
+          '@ | & $py -u - $checks
+          $code = $LASTEXITCODE
+          if ((Get-AstroRegistrySnapshot) -cne $before) { throw 'REG_CHANGED' }
+          Write-Output 'REG_SAME'
+          if ($code) { throw "Regression failure" }
+          
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-${{ matrix.slot }}
+          path: ${{ runner.temp }}/suite/checks/out/run_*.log
+          retention-days: 7
