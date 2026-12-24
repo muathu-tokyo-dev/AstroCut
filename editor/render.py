@@ -1294,6 +1294,7 @@ class Renderer:
         self.budget = budget or frame_budget.shared
         self.export = export
         self.use_proxy = False
+        self.export_layers = None
         self.review_paths = {}  # export-only, approved by media_links.review_sources
         # seek proxies (seekproxy.py): original path -> proxy, used by the preview while `scrubbing`
         self.seek_proxies: dict[str, str] = {}
@@ -1337,6 +1338,7 @@ class Renderer:
         self.readers.clear()
         self._used.clear()
         self._nests.clear()
+        self.export_layers = None
         self.images.clear()
         self.lumetri_images.clear()
         self._preview_frames.clear()
@@ -1991,19 +1993,26 @@ class Renderer:
 
     def _layers(self, project, t):
         from . import track_matte
-        matte_ids = track_matte.sources(project)
+        # Nested sequences and interactive renders retain their own live lookups.
+        frozen = self.export_layers
+        if frozen is not None and frozen.project is not project:
+            frozen = None
+        matte_ids = frozen.matte_ids if frozen else track_matte.sources(project)
         matte_layers = {tid:[] for tid in matte_ids}
         layers = []
         for tr in project.visual_tracks_bottom_up():
             if tr.hidden:
                 continue
-            index = project._frame_index
-            indexed = index is not None and index.window
-            clips = index.rows.get(tr.id, ()) if indexed else project.clips_on(tr.id)
-            margin = max((c.trans_in.get("dur", 0.) for c in clips if c.trans_in), default=0.)
-            if indexed and clips:
-                clips = index.visible(tr.id, t, margin)
-            find = project.neighbor_finder(tr.id) if margin else None
+            if frozen:
+                clips, margin, find = frozen.candidates(tr.id, t)
+            else:
+                index = project._frame_index
+                indexed = index is not None and index.window
+                clips = index.rows.get(tr.id, ()) if indexed else project.clips_on(tr.id)
+                margin = max((c.trans_in.get("dur", 0.) for c in clips if c.trans_in), default=0.)
+                if indexed and clips:
+                    clips = index.visible(tr.id, t, margin)
+                find = project.neighbor_finder(tr.id) if margin else None
             for c in clips:
                 if c.kind == "audio" or not c.enabled or t + 1e-9 < c.start-margin or t + 1e-9 >= c.end+margin:
                     continue

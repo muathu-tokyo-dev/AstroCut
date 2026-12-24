@@ -121,7 +121,7 @@ Names link to executable assertions and fixtures. Use the filename stem includin
 | [p83](tests/manual/p83_test.py) | 60 MP4 frames, 96,000 audio samples, SHA-256 and reopen |
 | [p141](tests/manual/p141_test.py) | Late frames at 2/3/4/8×, queue reuse, stopping and zoom limits |
 | [p143](tests/manual/p143_test.py) | Four-way tab drags, scaling, merge, paired A/V, locks, text and restoration |
-| [p150](tests/manual/p150_test.py) | Layer selection cost and continuity flags on large timelines |
+| [p150](tests/manual/p150_test.py) | Layer selection cost, continuity, frozen export pixel parity and repeatable frame schedules |
 | [p151](tests/manual/p151_test.py) | Warm jump and release seeks, repeats and returns |
 | [p161](tests/manual/p161_test.py) | Transitions on linked audio, short clips and one-frame alignment |
 | [p162](tests/manual/p162_test.py) | 41 filters, bypass, RGB, alpha, keys and blend parity |
@@ -179,7 +179,7 @@ Names link to executable assertions and fixtures. Use the filename stem includin
 | [r1](tests/manual/r1_test.py) | FFmpeg command failure handling |
 | [r2](tests/manual/r2_test.py) | Sample-accurate lane mixing with overlaps |
 | [r3](tests/manual/r3_test.py) | Model serialization against dataclasses.asdict and independent lists |
-| [r4](tests/manual/r4_test.py) | Sweep-line render segments against the former implementation on 25 sequences |
+| [r4](tests/manual/r4_test.py) | Render segment sweep, ordered group lookup, drag overlaps and cancellation |
 | [r5](tests/manual/r5_test.py) | Chunked waveform reads against full files and encoder output |
 | [t1](tests/manual/t1_test.py) | Transition selection, dragging and alignment |
 | [t2](tests/manual/t2_test.py) | Temporal interpolation, Linear default, Bezier modes and velocity |

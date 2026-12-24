@@ -82,6 +82,26 @@ for trial in range(25):
         break
 check(same, "render bar: the sweep matches brute force (25 random sequences)")
 
+# Compare the batched drag collision test with individual checks, including
+# touching edits, nested intervals and durations near the overlap tolerance.
+def check_group_moves():
+    rng = random.Random(1729)
+    project = Project()
+    for size in (1, 2, 3, 30, 60):
+        for _ in range(20):
+            project.clips = [Clip("video", str(i % 3), rng.randrange(100) / 10,
+                                  rng.choice([.0001, .1, .25, 2.])) for i in range(60)]
+            group = rng.sample(project.clips, size)
+            ids = [c.id for c in group]
+            ignore = set(ids)
+            assert project.clips_by_ids(ids + ["missing"]) == group
+            expected = any(not project.is_free(c.track_id, c.start, c.duration, ignore) for c in group)
+            assert project.move_overlaps(group, ignore) == expected
+
+
+check_group_moves()
+check(True, "group move overlap and ordered clip lookup match individual queries")
+
 # ---------------------------------------------------------------- clone / _restore
 c = Clip("video", "t", 1.0, 2.0, path="x.mp4")
 c.keyframes = {"opacity": [[0.0, 1.0], [1.0, 0.5]]}
@@ -172,6 +192,16 @@ check(full2 != full, "the selection shows")
 r = rr.toAlignedRect().adjusted(-6, -3, 6, 3)
 check(same_in(part_image(r), full2, r), "selected clip: partial repaint = full repaint")
 tl.paintEvent = orig_paint
+
+# A move snapshot only needs the selected clips and must preserve effect data.
+dragged = s.project.clips[2]
+original = clone(dragged)
+effects_before = dragged.effects
+dragged.start += .125
+dragged.track_id = "temporary"
+tl._restore({"mode": "move", "orig": {dragged.id: original}})
+check((dragged.start, dragged.track_id) == (original.start, original.track_id)
+      and dragged.effects is effects_before, "cancel move restores only clip geometry")
 
 # drag: only what moved is put back
 d = {"orig": {x.id: clone(x) for x in s.project.clips}}

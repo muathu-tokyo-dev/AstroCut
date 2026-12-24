@@ -67,6 +67,7 @@ VIDEO_EXT = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".flv", ".wmv", ".
 AUDIO_EXT = {".mp3", ".wav", ".aac", ".m4a", ".flac", ".ogg", ".opus", ".wma", ".aiff"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
 
+OVERLAP_EPS = 1e-4
 MIN_CLIP = 1 / 30
 DEFAULT_STILL = 5.0
 INF = float("inf")
@@ -1640,6 +1641,15 @@ class Project:
             return self._frame_index.by_id.get(clip_id)
         return next((c for c in self.clips if c.id == clip_id), None)
 
+    def clips_by_ids(self, ids) -> list[Clip]:
+        """Resolve a selection in click order, without keeping a stale edit-time cache."""
+        if len(ids) <= 2 or self._frame_index is not None:
+            return [c for i in ids if (c := self.clip(i)) is not None]
+        by_id = {}
+        for c in self.clips:
+            by_id.setdefault(c.id, c)
+        return [by_id[i] for i in ids if i and i in by_id]
+
     def clips_on(self, track_id: str) -> list[Clip]:
         if self._frame_index is not None:
             return list(self._frame_index.rows.get(track_id, ()))
@@ -1690,7 +1700,7 @@ class Project:
         return head if edge == "l" else tail
 
     def is_free(self, track_id: str, start: float, duration: float, ignore=()) -> bool:
-        eps = 1e-4
+        eps = OVERLAP_EPS
         if isinstance(ignore, str):
             ignore = (ignore,)
         end = start + duration
@@ -1700,6 +1710,31 @@ class Project:
             if start < c.end - eps and end > c.start + eps:
                 return False
         return start >= -eps
+
+    def move_overlaps(self, moving, ignore) -> bool:
+        """Batch equivalent of is_free for a group being dragged."""
+        if len(moving) <= 2:
+            return any(not self.is_free(c.track_id, c.start, c.duration, ignore) for c in moving)
+        from bisect import bisect_left
+        from itertools import accumulate
+
+        eps = OVERLAP_EPS
+        tracks = {c.track_id: [] for c in moving}
+        for c in self.clips:
+            if c.track_id in tracks and c.id not in ignore:
+                tracks[c.track_id].append(c)
+        bounds = {}
+        for tid, row in tracks.items():
+            row.sort(key=lambda c: c.start)
+            starts = [c.start + eps for c in row]
+            ends = list(accumulate((c.end - eps for c in row), max))
+            bounds[tid] = starts, ends
+        for c in moving:
+            starts, ends = bounds[c.track_id]
+            i = bisect_left(starts, c.start + c.duration)
+            if c.start < -eps or (i and c.start < ends[i - 1]):
+                return True
+        return False
 
     def track_end(self, track_id: str) -> float:
         return max((c.end for c in self.clips if c.track_id == track_id), default=0.0)
