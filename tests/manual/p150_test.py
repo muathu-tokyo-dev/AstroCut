@@ -143,8 +143,10 @@ def check_export_lookup():
     try:
         frozen.export_layers = ExportLayers(project)
         for t in (0., .25, .89, .9, 1.-1e-9, 1., 1.1, 1.5, 2., .3):
-            a = live.render(project, t, 320, 180)[1].copy()
-            b = frozen.render(project, t, 320, 180)[1]
+            # Both NumPy views borrow Qt storage. Keep their owners alive
+            # until the full byte comparison has finished.
+            live_image, a = live.render(project, t, 320, 180)
+            frozen_image, b = frozen.render(project, t, 320, 180)
             assert np.array_equal(a, b), t
         assert frozen._layers(Project(), .5) == ([], {})
     finally:

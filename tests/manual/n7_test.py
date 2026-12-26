@@ -162,6 +162,42 @@ for edge, pos in (("prev", 4.-1/60), ("next", 1/60)):
     s.ripple_trim(edge)
     check(all(abs(pr().clip(i).duration-1/60)<1e-6 for i in A) and
           abs(pr().clip(A[0]).end-pr().clip(B[0]).start)<1e-6, edge+" single frame at 60 fps")
+# Editing a shared cut moves its transition, including custom alignment and settings.
+from editor.transitions import list_transitions
+for direction, t, cut in (("Previous", 5.5, 4.), ("Next", 2.5, 2.5),
+                          ("Previous", 7.9, 4.), ("Next", .1, .1)):
+    A, B = setup()
+    pr().fps = 30
+    left, right = [next(i for i in ids if pr().clip(i).kind == "video") for ids in (A, B)]
+    spec = dict(type="cross", dur=1., before=.25, params={"reverse": True})
+    pr().clip(right).trans_in = dict(spec)
+    s.structure()
+    s.set_playhead(t)
+    acts[f"Ripple Trim {direction} Edit to Playhead"].trigger()
+    expected = dict(spec, dur={7.9: 4/30, .1: 12/30}.get(t, 1.))
+    def preserved(project):
+        items = list_transitions(project)
+        return (len(items) == 1 and project.clip(right).trans_in == expected
+                and abs(project.clip(left).end-cut) < 1e-6 and abs(project.clip(right).start-cut) < 1e-6
+                and abs(items[0].start-(cut-expected["dur"]*.25)) < 1e-6)
+    check(preserved(pr()), f"{direction} {t} preserves transition on the same cut")
+    s.undo()
+    check(pr().clip(right).trans_in == spec and pr().clip(left).end == 4., direction+" transition undo")
+    s.redo()
+    check(preserved(pr()), direction+" transition redo")
+    filename = os.path.join(out, "ripple-transition.hcproj")
+    pr().save(filename)
+    check(preserved(type(pr()).load(filename)), direction+" transition reopen")
+
+A, B = setup()
+first = next(i for i in A if pr().clip(i).kind == "video")
+pr().clip(first).trans_out = dict(type="cross", dur=.5)
+s.structure()
+s.set_playhead(2.)
+s.ripple_trim("next")
+check(pr().clip(first).trans_out == dict(type="cross", dur=.5), "W keeps outgoing-only transition")
+s.clear_range(pr().clip(first).track_id, 1., 2.)
+check(pr().clip(first).trans_out is None, "overwrite still clears a removed edge")
 s.dirty = False
 w.close()
 pump()

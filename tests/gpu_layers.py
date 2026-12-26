@@ -230,6 +230,139 @@ def verify_graphics(media, window, destroy, pixels, folder):
     assert not p.pool.fixed and not p.pool.inputs and not p.pool.used
 
 
+def verify_effects(media, window, destroy, pixels, folder):
+    """Use identical input bytes for the D3D11 compositor and the Qt/CPU oracle."""
+    from types import SimpleNamespace
+    from PyQt6.QtGui import QImage, QPainter
+    from PyQt6.QtWidgets import QApplication
+    from editor import color, track_matte, ffmpeg_utils as fu
+    from editor.gpu_composite import BLENDS, Mixer
+
+    app = QApplication.instance() or QApplication([])
+    size = 960, 540
+    pr = Project(width=1920, height=1080, fps=60, tracks=default_tracks(4, 2))
+    base, top, key, adj = list(pr.visual_tracks_bottom_up())[:4]
+    pr.media[media.path] = media
+    a, b, m = [Clip("video", tr.id, 0., 1., path=media.path) for tr in (base, top, key)]
+    m.opacity = .65
+    b.opacity = .75
+    change = Clip("adjust", adj.id, 0., 1., opacity=.625)
+    r, hwnd = render.Renderer(), window()
+    streams = [gpu_preview.Stream() for _ in range(3)]
+    mix = None
+    results = {}
+
+    def draw():
+        layers = gpu_preview.scene(r, pr, 0., size)
+        mix.draw(layers, r, pr)
+        out = pixels(SimpleNamespace(dev=p.dev, ctx=p.ctx, copy=p.copy, width=p.width,
+                                     height=p.height, output=mix.result))
+        assert out[:, :, 3].min() == 255
+        return out[:, :, 2::-1]
+
+    def check(label, actual, expected, mean=1., peak=5):
+        delta = np.abs(actual.astype(np.int16)-expected[:, :, :3])
+        values = round(float(delta.mean()), 4), int(delta.max())
+        results[label] = values
+        assert values[0] <= mean and values[1] <= peak, (label, values)
+
+    def image(data):
+        return render.np_to_qimage(data).convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+
+    def paint(dst, src, opacity, mode="normal"):
+        painter = QPainter(dst)
+        try:
+            painter.setOpacity(opacity)
+            if mode != "normal":
+                painter.setCompositionMode(render.BLEND_QT[mode])
+            painter.drawImage(0, 0, src)
+        finally:
+            painter.end()
+
+    try:
+        for i, stream in enumerate(streams):
+            stream.prepare(media, 0, hwnd if not i else None, size)
+            stream.presenter.convert(stream.frame, gpu_preview.IDENTITY)
+        p = streams[0].presenter
+        raw = pixels(p)[:, :, 2::-1].copy()
+        hsl = dict(hsl_width=94., hsl_hue=352., hsl_hue_shift=-58., hsl_soft=45.,
+                   hsl_saturation=126., hsl_exposure=-.35, hsl_sat_min=19.,
+                   hsl_lum_min=11., hsl_lum_max=87.)
+        pr.clips = [a]
+        for j, grade in enumerate((hsl, dict(hsl, hsl_show_mask=1.), dict(hsl, hsl_soft=0.),
+                                   dict(hsl, hsl_hue=120., contrast=8., vignette=36.))):
+            a.lumetri = grade
+            layer, = gpu_preview.scene(r, pr, 0., size)
+            p.convert(streams[0].frame, layer.curve)
+            check("HSL"+str(j), pixels(p)[:, :, 2::-1], color.apply_lumetri(raw, grade), .5, 3)
+        a.lumetri = {}
+        # Cross all 256x256 byte pairs including burn/dodge singularities.
+        y, x = np.indices(size[::-1], dtype=np.uint8)
+        frames = []
+        for stream, values in zip(streams, [(x,y,255-x), (y,x,255-y), (x,255-y,y)]):
+            rgba = np.dstack((*values, np.full_like(x, 255)))
+            dst = stream.presenter
+            dst.update(dst.output, 0, None, rgba.ctypes.data, rgba.strides[0], 0)
+            frames.append(rgba[:, :, 2::-1].copy())
+        mix = Mixer([s.presenter for s in streams])
+        pr.clips = [a, b]
+        for mode in BLENDS:
+            b.blend = mode
+            cpu = image(frames[0])
+            paint(cpu, image(frames[1]), b.opacity, mode)
+            check(mode, draw(), render.image_view(cpu))
+        b.blend = "screen"
+        pr.clips = [a, b, m]
+        for i in range(5):
+            key.hidden = i == 4
+            b.track_matte = dict(track=key.id, luma=bool(i&1), reverse=bool(i&2))
+            cpu = image(frames[0])
+            plane, matte = image(frames[1]), image(frames[2])
+            plane.fill(0)
+            matte.fill(0)
+            paint(plane, image(frames[1]), b.opacity)
+            if not key.hidden:
+                paint(matte, image(frames[2]), m.opacity)
+            track_matte.apply(render.image_view(plane), render.image_view(matte), b.track_matte)
+            paint(cpu, plane, 1., b.blend)
+            check("key"+str(i), draw(), render.image_view(cpu))
+        key.hidden = False
+        png = str(folder / "alpha.png")
+        pr.media[png] = fu.probe(png)
+        pr.clips = [a, b, Clip("image", key.id, 0., 1., path=png, fit=False, rotation=15.)]
+        b.track_matte = dict(track=key.id, reverse=True, luma=True)
+        plane.fill(0)
+        paint(plane, image(frames[1]), b.opacity)
+        matte = r._isolated(pr, pr.clips[-1], 0., 0., *size, 1., render.Mods())
+        track_matte.apply(render.image_view(plane), render.image_view(matte), b.track_matte)
+        cpu = image(frames[0])
+        paint(cpu, plane, 1., b.blend)
+        check("PNG key", draw(), render.image_view(cpu), .5, 8)
+        pr.clips = [a, change]
+        change.lumetri = dict(hsl, lut=str(folder / "grade.cube"), lut_intensity=65., contrast=12.)
+        for j in range(3):
+            if j == 1:
+                change.effects = [effects.new_effect("invert", "i")]
+            if j == 2:
+                change.effects.append(effects.new_effect("gaussian_blur", "b"))
+                change.effects[-1]["params"].update(blurriness=8., repeat_edges=True)
+            cpu = color.apply_lumetri(frames[0], change.lumetri, change.opacity)
+            if change.effects:
+                buf = np.dstack((cpu, np.full_like(x, 255)))
+                filtered = effects.apply_stack(buf.copy(), change, 0., .5)
+                render.composite_adjustment(buf, filtered, change.opacity)
+                cpu = buf[:, :, :3]
+            check("adjust"+str(j), draw(), cpu, .6, 4)
+        print("GPU effects mean and peak byte difference", results)
+    finally:
+        if mix:
+            mix.close()
+        for stream in streams:
+            stream.close()
+        r.clear()
+        destroy(hwnd)
+
+
 def _check_counts(image, counts):
     import cv2
 

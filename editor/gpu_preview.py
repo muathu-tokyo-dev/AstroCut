@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
 from . import color, effects, playback, video_format
-from .model import MASK_DEFAULT
+from .model import BLEND_MODES, MASK_DEFAULT
 from .preview import playback_frame
 
 IDENTITY = bytes(range(256))
@@ -34,10 +34,14 @@ class Layer:
     blur_mask: dict | None
     motion: tuple | None = None
     overlays: tuple = ()
+    blend: str = "normal"
+    matte: tuple = ()
+    key_only: bool = False
 
     @property
     def simple(self):
-        return not self.overlays and self.opacity == 1 and not self.mask and self.sigma < .3 and not self.motion
+        return (not self.overlays and self.opacity == 1 and not self.mask and self.sigma < .3
+                and not self.motion and self.blend == "normal" and not self.matte and not self.key_only)
 
 
 MOTION = ("scale", "rotation", "pos_x", "pos_y", "anchor_x", "anchor_y")
@@ -46,12 +50,12 @@ TONE = ("temperature", "tint", "exposure", "contrast", "highlights", "shadows", 
 
 
 @lru_cache(maxsize=128)
-def _grade(tone, sat, grade, effects_lut, strength=0., vignette=0.):
+def _grade(tone, sat, grade, effects_lut, strength=0., vignette=0., hsl=()):
     """Each entry packs RGB and the independent HSV saturation response."""
     import numpy as np
     first = color._tone_lut(*tone).reshape(256, 3)
     adjust_sat = sat != (100., 0.)
-    extended = bool(strength or vignette)
+    extended = bool(strength or vignette or hsl)
     if not adjust_sat and not extended:
         if grade:
             table = np.frombuffer(grade, np.uint8).reshape(256, 3)
@@ -65,10 +69,14 @@ def _grade(tone, sat, grade, effects_lut, strength=0., vignette=0.):
         second = np.frombuffer(IDENTITY if extended else effects_lut, np.uint8)
         out[256:512, :3] = (second[np.frombuffer(grade, np.uint8).reshape(256, 3)[:, ::-1]]
                             if grade else second[:, None])
-        out[512, 0] = int(adjust_sat) | (2 if extended else 0)
+        out[512, 0] = int(adjust_sat) | (2 if extended else 0) | (4 if hsl else 0)
     if extended:
         params = np.array([strength, vignette / 100.], dtype="<f4")
-        return out.tobytes() + params.tobytes() + np.frombuffer(effects_lut, np.uint8).astype("<u4").tobytes()
+        # Words 513..514: look and vignette. 515..770: FX. 771: original. 772..781: HSL.
+        # Pass both LUT weights rounded independently, as in cv2.addWeighted.
+        return (out.tobytes() + params.tobytes()
+                + np.frombuffer(effects_lut, np.uint8).astype("<u4").tobytes()
+                + np.asarray((1.-strength, *hsl), dtype="<f4").tobytes())
     return out.tobytes()
 
 
@@ -89,10 +97,10 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
         return _reject(reason, "Unsupported source timing, geometry or color format")
     if not playback.streamable(clip) or clip.speed != 1 or clip.remap != 1:
         return _reject(reason, "Clip retiming or non-video layer")
-    if clip.track_matte or clip.blend != "normal":
-        return _reject(reason, "Track matte or non-normal blend")
     # transition_mods already resolves leading/trailing handles, alignment,
     # paired dissolves and the one-frame midpoint. Only opacity is composable.
+    if clip.blend not in BLEND_MODES:
+        return _reject(reason, "Unsupported blend mode")
     if mods.moved or mods.overlay:
         return _reject(reason, "Transition requires the software renderer")
     if any(k not in MOTION and k != "opacity" and not k.startswith(("fx:", "mask:")) for k in clip.keyframes):
@@ -101,6 +109,20 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
     motion = tuple(clip.value(k, tk) for k in MOTION)
     if not all(math.isfinite(v) for v in motion) or motion[0] <= 0.:
         return _reject(reason, "Invalid motion transform")
+    fx = _effects(clip, tk, size, project, reason)
+    if fx is None:
+        return None
+    lut, mask, sigma, axes, repeat, blur_mask = fx
+    lut = _lumetri(clip.lumetri, lut, reason)
+    if lut is None:
+        return None
+    index = math.floor(renderer.source_time(project, clip, t) * m.fps + 1e-6)
+    opacity = max(0., min(1., clip.value("opacity", tk))) * mods.opacity
+    return Layer(m, index, lut, opacity, mask, sigma, axes, repeat, blur_mask,
+                 None if motion == DEFAULT_MOTION else motion, blend=clip.blend)
+
+
+def _effects(clip, tk, size, project, reason):
     stack = effects.active(clip)
     sigma, axes, repeat, blur_mask = 0., "both", False, None
     if stack and stack[-1]["type"] == "gaussian_blur":
@@ -119,11 +141,14 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
         return _reject(reason, "Freeform mask")
     steps = tuple((e["type"], tuple(effects.resolved_params(clip, e, tk).items()), None) for e in stack)
     lut = effects._tone_lut(steps).tobytes() if steps else IDENTITY
-    d = clip.lumetri
+    return lut, mask, sigma, axes, repeat, blur_mask
+
+
+def _lumetri(d, lut, reason):
     if not color.is_identity(d):
         params = color.lumetri_params(d)
-        if color.hsl_active(params) or color.selective_active(d):
-            return _reject(reason, "Lumetri HSL or selective curve")
+        if color.selective_active(d):
+            return _reject(reason, "Lumetri selective curve")
         path = params["lut"]
         strength = max(0., min(1., float(params["lut_intensity"])/100)) if path else 0.
         if strength and not os.path.isfile(path):
@@ -132,13 +157,12 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
         lut = _grade(tuple(float(params[k]) for k in TONE),
                      (float(params["saturation"]), float(params["vibrance"])),
                      grade.tobytes() if grade is not None else None, lut,
-                     1. if strength >= .999 else strength, float(params["vignette"]))
+                     1. if strength >= .999 else strength, float(params["vignette"]),
+                     tuple(float(params[k]) for k in color.HSL_KEY_PARAMS + color.HSL_CORRECTIONS)
+                     if color.hsl_active(params) else ())
         if strength:
             lut = lut, path
-    index = math.floor(renderer.source_time(project, clip, t) * m.fps + 1e-6)
-    opacity = max(0., min(1., clip.value("opacity", tk))) * mods.opacity
-    return Layer(m, index, lut, opacity, mask, sigma, axes, repeat, blur_mask,
-                 None if motion == DEFAULT_MOTION else motion)
+    return lut
 
 
 @dataclass(frozen=True)
@@ -151,10 +175,39 @@ class Overlay:
     mask: None = None
     blur_mask: None = None
     repeat: bool = False
+    blend: str = "normal"
+    matte: tuple = ()
+
+
+@dataclass(frozen=True)
+class Adjustment:
+    opacity: float
+    curve: bytes | tuple
+    tones: bytes
+    sigma: float
+    axes: str
+    repeat: bool
+    blur_mask: dict | None
+    motion = mask = None
+    blend = "normal"
+    matte = ()
+
+
+def _adjustment(clip, mods, t, size, project, reason):
+    tk = min(max(t, clip.start), clip.end - 1e-4)
+    opacity = max(0., min(1., clip.value("opacity", tk))) * mods.opacity
+    fx = _effects(clip, tk, size, project, reason)
+    if fx is None:
+        return None
+    tones, _, sigma, axes, repeat, blur_mask = fx
+    curve = _lumetri(clip.lumetri, IDENTITY, reason)
+    if curve is None:
+        return None
+    return Adjustment(opacity, curve, tones, sigma, axes, repeat, blur_mask)
 
 
 def _overlay(project, clip, mods, t):
-    if (mods.moved or mods.overlay or clip.blend != "normal" or clip.track_matte
+    if (mods.moved or mods.overlay or clip.blend not in BLEND_MODES
             or clip.mask or effects.active(clip) or not color.is_identity(clip.lumetri)):
         return None
     if clip.kind == "image":
@@ -165,7 +218,7 @@ def _overlay(project, clip, mods, t):
     motion = tuple(clip.value(k, tk) for k in MOTION)
     if motion[0] <= 0 or not all(math.isfinite(v) for v in motion):
         return None
-    return Overlay(clip, tk, max(0., min(1., clip.value("opacity", tk))) * mods.opacity, motion)
+    return Overlay(clip, tk, max(0., min(1., clip.value("opacity", tk))) * mods.opacity, motion, blend=clip.blend)
 
 
 def scene(renderer, project, t, size, reason=None):
@@ -173,26 +226,66 @@ def scene(renderer, project, t, size, reason=None):
     if renderer.export or renderer.use_proxy or project.settings.get("sdr709"):
         return _reject(reason, "Export, proxies or managed video format")
     layers, matte = renderer._layers(project, t)
-    if not layers or matte:
-        return _reject(reason, "Track matte or gap")
-    result = []
-    overlays = 0
-    for clip, mods in layers:
-        if clip.kind in ("text", "shape", "image"):
-            overlay = _overlay(project, clip, mods, t)
-            if not result or overlay is None or overlays >= 8:
-                return _reject(reason, "Unsupported graphics or missing video base")
-            # Keep draw order without giving still textures decoder slots.
-            base = result[-1]
-            result[-1] = replace(base, overlays=base.overlays + (overlay,))
-            overlays += 1
-            continue
-        if len(result) >= 4:
-            return _reject(reason, "More than four video layers")
+    if not layers:
+        return _reject(reason, "Gap")
+    if len(layers) == 1 and layers[0][0].kind == "video" and not layers[0][0].track_matte:
+        clip, mods = layers[0]
         item = _layer(renderer, project, t, clip, mods, size, reason)
+        return [item] if item else None
+    from . import track_matte
+    result, keys, sources = [], [], {}
+    overlays = 0
+
+    def picture(clip, mods):
+        nonlocal overlays
+        if clip.kind == "video":
+            return _layer(renderer, project, t, clip, mods, size, reason)
+        if clip.kind in ("text", "shape", "image"):
+            overlays += 1
+            item = _overlay(project, clip, mods, t)
+            if item:
+                return item
+        return _reject(reason, "Unsupported graphics or layer type")
+
+    for clip, mods in layers:
+        if clip.kind == "adjust":
+            overlays += 1
+            item = _adjustment(clip, mods, t, size, project, reason)
+        else:
+            item = picture(clip, mods)
         if item is None:
             return None
-        result.append(item)
+        if clip.track_matte:
+            key = clip.track_matte
+            tid = key.get("track")
+            if not track_matte.valid(project, clip, tid) or clip.kind == "adjust":
+                return _reject(reason, "Invalid track matte")
+            if tid not in sources:
+                group = []
+                for source, changes in matte[tid]:
+                    plane = picture(source, changes)
+                    if plane is None:
+                        return None
+                    if isinstance(plane, Layer):
+                        # Store video keys after all visible streams. The index
+                        # here is relative to the start of that trailing group.
+                        group.append(len(keys))
+                        keys.append(replace(plane, key_only=True))
+                    else:
+                        group.append(plane)
+                sources[tid] = tuple(group)
+            mode = 1 + bool(key.get("luma")) + 2*bool(key.get("reverse"))
+            item = replace(item, matte=(mode, tid, sources[tid]))
+        if isinstance(item, Layer):
+            result.append(item)
+        elif result:
+            base = result[-1]
+            result[-1] = replace(base, overlays=base.overlays + (item,))
+        else:
+            return _reject(reason, "Missing video base")
+        if overlays > 8 or len(result) + len(keys) > 4:
+            return _reject(reason, "More than four video layers or eight graphics/adjustments")
+    result.extend(keys)
     if sum(x.media.width*x.media.height for x in result) > 2*4096*2160:
         return _reject(reason, "Source pixel budget exceeded")
     return result

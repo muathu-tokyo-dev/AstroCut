@@ -44,6 +44,9 @@ class SwapDesc(c.Structure):
                 ("buffers", U), ("window", P), ("windowed", U), ("effect", U), ("flags", U)]
 
 
+CURVE_WORDS = 782
+
+
 @lru_cache(maxsize=1)
 def shader_code():
     # NV12 planes can have padding beyond the visible image. Restrict both
@@ -56,6 +59,41 @@ def shader_code():
     SamplerState linearClamp : register(s0);
     RWTexture2D<float4> outputImage : register(u0);
     cbuffer Frame : register(b0) { float2 visible; float2 padded; uint hd; };
+    Texture2D<float4> composite : register(t4);
+    float ramp(float x, float center, float span) {
+        if (span < 0.0000005) return step(center,x);
+        return smoothstep(center-span,center+span,x);
+    }
+    uint3 secondary(uint3 rgb) {
+        // OpenCV HSV_FULL uses 256 hue bins on input and 255 on output.
+        int r=rgb.r, g=rgb.g, b=rgb.b;
+        int v=max(r,max(g,b)), d=v-min(r,min(g,b));
+        int h=0, s=0;
+        if (d>0) {
+            h = v==r ? g-b : v==g ? b-r+2*d : r-g+4*d;
+            h = (h*(int)round(1048576.0/(6*d))+2048)>>12;
+            if (h<0) h+=256;
+            s = (d*(int)round(1044480.0/v)+2048)>>12;
+        }
+        int gray=(9798*r+19235*g+3735*b+16384)>>15;
+        float center=asfloat(curve[772]);
+        float width=asfloat(curve[773])*0.5;
+        float soft=max(0,asfloat(curve[777])*0.01);
+        float dist=h*(360.0/256)-center;
+        dist=abs(dist-360*floor((dist+180)/360));
+        float m=1-smoothstep(width,width+max(1,width*soft),dist);
+        m*=ramp(s/255.0,asfloat(curve[774])*0.01,0.08*soft);
+        m*=ramp(gray/255.0,asfloat(curve[775])*0.01,0.06*soft);
+        m*=1-ramp(gray/255.0,asfloat(curve[776])*0.01,0.06*soft);
+        if (asfloat(curve[781])>=0.5) return (uint)floor(m*255+0.5);
+        if (m==0) return rgb;
+        h=(int)floor(h+asfloat(curve[778])*(256.0/360)*m)&255;
+        s=(int)clamp(s*lerp(1,asfloat(curve[779])*0.01,m),0,255);
+        v=(int)clamp(v*exp2(asfloat(curve[780])*m),0,255);
+        float3 hue=abs(frac(h/255.0+float3(0,2.0/3,1.0/3))*6-3);
+        float3 corrected=round(v*lerp(float3(1,1,1),saturate(hue-1),s/255.0));
+        return (uint3)floor(lerp(float3(rgb),corrected,m)+0.5);
+    }
     // Match OpenCV's 8-bit BGR -> HSV hue bins and saturation LUT.
     uint3 grade(uint3 b, uint2 xy, float2 extent) {
         uint3 rgb = uint3(curve[b.r]&255, (curve[b.g]>>8)&255, (curve[b.b]>>16)&255);
@@ -74,11 +112,14 @@ def shader_code():
         bool extended = (curve[512]&2) != 0;
         if (extended && curve[513] != 0) {
             // Same 64-cube quantization as color.apply_lumetri, x=red.
-            float3 picked = look.Load(int4(rgb>>2,0)).rgb * 255;
-            rgb = (uint3)round(lerp(float3(rgb),picked,asfloat(curve[513])));
+            float3 picked = round(look.Load(int4(rgb>>2,0)).rgb * 255);
+            precise float3 original = float3(rgb)*asfloat(curve[771]);
+            precise float3 weighted = mad(picked,asfloat(curve[513]),original);
+            rgb = (uint3)round(weighted);
         }
         rgb = uint3(curve[256+rgb.r]&255,(curve[256+rgb.g]>>8)&255,(curve[256+rgb.b]>>16)&255);
         if (extended) {
+            if (curve[512]&4) rgb=secondary(rgb);
             float2 pos = float2(xy)*2/extent-1;
             float r = sqrt(dot(pos,pos)*0.75);
             float f = clamp(1-asfloat(curve[514])*smoothstep(0.45,1.25,r),0,2);
@@ -92,6 +133,13 @@ def shader_code():
         uint w,h;
         outputImage.GetDimensions(w,h);
         if (tid.x>=w || tid.y>=h) return;
+        if (hd==2) {
+            // Adjustment pass over the already composited sequence.
+            float4 base=composite[tid.xy];
+            uint3 adjusted=grade((uint3)round(base.rgb*255),tid.xy,float2(w,h));
+            outputImage[tid.xy]=float4(lerp(base.rgb,adjusted/255.0,visible.x),base.a);
+            return;
+        }
         float2 pos=(tid.xy+0.5)*visible/float2(w,h);
         float y=Y.SampleLevel(linearClamp,clamp(pos,0.5,visible-0.5)/padded,0)*255;
         float2 uv=UV.SampleLevel(linearClamp,clamp(pos,1.0,visible-1.0)/padded,0)*255-128;
@@ -221,7 +269,7 @@ class Presenter:
         self.output_view = self._make(srv, self.output, None)
         self.target = self._make(method(d, 8, HR, P, P, P), self.output, None)
         make_buf = method(d, 3, HR, P, P, P)
-        self.table = self._make(make_buf, (U * 6)(771*4, 0, 8, 0, 64, 4), None)
+        self.table = self._make(make_buf, (U * 6)(CURVE_WORDS*4, 0, 8, 0, 64, 4), None)
         self.inputs = (P * 3)(y, uv, self._make(srv, self.table, None))
         self.params = self._make(make_buf, (U * 6)(32, 0, 4, 0, 0, 0), None)
         self.update = method(ctx, 48, None, P, U, P, P, U, U)
@@ -275,6 +323,20 @@ class Presenter:
 
         return self.pool.get(self, ("lut", id(table)), upload, 64**3*4)[0]
 
+    def upload_curve(self, curve):
+        look = None
+        if isinstance(curve, tuple):
+            curve, path = curve
+            look = self._look(path)
+        if self.last_curve != curve:
+            if len(curve) == 256:
+                data = (U * CURVE_WORDS)(*(v*0x010101 for v in curve))
+            else:
+                data = (U * CURVE_WORDS).from_buffer_copy(curve.ljust(CURVE_WORDS*4, b'\0'))
+            self.update(self.table, 0, None, data, 0, 0)
+            self.last_curve = curve
+        return look
+
     def convert(self, frame, curve):
         self.set_shader(self.shader, None, 0)
         self.set_params(0, 1, ref(self.params))
@@ -282,17 +344,7 @@ class Presenter:
         if (texture.value != self.source or index >= self.slices or
                 (frame.width, frame.height, frame.colorspace) != self.shape):
             raise ValueError("Decoder format changed")
-        look = None
-        if isinstance(curve, tuple):
-            curve, path = curve
-            look = self._look(path)
-        if self.last_curve != curve:
-            if len(curve) == 256:
-                data = (U * 771)(*(v*0x010101 for v in curve))
-            else:
-                data = (U * 771).from_buffer_copy(curve.ljust(771*4, b'\0'))
-            self.update(self.table, 0, None, data, 0, 0)
-            self.last_curve = curve
+        look = self.upload_curve(curve)
         self.copy_slice(self.yuv, 0, 0, 0, 0, texture, index, None)
         self.bind(0, 3, self.inputs)
         if look:

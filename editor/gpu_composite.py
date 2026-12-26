@@ -23,6 +23,11 @@ def locked(mutex, key):
         check(method(mutex, 9, HR, c.c_uint64)(1 - key))
 
 
+# Keep numeric identifiers in sync with blendRGB in the compute shader.
+BLENDS = ("normal", "darken", "multiply", "color_burn", "lighten", "screen",
+          "color_dodge", "add", "overlay", "soft_light", "hard_light", "difference", "exclusion")
+
+
 class SharedLayer:
     """The producer owns the legacy handle. The compositor owns its opened view."""
     def __init__(self, source, dest):
@@ -50,6 +55,7 @@ def mix_code():
     Texture2D<float4> src : register(t0);
     Texture2D<float4> previous : register(t1);
     Texture2D<float4> original : register(t2);
+    Texture2D<float4> keyImage : register(t3);
     SamplerState linearClamp : register(s0);
     RWTexture2D<float4> dst : register(u0);
     struct Mask { float4 shape; float4 rotation; float4 mode; };
@@ -59,7 +65,24 @@ def mix_code():
         float4 inverse; float4 centers;
         Mask clipMask; Mask blurMask;
         float4 weights[5];
+        float blend; float keyMode; float writeKey; float adjustment;
     };
+    float3 blendRGB(float3 b, float3 s) {
+        if (blend==1) return min(b,s);
+        if (blend==2) return b*s;
+        if (blend==3) return b>=1 ? 1 : saturate(1-(1-b)/max(s,0.000001));
+        if (blend==4) return max(b,s);
+        if (blend==5) return b+s-b*s;
+        if (blend==6) return b<=0 ? 0 : saturate(b/max(1-s,0.000001));
+        if (blend==8) return b<0.5 ? 2*b*s : 1-2*(1-b)*(1-s);
+        if (blend==9) {
+            float3 d=b<=0.25 ? ((16*b-12)*b+4)*b : sqrt(b);
+            return b+(2*s-1)*(s<=0.5 ? b*(1-b) : d-b);
+        }
+        if (blend==10) return s<0.5 ? 2*b*s : 1-2*(1-b)*(1-s);
+        if (blend==11) return abs(b-s);
+        return b+s-2*b*s;
+    }
     float coverage(Mask m, float2 pos, float2 size) {
         if (m.mode.x == 0) return 1;
         float2 p = pos - m.shape.xy * size;
@@ -107,8 +130,32 @@ def mix_code():
         if (transformLayer == 0) col *= coverage(clipMask,p+0.5,size);
         if (isolate != 0) { dst[p]=col; return; }
         float a = opacity;
-        float3 base = bottom != 0 ? float3(0,0,0) : previous[p].rgb;
-        dst[p] = float4(col.rgb*a + base*(1-col.a*a),1);
+        float4 back = bottom != 0 ? float4(0,0,0,0) : previous[p];
+        if (writeKey != 0) {
+            // Matte sources accumulate on transparent black, preserving coverage.
+            dst[p] = col*a + back*(1-col.a*a);
+            return;
+        }
+        if (keyMode != 0) {
+            // A null SRV represents an empty or hidden matte track.
+            float4 key = round(keyImage[p]*255);
+            float amount = (keyMode==2 || keyMode==4)
+                ? floor((dot(key.rgb,float3(54,183,19))+128)/256) : key.a;
+            a *= keyMode>2 ? (255-amount)/255 : amount/255;
+        }
+        float3 base = back.rgb;
+        float3 result = col.rgb*a + base*(1-col.a*a);
+        if (adjustment != 0) result = lerp(base,col.rgb,a);
+        else if (blend==7) {
+            // Qt interpolates Plus after saturation. An isolated keyed plane
+            // has already received painter opacity before the final Plus.
+            result = keyMode!=0 ? saturate(base+col.rgb*a) : lerp(base,saturate(base+col.rgb),a);
+        }
+        else if (blend!=0) {
+            float3 straight = saturate(col.rgb/max(col.a,0.000001));
+            result = lerp(base,blendRGB(base,straight),col.a*a);
+        }
+        dst[p] = float4(result,1);
     }
     """)
 
@@ -180,7 +227,7 @@ class Mixer:
         self.shader = p.pool.get(p, "mix", lambda: p._make(
             method(p.dev, 18, HR, P, c.c_size_t, P, P), code, len(code), None))
         self.params = p.pool.get(p, "params", lambda: p._make(
-            method(p.dev, 3, HR, P, P, P), (U * 6)(240, 0, 4, 0, 0, 0), None))
+            method(p.dev, 3, HR, P, P, P), (U * 6)(256, 0, 4, 0, 0, 0), None))
 
         def target(fmt):
             tex = p._make(method(p.dev, 5, HR, P, P, P),
@@ -198,8 +245,10 @@ class Mixer:
             presenter.release_since(mark)
         self.marks.clear()
 
-    def _layer(self, i, view, layer, geometry=None):
+    def _layer(self, i, view, layer, geometry=None, *, targets=None, key=None, adjustment=False):
         p = self.dest
+        write_key = targets is not None
+        outputs = targets if write_key else self.outputs
         k = kernel(layer.sigma)
         aspect = p.width/p.height
         transform = (0.,)*8
@@ -218,15 +267,17 @@ class Mixer:
         args = (*transform, *mask_values(layer.mask, aspect), *mask_values(layer.blur_mask, aspect), *k)
 
         def run(src, target, horizontal=False, vertical=False, isolate=False, motion=False):
-            values = (c.c_float * 60)(layer.opacity, i == 0, horizontal, vertical,
+            values = (c.c_float * 64)(layer.opacity, i == 0, horizontal, vertical,
                                       len(k)-1, layer.repeat, isolate, motion, *args)
+            values[60:64] = (BLENDS.index(layer.blend), layer.matte[0] if layer.matte else 0,
+                             write_key, adjustment)
             p.update(self.params, 0, None, values, 0, 0)
-            prev = self.outputs[(i-1)%2][1] if i else None
-            p.bind(0, 3, (P * 3)(src, prev, view))
+            prev = outputs[(i-1)%2][1] if i else None
+            p.bind(0, 4, (P * 4)(src, prev, view, key))
             p.bind_out(0, 1, ref(target[2]), None)
             p.dispatch((p.width+15)//16, (p.height+15)//16, 1)
             p.bind_out(0, 1, (P*1)(), None)
-            p.bind(0, 3, (P*3)())
+            p.bind(0, 4, (P*4)())
 
         src = view
         if len(k) > 1 and layer.axes in ("both", "h"):
@@ -243,32 +294,101 @@ class Mixer:
                     self.isolated = p.pool.get(p, "isolate", lambda: self._target(RGBA))
                 run(src, self.isolated, vertical=vertical, isolate=True)
                 src = self.isolated[1]
-            run(src, self.outputs[i%2], motion=True)
+            run(src, outputs[i%2], motion=True)
         else:
-            run(src, self.outputs[i%2], vertical=vertical)
+            run(src, outputs[i%2], vertical=vertical)
+
+    def _grade(self, src, target, curve, opacity):
+        p = self.dest
+        look = p.upload_curve(curve)
+        values = (c.c_float * 64)(opacity)
+        c.cast(values, c.POINTER(U))[4] = 2  # RGBA input instead of NV12
+        p.update(self.params, 0, None, values, 0, 0)
+        p.set_shader(p.shader, None, 0)
+        p.bind(2, 3, (P*3)(p.inputs[2], look, src))
+        p.bind_out(0, 1, ref(target[2]), None)
+        p.dispatch((p.width+15)//16, (p.height+15)//16, 1)
+        p.bind_out(0, 1, (P*1)(), None)
+        p.bind(2, 3, (P*3)())
+        p.set_shader(self.shader, None, 0)
+
+    def _adjust(self, count, item):
+        from .gpu_preview import IDENTITY
+        if item.opacity <= .001:
+            return count
+        strength = 1. if item.opacity >= .999 else item.opacity
+        # CPU applies opacity independently to Lumetri and the complete FX stack.
+        if item.curve != IDENTITY:
+            self._grade(self.outputs[(count-1)%2][1], self.outputs[count%2], item.curve, strength)
+            count += 1
+        src = self.outputs[(count-1)%2][1]
+        if item.sigma < .3:
+            if item.tones == IDENTITY:
+                return count
+            self._grade(src, self.outputs[count%2], item.tones, strength)
+        else:
+            if item.tones != IDENTITY:
+                temp = self.dest.pool.get(self.dest, "tones", lambda: self._target(RGBA))
+                self._grade(src, temp, item.tones, 1.)
+                src = temp[1]
+            self._layer(count, src, item, adjustment=True)
+        return count+1
 
     def draw(self, layers, renderer=None, project=None):
+        from .gpu_preview import Adjustment
         p = self.dest
-        # Inactive overlay decoders may be parked briefly between cuts.
-        active = self.shared[:len(layers)-1]
-        for bridge in active:
-            bridge.publish()
         p.set_shader(self.shader, None, 0)
         p.set_params(0, 1, ref(self.params))
-        count = 0
-        for i, layer in enumerate(layers):
+        visible = next((i for i, x in enumerate(layers) if x.key_only), len(layers))
+        for bridge in self.shared[:visible-1]:
+            bridge.publish()
+
+        def video(i, count, targets=None, key=None):
             if i == 0:
-                self._layer(count, self.first, layer)
+                self._layer(count, self.first, layers[i], key=key)
             else:
-                bridge = active[i-1]
+                bridge = self.shared[i-1]
+                if targets is not None:
+                    bridge.publish()
                 with locked(bridge.reader, 1):
-                    self._layer(count, bridge.view, layer)
+                    self._layer(count, bridge.view, layers[i], targets=targets, key=key)
+
+        last_track = last_view = None
+
+        def matte(item):
+            nonlocal last_track, last_view
+            if not item.matte:
+                return None
+            _, tid, group = item.matte
+            if tid == last_track:
+                return last_view
+            targets = [p.pool.get(p, ("matte", j), lambda: self._target(RGBA)) for j in range(2)]
+            n = 0
+            for source in group:
+                if isinstance(source, int):
+                    video(visible+source, n, targets)
+                else:
+                    graphic = graphic_view(p, source, renderer, project)
+                    if not graphic:
+                        continue
+                    self._layer(n, graphic[0], source, graphic[1], targets=targets)
+                n += 1
+            last_track, last_view = tid, targets[(n-1)%2][1] if n else None
+            return last_view
+
+        count = 0
+        for i, layer in enumerate(layers[:visible]):
+            video(i, count, key=matte(layer))
             count += 1
             for item in layer.overlays:
+                if isinstance(item, Adjustment):
+                    count = self._adjust(count, item)
+                    continue
+                key = matte(item)
                 graphic = graphic_view(p, item, renderer, project)
                 if graphic:
                     view, geometry = graphic
-                    self._layer(count, view, item, geometry)
+                    self._layer(count, view, item, geometry, key=key)
                     count += 1
         self.result, self.result_view, _ = self.outputs[(count-1)%2]
         p.finish(self.result)

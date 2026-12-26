@@ -53,7 +53,30 @@ layer, = gp.scene(r, pr, .5, size)
 assert not layer.simple and layer.overlays[0].clip is title
 assert gp.plan(r, pr, .5) is None
 with patch.object(title, "blend", "screen"):
-    assert gp.scene(r, pr, .5, size) is None
+    assert gp.scene(r, pr, .5, size)[0].overlays[0].blend == "screen"
+from editor.gpu_composite import BLENDS
+from editor.model import BLEND_MODES
+assert set(BLENDS) == set(BLEND_MODES)
+with patch.object(clip, "lumetri", {"hsl_width": 60., "hsl_exposure": 1.}):
+    assert len(gp.scene(r, pr, .5, size)[0].curve) == 782*4
+key = Track("video", "Key")
+pr.tracks.insert(0, key)
+source = Clip("video", key.id, 0., 1., path=path)
+pr.clips.append(source)
+with patch.object(title, "track_matte", dict(track=key.id, luma=True, reverse=True)):
+    main, matte = gp.scene(r, pr, .5, size)
+    assert matte.key_only and main.overlays[0].matte == (4, key.id, (0,))
+    with patch.object(key, "hidden", True):
+        main, = gp.scene(r, pr, .5, size)
+        assert main.overlays[0].matte == (4, key.id, ())
+    with patch.object(source, "kind", "adjust"):
+        assert gp.scene(r, pr, .5, size) is None
+with patch.object(source, "kind", "adjust"), patch.object(source, "lumetri", {"contrast": 20.}):
+    assert any(isinstance(x, gp.Adjustment) for x in gp.scene(r, pr, .5, size)[0].overlays)
+    with patch.object(source, "lumetri", {"curve_hue_sat": [[.3, .9]]}):
+        assert gp.scene(r, pr, .5, size) is None
+pr.clips.pop()
+pr.tracks.remove(key)
 with patch.object(title, "kind", "image"), patch.object(title, "path", path+".missing.png"):
     assert gp.scene(r, pr, .5, size) is None
 pr.clips.pop()
@@ -292,11 +315,11 @@ with patch.object(gp, "requested", return_value=True), patch.object(gp, "Stream"
     assert (gaps.over50, gaps.over100, gaps.tick, gaps.timeline) == (2, 1, 6_000_000, 80_000_000)
     dialog.refresh()
     assert "timeline paint 80.0 ms" in dialog.summary() and "100.0 ms at 0.200 s" in dialog.summary()
-    clip.lumetri = {"hsl_width":60., "hsl_exposure":1.}
+    clip.lumetri = {"curve_hue_sat": [[.3, .9]]}
     w.render_program()
     assert not w.gpu_preview and w.last_frame is not None
     dialog.refresh()
-    assert dialog.data[1][2] == "CPU" and "HSL" in dialog.summary()
+    assert dialog.data[1][2] == "CPU" and "selective" in dialog.summary()
     clip.lumetri = {}
     pending = Future()
     with patch.object(gp.Preload.pool, "submit", return_value=pending):

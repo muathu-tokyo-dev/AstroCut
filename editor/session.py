@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import os
 from uuid import uuid4
 import re
@@ -1345,26 +1346,30 @@ class Session(QObject):
         pr.clips += made
         return made
 
-    def clear_range(self, track_id: str, a: float, b: float, ignore=(), *, link_map=None):
+    def clear_range(self, track_id: str, a: float, b: float, ignore=(), *, link_map=None, keep_edges=False):
         """Xóa nội dung trên một track trong khoảng [a, b) (dùng cho ghi đè); `ignore`: clip ids kept."""
         pr = self.project
         minimum = 0. if link_map is not None else MIN_CLIP
+        # Moving the same edit can leave sub-microsecond rounding differences.
+        tolerance = 1e-6 if keep_edges else 0.
         for c in list(pr.clips):
             if c.id in ignore or c.track_id != track_id or c.end <= a + 1e-6 or c.start >= b - 1e-6:
                 continue
             if c.start >= a - 1e-6 and c.end <= b + 1e-6:
                 pr.clips.remove(c)
-            elif c.start < a and c.end > b:
+            elif c.start < a - tolerance and c.end > b + tolerance:
                 right = self._split_clip(c, b, link_map)
                 if link_map is None:
                     right.link_id = ""
                 self._trim_end(c, a, minimum)
-            elif c.start < a:
+            elif c.start < a - tolerance:
                 self._trim_end(c, a, minimum)
-                c.trans_out = None          # its end is gone: so is the transition there (Premiere)
+                if not keep_edges:
+                    c.trans_out = None
             else:
                 self._trim_start(c, b, minimum)
-                c.trans_in = None
+                if not keep_edges:
+                    c.trans_in = None
 
     def _trim_end(self, c: Clip, new_end: float, minimum=MIN_CLIP):
         new_dur = max(minimum, new_end - c.start)
@@ -1521,10 +1526,28 @@ class Session(QObject):
             a, b = t, min(x for x in edges if x > t)
         links = {}
         for tid in moving:
-            self.clear_range(tid, a, b, link_map=links)
+            self.clear_range(tid, a, b, link_map=links, keep_edges=True)
         for c in pr.clips:
             if c.track_id in moving and c.start >= b - 1e-6:
                 c.start -= b - a
+        # Ripple trims move an edit, whereas overwrite removes an edge.
+        # Only shorten transitions when the remaining material cannot fit.
+        from .transitions import bounded_duration
+        fps = pr.fps
+        for clip in pr.clips:
+            if clip.track_id not in moving or clip.kind == "audio":
+                continue
+            if abs(clip.end - a) < 1e-6 and clip.trans_out:
+                data = clip.trans_out
+                if data["dur"] > clip.duration + 1e-6:
+                    clip.trans_out = dict(data, dur=max(1, int(clip.duration*fps+1e-6))/fps)
+            if abs(clip.start - a) < 1e-6 and clip.trans_in:
+                data = clip.trans_in
+                prev, _ = pr.neighbors(clip)
+                ratio = max(0., min(1., data.get("before", .5)))
+                limit = bounded_duration(clip, prev, math.ceil(data["dur"]*fps), fps, ratio)
+                if limit < data["dur"] - 1e-6:
+                    clip.trans_in = dict(data, dur=limit)
         self.set_playhead(a)
         self._after_range_edit()
 
