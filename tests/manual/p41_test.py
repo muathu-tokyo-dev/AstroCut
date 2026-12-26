@@ -183,6 +183,65 @@ pump()
 assert not w.playing and not w._mixing and not w._priming and not w._prime_wait
 print("PASS pending Play cancelled, limited warm-up, changed audio invalidates the stem")
 
+# Exercise the same short-track warm-up and file reuse as a fresh project open.
+from editor import stem_cache
+from unittest.mock import patch
+stem_cache.prune(0)
+short = Project()
+short.media[src] = p.media[src]
+tid = short.tracks_of("audio")[0].id
+short.clips = [Clip("audio", tid, 0., 2., path=src, gain=-3)]
+assert livemix.short_prime(short)
+assert not livemix.short_prime(long)
+short.clips[0].reverse = True
+assert not livemix.short_prime(short)
+short.clips[0].reverse = False
+warm = livemix.LiveMix(str(out))
+want = warm.missing(short)
+made = warm.render(short, want, prime=True)
+assert warm.install(short, made)
+original = warm.stems[tid].copy()
+assert original.shape == (96000, 2) and original.max() > .1
+warm.release()
+entry = next(stem_cache.folder().glob("v1-*.pcm"))
+assert stem_cache.size() == original.nbytes + 32
+reopened = Project.from_dict(short.to_dict())
+reopened.track(tid).volume = .4
+assert livemix.keys(reopened) == want
+with patch.object(livemix, "render_stem", side_effect=AssertionError("cache miss")):
+    made = warm.render(reopened, want, prime=True)
+assert warm.install(reopened, made) and np.array_equal(warm.stems[tid], original)
+warm.release()
+entry.write_bytes(b"damaged")
+with patch.object(livemix, "render_stem", wraps=livemix.render_stem) as fallback:
+    assert warm.install(short, warm.render(short, want))
+    assert fallback.call_count == 1 and np.array_equal(warm.stems[tid], original)
+stem_cache.prune(0)
+assert not stem_cache.size() and np.array_equal(warm.stems[tid], original)
+warm.release()
+stamp = os.stat(src)
+os.utime(src, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 2000000000))
+assert livemix.keys(short) != want
+os.utime(src, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+assert livemix.keys(short) == want
+print("PASS bounded stem reuse, pre-fader identity, corruption fallback and source replacement")
+
+# A cache hit still rebuilds sparse offsets, including silent gaps.
+want = warm.missing(long)
+assert warm.install(long, warm.render(long, want, prime=True))
+warm.release()
+with patch.object(livemix, "_write_stem", side_effect=AssertionError("packed miss")):
+    assert warm.install(long, warm.render(long, want))
+for at in range(0, len(regular), 61001):
+    assert np.array_equal(warm.stems[lane][at:at+61001], regular[at:at+61001])
+warm.release()
+stem_cache.prune(1)
+assert not stem_cache.size()
+with patch.dict(os.environ, ASTROCUT_STEM_CACHE="0"):
+    assert stem_cache.entry("example", 3., fu.FFMPEG) is None
+assert stem_cache.entry("example", 91., fu.FFMPEG) is None
+print("PASS packed reopen, silent gaps, eviction, duration cap and opt-out")
+
 s.dirty = False
 w.close()
 print("FAILS: 0")

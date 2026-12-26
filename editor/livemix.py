@@ -28,7 +28,7 @@ from PyQt6.QtCore import QObject, QTimer
 from PyQt6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 
 from . import ffmpeg_utils as fu
-from . import sound
+from . import sound, stem_cache
 from .model import Clip, Project, db_gain, media_missing, mix_curve_gain
 
 SR = 48000
@@ -104,10 +104,21 @@ def stem_project(project: Project, tid: str | None, copy_: bool = True, all_trac
     return p
 
 
+def short_prime(project):
+    """Skip expensive graphs. Only prepare short, independent audio tracks on open."""
+    audio = [c for c in project.clips if c.kind == "audio" and c.enabled and not c.muted]
+    return (0 < project.duration() < 30 and 0 < len(audio) <= 64
+            and not any(t.effects or any(k.startswith("fx:") for k in t.automation or {})
+                        for t in project.tracks_of("audio"))
+            and not any(c.seq_ref or c.follow_track or c.reverse or c.speed != 1 or c.audio_fx
+                        or c.duck or sound.clip_filters(c) for c in audio))
+
+
 def keys(project: Project) -> dict[str, str]:
     """Stem key → content hash, for every stem with audio. A key changes only when what that stem
     sounds like changes (not with the track's fader / pan / automation / mute / solo)."""
     out = {}
+    sources = {}
     for tr in project.tracks_of("audio"):
         cl = [c for c in project.clips if c.track_id == tr.id and c.kind == "audio" and c.enabled
               and not c.muted]
@@ -115,7 +126,15 @@ def keys(project: Project) -> dict[str, str]:
             continue
         fx_auto = {k: v for k, v in (tr.automation or {}).items() if k.startswith("fx:")} \
             if tr.auto_mode != "off" else {}
-        sig = {"fx": tr.effects, "fxauto": fx_auto,
+        paths = sorted({c.path for c in cl if c.path and not c.path.startswith(("seq:", "syn:"))})
+        for path in paths:
+            if path not in sources:
+                try:
+                    stat = os.stat(path)
+                    sources[path] = stat.st_size, stat.st_mtime_ns, stat.st_ino
+                except OSError:
+                    sources[path] = None
+        sig = {"fx": tr.effects, "fxauto": fx_auto, "sources": [sources[p] for p in paths],
                "clips": [_clip_sig(c, project) for c in sorted(cl, key=lambda c: (c.start, c.id))]}
         out[tr.id] = hashlib.sha1(json.dumps(sig, sort_keys=True, default=str).encode()).hexdigest()
     nests = []
@@ -185,7 +204,7 @@ class _Regions:
         return out
 
 
-def _compact(project, tid, path, max_samples=None):
+def _compact(project, tid, path, max_samples=None, cache_key=None):
     """Only independent, sample-aligned audio edits. Keep stateful graphs intact."""
     if tid == REST or project.duration() < 30:
         return None
@@ -218,7 +237,11 @@ def _compact(project, tid, path, max_samples=None):
     if not spans or cursor > project.duration()*SR*.75 or (max_samples and cursor > max_samples):
         return None
     p.clips = unique
+    cache = stem_cache.entry(cache_key, cursor/SR, fu.FFMPEG, packed=True)
+    if stem_cache.restore(cache, path):
+        return _PackedFile(path, spans)
     if _write_stem(p, path, os.path.dirname(path)) and os.path.getsize(path) >= cursor*8:
+        stem_cache.store(cache, path)
         return _PackedFile(path, spans)
     return None
 
@@ -270,20 +293,28 @@ class LiveMix(QObject):
 
     def render(self, project: Project, todo: dict[str, str], *, prime=False) -> dict[str, str]:
         """Render the stems in ``todo`` (blocking; run off the UI thread on a snapshot). → hash → file."""
+        if not todo:
+            return {}
+        short = short_prime(project)
+        duration = project.duration()
+
         def one(item):
             k, h = item
             out = os.path.join(self.work, f"stem_{h[:16]}.f32")
-            if prime:
-                # Never speculatively render a whole sequence or a stateful track.
-                packed = _compact(project, k, out, max_samples=90*SR)
-                return h, packed
-            packed = _compact(project, k, out)
-            if packed is not None:
-                return h, packed
+            if prime and not short:
+                return h, _compact(project, k, out, max_samples=90*SR, cache_key=h)
+            if not short:
+                packed = _compact(project, k, out, cache_key=h)
+                if packed is not None:
+                    return h, packed
+            cache = stem_cache.entry(h, duration, fu.FFMPEG) if short and k != REST else None
+            if stem_cache.restore(cache, out):
+                return h, out
             ok = render_stem(project, None if k == REST else k, out, self.work)
+            if ok:
+                stem_cache.store(cache, out)
             return h, (out if ok else "")
-        if not todo:
-            return {}
+
         with ThreadPoolExecutor(max_workers=min(4, len(todo))) as ex:
             results = dict(ex.map(one, todo.items()))
             if prime:

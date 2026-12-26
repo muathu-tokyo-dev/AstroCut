@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout
     QMessageBox, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QComboBox, QCheckBox)
 from ..model import Project
 from ..export_qc import QualityCheck, loudness_rows
-from .. import ffmpeg_utils as fu
+from .. import ffmpeg_utils as fu, stem_cache
 from .project_manager import amount
 
 
@@ -168,7 +168,8 @@ class MediaCache(QDialog):
         row=QHBoxLayout()
         v.addLayout(row)
         for title,fn in (("Create Proxies",self.create),("Attach Proxy…",self.attach),
-                         ("Detach",self.detach),("Delete Render Files…",self.clear),("Close",self.accept)):
+                         ("Detach",self.detach),("Delete Render Files…",self.clear),
+                         ("Clear Audio Cache…",self.clear_audio),("Close",self.accept)):
             button=QPushButton(title)
             button.clicked.connect(fn)
             row.addWidget(button)
@@ -199,7 +200,7 @@ class MediaCache(QDialog):
         for i in range(3):
             self.tree.resizeColumnToContents(i)
         self.info.setText(f"Current sequence previews   {amount(path.stat().st_size if path.exists() else 0)}"
-                          f"     •     Project proxies   {amount(total)}\nDetach keeps proxy files on disk.")
+                          f"     •     Audio cache   {amount(stem_cache.size())}     •     Project proxies   {amount(total)}\nDetach keeps proxy files on disk.")
         self.info.setToolTip(str(path))
 
     def paths(self):
@@ -225,6 +226,13 @@ class MediaCache(QDialog):
         self.w.program.cameras.invalidate()
         self.w.s.structure()
         self.refresh()
+
+    def clear_audio(self):
+        if QMessageBox.question(self, "Audio Cache",
+                "Delete cached preview audio for all projects? Active playback and source files are unaffected."
+                ) == QMessageBox.StandardButton.Yes:
+            stem_cache.prune(0)
+            self.refresh()
 
     def clear(self):
         from .render_preview import delete_previews

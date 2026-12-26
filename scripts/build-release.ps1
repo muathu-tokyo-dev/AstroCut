@@ -1,6 +1,7 @@
 # Run from a checkout with setup.bat completed. Build tools stay outside the app environment.
 param([string]$Output = (Join-Path $env:TEMP ("AstroCut-" + [guid]::NewGuid())),
-      [string]$FFmpegRoot)
+      [string]$FFmpegRoot,
+      [switch]$Folder)
 $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot '..')
 $oldPath = $env:PYTHONPATH
@@ -34,7 +35,8 @@ try {
     if ($LASTEXITCODE) { throw 'PyInstaller setup failed' }
     $env:PYTHONPATH = $tools
     $name = "AstroCut-$version-Windows-x64"
-    & $python -m PyInstaller --onefile --windowed --noupx --name $name --icon "$PWD/assets/icon.ico" `
+    $layout = if ($Folder) { '--onedir' } else { '--onefile' }
+    & $python -m PyInstaller $layout --windowed --noupx --name $name --icon "$PWD/assets/icon.ico" `
         --specpath $Output --workpath "$Output/work" --distpath $Output `
         --add-data "$PWD/assets:assets" --add-binary "$PWD/editor/astro_*.dll:editor" `
         --add-data "$PWD/native/avc/COPYING.LGPLv2.1:native/avc" --add-data "$PWD/native/avc/LICENSE.mimalloc:native/avc" `
@@ -42,7 +44,8 @@ try {
         --add-data "$FFmpegRoot/LICENSE:ffmpeg" --add-data "$FFmpegRoot/README.txt:ffmpeg" `
         --collect-all av main.py
     if ($LASTEXITCODE) { throw 'PyInstaller build failed' }
-    $exe = Join-Path $Output "$name.exe"
+    $dist = if ($Folder) { Join-Path $Output $name } else { $Output }
+    $exe = Join-Path $dist "$name.exe"
     $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $name.exe" | Set-Content -Encoding ascii -LiteralPath "$exe.sha256"
     Write-Output $exe

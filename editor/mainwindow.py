@@ -3505,10 +3505,12 @@ class MainWindow(QMainWindow):
         threading.Thread(target=job, daemon=True).start()
 
     def _prime_stems(self, pr):
-        """Warm short, reusable regions after opening a long high-rate edit."""
+        """Prepare bounded pre-fader audio alongside project setup and GPU preload."""
         if (self._priming or self._mixing or self.playing or not 50 <= pr.clock.fps <= 60.1
-                or len(pr.clips) > 2000 or pr.duration() < 30 or not livemix.supported(pr)
+                or len(pr.clips) > 2000 or not livemix.supported(pr)
                 or not fu.ffmpeg_ok()):
+            return
+        if pr.duration() < 30 and not livemix.short_prime(pr):
             return
         tracks = pr.tracks_of("audio")
         if len(tracks) > 4 or not any(c.kind == "audio" for c in pr.clips):
@@ -3581,7 +3583,8 @@ class MainWindow(QMainWindow):
             # Do not decode the same high-rate picture twice on an immediate
             # Play. A Stop while waiting still needs its paused picture.
             self._render_timer.stop()
-            if self.renderer.cut_scheduler and 50 <= pr.clock.fps <= 60.1 and not self.trim.review:
+            if (self.renderer.cut_scheduler and self._idle_gpu is None
+                    and 50 <= pr.clock.fps <= 60.1 and not self.trim.review):
                 self._prime_position = (id(pr), self.s.playhead, self.s.audio_version, self.s.history.index)
                 self.renderer.stream_w = max(320, min(960, self._render_size(True)[0]))
                 self.renderer._resume_layers(pr, self.s.playhead, self._seeks.take_avc)

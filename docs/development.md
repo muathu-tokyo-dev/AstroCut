@@ -31,7 +31,7 @@ For an extracted distribution, pass the directory containing `bin\ffmpeg.exe`, `
 .\scripts\build-release.ps1 -FFmpegRoot "C:\Tools\ffmpeg-9.1-full_build"
 ```
 
-The script installs PyInstaller in a temporary directory, produces a single EXE and a checksum file, then prints the output path.
+The script installs PyInstaller in a temporary directory, produces a single EXE and a checksum file by default, then prints the output path. Pass `-Folder` for a Windows executable that loads its bundled dependencies directly. Keep the entire output folder together, including `_internal`. This avoids unpacking the runtime and both FFmpeg tools at each launch. The adjacent checksum covers the EXE only.
 
 ## Verify a download
 
