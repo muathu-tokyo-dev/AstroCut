@@ -119,8 +119,17 @@ def rows(renderer, build=None, tests=None, media=None, table=None, gpu=None, rec
         if gpu.adapter:
             detail = gpu.adapter + " · " + detail
         route = "reused" if gpu.reused else "primed" if gpu.primed else "cold"
-        details = (f"{count} layer{suffix} · {gpu.frames} frames · {route}"
+        stats = renderer.stats
+        overlays = stats.get("overlays", 0)
+        total = count + overlays
+        details = (f"{total} layer{'s' if total != 1 else ''} · {gpu.frames} frames · {route}"
                    f" · last CPU submission {gpu.last_ms:.2f} ms")
+        if overlays:
+            details += f" · {overlays} graphics"
+        if stats.get("pool"):
+            hits, misses, used = stats["pool"]
+            details += (f" · base pool {hits} hits / {misses} allocations"
+                        f" · cached inputs {used/1048576:.1f} MiB")
         if gpu.scopes and gpu.scopes.mode >= 0:
             details += " · GPU scopes"
         image = ("Image Processing", "GPU Preview", "D3D11", details)
@@ -196,6 +205,9 @@ class Diagnostics(QDialog):
         self.data = rows(parent.renderer, self.build, media=media,
                          table=getattr(parent.renderer, "tested_formats", {}),
                          gpu=parent.gpu_preview, recovery=parent._gpu_recovery)
+        if getattr(getattr(parent, "live", None), "_shared", False):
+            stage, selection, observed, detail = self.data[1]
+            self.data[1] = (stage, selection, observed, detail + " · WASAPI 48 kHz stereo")
         for i, row in enumerate(self.data):
             for j, text in enumerate(row):
                 item = QTableWidgetItem(text)

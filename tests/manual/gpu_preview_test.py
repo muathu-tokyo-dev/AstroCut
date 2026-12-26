@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QApplication
 from editor import effects, ffmpeg_utils as fu, gpu_preview as gp
 from editor.mainwindow import MainWindow
 from editor.panels import playback_diagnostics as diagnostics
-from editor.model import Clip, MASK_DEFAULT, Project
+from editor.model import Clip, MASK_DEFAULT, Project, Track
 from editor.render import Renderer
 
 app = QApplication([])
@@ -42,7 +42,38 @@ with patch.object(clip, "keyframes", {"scale":[[0., 1.], [1., .5]], "pos_x":[[0.
     assert gp.scene(r, pr, .5, size)[0].motion[:3] == (.75, 0., .3)
 with patch.object(clip, "lumetri", {"vignette":12.}):
     why = []
-    assert gp.scene(r, pr, .5, size, why) is None and "vignette" in why[0]
+    assert gp.scene(r, pr, .5, size, why)[0].simple and not why
+with patch.object(clip, "lumetri", {"lut": path+".missing"}):
+    assert not gp.scene(r, pr, .5, size)
+cap = Track("caption", "C1")
+pr.tracks.insert(0, cap)
+title = Clip("text", cap.id, 0., 2., text="Subtitle")
+pr.clips.append(title)
+layer, = gp.scene(r, pr, .5, size)
+assert not layer.simple and layer.overlays[0].clip is title
+assert gp.plan(r, pr, .5) is None
+with patch.object(title, "blend", "screen"):
+    assert gp.scene(r, pr, .5, size) is None
+with patch.object(title, "kind", "image"), patch.object(title, "path", path+".missing.png"):
+    assert gp.scene(r, pr, .5, size) is None
+pr.clips.pop()
+pr.tracks.remove(cap)
+from editor.gpu_d3d11 import ResourcePool
+pool = ResourcePool()
+pool.limit = 8
+host = SimpleNamespace(refs=[])
+def alloc(key):
+    host.refs.append(key)
+    return key
+with patch("editor.gpu_d3d11.release") as release:
+    for key in "abac":
+        assert pool.get(host, key, lambda: alloc(key), 4) == key
+    assert pool.stats() == (1, 3, 8) and not host.refs
+    release.assert_called_once_with("b")
+    pool.close()
+    pool.close()
+    assert release.call_count == 3 and pool.used == 0
+print("PASS overlay routing, missing assets, LRU eviction and release")
 with patch.object(clip, "lumetri", {"temperature":15., "exposure":.25, "saturation":85.}):
     assert len(gp.scene(r, pr, .5, size)[0].curve) == 513*4
 print("PASS animated motion, Lumetri selection and both fade edges")
@@ -254,11 +285,11 @@ with patch.object(gp, "requested", return_value=True), patch.object(gp, "Stream"
     dialog = diagnostics.show(w)
     assert dialog.live.isActive() and not dialog.isModal() and diagnostics.show(w) is dialog
     assert dialog.data[0][2] == "D3D11VA" and dialog.data[1][2] == "D3D11"
-    clip.lumetri = {"vignette":12.}
+    clip.lumetri = {"hsl_width":60., "hsl_exposure":1.}
     w.render_program()
     assert not w.gpu_preview and w.last_frame is not None
     dialog.refresh()
-    assert dialog.data[1][2] == "CPU" and "vignette" in dialog.summary()
+    assert dialog.data[1][2] == "CPU" and "HSL" in dialog.summary()
     clip.lumetri = {}
     pending = Future()
     with patch.object(gp.Preload.pool, "submit", return_value=pending):

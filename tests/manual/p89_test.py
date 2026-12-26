@@ -149,6 +149,34 @@ live.start(p, 3.)
 assert live.position() == 4.
 live.stop()
 assert not sink.data
+
+# Shared GPU monitor uses the same sample contract and falls back on device loss.
+from unittest.mock import Mock
+shared = Sink()
+shared.close = Mock()
+live._use_shared(shared)
+live.project, live.running = p, True
+live._start_sink()
+live._pump()
+assert live.position() == 1. and live._shared
+live.stop()
+assert live._idle_output is shared and live._expiry.isActive() and not shared.data
+live._use_shared(shared)
+live.running = True
+live._start_sink()
+shared.bytesFree = Mock(side_effect=OSError("unplugged"))
+live._pump()
+assert not live._shared and live._sink is sink and live.has_output()
+shared.close.assert_called_once()
+live.stop()
+again = Sink()
+again.close = Mock()
+live._use_shared(again)
+live.stop()
+live._expiry.timeout.emit()
+assert live._idle_output is None
+again.close.assert_called_once()
+print("PASS shared output pause, device failure, Qt fallback and expiry")
 w.s.dirty = False
 w.close()
 (out/"sync.json").write_text(json.dumps(report, indent=2))

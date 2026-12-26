@@ -3650,6 +3650,7 @@ class MainWindow(QMainWindow):
                 self._defer_program_paint = False
             if not self.playing:
                 return
+        self.live.gpu_monitor = self.gpu_preview is not None and high_rate
         self.live.start(pr, self.s.playhead)
         if high_rate:
             self.clock.restart()

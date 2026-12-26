@@ -250,7 +250,11 @@ class LiveMix(QObject):
         self.volume = 0.85
         self.channel_solo = (False, False)                # audio meter S buttons (left, right)
         self._cursor = 0                                  # next sample to write
-        self._sink = None
+        self.gpu_monitor = self._shared = False
+        self._qt_sink = self._sink = self._idle_output = None
+        self._expiry = QTimer(self)
+        self._expiry.setSingleShot(True)
+        self._expiry.timeout.connect(self._drop_output)
         self._dev = None
         self._feed = QTimer(self)
         self._feed.setInterval(10)
@@ -401,6 +405,24 @@ class LiveMix(QObject):
         self.project = project
         self._cursor = max(0, int(round(t * SR)))
         self.running = True
+        if self._shared:
+            self._close_shared()
+        if (self.gpu_monitor and os.name == "nt" and not os.getenv("ASTROCUT_CPU_RUNNER")
+                and os.getenv("ASTROCUT_WASAPI", "1") != "0"):
+            try:
+                from .wasapi_output import SharedOutput
+                identifier = bytes(QMediaDevices.defaultAudioOutput().id())
+                if self._idle_output and self._idle_output.identifier != identifier:
+                    self._drop_output()
+                output = self._idle_output or SharedOutput(identifier, self.BUFFER_S)
+                self._use_shared(output)
+            except (OSError, ValueError):
+                pass  # Qt handles other device formats and unavailable endpoints.
+        self._start_sink()
+        self._pump()
+        self._feed.start()
+
+    def _start_sink(self):
         if self._sink is None:
             fmt = QAudioFormat()
             fmt.setSampleRate(SR)
@@ -415,14 +437,45 @@ class LiveMix(QObject):
         if self._sink:
             self._sink.setVolume(self.volume)
             self._dev = self._sink.start()
-        self._pump()
-        self._feed.start()
+
+    def _use_shared(self, output):
+        self._expiry.stop()
+        self._idle_output = None
+        self._qt_sink, self._sink = self._sink, output
+        self._shared = True
+
+    def _drop_output(self):
+        self._expiry.stop()
+        if self._idle_output:
+            self._idle_output.close()
+            self._idle_output = None
+
+    def _close_shared(self, keep=False):
+        if keep:
+            try:
+                self._sink.reset()
+                self._idle_output = self._sink
+                self._expiry.start(6000)
+            except OSError:
+                keep = False
+        if not keep:
+            self._sink.close()
+        self._shared = False
+        self._sink, self._qt_sink = self._qt_sink, None
+        self._dev = None
+
+    def _fallback(self):
+        self._close_shared()
+        self.gpu_monitor = False
+        self._start_sink()
 
     def stop(self):
         self.clip_overrides.clear()
         self.running = False
         self._feed.stop()
-        if self._sink:
+        if self._shared:
+            self._close_shared(keep=True)
+        elif self._sink:
             self._sink.reset()  # discard queued samples on stop, loop and direction changes
         self._dev = None
         self._cursor = 0
@@ -438,6 +491,7 @@ class LiveMix(QObject):
     def release(self):
         """Stop and delete every stem file (window closing)."""
         self.stop()
+        self._drop_output()
         self.stems, self.current = {}, {}
         self._doomed += list(self.files.values())
         self.files = {}
@@ -447,7 +501,12 @@ class LiveMix(QObject):
         """Time (s) being heard now: written samples minus what still waits in the device buffer."""
         queued = 0
         if self._sink and self._dev is not None:
-            queued = max(0, self._sink.bufferSize() - self._sink.bytesFree()) // 4
+            try:
+                queued = max(0, self._sink.bufferSize() - self._sink.bytesFree()) // 4
+            except OSError:
+                if not self._shared:
+                    raise
+                self._fallback()
         return max(0, self._cursor - queued) / SR
 
     def _pump(self):
@@ -455,6 +514,14 @@ class LiveMix(QObject):
             return
         if not self._sink or self._dev is None:
             return
+        try:
+            self._write_available()
+        except OSError:
+            if not self._shared:
+                raise
+            self._fallback()
+
+    def _write_available(self):
         frames = self._sink.bytesFree() // 4
         if frames <= 0:
             return

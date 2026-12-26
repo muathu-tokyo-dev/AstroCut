@@ -152,6 +152,84 @@ def verify_program(media, window, destroy, pixels, drain):
         destroy(hwnd)
 
 
+def verify_graphics(media, window, destroy, pixels, folder):
+    """Compare with identical decoded input. Include a transparent still and caption."""
+    import cv2
+    from types import SimpleNamespace
+    from PyQt6.QtGui import QImage, QPainter
+    from PyQt6.QtWidgets import QApplication
+    from editor import color, ffmpeg_utils as fu
+    from editor.gpu_composite import Mixer
+    from editor.model import Track
+
+    app = QApplication.instance() or QApplication([])
+    size = 960, 540
+    project = Project(width=1920, height=1080, fps=60, tracks=default_tracks(3, 2))
+    project.media[media.path] = media
+    base, logo, title = list(project.visual_tracks_bottom_up())[:3]
+    cap = Track("caption", "C1")
+    project.tracks.insert(0, cap)
+    png = str(folder / "alpha.png")
+    alpha = np.zeros((128, 256, 4), np.uint8)
+    alpha[10:90, 30:210] = (12, 128, 250, 130)
+    cv2.imencode(".png", alpha)[1].tofile(png)
+    project.media[png] = fu.probe(png)
+    video = Clip("video", base.id, 0., 1., path=media.path)
+    project.clips = [video, Clip("image", logo.id, 0., 1., path=png, fit=False, pos_x=.3),
+                     Clip("text", title.id, 0., 1., text="Title", pos_y=.3, font_size=96),
+                     Clip("text", cap.id, 0., 1., text="Ph\u1ee5 \u0111\u1ec1", pos_y=.85, bg_enabled=True)]
+    cube = folder / "grade.cube"
+    cube.write_text("LUT_3D_SIZE 2\n" + "".join(f"{g} {b} {r}\n" for b,g,r in np.ndindex(2,2,2)))
+    renderer, stream = render.Renderer(), gpu_preview.Stream()
+    hwnd = window()
+    try:
+        stream.prepare(media, 0, hwnd, size)
+        p = stream.presenter
+        p.convert(stream.frame, gpu_preview.IDENTITY)
+        raw = pixels(p)[:, :, 2::-1].copy()
+        for grade in [dict(lut=str(cube)), dict(vignette=-60.),
+                      dict(lut=str(cube), lut_intensity=64., contrast=14., vignette=48.)]:
+            video.lumetri = grade
+            layer, = gpu_preview.scene(renderer, project, 0., size)
+            p.convert(stream.frame, layer.curve)
+            expected = color.apply_lumetri(raw, grade)
+            delta = np.abs(pixels(p)[:, :, 2::-1].astype(np.int16)-expected)
+            assert delta.max() <= (0 if len(grade) == 1 and "lut" in grade else 2)
+        video.lumetri = {}
+        p.convert(stream.frame, gpu_preview.IDENTITY)
+        previous = None
+        for i in range(4):
+            if i == 2:
+                project.clips[-1].text = "Next cue"
+            layers = gpu_preview.scene(renderer, project, 0., size)
+            assert len(layers) == 1 and len(layers[0].overlays) == 3
+            mix = Mixer([p])
+            mix.draw(layers, renderer, project)
+            out = pixels(SimpleNamespace(dev=p.dev, ctx=p.ctx, copy=p.copy, width=p.width,
+                                         height=p.height, output=mix.result))
+            img = render.np_to_qimage(raw).convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+            painter = QPainter(img)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            try:
+                for clip in project.clips[1:]:
+                    renderer._draw_clip(painter, project, clip, 0., 0., *size, 1., render.Mods())
+            finally:
+                painter.end()
+            diff = np.abs(out[:, :, 2::-1].astype(np.int16)-render.image_view(img)[:, :, :3])
+            assert diff.max() <= 3, diff.max()
+            if previous is not None:
+                assert p.pool.misses == previous + int(i == 2)
+            previous = p.pool.misses
+            mix.close()
+        print("GPU graphics, alpha, cue change, LUT and vignette OK. Pool", p.pool.stats())
+    finally:
+        stream.close()
+        renderer.clear()
+        destroy(hwnd)
+    assert not p.pool.fixed and not p.pool.inputs and not p.pool.used
+
+
 def _check_counts(image, counts):
     import cv2
 

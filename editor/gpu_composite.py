@@ -88,8 +88,11 @@ def mix_code():
             // Inverse of QPainter translate, rotate, scale, then anchor offset.
             float2 d = p + 0.5 - centers.xy;
             float2 q = float2(dot(d,inverse.xy),dot(d,inverse.zw)) + centers.zw;
-            float2 edge = saturate(min(q, size-q) + 0.5);
-            col = src.SampleLevel(linearClamp,q/size,0)*edge.x*edge.y;
+            uint sw, sh;
+            src.GetDimensions(sw, sh);
+            float2 extent = float2(sw, sh);
+            float2 edge = saturate(min(q, extent-q) + 0.5);
+            col = src.SampleLevel(linearClamp,q/extent,0)*edge.x*edge.y;
         }
         if (horizontal != 0 || vertical != 0) {
             int2 dir = horizontal != 0 ? int2(1,0) : int2(0,1);
@@ -132,6 +135,39 @@ def kernel(sigma):
     return tuple(x/total for x in raw)
 
 
+def graphic_view(p, item, renderer, project):
+    """Rasterize glyphs with the editor's font engine. Transform and blend on device."""
+    from PyQt6.QtGui import QImage
+    from . import graphics, playback, render
+    clip = item.clip
+    fit = 1.
+    if clip.kind == "image":
+        pixels = renderer._image(clip.path)
+        if pixels is None:
+            raise ValueError("Unreadable PNG")
+        img = render.np_to_qimage(pixels)
+        fit = renderer._fit(project, clip, img, p.width, p.height)
+        key = ("png", playback.source_key(clip.path))
+    else:
+        img = graphics.layer(clip, p.width, p.height, item.time)
+        if img is None or img.isNull():
+            return None
+        key = ("graphics", img.cacheKey())
+    w, h = img.width(), img.height()
+
+    def upload():
+        # Qt ARGB32 on Windows has BGRA bytes, including premultiplied alpha.
+        image = img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+        if image.isNull():
+            raise ValueError("Empty graphics texture")
+        desc = (U*11)(w, h, 1, 1, 87, 1, 0, 1, 8, 0, 0)
+        initial = (c.c_uint64*2)(int(image.constBits()), image.bytesPerLine())
+        tex = p._make(method(p.dev, 5, HR, P, P, P), desc, initial)
+        return p._make(method(p.dev, 7, HR, P, P, P), tex, None)
+
+    return p.pool.get(p, key, upload, w*h*4), (w, h, fit)
+
+
 class Mixer:
     def __init__(self, presenters):
         # Presenters allocate all permanent resources before the mixer.
@@ -141,8 +177,10 @@ class Mixer:
         self.shared = [SharedLayer(s, p) for s in presenters[1:]]
         self.first = p.output_view
         code = mix_code()
-        self.shader = p._make(method(p.dev, 18, HR, P, c.c_size_t, P, P), code, len(code), None)
-        self.params = p._make(method(p.dev, 3, HR, P, P, P), (U * 6)(240, 0, 4, 0, 0, 0), None)
+        self.shader = p.pool.get(p, "mix", lambda: p._make(
+            method(p.dev, 18, HR, P, c.c_size_t, P, P), code, len(code), None))
+        self.params = p.pool.get(p, "params", lambda: p._make(
+            method(p.dev, 3, HR, P, P, P), (U * 6)(240, 0, 4, 0, 0, 0), None))
 
         def target(fmt):
             tex = p._make(method(p.dev, 5, HR, P, P, P),
@@ -150,9 +188,9 @@ class Mixer:
             return (tex, p._make(method(p.dev, 7, HR, P, P, P), tex, None),
                     p._make(method(p.dev, 8, HR, P, P, P), tex, None))
 
-        self.temp = target(10)  # RGBA16F, preserve horizontal blur precision.
-        self.outputs = [target(RGBA), target(RGBA)]
         self._target = target
+        self.outputs = [p.pool.get(p, ("output", i), lambda: target(RGBA)) for i in range(2)]
+        self.temp = None
         self.isolated = None
 
     def close(self):
@@ -160,15 +198,23 @@ class Mixer:
             presenter.release_since(mark)
         self.marks.clear()
 
-    def _layer(self, i, view, layer):
+    def _layer(self, i, view, layer, geometry=None):
         p = self.dest
         k = kernel(layer.sigma)
         aspect = p.width/p.height
         transform = (0.,)*8
         if layer.motion:
             scale, angle, x, y, ax, ay = layer.motion
+            w, h, fit = geometry or (p.width, p.height, 1.)
+            scale *= fit
             co, si = math.cos(math.radians(angle))/scale, math.sin(math.radians(angle))/scale
-            transform = co, si, -si, co, x*p.width, y*p.height, ax*p.width, ay*p.height
+            tx, ty = x*p.width, y*p.height
+            if geometry and scale == 1. and angle == 0.:
+                # QPainter snaps an unscaled translation to the nearest pixel.
+                # A half-pixel sample here would soften every other glyph edge.
+                tx = math.floor(tx-ax*w+.5) + ax*w
+                ty = math.floor(ty-ay*h+.5) + ay*h
+            transform = co, si, -si, co, tx, ty, ax*w, ay*h
         args = (*transform, *mask_values(layer.mask, aspect), *mask_values(layer.blur_mask, aspect), *k)
 
         def run(src, target, horizontal=False, vertical=False, isolate=False, motion=False):
@@ -184,6 +230,8 @@ class Mixer:
 
         src = view
         if len(k) > 1 and layer.axes in ("both", "h"):
+            if self.temp is None:
+                self.temp = p.pool.get(p, "blur16", lambda: self._target(10))
             run(src, self.temp, True, False)
             src = self.temp[1]
         vertical = len(k) > 1 and layer.axes in ("both", "v")
@@ -192,14 +240,14 @@ class Mixer:
             # result, never the backdrop, when moving a filtered layer.
             if layer.mask or len(k) > 1:
                 if self.isolated is None:
-                    self.isolated = self._target(RGBA)
+                    self.isolated = p.pool.get(p, "isolate", lambda: self._target(RGBA))
                 run(src, self.isolated, vertical=vertical, isolate=True)
                 src = self.isolated[1]
             run(src, self.outputs[i%2], motion=True)
         else:
             run(src, self.outputs[i%2], vertical=vertical)
 
-    def draw(self, layers):
+    def draw(self, layers, renderer=None, project=None):
         p = self.dest
         # Inactive overlay decoders may be parked briefly between cuts.
         active = self.shared[:len(layers)-1]
@@ -207,9 +255,20 @@ class Mixer:
             bridge.publish()
         p.set_shader(self.shader, None, 0)
         p.set_params(0, 1, ref(self.params))
-        self._layer(0, self.first, layers[0])
-        for i, bridge in enumerate(active, 1):
-            with locked(bridge.reader, 1):
-                self._layer(i, bridge.view, layers[i])
-        self.result, self.result_view, _ = self.outputs[(len(layers)-1)%2]
+        count = 0
+        for i, layer in enumerate(layers):
+            if i == 0:
+                self._layer(count, self.first, layer)
+            else:
+                bridge = active[i-1]
+                with locked(bridge.reader, 1):
+                    self._layer(count, bridge.view, layer)
+            count += 1
+            for item in layer.overlays:
+                graphic = graphic_view(p, item, renderer, project)
+                if graphic:
+                    view, geometry = graphic
+                    self._layer(count, view, item, geometry)
+                    count += 1
+        self.result, self.result_view, _ = self.outputs[(count-1)%2]
         p.finish(self.result)

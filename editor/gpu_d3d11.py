@@ -4,6 +4,7 @@ The decoder owns its texture array. Copy one slice on the same device before
 releasing the PyAV frame. No mapping or download in the presentation path.
 """
 import ctypes as c
+from collections import OrderedDict
 from functools import lru_cache
 from uuid import UUID
 
@@ -51,16 +52,17 @@ def shader_code():
     Texture2D<float> Y : register(t0);
     Texture2D<float2> UV : register(t1);
     StructuredBuffer<uint> curve : register(t2);
+    Texture3D<float4> look : register(t3);
     SamplerState linearClamp : register(s0);
     RWTexture2D<float4> outputImage : register(u0);
     cbuffer Frame : register(b0) { float2 visible; float2 padded; uint hd; };
     // Match OpenCV's 8-bit BGR -> HSV hue bins and saturation LUT.
-    uint3 grade(uint3 b) {
+    uint3 grade(uint3 b, uint2 xy, float2 extent) {
         uint3 rgb = uint3(curve[b.r]&255, (curve[b.g]>>8)&255, (curve[b.b]>>16)&255);
         if (curve[512] == 0) return rgb;
         int r=rgb.r,g=rgb.g,blue=rgb.b;
         int v=max(r,max(g,blue)), d=v-min(r,min(g,blue));
-        if (d > 0) {
+        if ((curve[512]&1) && d > 0) {
             int h = v==r ? g-blue : v==g ? blue-r+2*d : r-g+4*d;
             h = (h*(int)round(122880.0/d)+2048)>>12;
             if(h<0) h+=180;
@@ -69,7 +71,21 @@ def shader_code():
             float3 dist = abs(frac(h/180.0+float3(0,2.0/3,1.0/3))*6-3);
             rgb = (uint3)round(v*lerp(float3(1,1,1),saturate(dist-1),sat));
         }
-        return uint3(curve[256+rgb.r]&255,(curve[256+rgb.g]>>8)&255,(curve[256+rgb.b]>>16)&255);
+        bool extended = (curve[512]&2) != 0;
+        if (extended && curve[513] != 0) {
+            // Same 64-cube quantization as color.apply_lumetri, x=red.
+            float3 picked = look.Load(int4(rgb>>2,0)).rgb * 255;
+            rgb = (uint3)round(lerp(float3(rgb),picked,asfloat(curve[513])));
+        }
+        rgb = uint3(curve[256+rgb.r]&255,(curve[256+rgb.g]>>8)&255,(curve[256+rgb.b]>>16)&255);
+        if (extended) {
+            float2 pos = float2(xy)*2/extent-1;
+            float r = sqrt(dot(pos,pos)*0.75);
+            float f = clamp(1-asfloat(curve[514])*smoothstep(0.45,1.25,r),0,2);
+            rgb = (uint3)min(float3(rgb)*f,255.0);
+            rgb = uint3(curve[515+rgb.r],curve[515+rgb.g],curve[515+rgb.b]);
+        }
+        return rgb;
     }
     [numthreads(16,16,1)]
     void main(uint3 tid: SV_DispatchThreadID) {
@@ -84,7 +100,7 @@ def shader_code():
         float3 rgb=(y-16)*1.164384 + redBlue*uv.yyx;
         rgb.g-=uv.x*(hd ? 0.213249 : 0.391762);
         uint3 b=uint3(clamp(rgb+0.5,0,255));
-        outputImage[tid.xy]=float4(grade(b),255)/255.0;
+        outputImage[tid.xy]=float4(grade(b,tid.xy,float2(w,h)),255)/255.0;
     }
     """
     return compile_cs(src)
@@ -114,10 +130,60 @@ def surface(frame):
     return P(planes[0].buffer_ptr), planes[1].buffer_ptr if len(planes) > 1 else 0
 
 
+class ResourcePool:
+    """One presenter/device. Fixed compositor targets plus bounded immutable inputs."""
+    limit = 32 * 1024 * 1024
+    capacity = 32
+
+    def __init__(self):
+        self.fixed = {}
+        self.inputs = OrderedDict()
+        self.used = self.hits = self.misses = 0
+
+    def get(self, presenter, key, create, size=0):
+        entries = self.inputs if size else self.fixed
+        if key in entries:
+            self.hits += 1
+            if size:
+                entries.move_to_end(key)
+            return entries[key][0]
+        if size > self.limit:
+            raise ValueError("Graphics texture exceeds GPU budget")
+        while size and (self.used+size > self.limit or len(entries) >= self.capacity):
+            _, (_, refs, cost) = entries.popitem(last=False)
+            self.used -= cost
+            for obj in reversed(refs):
+                release(obj)
+        # Transfer ownership out of the transient mixer allocation range.
+        mark = len(presenter.refs)
+        try:
+            value = create()
+        except Exception:
+            presenter.release_since(mark)
+            raise
+        entries[key] = value, presenter.refs[mark:], size
+        del presenter.refs[mark:]
+        self.misses += 1
+        self.used += size
+        return value
+
+    def stats(self):
+        return self.hits, self.misses, self.used
+
+    def close(self):
+        for entries in (self.inputs, self.fixed):
+            for _, refs, _ in entries.values():
+                for obj in reversed(refs):
+                    release(obj)
+            entries.clear()
+        self.used = 0
+
+
 class Presenter:
     def __init__(self, frame, hwnd, width, height):
         self.refs = []
         self.last_curve = None
+        self.pool = ResourcePool()
         self.presents = 0
         self.width, self.height = width, height
         try:
@@ -155,7 +221,7 @@ class Presenter:
         self.output_view = self._make(srv, self.output, None)
         self.target = self._make(method(d, 8, HR, P, P, P), self.output, None)
         make_buf = method(d, 3, HR, P, P, P)
-        self.table = self._make(make_buf, (U * 6)(513*4, 0, 8, 0, 64, 4), None)
+        self.table = self._make(make_buf, (U * 6)(771*4, 0, 8, 0, 64, 4), None)
         self.inputs = (P * 3)(y, uv, self._make(srv, self.table, None))
         self.params = self._make(make_buf, (U * 6)(32, 0, 4, 0, 0, 0), None)
         self.update = method(ctx, 48, None, P, U, P, P, U, U)
@@ -190,6 +256,25 @@ class Presenter:
         self.back = self._make(method(self.chain, 9, HR, U, P, P), 0, TEXTURE2D)
         self.present = method(self.chain, 8, HR, U, U)
 
+    def _look(self, path):
+        from .color import load_cube
+        table = load_cube(path)
+        if table is None:
+            raise ValueError("Invalid Lumetri LUT")
+
+        def upload():
+            import numpy as np
+            rgba = np.empty((64, 64, 64, 4), np.uint8)
+            rgba[..., :3] = table[..., ::-1]
+            rgba[..., 3] = 255
+            desc = (U*9)(64, 64, 64, 1, RGBA, 1, 8, 0, 0)
+            initial = (c.c_uint64*2)(rgba.ctypes.data, 256 | (16384 << 32))
+            tex = self._make(method(self.dev, 6, HR, P, P, P), desc, initial)
+            # Retain the exact table so its id cannot be recycled on LUT refresh.
+            return self._make(method(self.dev, 7, HR, P, P, P), tex, None), table
+
+        return self.pool.get(self, ("lut", id(table)), upload, 64**3*4)[0]
+
     def convert(self, frame, curve):
         self.set_shader(self.shader, None, 0)
         self.set_params(0, 1, ref(self.params))
@@ -197,19 +282,25 @@ class Presenter:
         if (texture.value != self.source or index >= self.slices or
                 (frame.width, frame.height, frame.colorspace) != self.shape):
             raise ValueError("Decoder format changed")
+        look = None
+        if isinstance(curve, tuple):
+            curve, path = curve
+            look = self._look(path)
         if self.last_curve != curve:
             if len(curve) == 256:
-                data = (U * 513)(*(v*0x010101 for v in curve))
+                data = (U * 771)(*(v*0x010101 for v in curve))
             else:
-                data = (U * 513).from_buffer_copy(curve)
+                data = (U * 771).from_buffer_copy(curve.ljust(771*4, b'\0'))
             self.update(self.table, 0, None, data, 0, 0)
             self.last_curve = curve
         self.copy_slice(self.yuv, 0, 0, 0, 0, texture, index, None)
         self.bind(0, 3, self.inputs)
+        if look:
+            self.bind(3, 1, ref(look))
         self.bind_out(0, 1, ref(self.target), None)
         self.dispatch((self.width + 15) // 16, (self.height + 15) // 16, 1)
         self.bind_out(0, 1, (P * 1)(), None)
-        self.bind(0, 3, (P * 3)())
+        self.bind(0, 4, (P * 4)())
 
     def draw(self, frame, curve):
         self.convert(frame, curve)
@@ -229,4 +320,5 @@ class Presenter:
             # The decoder is private to this preview and is closed immediately afterwards.
             method(self.ctx, 110, None)()  # ClearState
             method(self.ctx, 111, None)()  # Flush
+        self.pool.close()
         self.release_since(0)
