@@ -93,7 +93,8 @@ class FramePlan:
         else:
             img, arr = rend.render(pr, t, self.rw, self.rh, transparent=self.transparent)
         if self.transparent:
-            arr = image_view(img.convertToFormat(QImage.Format.Format_ARGB32)).copy()
+            converted = img.convertToFormat(QImage.Format.Format_ARGB32)
+            arr = image_view(converted).copy()
         if self.plain:
             self._keep = img      # arr views this image's pixels: it must outlive the call
             return arr
@@ -109,13 +110,14 @@ class FramePlan:
         elif self.lut:
             es.apply_lut(out, self.lut.get("path", ""), self.lut.get("intensity", 100) / 100)
         if self.overlays:
-            # QPainter draws into an image that owns its pixels, then they are copied back
-            img = QImage(W, H, QImage.Format.Format_ARGB32 if self.keep_alpha else QImage.Format.Format_RGB32)
-            view = image_view(img)
+            # Direct output can still borrow img's pixels. Keep that owner alive
+            # until the copy into the separate overlay image has completed.
+            overlay = QImage(W, H, QImage.Format.Format_ARGB32 if self.keep_alpha else QImage.Format.Format_RGB32)
+            view = image_view(overlay)
             view[:] = out
             if self.reference is not None:
                 self.ctx["labels"] = es.source_labels(pr, rend, self.reference, t)
-            es.draw_effects(img, self.fx, self.ctx, t)
+            es.draw_effects(overlay, self.fx, self.ctx, t)
             out = np.array(view)
             if not self.keep_alpha:
                 out[:, :, 3] = 255

@@ -665,7 +665,13 @@ def apply_effects(img: QImage, c, tk: float, k: float, pad: int = 0) -> QImage:
         q.end()
     else:
         out = img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
-    a = effects.apply_stack(np.array(image_view(out)), c, tk, k, pad)
+    # constBits avoids detaching a shared QImage. Only the read-only LUT path
+    # can borrow it. Other processors get their own writable storage.
+    ptr = out.constBits()
+    ptr.setsize(out.sizeInBytes())
+    pixels = np.frombuffer(ptr, np.uint8).reshape(out.height(), out.bytesPerLine() // 4, 4)
+    pixels.flags.writeable = False
+    a = effects.apply_stack(pixels[:, :out.width()], c, tk, k, pad)
     res = QImage(a.data, a.shape[1], a.shape[0], a.strides[0], QImage.Format.Format_ARGB32_Premultiplied)
     res._keep = a
     return res
@@ -2452,6 +2458,9 @@ class Renderer:
     @staticmethod
     def _filter_video(frame, steps, k):
         # The worker sees immutable decoded pixels, resolved parameters and mask rasters.
+        table = effects.opaque_lut(steps)
+        if table is not None:
+            return cv2.cvtColor(cv2.LUT(frame, table), cv2.COLOR_BGR2BGRA)
         a = cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA)
         for name, params, alpha in steps:
             before = a

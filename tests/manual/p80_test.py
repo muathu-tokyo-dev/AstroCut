@@ -101,6 +101,8 @@ master = FramePlan(p, dict(st, effects={}), 320, 180)
 clean = master.picture(rend, 1.5).copy()
 img, original = rend.render(p, 1.5, 320, 180)
 assert np.array_equal(clean, original)
+# Both preview and export could otherwise agree on the same stale buffer bytes.
+assert np.array_equal(expected[0, :4], clean[0, :4])
 region = np.abs(clean.astype(float)-expected).max(2) > 60
 assert region.sum() > 50
 job = ExportJob(p.to_dict(), st)

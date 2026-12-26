@@ -11,7 +11,7 @@ bash tests/manual/run_all.sh "$(mktemp -d)" frame_seek_test k1_test o3_test
 bash tests/manual/run_all.sh "$(mktemp -d)"
 ```
 
-The [runner](tests/manual/run_all.sh) uses the virtual environment's Python in unbuffered UTF-8 mode and creates sample.mp4 if absent (8 s, 1280×720 at 30 fps, testsrc2 and 330 Hz sine). The complete 1.1.2 suite contains 182 scripts and can take over ten minutes. Keep the source unchanged until it finishes and inspect results before committing.
+The [runner](tests/manual/run_all.sh) uses the virtual environment's Python in unbuffered UTF-8 mode and creates sample.mp4 if absent (8 s, 1280×720 at 30 fps, testsrc2 and 330 Hz sine). The current suite contains 184 scripts (182 in 1.1.2) and can take over ten minutes. Keep the source unchanged until it finishes and inspect results before committing.
 
 - **Protect user settings.** The [CPU runner](tests/cpu_runner.py) checks that ASTROCUT_SETTINGS points inside the scratch directory (out/t.ini) before initializing settings. Git Bash must preserve the reg.exe /s argument. A failed registry read or missing header means REG_QUERY_FAILED. Two identical errors cannot prove isolation.
 - **Require a clean result.** Inspect each `out/run_<name>.log` and the summary. Require exit 0, the final `FAILS: 0` or `OK` marker, zero failed scripts and REG_SAME for HKCU\Software\AstroCut. Stop and investigate REG_CHANGED. A paintEvent exception can abort PyQt with 127 before any text appears. e2e.py uses exit status only. The runner supplies out as the second argument for home_test.py.
@@ -28,6 +28,10 @@ Follow [o3](tests/manual/o3_test.py) and [o4](tests/manual/o4_test.py). Add the 
 4. On Windows use `cv2.imencode(...)[1].tofile(path)` for Unicode writes, os.path.normpath for relink comparisons and `w.renderer.close_idle(-1)` before moving or deleting media.
 
 ## Find the relevant tests
+
+[gpu_preview_test](tests/manual/gpu_preview_test.py) covers Program routing, masks, timing, device failure, immediate CPU handoff and cleanup with a fake stream. For physical Windows GPU validation separately run .venv/Scripts/python.exe tests/gpu_hardware.py FRESH_SCRATCH outside the CPU runner. This uses a hidden HWND with generated fixtures, performs verification readbacks separately from timing, and needs working D3D11VA. It also calls tests/gpu_layers.py to compare one to four layers against CPU blur, mask and compositing oracles. The CPU test checks idle timers, partial handoff, lookahead, cancellation, cache and slot limits, expiry and source invalidation with fake streams and futures. For startup comparisons alternate four pairs, report immediate Play separately from a settled timeline and measure both cut frames and intervening frames. Include stale sources and rapid stops. Check the registry before and after as for the suite. A is the synchronous Renderer reference and B uses direct DXGI. These timings do not measure screen refresh or interactive playback.
+
+[tone_stack_test](tests/manual/tone_stack_test.py) checks exact BGRA bytes, stride, masks, keyframes and concurrent preview workers.
 
 Names link to executable assertions and fixtures. Use the filename stem including _test when invoking the runner.
 

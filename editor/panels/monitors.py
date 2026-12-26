@@ -1894,6 +1894,7 @@ class ProgramMonitor(QWidget):
         from .. import playback
         playback.set_hw_enabled(not playback.hw_enabled())
         self.ctl.stop()
+        self.ctl._drop_idle_gpu()
         self.ctl.renderer.clear()          # reopen the decoders the new way
         self.ctl.request_render()
 
@@ -1956,6 +1957,33 @@ class ProgramMonitor(QWidget):
             a.setChecked(playback.prefer_gpu_avc())
             a.setEnabled(playback.hw_enabled() and os.getenv("ASTROCUT_HW_DECODE") is None)
             a.setToolTip("Request GPU decoding for H.264 as well. Software remains available on failure.")
+
+            def toggle_preview(on):
+                self.ctl.stop()
+                self.ctl._drop_idle_gpu()
+                self.ctl.gpu_preview_enabled = on
+                self.ctl.gpu_preview_status = ""
+                if on:
+                    self.ctl._queue_gpu_prime()
+
+            a = m.addAction("GPU Preview (Experimental)", toggle_preview)
+            a.setCheckable(True)
+            a.setChecked(self.ctl.gpu_preview_enabled)
+            a.setEnabled(playback.hw_enabled() and not os.getenv("ASTROCUT_CPU_RUNNER"))
+            a.setToolTip("Session only. Direct D3D11 playback for up to four supported SDR layers.")
+            if self.ctl.gpu_preview_enabled:
+                gpu = self.ctl.gpu_preview
+                status = self.ctl.gpu_preview_status
+                if gpu:
+                    status = f"D3D11 · {len(gpu.streams)} layer(s) · {gpu.frames} frames"
+                    if gpu.reused:
+                        status += " · reused"
+                    elif gpu.primed:
+                        status += " · primed"
+                    if gpu.prefetched:
+                        status += f" · {gpu.prefetched} preloaded"
+                if status:
+                    m.addAction(status[:100]).setEnabled(False)
         from . import playback_diagnostics
         m.addAction("Playback Diagnostics…", lambda: playback_diagnostics.show(self.ctl))
         from .. import seekproxy

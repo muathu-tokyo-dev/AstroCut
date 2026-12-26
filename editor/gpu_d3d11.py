@@ -1,0 +1,203 @@
+"""Windows x64 D3D11 preview. Only the UI thread owns swap chains. Decoder devices have a single owner at a time.
+
+The decoder owns its texture array. Copy one slice on the same device before
+releasing the PyAV frame. No mapping or download in the presentation path.
+"""
+import ctypes as c
+from functools import lru_cache
+from uuid import UUID
+
+P, U, HR = c.c_void_p, c.c_uint32, c.c_int32
+ref = c.byref
+NV12, RGBA = 103, 28
+DXGI_DEVICE = UUID("54ec77fa-1377-44e6-8c32-88fd5f44c84c").bytes_le
+DXGI_FACTORY = UUID("7b7166ec-21c7-44ae-b21a-c9ae321ae369").bytes_le
+TEXTURE2D = UUID("6f15aaf2-d208-4e89-9ab4-489535d34f9c").bytes_le
+
+
+def method(obj, slot, result, *types):
+    """Bind an inherited COM interface slot using the Windows SDK ABI."""
+    if not obj or c.sizeof(P) != 8:
+        raise ValueError("Invalid D3D11 interface")
+    entry = c.cast(obj, c.POINTER(c.POINTER(P))).contents[slot]
+    fn = c.WINFUNCTYPE(result, P, *types)(entry)
+    return lambda *args: fn(obj, *args)
+
+
+def check(status):
+    if status < 0:
+        raise OSError(f"D3D11 HRESULT 0x{status & 0xffffffff:08x}")
+
+
+def release(obj):
+    method(obj, 2, U)()
+
+
+class SwapDesc(c.Structure):
+    _fields_ = [("mode", U * 7), ("samples", U * 2), ("usage", U),
+                ("buffers", U), ("window", P), ("windowed", U), ("effect", U), ("flags", U)]
+
+
+@lru_cache(maxsize=1)
+def shader_code():
+    # NV12 planes can have padding beyond the visible image. Restrict both
+    # samplers to visible texel centres. LUT entries are the CPU's exact bytes.
+    src = b"""
+    Texture2D<float> Y : register(t0);
+    Texture2D<float2> UV : register(t1);
+    StructuredBuffer<uint> curve : register(t2);
+    SamplerState linearClamp : register(s0);
+    RWTexture2D<float4> outputImage : register(u0);
+    cbuffer Frame : register(b0) { float2 visible; float2 padded; uint hd; };
+    [numthreads(16,16,1)]
+    void main(uint3 tid: SV_DispatchThreadID) {
+        uint w,h;
+        outputImage.GetDimensions(w,h);
+        if (tid.x>=w || tid.y>=h) return;
+        float2 pos=(tid.xy+0.5)*visible/float2(w,h);
+        float y=Y.SampleLevel(linearClamp,clamp(pos,0.5,visible-0.5)/padded,0)*255;
+        float2 uv=UV.SampleLevel(linearClamp,clamp(pos,1.0,visible-1.0)/padded,0)*255-128;
+        float3 redBlue=hd ? float3(1.792741,-0.532909,2.112402)
+                          : float3(1.596027,-0.812968,2.017232);
+        float3 rgb=(y-16)*1.164384 + redBlue*uv.yyx;
+        rgb.g-=uv.x*(hd ? 0.213249 : 0.391762);
+        uint3 b=uint3(clamp(rgb+0.5,0,255));
+        outputImage[tid.xy]=float4(curve[b.r],curve[b.g],curve[b.b],255)/255.0;
+    }
+    """
+    return compile_cs(src)
+
+
+def compile_cs(src):
+    compile_shader = c.WinDLL("d3dcompiler_47.dll", winmode=0x800).D3DCompile
+    compile_shader.argtypes = [c.c_char_p, c.c_size_t, P, P, P, c.c_char_p, c.c_char_p, U, U, P, P]
+    blob, errors = P(), P()
+    try:
+        check(compile_shader(src, len(src), None, None, None, b"main", b"cs_5_0", 1 << 15, 0, ref(blob), ref(errors)))
+        return c.string_at(method(blob, 3, P)(), method(blob, 4, c.c_size_t)())
+    finally:
+        for ptr in (blob, errors):
+            if ptr:
+                release(ptr)
+
+
+def surface(frame):
+    if (frame.format.name != "d3d11" or frame.sw_format.name != "nv12" or frame.is_corrupt
+            or frame.color_range not in (0, 1) or frame.colorspace not in (1, 2, 5, 6)
+            or frame.color_trc in (16, 18) or frame.interlaced_frame or frame.rotation):
+        raise ValueError("Expected progressive SDR NV12")
+    planes = frame.planes
+    # FFmpeg AV_PIX_FMT_D3D11: data[0] is ID3D11Texture2D*, data[1] the
+    # subresource index (a null index is omitted by PyAV).
+    return P(planes[0].buffer_ptr), planes[1].buffer_ptr if len(planes) > 1 else 0
+
+
+class Presenter:
+    def __init__(self, frame, hwnd, width, height):
+        self.refs = []
+        self.last_curve = None
+        self.presents = 0
+        self.width, self.height = width, height
+        try:
+            self._init(frame, hwnd)
+        except Exception:
+            self.close()
+            raise
+
+    def _make(self, fn, *args):
+        obj = P()
+        status = fn(*args, ref(obj))
+        if status is not None:
+            check(status)
+        if not obj:
+            raise RuntimeError("Missing COM object")
+        self.refs.append(obj)
+        return obj
+
+    def _init(self, frame, hwnd):
+        texture, _ = surface(frame)
+        self.source = texture.value
+        self.shape = frame.width, frame.height, frame.colorspace
+        self.dev = d = self._make(method(texture, 3, None, P))  # GetDevice
+        self.ctx = ctx = self._make(method(d, 40, None, P))     # GetImmediateContext
+        desc = (U * 11)()
+        method(texture, 10, None, P)(desc)
+        if desc[4] != NV12 or desc[2] != 1 or desc[0] < frame.width or desc[1] < frame.height:
+            raise ValueError("Unsupported decoder surface")
+        self.slices = desc[3]
+        make_tex = method(d, 5, HR, P, P, P)
+        self.yuv = self._make(make_tex, (U * 11)(desc[0], desc[1], 1, 1, NV12, 1, 0, 0, 8, 0, 0), None)
+        self.output = self._make(make_tex, (U * 11)(self.width, self.height, 1, 1, RGBA, 1, 0, 0, 128 | 8, 0, 0), None)
+        srv = method(d, 7, HR, P, P, P)
+        y, uv = [self._make(srv, self.yuv, (U * 6)(fmt, 4, 0, 1, 0, 0)) for fmt in (61, 49)]
+        self.target = self._make(method(d, 8, HR, P, P, P), self.output, None)
+        make_buf = method(d, 3, HR, P, P, P)
+        self.table = self._make(make_buf, (U * 6)(1024, 0, 8, 0, 64, 4), None)
+        self.inputs = (P * 3)(y, uv, self._make(srv, self.table, None))
+        self.params = self._make(make_buf, (U * 6)(32, 0, 4, 0, 0, 0), None)
+        self.update = method(ctx, 48, None, P, U, P, P, U, U)
+        constants = (c.c_float * 8)(frame.width, frame.height, desc[0], desc[1])
+        c.cast(constants, c.POINTER(U))[4] = int(frame.colorspace == 1)
+        self.update(self.params, 0, None, constants, 0, 0)
+        code = shader_code()
+        self.shader = self._make(method(d, 18, HR, P, c.c_size_t, P, P), code, len(code), None)
+        # D3D11_SAMPLER_DESC: linear, clamp, no mip levels.
+        self.sampler = self._make(method(d, 23, HR, P, P), (U * 13)(21, 3, 3, 3, 0, 1, 1))
+        if hwnd is not None:
+            self.attach(hwnd)
+        self.copy_slice = method(ctx, 46, None, P, U, U, U, U, P, U, P)
+        self.copy = method(ctx, 47, None, P, P)
+        self.dispatch = method(ctx, 41, None, U, U, U)
+        self.bind = method(ctx, 67, None, U, U, P)
+        self.bind_out = method(ctx, 68, None, U, U, P, P)
+        self.set_shader = method(ctx, 69, None, P, P, U)
+        self.set_params = method(ctx, 71, None, U, U, P)
+        method(ctx, 70, None, U, U, P)(0, 1, ref(self.sampler))
+
+    def attach(self, hwnd):
+        d = self.dev
+        dx = self._make(method(d, 0, HR, P, P), DXGI_DEVICE)
+        adapter = self._make(method(dx, 7, HR, P))
+        factory = self._make(method(adapter, 6, HR, P, P), DXGI_FACTORY)
+        swap = SwapDesc((U * 7)(self.width, self.height, 0, 1, RGBA), (U * 2)(1, 0),
+                        32, 2, hwnd, 1, 4, 0)
+        self.chain = self._make(method(factory, 10, HR, P, P, P), d, ref(swap))
+        self.back = self._make(method(self.chain, 9, HR, U, P, P), 0, TEXTURE2D)
+        self.present = method(self.chain, 8, HR, U, U)
+
+    def convert(self, frame, curve):
+        self.set_shader(self.shader, None, 0)
+        self.set_params(0, 1, ref(self.params))
+        texture, index = surface(frame)
+        if (texture.value != self.source or index >= self.slices or
+                (frame.width, frame.height, frame.colorspace) != self.shape):
+            raise ValueError("Decoder format changed")
+        if self.last_curve != curve:
+            self.update(self.table, 0, None, (U * 256)(*curve), 0, 0)
+            self.last_curve = curve
+        self.copy_slice(self.yuv, 0, 0, 0, 0, texture, index, None)
+        self.bind(0, 3, self.inputs)
+        self.bind_out(0, 1, ref(self.target), None)
+        self.dispatch((self.width + 15) // 16, (self.height + 15) // 16, 1)
+        self.bind_out(0, 1, (P * 1)(), None)
+        self.bind(0, 3, (P * 3)())
+
+    def draw(self, frame, curve):
+        self.convert(frame, curve)
+        self.finish(self.output)
+
+    def finish(self, result):
+        self.copy(self.back, result)
+        check(self.present(0, 0))
+        self.presents += 1
+
+    def release_since(self, mark):
+        while len(self.refs) > mark:
+            release(self.refs.pop())
+
+    def close(self):
+        if hasattr(self, "ctx") and self.refs:
+            # The decoder is private to this preview and is closed immediately afterwards.
+            method(self.ctx, 110, None)()  # ClearState
+            method(self.ctx, 111, None)()  # Flush
+        self.release_since(0)

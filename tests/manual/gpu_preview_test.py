@@ -1,0 +1,221 @@
+"""Program GPU opt-in and safe fallback without opening any physical device."""
+import os
+import sys
+from concurrent.futures import Future
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from PyQt6.QtWidgets import QApplication
+from editor import effects, ffmpeg_utils as fu, gpu_preview as gp
+from editor.mainwindow import MainWindow
+from editor.model import Clip, MASK_DEFAULT, Project
+from editor.render import Renderer
+
+app = QApplication([])
+path = str(Path(sys.argv[2]) / "sample.mp4")
+pr = Project(width=1280, height=720)
+pr.media[path] = fu.probe(path)
+clip = Clip("video", pr.tracks_of("video")[-1].id, 0., 5., path=path)
+pr.clips.append(clip)
+r = Renderer()
+with patch.dict(os.environ, ASTROCUT_HW_DECODE="1", ASTROCUT_GPU_PREVIEW="1"):
+    assert not gp.requested()
+assert gp.plan(r, pr, 1.)[1:] == (30, gp.IDENTITY)
+for name, value in (("mask", dict(MASK_DEFAULT)), ("scale", 2.), ("rotation", 1.),
+                    ("opacity", .4), ("reverse", True), ("speed", 2.), ("blend", "screen"),
+                    ("trans_out", {"type": "cross", "dur": .5})):
+    with patch.object(clip, name, value):
+        assert gp.plan(r, pr, 1.) is None, name
+with patch.object(r, "use_proxy", True):
+    assert gp.plan(r, pr, 1.) is None
+with patch.dict(pr.media[path].video_format, color_transfer="smpte2084"):
+    assert gp.plan(r, pr, 1.) is None
+clip.effects = [effects.new_effect("gamma", "g")]
+clip.toggle_animation("fx:g:gamma", 0.)
+clip.set_value("fx:g:gamma", 2., 1.7)
+assert gp.plan(r, pr, 0.)[2] != gp.plan(r, pr, 2.)[2]
+clip.effects[0]["mask"] = dict(MASK_DEFAULT)
+assert gp.plan(r, pr, 0.) is None
+clip.effects = [effects.new_effect("gaussian_blur", "b")]
+assert gp.plan(r, pr, 0.) is None
+assert gp.scene(r, pr, 0., (960, 540)) is None
+clip.effects[0]["params"]["blurriness"] = 16
+layer = gp.scene(r, pr, 0., (960, 540))[0]
+assert layer.axes == "both" and layer.sigma == 6.
+clip.effects[0]["mask"] = dict(MASK_DEFAULT, shape="rect", invert=True)
+clip.mask = dict(MASK_DEFAULT, rotation=14.)
+clip.keyframes["opacity"] = [[0., .2], [2., .8]]
+layer = gp.scene(r, pr, 1., (960, 540))[0]
+assert layer.blur_mask["invert"] and layer.mask["rotation"] == 14. and layer.opacity == .5
+clip.mask["shape"] = "path"
+assert gp.scene(r, pr, 1., (960, 540)) is None
+clip.mask = None
+clip.keyframes = {}
+clip.effects[0]["params"]["blurriness"] = 100
+assert gp.scene(r, pr, 1., (960, 540)) is None
+clip.effects.clear()
+pr.clips.append(Clip("color", pr.tracks_of("video")[0].id, 0., 5., opacity=.4))
+assert gp.plan(r, pr, 0.) is None
+assert gp.scene(r, pr, 1., (960, 540)) is None
+pr.clips[-1] = Clip("video", pr.tracks_of("video")[0].id, 0., 5., path=path, opacity=.3)
+assert [x.opacity for x in gp.scene(r, pr, 1., (960, 540))] == [1., .3]
+print("PASS layer order, opacity, mask, blur limits and exact frame selection")
+
+class FakeStream:
+    closed = False
+    fail = False
+    def show(self, media, index, curve, hwnd, size):
+        if self.fail:
+            raise OSError("device removed")
+        self.index = index
+
+    def close(self):
+        self.closed = True
+
+
+with patch.object(gp, "Stream", FakeStream):
+    group = gp.ProgramGPU()
+    def key(paths):
+        return (1, 2, (960, 540), tuple(paths))
+    assert group._select_streams(key("abcd"))
+    slots = list(group.streams)
+    for paths in ("ab", "a", "abc", "abcd"):
+        assert group._select_streams(key(paths))
+        assert group.streams + group.parked == slots
+    assert group._select_streams(key("ab"))
+    group.park_until = 0.
+    assert group._select_streams(key("ab"))
+    assert not group.parked and all(s.closed for s in slots[2:])
+    assert group._select_streams(key("ax"))
+    assert slots[1].closed and group.stream is slots[0]
+    assert not group._select_streams(key("bx"))
+    group.stop()
+    assert all(s.closed for s in slots)
+print("PASS bounded overlay decoder reuse and expiry")
+
+
+size = (960, 540)
+layers = gp.scene(r, pr, 1., size)
+paths = tuple(gp.playback.source_key(x.media.path) for x in layers)
+# A completed prefix transfers exactly once. A cancelled running job must
+# close its result even when the playback controller has already gone away.
+finished, running = Future(), Future()
+first, late = FakeStream(), FakeStream()
+finished.set_result(first)
+assert running.set_running_or_notify_cancel()
+with patch.object(gp.Preload.pool, "submit", side_effect=[finished, running]):
+    batch = gp.Preload(pr, size, layers, 0, 1.)
+    assert not batch.ready() and batch.matches(pr, size, paths, layers)
+    assert not batch.matches(pr, (480, 270), paths, layers)
+    assert not batch.matches(pr, size, paths[::-1] + (("changed",),), layers)
+    assert not batch.matches(pr, size, paths, gp.scene(r, pr, 1.5, size))
+    with patch.object(pr, "seq_id", "other"):
+        assert not batch.matches(pr, size, paths, layers)
+    assert batch.take() == [first] and not batch.take()
+    running.set_result(late)
+    assert late.closed and not first.closed
+    first.close()
+
+with patch.object(gp.Preload.pool, "submit", side_effect=lambda *args: Future()) as submit:
+    pr.clips[-1].start = .5
+    group = gp.ProgramGPU()
+    group.key = (id(pr), 1, size, paths[:1])
+    group.streams = [SimpleNamespace(size=(1280, 720))]
+    ctl = SimpleNamespace(s=SimpleNamespace(project=pr), renderer=r, previews=SimpleNamespace(valid=set()))
+    group._look_ahead(ctl, size, 0.)
+    job = group.ahead.jobs[0]
+    assert group.ahead.offset == 1 and group.ahead.indices[1] == 0
+    group._look_ahead(ctl, size, .2)
+    assert submit.call_count == 1
+    group.cancel_preload()
+    assert job.cancelled()
+    ctl.previews.valid.add(gp.playback_frame(pr, .5))
+    group._look_ahead(ctl, size, 0.)
+    assert not group.ahead
+    ctl.previews.valid.clear()
+    group.scan_at = None
+    group.parked = [group.stream]*3
+    group._look_ahead(ctl, size, 0.)
+    assert not group.ahead
+print("PASS bounded lookahead, stale project/size/time, cancellation and partial startup")
+
+w = MainWindow()
+w.resize(1600, 940)
+w.show()
+app.processEvents()
+s = w.s
+p = s.project
+p.width, p.height = 1280, 720
+p.media[path] = pr.media[path]
+clip.track_id = p.tracks_of("video")[-1].id
+p.clips.append(clip)
+s.commit()
+s.structure()
+app.processEvents()
+w.scopes.hide()
+w.lumetri.hide()
+w.program._fill_settings()
+if os.name == "nt":
+    item = next(a for a in w.program.settings_menu.actions() if a.text().startswith("GPU Preview"))
+    assert not item.isEnabled()
+w.gpu_preview_enabled = True
+with patch.object(gp, "requested", return_value=True), patch.object(gp, "Stream", FakeStream):
+    # Exercise the real idle timer callbacks with fake GPU ownership.
+    with patch.object(gp.Preload.pool, "submit", return_value=Future()) as submit:
+        w._queue_gpu_prime()
+        assert w._gpu_prime_timer.isActive()
+        w._prime_gpu()
+        assert w._idle_gpu and not w._idle_gpu.widget
+        pending = w._idle_gpu.ahead.jobs[0]
+        assert submit.call_count == 1
+        w._drop_idle_gpu()
+        assert pending.cancelled() and not w._gpu_prime_timer.isActive()
+    primed = FakeStream()
+    primed.index = 0
+    primed.attach = lambda hwnd: None
+    ready = Future()
+    ready.set_result(primed)
+    with patch.object(gp.Preload.pool, "submit", return_value=ready):
+        w._prime_gpu()
+        assert w._idle_gpu.primed and not w._idle_gpu.widget.isVisible()
+        w._begin(False)
+        assert w.gpu_preview.primed and w.gpu_preview.stream is primed
+        w.stop()
+        w._drop_idle_gpu()
+        assert primed.closed
+    print("PASS paused priming, hidden swap chain, handoff to Play and cleanup")
+    w._begin(False)
+    gpu = w.gpu_preview
+    assert gpu is not None, w.gpu_preview_status
+    stream = gpu.stream
+    assert stream.index == 0 and not w.renderer.streams
+    s.set_playhead(.2)
+    w.render_program()
+    assert stream.index == 6 and w.last_frame is None
+    stream.fail = True
+    w.render_program()
+    assert w.gpu_preview is None and stream.closed and w.last_frame is not None
+    w.stop()
+    w._begin(False)
+    stream = w.gpu_preview.stream
+    w.stop()
+    assert not stream.closed and w.gpu_preview is None and w._gpu_expiry.isActive()
+    w._begin(False)
+    assert w.gpu_preview.reused and w.gpu_preview.stream is stream
+    w.stop()
+    w._gpu_expiry.timeout.emit()
+    assert stream.closed and w._idle_gpu is None
+    w._begin(False)
+    stream = w.gpu_preview.stream
+    w.stop()
+    with patch.object(gp.playback, "source_key", return_value=("replaced",)):
+        w._begin(False)
+        assert stream.closed and not w.gpu_preview.reused
+    w.stop()
+    w.render_program()
+    assert w.program.view.image is not None
+s.dirty = False
+w.close()
+print("PASS Program playback, device failure, same-tick fallback and cleanup")
+print("FAILS: 0")

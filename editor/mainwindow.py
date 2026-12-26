@@ -76,6 +76,15 @@ class MainWindow(QMainWindow):
         self.s = Session()
         self.assets = Assets()
         self.renderer = Renderer()
+        self.gpu_preview = self._idle_gpu = None
+        self._gpu_prime_timer = QTimer(self)
+        self._gpu_prime_timer.setSingleShot(True)
+        self._gpu_prime_timer.timeout.connect(self._prime_gpu)
+        self._gpu_expiry = QTimer(self)
+        self._gpu_expiry.setSingleShot(True)
+        self._gpu_expiry.timeout.connect(self._drop_idle_gpu)
+        self.gpu_preview_enabled = os.getenv("ASTROCUT_GPU_PREVIEW") == "1"
+        self.gpu_preview_status = ""
         self.renderer.seek_proxies = self.assets.seek_proxies     # the same dict: filled as proxies get made
         self.tmp = tempfiles.make()
         from .preview import PreviewCache
@@ -1412,6 +1421,7 @@ class MainWindow(QMainWindow):
         self.source.seeks.cancel()
         self._sync_timecode()
         self.stop()
+        self._drop_idle_gpu()
         pr = self.s.project
         from .video_format import par
         self.program.view.aspect = pr.width * float(par(pr)) / pr.height
@@ -1630,6 +1640,7 @@ class MainWindow(QMainWindow):
     def refresh_media(self):
         """Force a new LUT read even if an external editor preserved file timestamps."""
         from .lut_refs import refresh
+        self._drop_idle_gpu()
         refresh()
         self.renderer.clear()
         self.program.cameras.invalidate()
@@ -2035,6 +2046,7 @@ class MainWindow(QMainWindow):
             if hasattr(self, "meter_dialog"):
                 self.meter_dialog.shutdown()
             self.stop()
+            self._drop_idle_gpu()
             self._seeks.close()
             self.source.seeks.close()
             self._render_timer.stop()
@@ -3256,11 +3268,21 @@ class MainWindow(QMainWindow):
         self.renderer.scrubbing = scrub
         if scrub and not dragging:
             self._settle.start()
+        leaving_gpu = self.gpu_preview is not None
+        if leaving_gpu:
+            if self.playing and self.gpu_preview.display(self, (W, H)):
+                return
+            self._end_gpu_preview()
         if self.renderer.streaming:
             self.renderer.stream_w = max(320, min(960, W))
         if not self.playing and not self.program.view.compare:
             self.renderer.repeat_preview = self.program.view.image, self.last_frame
         self.renderer.seek_frames = prepared or {}
+        # There is no retained CPU image under the DXGI surface. On handoff
+        # render the current picture directly, even if the stream queue is cold.
+        streaming = self.renderer.streaming
+        if leaving_gpu:
+            self.renderer.streaming = False
         try:
             cached = self.previews.read(t, W, H) if self.playing and not self.trim.active else None
             img, arr = cached if cached is not None else self.renderer.render(pr, t, W, H)
@@ -3270,7 +3292,9 @@ class MainWindow(QMainWindow):
         finally:
             self.renderer.repeat_preview = None
             self.renderer.seek_frames = {}
-        if self.renderer.streaming and cached is None:
+            if leaving_gpu:
+                self.renderer.streaming = streaming
+        if self.renderer.streaming and not leaving_gpu and cached is None:
             # Keep the previous presentation intact when a running decoder
             # missed the deadline. Never publish a mixed-time composite.
             check_late = self.shuttle >= 1. and 50 <= pr.clock.fps <= 60.1
@@ -3317,6 +3341,8 @@ class MainWindow(QMainWindow):
         if arr is not self.last_frame:
             self.last_frame = scope_pixels(img, arr) if arr.flags.writeable else arr
         self.scopes.set_frame(self.last_frame)
+        if self.gpu_preview_enabled and not self.playing:
+            self._queue_gpu_prime()
         # playheadChanged already synchronized the controls during _tick.
         if not self.playing and (released or not self.renderer.stats.get("repeat")):
             self._sync_timecode()
@@ -3405,10 +3431,14 @@ class MainWindow(QMainWindow):
             if want == self.live.current or (not todo and self.live.install(pr, {})):
                 self._begin_live()
             else:
+                if self.gpu_preview_enabled:
+                    self._prime_gpu()
                 self._start_stems(todo)
             return
         if self.shuttle == 1.0 and self._has_audio() and fu.ffmpeg_ok():
             if self.mixed_version != self.s.audio_version:
+                if self.gpu_preview_enabled:
+                    self._prime_gpu()
                 self._start_mix()
                 return
             self._begin(True)
@@ -3676,7 +3706,89 @@ class MainWindow(QMainWindow):
         else:
             self.player.pause()
 
+    def _queue_gpu_prime(self):
+        if (self.gpu_preview_enabled and not self.playing
+                and not self._dragging() and not self._seeks.closed):
+            self._gpu_prime_timer.start(120)
+
+    def _prime_gpu(self):
+        from .gpu_preview import ProgramGPU, requested
+        if (self.playing or not self.gpu_preview_enabled or not requested()
+                or self._dragging() or self._seeks.closed):
+            return
+        gpu = self._idle_gpu
+        try:
+            size = self._render_size(True)
+            if gpu is not None and not gpu.current(self, size):
+                self._drop_idle_gpu()
+                gpu = None
+            if gpu is not None and gpu.widget is not None:
+                return
+            if gpu is None:
+                gpu = ProgramGPU()
+                if not gpu.prime(self, size):
+                    return
+                self._idle_gpu = gpu
+                self._gpu_expiry.start(6000)
+            if not gpu.ahead.ready():
+                self._gpu_prime_timer.start(16)
+            elif not gpu.finish_prime(self, size):
+                self._drop_idle_gpu()
+        except Exception:
+            self._drop_idle_gpu()
+
+    def _drop_idle_gpu(self):
+        self._gpu_prime_timer.stop()
+        self._gpu_expiry.stop()
+        if self._idle_gpu is not None:
+            idle, self._idle_gpu = self._idle_gpu, None
+            idle.stop()
+
+    def _end_gpu_preview(self, keep=False):
+        if self.gpu_preview is not None:
+            gpu, self.gpu_preview = self.gpu_preview, None
+            self._drop_idle_gpu()
+            if keep and not gpu.reason and self.gpu_preview_enabled:
+                gpu.cancel_preload()
+                gpu.widget.hide()
+                self._idle_gpu = gpu
+                self._gpu_expiry.start(6000)
+            else:
+                gpu.stop()
+            self.gpu_preview_status = gpu.reason or f"D3D11 · {gpu.frames} frames"
+
+    def _start_gpu_preview(self):
+        from .gpu_preview import ProgramGPU, requested
+        self._gpu_prime_timer.stop()
+        idle, self._idle_gpu = self._idle_gpu, None
+        self._gpu_expiry.stop()
+        size = self._render_size(True)
+        allowed = self.shuttle == 1 and self.gpu_preview_enabled and requested()
+        if idle is not None:
+            if allowed and idle.widget is None and idle.ahead is not None:
+                try:
+                    idle.finish_prime(self, size)
+                except Exception:
+                    idle.stop()
+            if allowed and idle.can_resume(self, size):
+                idle.reused = idle.frames > 0
+                idle.frames = 0
+                if idle.display(self, size):
+                    self.gpu_preview = idle
+                    return
+            idle.stop()
+        if allowed:
+            gpu = ProgramGPU()
+            if gpu.display(self, size):
+                self.gpu_preview = gpu
+            else:
+                self.gpu_preview_status = gpu.reason
+                gpu.stop()
+
     def _begin(self, with_audio, pending=False):
+        self._end_gpu_preview()
+        if self.shuttle != 1:
+            self._drop_idle_gpu()
         self.program.adaptive.reset(self.program.quality.currentIndex())
         self.audio_sync.reset()
         if self.shuttle < 0 or self.shuttle > 1.:
@@ -3689,7 +3801,12 @@ class MainWindow(QMainWindow):
             self.renderer.shuttle_stride = max(1, int(self.shuttle))
             self.renderer.stream_w = max(320, min(960, self._render_size(True)[0]))
             self.previews.refresh()
-            if playback_frame(pr, self.s.playhead) not in self.previews.valid:
+            if self.gpu_preview_enabled or self._idle_gpu is not None:
+                self._start_gpu_preview()
+                if self.gpu_preview is not None:
+                    self.renderer.stop_streams()
+                    self.renderer.streaming = True
+            if self.gpu_preview is None and playback_frame(pr, self.s.playhead) not in self.previews.valid:
                 self.renderer.warm(pr, self.s.playhead, timeout=.35 if self.renderer.cut_scheduler else 0.,
                                    bridge=self.shuttle == 1. and not self.trim.review,
                                    take_seek=self._seeks.take_avc)
@@ -3849,7 +3966,7 @@ class MainWindow(QMainWindow):
             self.stop()
             self.s.set_playhead(min(dur, end))
             return
-        if self.renderer.streaming and playback_frame(pr, t) not in self.previews.valid:
+        if self.gpu_preview is None and self.renderer.streaming and playback_frame(pr, t) not in self.previews.valid:
             self.renderer.preroll(pr, t, speed=self.shuttle)
         if t >= dur or (self.shuttle < 0 and t <= 0):
             self.stop()
@@ -3906,6 +4023,7 @@ class MainWindow(QMainWindow):
                         tl.update(rect)
 
     def stop(self):
+        self._end_gpu_preview(keep=self.playing)
         self._play_index = None
         self.timeline.clear_strip()
         if self._frame_alarm is not None:

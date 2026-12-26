@@ -1160,11 +1160,45 @@ PROCESS = {"video_glitch": video_glitch,
 TIME_AWARE = {"noise", "video_glitch", "camera_shake"}          # processors that also take the clip time (tk)
 
 
+_BYTE_TONES = frozenset(("exposure", "gamma", "invert", "solarize"))
+
+
+@lru_cache(maxsize=128)
+def _tone_lut(steps):
+    """Use the actual processors on all 256 inputs to preserve rounding at each step."""
+    ramp = np.repeat(np.arange(256, dtype=np.uint8), 4).reshape(1, 256, 4)
+    ramp[:, :, 3] = 255
+    for name, params, _ in steps:
+        ramp = PROCESS[name](ramp, dict(params), 1.)
+    table = ramp[0, :, 0].copy()
+    table.flags.writeable = False
+    return table
+
+
+def opaque_lut(steps):
+    """Only unmasked, independent byte curves. False denotes a deferred mask."""
+    if len(steps) >= 2 and all(name in _BYTE_TONES and mask is None for name, _, mask in steps):
+        return _tone_lut(steps)
+
+
 def apply_stack(arr: np.ndarray, clip, tk: float, k: float, pad: int = 0) -> np.ndarray:
     """Run the clip's enabled effects, top to bottom, on a premultiplied BGRA array. An effect with its own
     mask is only seen inside it (``pad`` = transparent margin around the layer, outside the mask's frame)."""
     a = np.ascontiguousarray(arr)
-    for e in active(clip):
+    stack = active(clip)
+    if len(stack) >= 2 and all(e["type"] in _BYTE_TONES and not e.get("mask") for e in stack):
+        alpha = cv2.extractChannel(a, 3)
+        if alpha.min() == 255:
+            steps = tuple((e["type"], tuple(resolved_params(clip, e, tk).items()), None) for e in stack)
+            table = _tone_lut(steps)
+            result = cv2.LUT(a, table)
+            if table[255] != 255:
+                cv2.insertChannel(alpha, result, 3)
+            return result
+        del alpha
+    if not a.flags.writeable:
+        a = a.copy()
+    for e in stack:
         before = a
         if e["type"] == "warp_stabilizer":
             a = np.ascontiguousarray(warp_stabilize(a, clip, e, tk))
