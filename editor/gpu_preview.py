@@ -5,9 +5,9 @@ import math
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 
-from . import effects, playback, video_format
-from .color import is_identity
+from . import color, effects, playback, video_format
 from .model import MASK_DEFAULT
 from .preview import playback_frame
 
@@ -32,28 +32,69 @@ class Layer:
     axes: str
     repeat: bool
     blur_mask: dict | None
+    motion: tuple | None = None
 
     @property
     def simple(self):
-        return self.opacity == 1 and not self.mask and self.sigma < .3
+        return self.opacity == 1 and not self.mask and self.sigma < .3 and not self.motion
 
 
-def _layer(renderer, project, t, clip, mods, size):
+MOTION = ("scale", "rotation", "pos_x", "pos_y", "anchor_x", "anchor_y")
+DEFAULT_MOTION = (1., 0., .5, .5, .5, .5)
+TONE = ("temperature", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks")
+
+
+@lru_cache(maxsize=128)
+def _grade(tone, sat, grade, effects_lut):
+    """Each entry packs RGB and the independent HSV saturation response."""
+    import numpy as np
+    first = color._tone_lut(*tone).reshape(256, 3)
+    adjust_sat = sat != (100., 0.)
+    if not adjust_sat:
+        if grade:
+            table = np.frombuffer(grade, np.uint8).reshape(256, 3)
+            first = table[first, np.arange(3)]
+        first = np.frombuffer(effects_lut, np.uint8)[first]
+    out = np.zeros((513, 4), np.uint8)
+    out[:256, :3] = first[:, ::-1]
+    if adjust_sat:
+        out[:256, 3] = color._sat_lut(*sat)
+        second = np.frombuffer(effects_lut, np.uint8)
+        out[256:512, :3] = (second[np.frombuffer(grade, np.uint8).reshape(256, 3)[:, ::-1]]
+                            if grade else second[:, None])
+        out[512, 0] = 1
+    return out.tobytes()
+
+
+def _reject(reason, message):
+    if reason is not None:
+        reason.append(message)
+
+
+def _layer(renderer, project, t, clip, mods, size, reason=None):
     m = project.media.get(clip.path)
-    if (not playback.streamable(clip) or not m or m.offline or m.vcodec not in ("h264", "hevc")
-            or not os.path.isfile(clip.path) or m.native_fps or video_format.fields(m)
+    if not m or m.offline or m.vcodec not in ("h264", "hevc") or not os.path.isfile(clip.path):
+        return _reject(reason, "Requires online H.264 or HEVC video")
+    if (m.native_fps or video_format.fields(m)
             or (not clip.fit and (m.width, m.height) != (project.width, project.height))
             or video_format.source_par(m) != 1 or m.width * project.height != m.height * project.width
             or not (0 < m.fps <= 120) or not (0 < m.width <= 4096 and 0 < m.height <= 4096)
-            or m.video_format.get("color_transfer") in ("smpte2084", "arib-std-b67")
-            or clip.track_matte or clip.blend != "normal" or not is_identity(clip.lumetri)
-            or clip.speed != 1 or clip.remap != 1 or mods.moved or mods.overlay or mods.opacity != 1
-            or clip.trans_in or clip.trans_out or clip.spatial
-            or any(k != "opacity" and not k.startswith(("fx:", "mask:")) for k in clip.keyframes)
-            or (clip.scale, clip.rotation, clip.pos_x, clip.pos_y, clip.anchor_x, clip.anchor_y)
-            != (1., 0., .5, .5, .5, .5)):
-        return None
+            or m.video_format.get("color_transfer") in ("smpte2084", "arib-std-b67")):
+        return _reject(reason, "Unsupported source timing, geometry or color format")
+    if not playback.streamable(clip) or clip.speed != 1 or clip.remap != 1:
+        return _reject(reason, "Clip retiming or non-video layer")
+    if clip.track_matte or clip.blend != "normal":
+        return _reject(reason, "Track matte or non-normal blend")
+    # transition_mods already resolves leading/trailing handles, alignment,
+    # paired dissolves and the one-frame midpoint. Only opacity is composable.
+    if mods.moved or mods.overlay:
+        return _reject(reason, "Transition requires the software renderer")
+    if any(k not in MOTION and k != "opacity" and not k.startswith(("fx:", "mask:")) for k in clip.keyframes):
+        return _reject(reason, "Unsupported animated property")
     tk = min(max(t, clip.start), clip.end - 1e-4)
+    motion = tuple(clip.value(k, tk) for k in MOTION)
+    if not all(math.isfinite(v) for v in motion) or motion[0] <= 0.:
+        return _reject(reason, "Invalid motion transform")
     stack = effects.active(clip)
     sigma, axes, repeat, blur_mask = 0., "both", False, None
     if stack and stack[-1]["type"] == "gaussian_blur":
@@ -62,36 +103,46 @@ def _layer(renderer, project, t, clip, mods, size):
         sigma = params["blurriness"] * size[1] / (2*project.height)
         axes, repeat = params["dimensions"], params["repeat_edges"]
         blur_mask = clip.fx_mask_at(blur, tk)
-        # Above six, effects._blur changes resolution before filtering.
         if not 0 <= sigma <= 6 or axes not in ("both", "h", "v"):
-            return None
-    if any(e.get("mask") or e["type"] not in effects._BYTE_TONES for e in stack):
-        return None
+            return _reject(reason, "Blur outside single-scale range")
+    for effect in stack:
+        if effect.get("mask") or effect["type"] not in effects._BYTE_TONES:
+            return _reject(reason, "Effect or mask: " + effect["type"])
     mask = {**MASK_DEFAULT, **clip.mask_at(tk)} if clip.mask else None
     if any(mk and mk["shape"] not in ("ellipse", "rect") for mk in (mask, blur_mask)):
-        return None
+        return _reject(reason, "Freeform mask")
     steps = tuple((e["type"], tuple(effects.resolved_params(clip, e, tk).items()), None) for e in stack)
     lut = effects._tone_lut(steps).tobytes() if steps else IDENTITY
+    d = clip.lumetri
+    if not color.is_identity(d):
+        params = color.lumetri_params(d)
+        if params["lut"] or params["vignette"] or color.hsl_active(params) or color.selective_active(d):
+            return _reject(reason, "Lumetri LUT, HSL, selective curve or vignette")
+        grade = color.grade_lut(d)
+        lut = _grade(tuple(float(params[k]) for k in TONE),
+                     (float(params["saturation"]), float(params["vibrance"])),
+                     grade.tobytes() if grade is not None else None, lut)
     index = math.floor(renderer.source_time(project, clip, t) * m.fps + 1e-6)
-    opacity = max(0., min(1., clip.value("opacity", tk)))
-    return Layer(m, index, lut, opacity, mask, sigma, axes, repeat, blur_mask)
+    opacity = max(0., min(1., clip.value("opacity", tk))) * mods.opacity
+    return Layer(m, index, lut, opacity, mask, sigma, axes, repeat, blur_mask,
+                 None if motion == DEFAULT_MOTION else motion)
 
 
-def scene(renderer, project, t, size):
+def scene(renderer, project, t, size, reason=None):
     """Bottom-to-top layers. Never render a partial stack on failure."""
     if renderer.export or renderer.use_proxy or project.settings.get("sdr709"):
-        return None
+        return _reject(reason, "Export, proxies or managed video format")
     layers, matte = renderer._layers(project, t)
     if not 1 <= len(layers) <= 4 or matte:
-        return None
+        return _reject(reason, "Track matte, gap or more than four layers")
     result = []
     for clip, mods in layers:
-        item = _layer(renderer, project, t, clip, mods, size)
+        item = _layer(renderer, project, t, clip, mods, size, reason)
         if item is None:
             return None
         result.append(item)
     if sum(x.media.width*x.media.height for x in result) > 2*4096*2160:
-        return None
+        return _reject(reason, "Source pixel budget exceeded")
     return result
 
 
@@ -287,7 +338,6 @@ def _eligible(win, t):
                 or view._pen or view._shape_drag or getattr(view, "recording", False)
                 or view.guides.show_rulers or (view.guides.show_guides and view.guides.items())
                 or monitor.cameras.isVisible() or (fs is not None and fs.isVisible())
-                or win.scopes.isVisible() or win.lumetri.isVisible()
                 or playback_frame(win.s.project, t) in win.previews.valid)
 
 
@@ -296,6 +346,98 @@ def _prefix(paths, incoming):
         if old != new:
             return i
     return min(len(paths), len(incoming))
+
+
+def _edges(pr, t, until):
+    # Include media handles and the point where an effect ends, not just cuts.
+    from .render import visible_span
+    idx = pr._frame_index
+    margin = max((c.trans_in["dur"] for c in pr.clips if c.trans_in), default=0.)
+    clips = idx.cuts(t, until, margin, ()) if idx is not None and idx.window else pr.clips
+    edges = set()
+    for c in clips:
+        if c.kind != "video" or not c.enabled:
+            continue
+        if t < c.end <= until:
+            edges.add(c.end)
+        if c.trans_in and c.start - margin <= until and c.start + margin >= t:
+            start, _ = visible_span(pr, c)
+            edges.update((start, start + c.trans_in["dur"]))
+        elif t < c.start <= until:
+            edges.add(c.start)
+    return sorted(s for s in edges if t + 1e-9 < s <= until)[:6]
+
+
+class Recovery:
+    """Speculate while normal playback continues. Only hand off a complete frame."""
+    def __init__(self):
+        self.pending = None
+        self.scan = None
+        self.failures = 0
+        self.retry_after = 0.
+        self.last_reason = ""
+        self.last_time = None
+        self.returns = 0
+
+    def cancel(self):
+        if self.pending:
+            self.pending.stop()
+            self.pending = None
+        self.scan = None
+
+    def fallback(self, reason, t, fault=False):
+        self.cancel()
+        self.last_reason, self.last_time = reason, t
+        if fault:
+            self.failures += 1
+            self.retry_after = time.monotonic() + 1.
+
+    def poll(self, win, size):
+        pr, t = win.s.project, win.s.playhead
+        if (self.failures >= 2 or time.monotonic() < self.retry_after or
+                win.shuttle != 1 or not win.gpu_preview_enabled or not requested()):
+            self.cancel()
+            return
+        try:
+            return self._poll(win, pr, t, size)
+        except Exception:
+            log.exception("D3D11 re-entry failed")
+            self.fallback("GPU preparation failed", t, True)
+
+    def _poll(self, win, pr, t, size):
+        if self.pending:
+            gpu = self.pending
+            job = gpu.ahead
+            if job.target != (id(pr), pr.seq_id, size) or not -.65 <= t - job.at <= .3:
+                self.cancel()
+            elif t + 1e-9 < job.at or not job.ready():
+                return
+            elif not gpu.current(win, size):
+                self.cancel()
+            elif any(f.result() is None for f in job.jobs):
+                self.fallback("GPU decoder preparation failed", t, True)
+                return
+            elif gpu.finish_prime(win, size) and gpu.display(win, size):
+                self.pending = None
+                self.returns += 1
+                self.scan = None
+                return gpu
+            else:
+                self.fallback(gpu.reason or "Scene changed", t, gpu.fault)
+                return
+        if self.scan is not None and self.scan <= t < self.scan + .12:
+            return
+        self.scan = t
+        # While on CPU, warm the next supported boundary. If the obstruction
+        # disappeared interactively, aim a few frames ahead of the audio clock.
+        for at in sorted(set(_edges(pr, t, t+.55) + [t+.32])):
+            if at < t+.04 or not _eligible(win, at):
+                continue
+            layers = scene(win.renderer, pr, at, size)
+            if layers:
+                self.pending = ProgramGPU()
+                self.pending.ahead = Preload(pr, size, layers, 0, at)
+                return
 
 
 class ProgramGPU:
@@ -309,7 +451,11 @@ class ProgramGPU:
         self.prefetched = 0
         self.ahead = self.scan_at = None
         self.retired = []
+        self.scopes = self.thumbnail = None
         self.reason = ""
+        self.fault = False
+        self.last_ms = 0.
+        self.adapter = ""
 
     @property
     def stream(self):
@@ -381,11 +527,7 @@ class ProgramGPU:
         if len(slots) >= 4:
             return
         until = t + .55
-        idx = pr._frame_index
-        clips = idx.cuts(t, until, 0., ()) if idx is not None and idx.window else pr.clips
-        edges = sorted({edge for c in clips if c.kind == "video" and c.enabled
-                        for edge in (c.start, c.end) if t + 1e-9 < edge <= until})
-        for edge in edges[:4]:
+        for edge in _edges(pr, t, until):
             if playback_frame(pr, edge) in win.previews.valid:
                 continue
             layers = scene(win.renderer, pr, edge, size)
@@ -393,7 +535,7 @@ class ProgramGPU:
                 return
             paths = tuple(playback.source_key(x.media.path) for x in layers)
             keep = _prefix(self.key[3], paths)
-            if keep == len(paths):
+            if keep == len(paths) or (len(paths) == 1 and paths[0] in self.key[3][1:len(self.streams)]):
                 continue
             extra = layers[keep:]
             if (len(slots) + len(extra) <= 4 and
@@ -407,7 +549,31 @@ class ProgramGPU:
             return False
         return self.key[:3] == (id(win.s.project), int(self.widget.winId()), size)
 
+    def _close_scopes(self):
+        if self.scopes:
+            self.scopes.close()
+            self.scopes = None
+        self.thumbnail = None
+
+    def _update_scopes(self, win, simple):
+        mode = win.scopes.mode.currentIndex() if win.scopes.isVisible() else -1
+        thumb = win.lumetri.isVisible()
+        if self.scopes and (mode, thumb) != (self.scopes.mode, self.scopes.thumb):
+            self._close_scopes()
+        if mode < 0 and not thumb:
+            return
+        from .gpu_scopes import ScopeReader
+        p = self.stream.presenter
+        if self.scopes is None:
+            self.scopes = ScopeReader(p, mode, thumb)
+        sample = self.scopes.tick(p.output_view if simple else self.mixer.result_view)
+        if sample is not None:
+            counts, self.thumbnail = sample
+            if counts:
+                win.scopes.set_gpu_counts(counts, self.scopes.height)
+
     def stop(self, retiring=False):
+        self._close_scopes()
         self.cancel_preload()
         if self.widget is not None:
             self.widget.hide()
@@ -427,13 +593,18 @@ class ProgramGPU:
                 log.exception("Closing D3D11 preview")
 
     def display(self, win, size):
+        start = time.perf_counter()
+        self.fault = False
+        self.reason = ""
         try:
             if self._draw(win, size):
+                self.last_ms = (time.perf_counter()-start)*1000
                 return True
-            self.reason = "Unsupported preview"
+            self.reason = self.reason or "Source or output changed"
         except Exception as exc:
-            self.reason = str(exc) or type(exc).__name__
-            log.info("D3D11 preview fallback: %s", self.reason)
+            self.fault = True
+            self.reason = str(exc) if isinstance(exc, ValueError) else "GPU or decoder failure (" + type(exc).__name__ + ")"
+            log.info("D3D11 preview fallback: %s", exc)
         finally:
             # Do not compete with creation of the incoming shared views.
             for stream in self.retired:
@@ -505,9 +676,13 @@ class ProgramGPU:
         monitor, pr, t = win.program, win.s.project, win.s.playhead
         view = monitor.view
         if not _eligible(win, t):
+            self.reason = ("Rendered preview" if playback_frame(pr, t) in win.previews.valid
+                           else "Monitor overlay, zoom, trim or playback mode")
             return False
-        layers = scene(win.renderer, pr, t, size)
+        reasons = []
+        layers = scene(win.renderer, pr, t, size, reasons)
         if not layers:
+            self.reason = reasons[0] if reasons else "Unsupported preview"
             return False
         if self.widget is None:
             self.widget = _child(view)
@@ -529,6 +704,18 @@ class ProgramGPU:
                 self.prefetched += len(prepared)
         elif self.ahead and self.key and self.key[3][:len(layers)] != key[3]:
             self.cancel_preload()
+        # At the end of an A/B dissolve, B is already open as a secondary.
+        # Retire A's HWND, but retain B's current decoder and PTS.
+        if (not prepared and len(layers) == 1 and len(self.streams) > 1 and self.key[:3] == key[:3]
+                and (self.key[3][0] != key[3][0] or not 0 <= layers[0].index-self.stream.index <= 8)):
+            for i in range(1, len(self.streams)):
+                if self.key[3][i] == key[3][0] and 0 <= layers[0].index-self.streams[i].index <= 8:
+                    if self.mixer:
+                        self.mixer.close()
+                        self.mixer = None
+                    prepared = [self.streams.pop(i)]
+                    replace_base = True
+                    break
         if replace_base:
             # A flip-model chain owns its HWND. Retire both before changing base.
             self.stop(retiring=True)
@@ -541,7 +728,8 @@ class ProgramGPU:
         elif not self._select_streams(key, prepared):
             return False
         first = self.streams[0]
-        if len(layers) == 1 and layers[0].simple:
+        simple = len(layers) == 1 and layers[0].simple
+        if simple:
             x = layers[0]
             first.show(x.media, x.index, x.curve, hwnd, size)
         else:
@@ -550,12 +738,16 @@ class ProgramGPU:
             if self.mixer is None:
                 self.mixer = Mixer([s.presenter for s in self.streams])
             self.mixer.draw(layers)
+        self._update_scopes(win, simple)
         if not self.widget.isVisible():
             self.widget.show()
-        view.image = view.box = view.pivot = win.last_frame = None
+        view.image = view.box = view.pivot = None
+        win.last_frame = self.thumbnail
         view.render_size = size
         view.native = pr.width, pr.height
-        win.renderer.stats = {"layers": len(layers), "decoded": len(layers), "gpu": True}
+        self.adapter = getattr(getattr(first, "presenter", None), "adapter_name", "")
+        win.renderer.stats = {"layers": len(layers), "decoded": len(layers), "gpu": True,
+                              "adapter": self.adapter}
         self.frames += 1
         try:
             if not os.getenv("ASTROCUT_CPU_RUNNER"):

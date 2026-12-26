@@ -810,23 +810,36 @@ class ScopesPanel(QWidget):
         w = 360
         h = max(1, int(f.shape[0] * w / f.shape[1]))
         f = cv2.resize(f, (w, h), interpolation=cv2.INTER_AREA)
+        self._charts(f, h, None)
+
+    def set_gpu_counts(self, counts, h):
+        self.timer.stop()
+        self.frame = None
+        self._charts(None, h, counts)
+
+    def _charts(self, f, h, counts):
         mode = self.mode.currentIndex()
-        if mode == 0:
-            img = self._wave(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (220, 220, 220))
-        elif mode == 1:
-            parts = [self._wave(f[:, :, ch], col) for ch, col in ((2, (255, 80, 80)), (1, (80, 255, 80)),
-                                                                 (0, (90, 140, 255)))]
-            img = np.hstack(parts)
-        elif mode == 2:
-            img = self._hist(f)
-        elif mode == 3:
-            img = self._vector(f)
+        colors = ((255,80,80), (80,255,80), (90,140,255))
+
+        def chart(i):
+            if i == 0:
+                gray = (220, 220, 220)
+                if counts is not None:
+                    return self._wave_plot(counts[0], h, gray)
+                return self._wave(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), gray)
+            if i == 1:
+                if counts is not None:
+                    return np.hstack([self._wave_plot(c, h, col) for c, col in zip(counts[1], colors)])
+                return np.hstack([self._wave(f[:, :, ch], col) for ch, col in zip((2, 1, 0), colors)])
+            if i == 2:
+                return self._hist(f, counts[2] if counts is not None else None)
+            return self._vector_plot(counts[3]) if counts is not None else self._vector(f)
+
+        if mode != 4:
+            img = chart(mode)
         else:
             img = np.zeros((536, 760, 3), np.uint8)
-            parade = np.hstack([self._wave(f[:,:,ch], col) for ch, col in
-                                ((2,(255,80,80)), (1,(80,255,80)), (0,(90,140,255)))])
-            charts = [self._wave(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (220,220,220)),
-                      parade, self._hist(f), self._vector(f)]
+            charts = [chart(i) for i in range(4)]
             for i, chart in enumerate(charts):
                 x, y = (i%2)*380, (i//2)*268
                 cv2.putText(img, self.mode.itemText(i), (x+10,y+18), cv2.FONT_HERSHEY_SIMPLEX,
@@ -846,6 +859,11 @@ class ScopesPanel(QWidget):
         cols = np.repeat(np.arange(w)[None, :], h, axis=0)
         idx = cols.ravel() * 256 + ch.ravel().astype(np.int64)
         counts = np.bincount(idx, minlength=w * 256).reshape(w, 256).T[::-1]
+        return ScopesPanel._wave_plot(counts, h, col)
+
+    @staticmethod
+    def _wave_plot(counts, h, col):
+        w = counts.shape[1]
         inten = np.clip(np.log1p(counts) / np.log1p(max(1, h / 6)), 0, 1)
         out = np.zeros((256, w, 3), np.uint8)
         for i in range(3):
@@ -855,11 +873,12 @@ class ScopesPanel(QWidget):
         return out
 
     @staticmethod
-    def _hist(f: np.ndarray) -> np.ndarray:
+    def _hist(f, counts=None) -> np.ndarray:
         H, W = 200, 256
         out = np.zeros((H, W, 3), np.uint8)
         for ch, rgb_i in ((2, 0), (1, 1), (0, 2)):
-            hist = np.bincount(f[:, :, ch].ravel(), minlength=256).astype(np.float32)
+            hist = counts[rgb_i] if counts is not None else np.bincount(f[:, :, ch].ravel(), minlength=256)
+            hist = hist.astype(np.float32)
             hist = hist / max(1.0, hist.max())
             for x in range(256):
                 y = int(hist[x] * (H - 1))
@@ -872,6 +891,10 @@ class ScopesPanel(QWidget):
         cr = ycc[:, :, 1].ravel().astype(np.int64)
         cb = ycc[:, :, 2].ravel().astype(np.int64)
         counts = np.bincount((255 - cr) * 256 + cb, minlength=256 * 256).reshape(256, 256)
+        return ScopesPanel._vector_plot(counts)
+
+    @staticmethod
+    def _vector_plot(counts):
         inten = np.clip(np.log1p(counts) / 4.0, 0, 1)
         out = np.zeros((256, 256, 3), np.uint8)
         out[:, :, 1] = (inten * 230).astype(np.uint8)

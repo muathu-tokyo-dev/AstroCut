@@ -9,6 +9,7 @@ from unittest.mock import patch
 from PyQt6.QtWidgets import QApplication
 from editor import effects, ffmpeg_utils as fu, gpu_preview as gp
 from editor.mainwindow import MainWindow
+from editor.panels import playback_diagnostics as diagnostics
 from editor.model import Clip, MASK_DEFAULT, Project
 from editor.render import Renderer
 
@@ -24,13 +25,27 @@ with patch.dict(os.environ, ASTROCUT_HW_DECODE="1", ASTROCUT_GPU_PREVIEW="1"):
 assert gp.plan(r, pr, 1.)[1:] == (30, gp.IDENTITY)
 for name, value in (("mask", dict(MASK_DEFAULT)), ("scale", 2.), ("rotation", 1.),
                     ("opacity", .4), ("reverse", True), ("speed", 2.), ("blend", "screen"),
-                    ("trans_out", {"type": "cross", "dur": .5})):
+                    ("trans_in", {"type": "cross", "dur": 2.})):
     with patch.object(clip, name, value):
         assert gp.plan(r, pr, 1.) is None, name
 with patch.object(r, "use_proxy", True):
     assert gp.plan(r, pr, 1.) is None
 with patch.dict(pr.media[path].video_format, color_transfer="smpte2084"):
     assert gp.plan(r, pr, 1.) is None
+size = (960, 540)
+with patch.object(clip, "trans_in", dict(type="cross", dur=.5)):
+    assert gp.scene(r, pr, .25, size)[0].opacity == .5
+    assert gp.scene(r, pr, 1., size)[0].simple
+with patch.object(clip, "trans_out", dict(type="cross", dur=.5)):
+    assert gp.scene(r, pr, 4.75, size)[0].opacity == .5
+with patch.object(clip, "keyframes", {"scale":[[0., 1.], [1., .5]], "pos_x":[[0., .3]]}):
+    assert gp.scene(r, pr, .5, size)[0].motion[:3] == (.75, 0., .3)
+with patch.object(clip, "lumetri", {"vignette":12.}):
+    why = []
+    assert gp.scene(r, pr, .5, size, why) is None and "vignette" in why[0]
+with patch.object(clip, "lumetri", {"temperature":15., "exposure":.25, "saturation":85.}):
+    assert len(gp.scene(r, pr, .5, size)[0].curve) == 513*4
+print("PASS animated motion, Lumetri selection and both fade edges")
 clip.effects = [effects.new_effect("gamma", "g")]
 clip.toggle_animation("fx:g:gamma", 0.)
 clip.set_value("fx:g:gamma", 2., 1.7)
@@ -193,10 +208,47 @@ with patch.object(gp, "requested", return_value=True), patch.object(gp, "Stream"
     s.set_playhead(.2)
     w.render_program()
     assert stream.index == 6 and w.last_frame is None
+    assert diagnostics.rows(w.renderer)[1][2] == "D3D11"
+    dialog = diagnostics.show(w)
+    assert dialog.live.isActive() and not dialog.isModal() and diagnostics.show(w) is dialog
+    assert dialog.data[0][2] == "D3D11VA" and dialog.data[1][2] == "D3D11"
+    clip.lumetri = {"vignette":12.}
+    w.render_program()
+    assert not w.gpu_preview and w.last_frame is not None
+    dialog.refresh()
+    assert dialog.data[1][2] == "CPU" and "vignette" in dialog.summary()
+    clip.lumetri = {}
+    pending = Future()
+    with patch.object(gp.Preload.pool, "submit", return_value=pending):
+        w.render_program()
+        assert not w.gpu_preview and w._gpu_recovery.pending
+        returning = FakeStream()
+        returning.attach = lambda hwnd: None
+        pending.set_result(returning)
+        s.set_playhead(.55)
+        w.render_program()
+        assert w.playing and w.gpu_preview and w.gpu_preview.stream is returning
+        assert returning.index == 16 and w._gpu_recovery.returns == 1
+        dialog.refresh()
+        assert "returns 1" in dialog.summary() and "D3D11VA" in dialog.summary()
+    dialog.close()
+    assert not dialog.live.isActive()
+    print("PASS diagnostics on GPU and CPU, re-entry at the running playhead")
+    stream = returning
     stream.fail = True
     w.render_program()
     assert w.gpu_preview is None and stream.closed and w.last_frame is not None
+    recovery = w._gpu_recovery
+    assert recovery.failures == 1
+    with patch.object(gp.Preload.pool, "submit") as probe:
+        assert not recovery.poll(w, size)
+        recovery.fallback("device removed", .55, True)
+        recovery.retry_after = 0.
+        assert not recovery.poll(w, size)
+        probe.assert_not_called()
     w.stop()
+    assert w._gpu_recovery is None
+    print("PASS bounded device retry, cleanup on Stop")
     w._begin(False)
     stream = w.gpu_preview.stream
     w.stop()

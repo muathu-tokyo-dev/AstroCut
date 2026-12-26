@@ -50,11 +50,13 @@ def mix_code():
     Texture2D<float4> src : register(t0);
     Texture2D<float4> previous : register(t1);
     Texture2D<float4> original : register(t2);
+    SamplerState linearClamp : register(s0);
     RWTexture2D<float4> dst : register(u0);
     struct Mask { float4 shape; float4 rotation; float4 mode; };
     cbuffer Params : register(b0) {
         float opacity; float bottom; float horizontal; float vertical;
-        float radius; float repeatEdges; float pad1; float pad2;
+        float radius; float repeatEdges; float isolate; float transformLayer;
+        float4 inverse; float4 centers;
         Mask clipMask; Mask blurMask;
         float4 weights[5];
     };
@@ -82,6 +84,13 @@ def mix_code():
         int2 p = tid.xy;
         int2 size = int2(w,h);
         float4 col = src[p];
+        if (transformLayer != 0) {
+            // Inverse of QPainter translate, rotate, scale, then anchor offset.
+            float2 d = p + 0.5 - centers.xy;
+            float2 q = float2(dot(d,inverse.xy),dot(d,inverse.zw)) + centers.zw;
+            float2 edge = saturate(min(q, size-q) + 0.5);
+            col = src.SampleLevel(linearClamp,q/size,0)*edge.x*edge.y;
+        }
         if (horizontal != 0 || vertical != 0) {
             int2 dir = horizontal != 0 ? int2(1,0) : int2(0,1);
             col *= weights[0].x;
@@ -90,9 +99,11 @@ def mix_code():
             }
         }
         if (horizontal != 0) { dst[p]=col; return; }
-        if (blurMask.mode.x != 0)
+        if (transformLayer == 0 && blurMask.mode.x != 0)
             col = lerp(original[p],col,coverage(blurMask,p+0.5,size));
-        float a = opacity * coverage(clipMask,p+0.5,size);
+        if (transformLayer == 0) col *= coverage(clipMask,p+0.5,size);
+        if (isolate != 0) { dst[p]=col; return; }
+        float a = opacity;
         float3 base = bottom != 0 ? float3(0,0,0) : previous[p].rgb;
         dst[p] = float4(col.rgb*a + base*(1-col.a*a),1);
     }
@@ -128,10 +139,10 @@ class Mixer:
         self.marks = [(s, len(s.refs)) for s in presenters]
         self.dest = p = presenters[0]
         self.shared = [SharedLayer(s, p) for s in presenters[1:]]
-        self.first = p._make(method(p.dev, 7, HR, P, P, P), p.output, None)
+        self.first = p.output_view
         code = mix_code()
         self.shader = p._make(method(p.dev, 18, HR, P, c.c_size_t, P, P), code, len(code), None)
-        self.params = p._make(method(p.dev, 3, HR, P, P, P), (U * 6)(208, 0, 4, 0, 0, 0), None)
+        self.params = p._make(method(p.dev, 3, HR, P, P, P), (U * 6)(240, 0, 4, 0, 0, 0), None)
 
         def target(fmt):
             tex = p._make(method(p.dev, 5, HR, P, P, P),
@@ -141,6 +152,8 @@ class Mixer:
 
         self.temp = target(10)  # RGBA16F, preserve horizontal blur precision.
         self.outputs = [target(RGBA), target(RGBA)]
+        self._target = target
+        self.isolated = None
 
     def close(self):
         for presenter, mark in self.marks:
@@ -151,11 +164,16 @@ class Mixer:
         p = self.dest
         k = kernel(layer.sigma)
         aspect = p.width/p.height
-        args = (len(k)-1, layer.repeat, 0, 0, *mask_values(layer.mask, aspect),
-                *mask_values(layer.blur_mask, aspect), *k)
+        transform = (0.,)*8
+        if layer.motion:
+            scale, angle, x, y, ax, ay = layer.motion
+            co, si = math.cos(math.radians(angle))/scale, math.sin(math.radians(angle))/scale
+            transform = co, si, -si, co, x*p.width, y*p.height, ax*p.width, ay*p.height
+        args = (*transform, *mask_values(layer.mask, aspect), *mask_values(layer.blur_mask, aspect), *k)
 
-        def run(src, target, horizontal, vertical):
-            values = (c.c_float * 52)(layer.opacity, i == 0, horizontal, vertical, *args)
+        def run(src, target, horizontal=False, vertical=False, isolate=False, motion=False):
+            values = (c.c_float * 60)(layer.opacity, i == 0, horizontal, vertical,
+                                      len(k)-1, layer.repeat, isolate, motion, *args)
             p.update(self.params, 0, None, values, 0, 0)
             prev = self.outputs[(i-1)%2][1] if i else None
             p.bind(0, 3, (P * 3)(src, prev, view))
@@ -168,7 +186,18 @@ class Mixer:
         if len(k) > 1 and layer.axes in ("both", "h"):
             run(src, self.temp, True, False)
             src = self.temp[1]
-        run(src, self.outputs[i%2], False, len(k) > 1 and layer.axes in ("both", "v"))
+        vertical = len(k) > 1 and layer.axes in ("both", "v")
+        if layer.motion:
+            # Blur and mask live in layer coordinates. Sample the premultiplied
+            # result, never the backdrop, when moving a filtered layer.
+            if layer.mask or len(k) > 1:
+                if self.isolated is None:
+                    self.isolated = self._target(RGBA)
+                run(src, self.isolated, vertical=vertical, isolate=True)
+                src = self.isolated[1]
+            run(src, self.outputs[i%2], motion=True)
+        else:
+            run(src, self.outputs[i%2], vertical=vertical)
 
     def draw(self, layers):
         p = self.dest
@@ -182,5 +211,5 @@ class Mixer:
         for i, bridge in enumerate(active, 1):
             with locked(bridge.reader, 1):
                 self._layer(i, bridge.view, layers[i])
-        self.result = self.outputs[(len(layers)-1)%2][0]
+        self.result, self.result_view, _ = self.outputs[(len(layers)-1)%2]
         p.finish(self.result)

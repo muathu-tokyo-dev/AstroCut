@@ -184,7 +184,8 @@ for config in [(1280,720,30,"libx264"), (1920,1080,60,"libx264"), (3840,2160,30,
               "CPU s", sum(r[key]["cpu"] for r in rows), flush=True)
     with (d/"measurements.jsonl").open("a") as f:
         f.write(json.dumps([config, errors, rows])+"\n")
-from gpu_layers import verify_layers
+from gpu_layers import verify_layers, verify_program
 verify_layers([fu.probe(str(d/name)) for name in ("1920-60-libx264.mp4", "1280-30-libx264.mp4",
                                                  "1920-30-libx265.mp4")], window, user.DestroyWindow, pixels)
+verify_program(fu.probe(str(d/"1920-60-libx264.mp4")), window, user.DestroyWindow, pixels, drain)
 print("OK")

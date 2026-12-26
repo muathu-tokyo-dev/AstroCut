@@ -76,7 +76,7 @@ class MainWindow(QMainWindow):
         self.s = Session()
         self.assets = Assets()
         self.renderer = Renderer()
-        self.gpu_preview = self._idle_gpu = None
+        self.gpu_preview = self._idle_gpu = self._gpu_recovery = None
         self._gpu_prime_timer = QTimer(self)
         self._gpu_prime_timer.setSingleShot(True)
         self._gpu_prime_timer.timeout.connect(self._prime_gpu)
@@ -3272,7 +3272,19 @@ class MainWindow(QMainWindow):
         if leaving_gpu:
             if self.playing and self.gpu_preview.display(self, (W, H)):
                 return
+            if self.playing and self._gpu_recovery:
+                self._gpu_recovery.fallback(self.gpu_preview.reason, t, self.gpu_preview.fault)
             self._end_gpu_preview()
+        elif self.playing and self._gpu_recovery:
+            gpu = self._gpu_recovery.poll(self, (W, H))
+            if gpu is not None:
+                # The matching frame is on screen. Leave audio, clock and
+                # sequence position alone when retiring the CPU readers.
+                self.gpu_preview = gpu
+                self.renderer.stop_streams()
+                self.renderer.streaming = True
+                self.gpu_preview_status = ""
+                return
         if self.renderer.streaming:
             self.renderer.stream_w = max(320, min(960, W))
         if not self.playing and not self.program.view.compare:
@@ -3747,9 +3759,12 @@ class MainWindow(QMainWindow):
     def _end_gpu_preview(self, keep=False):
         if self.gpu_preview is not None:
             gpu, self.gpu_preview = self.gpu_preview, None
+            self.renderer.stats.pop("gpu", None)
+            self.renderer.stats.pop("adapter", None)
             self._drop_idle_gpu()
             if keep and not gpu.reason and self.gpu_preview_enabled:
                 gpu.cancel_preload()
+                gpu._close_scopes()
                 gpu.widget.hide()
                 self._idle_gpu = gpu
                 self._gpu_expiry.start(6000)
@@ -3758,12 +3773,16 @@ class MainWindow(QMainWindow):
             self.gpu_preview_status = gpu.reason or f"D3D11 · {gpu.frames} frames"
 
     def _start_gpu_preview(self):
-        from .gpu_preview import ProgramGPU, requested
+        from .gpu_preview import ProgramGPU, Recovery, requested
         self._gpu_prime_timer.stop()
         idle, self._idle_gpu = self._idle_gpu, None
         self._gpu_expiry.stop()
         size = self._render_size(True)
         allowed = self.shuttle == 1 and self.gpu_preview_enabled and requested()
+        if getattr(self, "_gpu_recovery", None):
+            self._gpu_recovery.cancel()
+        self._gpu_recovery = Recovery() if allowed else None
+        self.gpu_preview_status = ""
         if idle is not None:
             if allowed and idle.widget is None and idle.ahead is not None:
                 try:
@@ -3783,6 +3802,7 @@ class MainWindow(QMainWindow):
                 self.gpu_preview = gpu
             else:
                 self.gpu_preview_status = gpu.reason
+                self._gpu_recovery.fallback(gpu.reason, self.s.playhead, gpu.fault)
                 gpu.stop()
 
     def _begin(self, with_audio, pending=False):
@@ -4023,6 +4043,9 @@ class MainWindow(QMainWindow):
                         tl.update(rect)
 
     def stop(self):
+        if self._gpu_recovery:
+            self._gpu_recovery.cancel()
+            self._gpu_recovery = None
         self._end_gpu_preview(keep=self.playing)
         self._play_index = None
         self.timeline.clear_strip()

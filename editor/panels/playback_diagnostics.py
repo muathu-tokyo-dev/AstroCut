@@ -67,7 +67,7 @@ def inspect_build(cancel):
     return version[1] if version else "Unknown", methods, encoders
 
 
-def rows(renderer, build=None, tests=None, media=None, table=None):
+def rows(renderer, build=None, tests=None, media=None, table=None, gpu=None, recovery=None):
     streams = list(renderer.streams.values())
     readers = list(renderer.readers.values())
     if streams and renderer.streaming:
@@ -110,8 +110,33 @@ def rows(renderer, build=None, tests=None, media=None, table=None):
     encoder, when = fu.last_video_encoder
     if encoder not in (*fu.HW_ENCODERS, "libx264", "libx265", "prores_ks"):
         encoder, when = "Unknown", ""
+    image = ("Image Processing", "Software", "CPU", "OpenCV and Qt raster")
+    if gpu is not None and gpu.frames and not gpu.reason:
+        observed = "D3D11VA"
+        count = len(gpu.streams)
+        suffix = "" if count == 1 else "s"
+        detail = f"{count} active decoder{suffix} · {len(gpu.parked)} parked · {gpu.prefetched} preloaded"
+        if gpu.adapter:
+            detail = gpu.adapter + " · " + detail
+        route = "reused" if gpu.reused else "primed" if gpu.primed else "cold"
+        details = (f"{count} layer{suffix} · {gpu.frames} frames · {route}"
+                   f" · last CPU submission {gpu.last_ms:.2f} ms")
+        if gpu.scopes and gpu.scopes.mode >= 0:
+            details += " · GPU scopes"
+        image = ("Image Processing", "GPU Preview", "D3D11", details)
+    elif recovery is None and renderer.streaming and getattr(renderer, "stats", {}).get("gpu"):
+        observed = "D3D11VA"
+        detail = renderer.stats.get("adapter") or "Last presented GPU frame"
+        image = ("Image Processing", "GPU Preview", "D3D11", f"{renderer.stats['layers']} layers")
+    if recovery is not None and recovery.last_reason:
+        why = f"Last fallback at {recovery.last_time:.3f} s · {recovery.last_reason}"
+        if recovery.pending:
+            why += " · preparing GPU"
+        elif recovery.failures >= 2:
+            why += " · retry on next Play"
+        image = (image[0], "GPU Preview", image[2], f"{image[3]} · {why} · returns {recovery.returns}")
     return [("Decode", "Auto" if playback.hw_enabled() else "Software", observed, detail),
-            ("Image Processing", "Software", "CPU", "OpenCV and Qt raster"),
+            image,
             ("Encode", "Per export", encoder, encoding + (" · Last encode " + when if when else ""))]
 
 
@@ -150,7 +175,18 @@ class Diagnostics(QDialog):
         self.timer.timeout.connect(self.poll)
         self.future = None
         self.build = None
+        self.live = QTimer(self)
+        self.live.setInterval(500)
+        self.live.timeout.connect(self.refresh)
         self.refresh()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.live.start()
+
+    def hideEvent(self, event):
+        self.live.stop()
+        super().hideEvent(event)
 
     def refresh(self):
         parent = self.parent()
@@ -158,7 +194,8 @@ class Diagnostics(QDialog):
         media = next((project.media.get(c.path) for c in project.clips if c.kind == "video"
                       and c.start <= t < c.end and c.enabled), None)
         self.data = rows(parent.renderer, self.build, media=media,
-                         table=getattr(parent.renderer, "tested_formats", {}))
+                         table=getattr(parent.renderer, "tested_formats", {}),
+                         gpu=parent.gpu_preview, recovery=parent._gpu_recovery)
         for i, row in enumerate(self.data):
             for j, text in enumerate(row):
                 item = QTableWidgetItem(text)
@@ -216,6 +253,12 @@ class Diagnostics(QDialog):
 
 
 def show(parent):
+    # Let the editor keep keyboard and transport control during inspection.
+    for dialog in parent.findChildren(Diagnostics):
+        if dialog.isVisible():
+            dialog.raise_()
+            dialog.activateWindow()
+            return dialog
     dialog = Diagnostics(parent)
-    dialog.open()
+    dialog.show()
     return dialog

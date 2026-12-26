@@ -33,6 +33,11 @@ def release(obj):
     method(obj, 2, U)()
 
 
+class AdapterDesc(c.Structure):
+    _fields_ = [("description", c.c_wchar * 128), ("ids", U * 4),
+                ("memory", c.c_size_t * 3), ("luid", U * 2)]
+
+
 class SwapDesc(c.Structure):
     _fields_ = [("mode", U * 7), ("samples", U * 2), ("usage", U),
                 ("buffers", U), ("window", P), ("windowed", U), ("effect", U), ("flags", U)]
@@ -49,6 +54,23 @@ def shader_code():
     SamplerState linearClamp : register(s0);
     RWTexture2D<float4> outputImage : register(u0);
     cbuffer Frame : register(b0) { float2 visible; float2 padded; uint hd; };
+    // Match OpenCV's 8-bit BGR -> HSV hue bins and saturation LUT.
+    uint3 grade(uint3 b) {
+        uint3 rgb = uint3(curve[b.r]&255, (curve[b.g]>>8)&255, (curve[b.b]>>16)&255);
+        if (curve[512] == 0) return rgb;
+        int r=rgb.r,g=rgb.g,blue=rgb.b;
+        int v=max(r,max(g,blue)), d=v-min(r,min(g,blue));
+        if (d > 0) {
+            int h = v==r ? g-blue : v==g ? blue-r+2*d : r-g+4*d;
+            h = (h*(int)round(122880.0/d)+2048)>>12;
+            if(h<0) h+=180;
+            uint s = (d*(int)round(1044480.0/v)+2048)>>12;
+            float sat = (curve[s]>>24)/255.0;
+            float3 dist = abs(frac(h/180.0+float3(0,2.0/3,1.0/3))*6-3);
+            rgb = (uint3)round(v*lerp(float3(1,1,1),saturate(dist-1),sat));
+        }
+        return uint3(curve[256+rgb.r]&255,(curve[256+rgb.g]>>8)&255,(curve[256+rgb.b]>>16)&255);
+    }
     [numthreads(16,16,1)]
     void main(uint3 tid: SV_DispatchThreadID) {
         uint w,h;
@@ -62,7 +84,7 @@ def shader_code():
         float3 rgb=(y-16)*1.164384 + redBlue*uv.yyx;
         rgb.g-=uv.x*(hd ? 0.213249 : 0.391762);
         uint3 b=uint3(clamp(rgb+0.5,0,255));
-        outputImage[tid.xy]=float4(curve[b.r],curve[b.g],curve[b.b],255)/255.0;
+        outputImage[tid.xy]=float4(grade(b),255)/255.0;
     }
     """
     return compile_cs(src)
@@ -130,9 +152,10 @@ class Presenter:
         self.output = self._make(make_tex, (U * 11)(self.width, self.height, 1, 1, RGBA, 1, 0, 0, 128 | 8, 0, 0), None)
         srv = method(d, 7, HR, P, P, P)
         y, uv = [self._make(srv, self.yuv, (U * 6)(fmt, 4, 0, 1, 0, 0)) for fmt in (61, 49)]
+        self.output_view = self._make(srv, self.output, None)
         self.target = self._make(method(d, 8, HR, P, P, P), self.output, None)
         make_buf = method(d, 3, HR, P, P, P)
-        self.table = self._make(make_buf, (U * 6)(1024, 0, 8, 0, 64, 4), None)
+        self.table = self._make(make_buf, (U * 6)(513*4, 0, 8, 0, 64, 4), None)
         self.inputs = (P * 3)(y, uv, self._make(srv, self.table, None))
         self.params = self._make(make_buf, (U * 6)(32, 0, 4, 0, 0, 0), None)
         self.update = method(ctx, 48, None, P, U, P, P, U, U)
@@ -158,6 +181,8 @@ class Presenter:
         d = self.dev
         dx = self._make(method(d, 0, HR, P, P), DXGI_DEVICE)
         adapter = self._make(method(dx, 7, HR, P))
+        desc = AdapterDesc()
+        self.adapter_name = desc.description if method(adapter, 8, HR, P)(ref(desc)) == 0 else ""
         factory = self._make(method(adapter, 6, HR, P, P), DXGI_FACTORY)
         swap = SwapDesc((U * 7)(self.width, self.height, 0, 1, RGBA), (U * 2)(1, 0),
                         32, 2, hwnd, 1, 4, 0)
@@ -173,7 +198,11 @@ class Presenter:
                 (frame.width, frame.height, frame.colorspace) != self.shape):
             raise ValueError("Decoder format changed")
         if self.last_curve != curve:
-            self.update(self.table, 0, None, (U * 256)(*curve), 0, 0)
+            if len(curve) == 256:
+                data = (U * 513)(*(v*0x010101 for v in curve))
+            else:
+                data = (U * 513).from_buffer_copy(curve)
+            self.update(self.table, 0, None, data, 0, 0)
             self.last_curve = curve
         self.copy_slice(self.yuv, 0, 0, 0, 0, texture, index, None)
         self.bind(0, 3, self.inputs)
