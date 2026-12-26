@@ -249,7 +249,10 @@ def _child(parent):
             pass  # DXGI owns this child; Qt still paints the surrounding monitor.
 
     widget = Surface(parent)
-    for flag in ("WA_NativeWindow", "WA_OpaquePaintEvent", "WA_PaintOnScreen",
+    # A flip chain needs only this HWND. Promoting all dock ancestors to
+    # native windows on first Play can stall the entire Qt layout.
+    for flag in ("WA_DontCreateNativeAncestors", "WA_NativeWindow",
+                 "WA_OpaquePaintEvent", "WA_PaintOnScreen",
                  "WA_NoSystemBackground", "WA_TransparentForMouseEvents"):
         widget.setAttribute(getattr(Qt.WidgetAttribute, flag))
     return widget
@@ -258,6 +261,17 @@ def _child(parent):
 class Preload:
     """One cancellable batch. Only the worker touches its private devices until take()."""
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gpu-preroll")
+
+    @staticmethod
+    def warm_runtime():
+        """Overlap first-use DLL loading and shader compilation with editor setup."""
+        try:
+            from av.codec.hwaccel import HWAccel
+            from .gpu_d3d11 import shader_code
+            shader_code()
+        except Exception:
+            # Optional. Normal startup still checks the actual driver and frame.
+            log.debug("GPU runtime warmup unavailable", exc_info=True)
 
     def __init__(self, project, size, layers, offset, at):
         self.at = at
@@ -451,6 +465,7 @@ class ProgramGPU:
         self.prefetched = 0
         self.ahead = self.scan_at = None
         self.retired = []
+        self.cover = None
         self.scopes = self.thumbnail = None
         self.reason = ""
         self.fault = False
@@ -467,10 +482,12 @@ class ProgramGPU:
             self.ahead = None
         self.scan_at = None
 
-    def prime(self, win, size):
+    def prime(self, win, size, opening=False):
         """Snapshot a stopped timeline. Never pass mutable project state to the worker."""
         pr, t = win.s.project, win.s.playhead
-        layers = scene(win.renderer, pr, t, size) if _eligible(win, t) else None
+        # The editor can still be hidden during reset. finish_prime rechecks
+        # the visible monitor, source identities and actual frame before attach.
+        layers = scene(win.renderer, pr, t, size) if opening or _eligible(win, t) else None
         if not layers:
             return False
         self.ahead = Preload(pr, size, layers, 0, t)
@@ -524,7 +541,7 @@ class ProgramGPU:
         pr = win.s.project
         # Existing + speculative decoders share a four-slot and pixel budget.
         slots = self.streams + self.parked
-        if len(slots) >= 4:
+        if len(self.streams) >= 4:
             return
         until = t + .55
         for edge in _edges(pr, t, until):
@@ -538,10 +555,23 @@ class ProgramGPU:
             if keep == len(paths) or (len(paths) == 1 and paths[0] in self.key[3][1:len(self.streams)]):
                 continue
             extra = layers[keep:]
-            if (len(slots) + len(extra) <= 4 and
-                    sum(s.size[0]*s.size[1] for s in slots)
-                    + sum(x.media.width*x.media.height for x in extra) <= 2*4096*2160):
-                self.ahead = Preload(pr, size, layers, keep, edge)
+            # An inactive suffix can fill the pool just before a base cut.
+            # Keep the active layers and any parked prefix needed at this edge.
+            needed = max(len(self.streams), keep)
+            budget = 2*4096*2160 - sum(x.media.width*x.media.height for x in extra)
+            if needed + len(extra) > 4 or sum(s.size[0]*s.size[1] for s in slots[:needed]) > budget:
+                return
+            if (len(slots) + len(extra) > 4 or sum(s.size[0]*s.size[1] for s in slots) > budget):
+                if self.mixer:
+                    self.mixer.close()
+                    self.mixer = None
+                self.key = (*self.key[:3], self.key[3][:needed])
+                del self.parked[needed-len(self.streams):]
+                # No HWND on a secondary. Queue disposal before opening the
+                # replacement so driver teardown never blocks the next frame.
+                for unused in slots[needed:]:
+                    Preload.pool.submit(unused.close)
+            self.ahead = Preload(pr, size, layers, keep, edge)
             return
 
     def can_resume(self, win, size):
@@ -572,10 +602,25 @@ class ProgramGPU:
             if counts:
                 win.scopes.set_gpu_counts(counts, self.scopes.height)
 
+    def release_cover(self):
+        if self.cover:
+            widget, stream = self.cover
+            self.cover = None
+            widget.hide()
+            widget.deleteLater()
+            stream.detach()
+            Preload.pool.submit(stream.close)
+
     def stop(self, retiring=False):
+        self.release_cover()
         self._close_scopes()
         self.cancel_preload()
-        if self.widget is not None:
+        if retiring and self.stream and self.widget is not None:
+            # Leave the last frame behind the new surface through its first
+            # Present. Otherwise DWM can briefly expose the paused Qt image.
+            self.cover = self.widget, self.streams.pop(0)
+            self.widget = None
+        elif self.widget is not None:
             self.widget.hide()
             self.widget.deleteLater()
             self.widget = None
@@ -642,11 +687,9 @@ class ProgramGPU:
         self.parked.clear()
         while len(self.streams) > keep:
             removed = self.streams.pop()
-            if prepared:
-                removed.detach()
-                self.retired.append(removed)
-            else:
-                removed.close()
+            # Only secondary devices can be removed here. Their shared
+            # views are gone, so release expired decoders off the UI thread.
+            Preload.pool.submit(removed.close)
         if prepared:
             self.streams.extend(prepared)
         self.streams.extend(Stream() for _ in range(count - len(self.streams)))
@@ -717,7 +760,7 @@ class ProgramGPU:
                     replace_base = True
                     break
         if replace_base:
-            # A flip-model chain owns its HWND. Retire both before changing base.
+            # A flip-model chain owns its HWND. Overlap the two surfaces.
             self.stop(retiring=True)
             self.streams = prepared + [Stream() for _ in range(len(layers)-len(prepared))]
             self.widget = _child(view)
@@ -741,6 +784,10 @@ class ProgramGPU:
         self._update_scopes(win, simple)
         if not self.widget.isVisible():
             self.widget.show()
+            if self.cover:
+                self.widget.raise_()
+        elif self.cover:
+            self.release_cover()
         view.image = view.box = view.pivot = None
         win.last_frame = self.thumbnail
         view.render_size = size
@@ -750,7 +797,7 @@ class ProgramGPU:
                               "adapter": self.adapter}
         self.frames += 1
         try:
-            if not os.getenv("ASTROCUT_CPU_RUNNER"):
+            if not self.cover and not os.getenv("ASTROCUT_CPU_RUNNER"):
                 self._look_ahead(win, size, t)
         except Exception:
             # Speculation must never invalidate a successfully presented frame.

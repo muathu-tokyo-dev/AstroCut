@@ -84,6 +84,10 @@ class MainWindow(QMainWindow):
         self._gpu_expiry.setSingleShot(True)
         self._gpu_expiry.timeout.connect(self._drop_idle_gpu)
         self.gpu_preview_enabled = os.getenv("ASTROCUT_GPU_PREVIEW") == "1"
+        if self.gpu_preview_enabled:
+            from .gpu_preview import Preload, requested
+            if requested():
+                Preload.pool.submit(Preload.warm_runtime)
         self.gpu_preview_status = ""
         self.renderer.seek_proxies = self.assets.seek_proxies     # the same dict: filled as proxies get made
         self.tmp = tempfiles.make()
@@ -1432,6 +1436,8 @@ class MainWindow(QMainWindow):
             self.request_render()
             return
         self.renderer.clear()
+        if self.gpu_preview_enabled and pr.clips and not self.s.offline:
+            self._prime_gpu(opening=True)
         token = self._pending_fit = object()
         if pr.clips and not self.sequence_panes.other:
             def fit():
@@ -3721,9 +3727,11 @@ class MainWindow(QMainWindow):
     def _queue_gpu_prime(self):
         if (self.gpu_preview_enabled and not self.playing
                 and not self._dragging() and not self._seeks.closed):
-            self._gpu_prime_timer.start(120)
+            # Do not postpone binding a decoder already warming during load.
+            delay = 16 if self._idle_gpu and self._idle_gpu.ahead else 120
+            self._gpu_prime_timer.start(delay)
 
-    def _prime_gpu(self):
+    def _prime_gpu(self, opening=False):
         from .gpu_preview import ProgramGPU, requested
         if (self.playing or not self.gpu_preview_enabled or not requested()
                 or self._dragging() or self._seeks.closed):
@@ -3738,11 +3746,11 @@ class MainWindow(QMainWindow):
                 return
             if gpu is None:
                 gpu = ProgramGPU()
-                if not gpu.prime(self, size):
+                if not gpu.prime(self, size, opening=opening):
                     return
                 self._idle_gpu = gpu
                 self._gpu_expiry.start(6000)
-            if not gpu.ahead.ready():
+            if opening or not gpu.ahead.ready():
                 self._gpu_prime_timer.start(16)
             elif not gpu.finish_prime(self, size):
                 self._drop_idle_gpu()
@@ -3764,6 +3772,7 @@ class MainWindow(QMainWindow):
             self._drop_idle_gpu()
             if keep and not gpu.reason and self.gpu_preview_enabled:
                 gpu.cancel_preload()
+                gpu.release_cover()
                 gpu._close_scopes()
                 gpu.widget.hide()
                 self._idle_gpu = gpu

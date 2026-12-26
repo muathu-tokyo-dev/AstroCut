@@ -85,11 +85,15 @@ class FakeStream:
             raise OSError("device removed")
         self.index = index
 
+    def detach(self):
+        self.detached = True
+
     def close(self):
         self.closed = True
 
 
-with patch.object(gp, "Stream", FakeStream):
+with patch.object(gp, "Stream", FakeStream), patch.object(
+        gp.Preload.pool, "submit", side_effect=lambda fn: fn()) as retire:
     group = gp.ProgramGPU()
     def key(paths):
         return (1, 2, (960, 540), tuple(paths))
@@ -102,12 +106,30 @@ with patch.object(gp, "Stream", FakeStream):
     group.park_until = 0.
     assert group._select_streams(key("ab"))
     assert not group.parked and all(s.closed for s in slots[2:])
+    assert retire.call_count == 2
     assert group._select_streams(key("ax"))
     assert slots[1].closed and group.stream is slots[0]
     assert not group._select_streams(key("bx"))
     group.stop()
     assert all(s.closed for s in slots)
 print("PASS bounded overlay decoder reuse and expiry")
+
+# A replacement window must not expose the paused Qt frame during the swap.
+# Cancelling before its next Present must also release the retained surface.
+with patch.object(gp.Preload.pool, "submit", side_effect=lambda fn: fn()) as dispose:
+    group = gp.ProgramGPU()
+    events = []
+    old = FakeStream()
+    group.streams = [old]
+    group.widget = SimpleNamespace(hide=lambda: events.append("hide"),
+                                   deleteLater=lambda: events.append("delete"))
+    group.stop(retiring=True)
+    assert group.cover and not group.widget and not events and not old.closed
+    group.stop()
+    group.release_cover()
+    assert events == ["hide", "delete"] and old.detached and old.closed
+    assert not group.cover and dispose.call_count == 1
+print("PASS last frame preserved at a base cut and released once on Stop")
 
 
 size = (960, 540)
@@ -150,9 +172,25 @@ with patch.object(gp.Preload.pool, "submit", side_effect=lambda *args: Future())
     assert not group.ahead
     ctl.previews.valid.clear()
     group.scan_at = None
-    group.parked = [group.stream]*3
+    # An active stack must not exceed the decoder cap. A parked suffix
+    # may yield to a different incoming clip before the two-second expiry.
+    group.streams *= 4
     group._look_ahead(ctl, size, 0.)
     assert not group.ahead
+    group.scan_at = None
+    group.streams = group.streams[:1]
+    group.parked = [FakeStream() for _ in range(3)]
+    for stream in group.parked:
+        stream.size = (1280, 720)
+    group.key = (*group.key[:3], paths[:1] + ("x", "y", "z"))
+    retired = group.parked[:]
+    submit.reset_mock()
+    group._look_ahead(ctl, size, 0.)
+    assert group.ahead.offset == 1 and len(group.ahead.jobs) == 1
+    assert not group.parked and group.key[3] == paths[:1]
+    assert [call.args[0] for call in submit.call_args_list[:3]] == [s.close for s in retired]
+    assert submit.call_count == 4
+    group.cancel_preload()
 print("PASS bounded lookahead, stale project/size/time, cancellation and partial startup")
 
 w = MainWindow()
@@ -192,6 +230,10 @@ with patch.object(gp, "requested", return_value=True), patch.object(gp, "Stream"
     ready = Future()
     ready.set_result(primed)
     with patch.object(gp.Preload.pool, "submit", return_value=ready):
+        w._prime_gpu(opening=True)
+        assert w._idle_gpu.ahead.ready() and w._idle_gpu.widget is None
+        w._queue_gpu_prime()
+        assert w._gpu_prime_timer.interval() == 16
         w._prime_gpu()
         assert w._idle_gpu.primed and not w._idle_gpu.widget.isVisible()
         w._begin(False)
