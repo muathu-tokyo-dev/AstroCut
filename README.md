@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.2.0/AstroCut-1.2.0-Windows-x64.exe">Download for Windows x64 · 323 MB</a></strong>
-  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.2.0">What's new in 1.2.0</a>
+  <strong><a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.3.0/AstroCut-1.3.0-Windows-x64.exe">Download for Windows x64 · 320 MB</a></strong>
+  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.3.0">What's new in 1.3.0</a>
   · <a href="docs/README.md">Documentation</a>
 </p>
 
@@ -24,5 +24,7 @@
 2. Press **Space** to play or pause. Use **C** for the Razor tool and **V** to return to Selection.
 3. Drag a transition from **Effects** onto a cut. Adjust its timing in **Effect Controls**.
 4. Press **Ctrl+S** to save your `.hcproj` and **Ctrl+M** to export. Keep your original media alongside the project.
+
+For optional GPU playback on Windows, open the Program Monitor wrench menu. Enable **Hardware Decoding (GPU)**, then **GPU Preview (Experimental)** for the current session. **Playback Diagnostics** shows the active device and any fallback. See [1.3.0 notes](docs/releases/1.3.0.md) for supported scenes and limits.
 
 AstroCut remembers each sequence’s playhead, zoom, and scroll position on this computer. If playback stutters, try **1/2** preview resolution or proxies. Your export resolution stays the same.

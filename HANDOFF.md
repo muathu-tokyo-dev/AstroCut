@@ -2,6 +2,12 @@
 
 This file replaces PROJECT_STATUS. Read [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and the [current matrix](docs/feature-matrix.md) before proposing changes. Check Git first. Consult the [technical map](TECHNICAL_MAP.md) by module and the [test guide](TEST_GUIDE.md) before testing. Follow the astrocut-workflow and RTK skills. Retain logs and exit codes. Commit each approved completed part with accurate attribution, push, and report.
 
+## Windows 1.3.0
+
+[Windows x64 release](https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.3.0) packages the application at af72f86 with updated version metadata. See the [release notes](docs/releases/1.3.0.md). The single-file EXE is unsigned. SHA-256 is `db43a4f23924010038607680d0598fc57a44b4c562eb109cfa1cce2df3bba915`. All 184 CPU scripts passed with unchanged registry snapshots on the versioned source. The EXE was tested separately.
+
+Before the GPU work, f3b8bd9 had the same application code as the published 1.2.0 at d617faa. On Iris Xe, four alternating pairs of single-file builds were tested per scene with fresh settings and 1080p60 media. Hardware decoding was allowed on both versions and GPU Preview enabled in 1.3.0. Median visible FPS over six seconds from first motion went from 57.50 to 57.08 on basic cuts, 17.17 to 56.50 on seven transitions and 5.83 to 53.00 on a matte, graphics and adjustment timeline. Median Play latency on the transition edit fell from 1126 to 512 ms, while launch to the first tagged image rose from 10.17 to 10.83 seconds. During a six-second drag, median image changes rose from 11.5 to 220.5. All eight releases reached frame 12. Use the new figures only for this single-file comparison. Earlier folder-build comparisons below have different baselines.
+
 ## Windows 1.2.0 · d617faa
 
 [Windows x64 release](https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.2.0) includes title positioning, Ctrl selection, batch effect edits and large-timeline optimizations. [Build 51553237526](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/51553237526) passed o3, r4, p150, p93, p100 and frame_seek with REG_SAME. The unsigned package and the five uploaded assets were checked during [publication](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/51554307690). The full regression suite and end-to-end performance on user media remain unverified for this version.
