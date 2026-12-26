@@ -434,8 +434,11 @@ def apply_lumetri(img: np.ndarray, d: dict, strength: float = 1.0) -> np.ndarray
     if p["lut"]:
         table = load_cube(p["lut"])
         if table is not None:
-            q = out >> 2
-            looked = table[q[:, :, 0], q[:, :, 1], q[:, :, 2]]
+            from .native_core import color_pass
+            looked = color_pass(out, table, cube=True)
+            if looked is None:
+                q = out >> 2
+                looked = table[q[:, :, 0], q[:, :, 1], q[:, :, 2]]
             k = max(0.0, min(1.0, p["lut_intensity"] / 100.0))
             out = looked if k >= 0.999 else cv2.addWeighted(looked, k, out, 1 - k, 0)
     grade = grade_lut(d)
@@ -447,8 +450,12 @@ def apply_lumetri(img: np.ndarray, d: dict, strength: float = 1.0) -> np.ndarray
         out = apply_hsl_secondary(np.ascontiguousarray(out), p)
     if abs(p["vignette"]) > 1e-6:
         h, w = out.shape[:2]
-        out = cv2.multiply(out.astype(np.float32), _vignette_mask(w, h, float(p["vignette"])))
-        out = np.clip(out, 0, 255).astype(np.uint8)
+        from .native_core import color_pass
+        mask = _vignette_mask(w, h, float(p["vignette"]))
+        shaded = color_pass(out, mask, cube=False)
+        if shaded is None:
+            shaded = np.clip(cv2.multiply(out.astype(np.float32), mask), 0, 255).astype(np.uint8)
+        out = shaded
     if strength < 0.999:
         out = cv2.addWeighted(out, strength, src, 1 - strength, 0)
     if alpha is not None:

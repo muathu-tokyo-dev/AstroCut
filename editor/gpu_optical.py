@@ -78,7 +78,7 @@ def optical_code():
             dst[p]=lerp(a[p],b[p],mixValue);
         }
     }
-    """)
+    """, "optical")
 
 
 def _light(p, progress, params):

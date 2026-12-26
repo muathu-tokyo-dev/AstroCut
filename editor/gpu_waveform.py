@@ -42,7 +42,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 
 class WaveDevice(ComputeDevice):
     def __init__(self):
-        super().__init__(compile_cs(WAVE_CS))
+        super().__init__(compile_cs(WAVE_CS, "waveform"))
 
     def raster(self, wave, width, height, offset, step, volume, floor_db):
         # Compute exact double-precision source boundaries. Transfer only

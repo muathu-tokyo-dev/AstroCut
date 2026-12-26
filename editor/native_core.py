@@ -52,6 +52,39 @@ def _packed(a, dtype, shape):
             and a.flags.c_contiguous and a.flags.aligned)
 
 
+def _open_color():
+    if _lib is None:
+        return None
+    try:
+        dll = c.CDLL(str(_PATH.with_name("astro_color.dll")))
+        for fn in (dll.ac_cube_v1, dll.ac_vignette_v1):
+            fn.argtypes = [_PTR, _PTR, _PTR, _INT]
+            fn.restype = _INT
+        return dll
+    except (OSError, AttributeError):
+        return None
+
+
+_color = _open_color()
+
+
+def color_pass(src, table, *, cube):
+    if (_color is None or not isinstance(src, np.ndarray) or src.ndim != 3 or src.shape[2] != 3
+            or not 0 < src.size <= 1 << 27 or not _packed(src, np.uint8, src.shape)):
+        return None
+    if cube:
+        if not _packed(table, np.uint8, (64, 64, 64, 3)):
+            return None
+        fn, count = _color.ac_cube_v1, src.size // 3
+    else:
+        if not _packed(table, np.float32, src.shape):
+            return None
+        fn, count = _color.ac_vignette_v1, src.size
+    out = np.empty_like(src)
+    if fn(src.ctypes.data, table.ctypes.data, out.ctypes.data, count):
+        return out
+
+
 def mix(out, seg, gain, pan, post):
     n = len(seg)
     if (_lib is None or not 256 <= n <= 1 << 26 or not _packed(seg, np.float32, (n, 2))

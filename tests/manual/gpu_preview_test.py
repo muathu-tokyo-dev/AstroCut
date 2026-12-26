@@ -1,4 +1,4 @@
-"""Program GPU opt-in and safe fallback without opening any physical device."""
+"""Program GPU selection and safe fallback without opening any physical device."""
 import os
 import sys
 from concurrent.futures import Future
@@ -23,6 +23,34 @@ r = Renderer()
 with patch.dict(os.environ, ASTROCUT_HW_DECODE="1", ASTROCUT_GPU_PREVIEW="1"):
     assert not gp.requested()
 assert gp.plan(r, pr, 1.)[1:] == (30, gp.IDENTITY)
+formats = frozenset({"h264"})
+assert gp.preview_policy("auto", True, formats) == (True, formats)
+assert gp.preview_policy("auto", True, frozenset())[0] is False
+assert gp.preview_policy("on", True, frozenset()) == (True, None)
+assert not gp.preview_policy("off", True, formats)[0]
+assert not gp.preview_policy("on", False, formats)[0]
+with patch.object(r, "gpu_formats", frozenset({"hevc"}), create=True):
+    assert gp.scene(r, pr, 1., (640, 360)) is None
+with patch("editor.gpu_d3d11.decoder_formats", side_effect=OSError("no hardware")):
+    assert gp.probe_preview() == ("", frozenset())
+print("PASS automatic format filter, manual selection and device rejection")
+
+import numpy as np
+from editor import native_core, color
+rng = np.random.default_rng(109)
+table = rng.integers(0, 256, (64, 64, 64, 3), np.uint8)
+with patch.object(color, "load_cube", return_value=table):
+    for channels in (3, 4):
+        src = rng.integers(0, 256, (73, 241, channels), np.uint8)
+        original = src.copy()
+        for amount in (-100., 0., 17., 100.):
+            grade = dict(lut="test", lut_intensity=64., temperature=4., vignette=amount)
+            with patch.object(native_core, "_color", None):
+                expected = color.apply_lumetri(src, grade)
+            assert np.array_equal(expected, color.apply_lumetri(src, grade))
+            assert np.array_equal(src, original)
+        assert native_core.color_pass(src[:, ::2], table, cube=True) is None
+print("PASS exact native lookup and vignette with alpha and fallback")
 for name, value in (("mask", dict(MASK_DEFAULT)), ("scale", 2.), ("rotation", 1.),
                     ("opacity", .4), ("reverse", True), ("speed", 2.), ("blend", "screen"),
                     ("trans_in", {"type": "cross", "dur": 2.})):
@@ -277,6 +305,37 @@ w.program._fill_settings()
 if os.name == "nt":
     item = next(a for a in w.program.settings_menu.actions() if a.text().startswith("GPU Preview"))
     assert not item.isEnabled()
+from editor import recent
+with patch.dict(os.environ):
+    os.environ.pop("ASTROCUT_GPU_PREVIEW", None)
+    previous = recent.settings().value("gpu_preview_mode")
+    with patch.object(gp, "requested", return_value=True), patch.object(
+            gp.Preload.pool, "submit", side_effect=lambda *args: Future()):
+        w.set_gpu_mode("auto")
+        pending = w._gpu_check
+        assert not w.gpu_preview_enabled
+        w.set_gpu_mode("off")
+        pending.set_result(("stale", formats))
+        w._resolve_gpu()
+        assert not w.gpu_preview_enabled and gp.preview_mode() == "off"
+        w.set_gpu_mode("auto")
+        w._gpu_check.set_result(("mock", formats))
+        w._resolve_gpu()
+        assert w.gpu_preview_enabled and w.renderer.gpu_formats == formats
+        w.set_gpu_mode("on")
+        assert w.gpu_preview_enabled and w.renderer.gpu_formats is None
+        with patch.dict(os.environ, ASTROCUT_GPU_PREVIEW="0"):
+            w.set_gpu_mode("off")
+            assert gp.preview_mode() == "off"
+        assert gp.preview_mode() == "on"
+    if previous is None:
+        recent.settings().remove("gpu_preview_mode")
+    else:
+        recent.settings().setValue("gpu_preview_mode", previous)
+    w._configure_gpu()
+    assert not w.gpu_preview_enabled
+    w._gpu_prime_timer.stop()
+print("PASS preference, environment override, stale probe and CPU guard")
 w.gpu_preview_enabled = True
 with patch.object(gp, "requested", return_value=True), patch.object(gp, "Stream", FakeStream):
     # Exercise the real idle timer callbacks with fake GPU ownership.

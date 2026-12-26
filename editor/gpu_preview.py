@@ -15,6 +15,33 @@ IDENTITY = bytes(range(256))
 log = logging.getLogger(__name__)
 
 
+def preview_mode():
+    from .recent import settings
+    env = os.getenv("ASTROCUT_GPU_PREVIEW")
+    if env in ("0", "1"):
+        return "on" if env == "1" else "off"
+    mode = settings().value("gpu_preview_mode", "auto")
+    return mode if mode in ("auto", "on", "off") else "auto"
+
+
+def preview_policy(mode, available, codecs):
+    """None means no automatic codec filter. Explicit On still validates each real frame."""
+    if not available or mode == "off":
+        return False, None
+    if mode == "on":
+        return True, None
+    return bool(codecs), codecs
+
+
+def probe_preview():
+    try:
+        from .gpu_d3d11 import decoder_formats
+        return decoder_formats()
+    except Exception:
+        log.debug("Automatic D3D11 detection failed", exc_info=True)
+        return "", frozenset()
+
+
 def requested():
     from PyQt6.QtWidgets import QApplication
     return (os.name == "nt" and QApplication.platformName() == "windows"
@@ -92,6 +119,9 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
     m = project.media.get(clip.path)
     if not m or m.offline or m.vcodec not in ("h264", "hevc") or not os.path.isfile(clip.path):
         return _reject(reason, "Requires online H.264 or HEVC video")
+    formats = getattr(renderer, "gpu_formats", None)
+    if formats is not None and m.vcodec not in formats:
+        return _reject(reason, "Automatic GPU mode does not support this codec")
     if (m.native_fps or video_format.fields(m)
             or (not clip.fit and (m.width, m.height) != (project.width, project.height))
             or video_format.source_par(m) != 1 or m.width * project.height != m.height * project.width
@@ -451,6 +481,8 @@ class Preload:
             from av.codec.hwaccel import HWAccel
             from .gpu_d3d11 import shader_code
             shader_code()
+            from .gpu_composite import mix_code
+            mix_code()
         except Exception:
             # Optional. Normal startup still checks the actual driver and frame.
             log.debug("GPU runtime warmup unavailable", exc_info=True)

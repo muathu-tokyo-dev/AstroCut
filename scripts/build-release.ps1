@@ -34,6 +34,9 @@ try {
     & $python -m pip install --only-binary=:all: --target $tools pyinstaller==6.22.3
     if ($LASTEXITCODE) { throw 'PyInstaller setup failed' }
     $env:PYTHONPATH = $tools
+    $shaders = Join-Path $Output 'shaders'
+    & $python -m scripts.compile_shaders $shaders
+    if ($LASTEXITCODE) { throw 'Compute shader compilation failed' }
     $name = "AstroCut-$version-Windows-x64"
     $layout = if ($Folder) { '--onedir' } else { '--onefile' }
     & $python -m PyInstaller $layout --windowed --noupx --name $name --icon "$PWD/assets/icon.ico" `
@@ -42,7 +45,7 @@ try {
         --add-data "$PWD/native/avc/COPYING.LGPLv2.1:native/avc" --add-data "$PWD/native/avc/LICENSE.mimalloc:native/avc" `
         --add-data "$FFmpegRoot/bin/ffmpeg.exe:ffmpeg/bin" --add-data "$FFmpegRoot/bin/ffprobe.exe:ffmpeg/bin" `
         --add-data "$FFmpegRoot/LICENSE:ffmpeg" --add-data "$FFmpegRoot/README.txt:ffmpeg" `
-        --collect-all av main.py
+        --add-data "${shaders}:editor/shaders" --collect-all av main.py
     if ($LASTEXITCODE) { throw 'PyInstaller build failed' }
     $dist = if ($Folder) { Join-Path $Output $name } else { $Output }
     $exe = Join-Path $dist "$name.exe"

@@ -57,7 +57,7 @@ def _code():
             InterlockedAdd(result[vectorBase+(255-cr)*256+cb],1);
         }
     }
-    """)
+    """, "scopes")
 
 
 class ScopeReader:

@@ -25,6 +25,6 @@
 3. Drag a transition from **Effects** onto a cut. Adjust its timing in **Effect Controls**.
 4. Press **Ctrl+S** to save your `.hcproj` and **Ctrl+M** to export. Keep your original media alongside the project.
 
-For optional GPU playback on Windows, open the Program Monitor wrench menu. Enable **Hardware Decoding (GPU)**, then **GPU Preview (Experimental)** for the current session. **Playback Diagnostics** shows the active device and any fallback. See [1.3.0 notes](docs/releases/1.3.0.md) for supported scenes and limits.
+The [1.3.0 download](docs/releases/1.3.0.md) uses **GPU Preview (Experimental)** for the current session. Newer builds default to **Auto**. Open the Program Monitor wrench menu and choose **GPU Preview → Auto, On or Off**. Your choice is saved on this computer. **Hardware Decoding (GPU)** must be enabled. **Playback Diagnostics** shows the active device and any fallback.
 
 AstroCut remembers each sequence’s playhead, zoom, and scroll position on this computer. If playback stutters, try **1/2** preview resolution or proxies. Your export resolution stays the same.

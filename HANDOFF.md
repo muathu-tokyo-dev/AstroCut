@@ -2,6 +2,14 @@
 
 This file replaces PROJECT_STATUS. Read [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and the [current matrix](docs/feature-matrix.md) before proposing changes. Check Git first. Consult the [technical map](TECHNICAL_MAP.md) by module and the [test guide](TEST_GUIDE.md) before testing. Follow the astrocut-workflow and RTK skills. Retain logs and exit codes. Commit each approved completed part with accurate attribution, push, and report.
 
+## Windows 1.3.1 candidate
+
+GPU Preview now defaults to Auto. This supersedes earlier opt-in notes. The user can select Auto, On or Off on the Program wrench menu. The current GitHub release is still 1.3.0. Keep the hardware decoding switch, per-codec NV12 checks, frame validation and automatic fallback. Short neutral stereo PCM16 files can supply pre-fader samples without spawning FFmpeg. Any different graph uses the original path. On supported high-rate projects, prepare the idle output at open and skip a duplicate first GPU draw.
+
+On Intel Iris Xe, compare single-file 1.3.0 with GPU Preview forced on to the 1.3.1 default, four alternating pairs per project with isolated settings. All 12 immediate Play trials of the new build showed a native Program surface. A separate Off run did not. Median Play to visible motion changed from 1019 to 415 ms for basic edits, 635 to 178 ms for seven transitions and 649 to 110 ms for a matte and graphics composite. Launch to first frame increased by 0.58–1.31 s. Median visible FPS over six seconds from first motion was 55.08 to 57.75, 56.08 to 51.42 and 53.92 to 55.17 respectively. The transition result warrants investigation. Waiting 1.5 s before Play gave 54.17 to 52.42 FPS and 105 to 79 ms. Both builds detected 32/32 output cues in those short runs. None of this establishes long-run sync or performance on another adapter.
+
+One hundred paired short drags ended on matching IDs. Median mouse release latency fell from 86.1 to 68.6 ms and p95 from 104.3 to 86.4 ms. The 184 CPU scripts passed with unchanged registry snapshots. The first standalone hardware check read the scopes before nonblocking Map returned a result. The test now waits up to one second for that same submission, with all checks preserved. The hardware rerun passed. The preview still polls without waiting.
+
 ## Windows 1.3.0
 
 [Windows x64 release](https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.3.0) packages the application at af72f86 with updated version metadata. See the [release notes](docs/releases/1.3.0.md). The single-file EXE is unsigned. SHA-256 is `db43a4f23924010038607680d0598fc57a44b4c562eb109cfa1cce2df3bba915`. All 184 CPU scripts passed with unchanged registry snapshots on the versioned source. The EXE was tested separately.

@@ -39,6 +39,34 @@ class AdapterDesc(c.Structure):
                 ("memory", c.c_size_t * 3), ("luid", U * 2)]
 
 
+def decoder_formats():
+    """Check the default hardware adapter, video interfaces and actual NV12 decode profiles."""
+    device, video, dx, adapter = P(), P(), P(), P()
+    try:
+        create = c.WinDLL("d3d11.dll", winmode=0x800).D3D11CreateDevice
+        create.argtypes = [P, U, P, U, P, U, U, P, P, P]
+        # HARDWARE, VIDEO_SUPPORT, feature level 11.0 (cs_5_0). Never request WARP.
+        check(create(None, 1, None, 0x800, (U*1)(0xb000), 1, 7, ref(device), None, None))
+        query = method(device, 0, HR, P, P)
+        check(query(DXGI_DEVICE, ref(dx)))
+        check(method(dx, 7, HR, P)(ref(adapter)))
+        desc = AdapterDesc()
+        check(method(adapter, 8, HR, P)(ref(desc)))
+        check(query(UUID("10ec4d5b-975a-4689-b9e4-d0aac30fe333").bytes_le, ref(video)))
+        supports = method(video, 13, HR, P, U, P)
+        formats = set()
+        for name, profile in (("h264", "1b81be68-a0c7-11d3-b984-00c04f2e73c5"),
+                              ("hevc", "5b11d51b-2f4c-4452-bcc3-09f2a1160cc0")):
+            yes = U()
+            if supports(UUID(profile).bytes_le, NV12, ref(yes)) == 0 and yes.value:
+                formats.add(name)
+        return desc.description, frozenset(formats)
+    finally:
+        for obj in (adapter, dx, video, device):
+            if obj:
+                release(obj)
+
+
 class SwapDesc(c.Structure):
     _fields_ = [("mode", U * 7), ("samples", U * 2), ("usage", U),
                 ("buffers", U), ("window", P), ("windowed", U), ("effect", U), ("flags", U)]
@@ -151,10 +179,21 @@ def shader_code():
         outputImage[tid.xy]=float4(grade(b,tid.xy,float2(w,h)),255)/255.0;
     }
     """
-    return compile_cs(src)
+    return compile_cs(src, "preview")
 
 
-def compile_cs(src):
+def compile_cs(src, name=None):
+    # Single-file builds ship the exact shader sources compiled by this build.
+    # Keep source checkouts and older packages usable without generated files.
+    import sys
+    if name and getattr(sys, "frozen", False):
+        from pathlib import Path
+        try:
+            code = Path(__file__).with_name("shaders").joinpath(name + ".cso").read_bytes()
+            if code.startswith(b"DXBC"):
+                return code
+        except OSError:
+            pass
     compile_shader = c.WinDLL("d3dcompiler_47.dll", winmode=0x800).D3DCompile
     compile_shader.argtypes = [c.c_char_p, c.c_size_t, P, P, P, c.c_char_p, c.c_char_p, U, U, P, P]
     blob, errors = P(), P()

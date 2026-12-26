@@ -31,6 +31,8 @@ For an extracted distribution, pass the directory containing `bin\ffmpeg.exe`, `
 .\scripts\build-release.ps1 -FFmpegRoot "C:\Tools\ffmpeg-9.1-full_build"
 ```
 
+The build also compiles five compute shaders with the Windows D3D compiler. These are bundled with the application. Running from source uses the same shader text. The optional color kernel in `native/core/color.cpp` is built by `native/core/build.sh`. The 1.3.1 test binary used Zig 0.14.1 with `zig c++ -target x86_64-windows-gnu -std=c++20 -O3 -ffp-contract=off -Wall -Wextra -Werror -shared -s native/core/color.cpp -o editor/astro_color.dll`. Removing this kernel selects the NumPy and OpenCV reference implementations.
+
 The script installs PyInstaller in a temporary directory, produces a single EXE and a checksum file by default, then prints the output path. Pass `-Folder` for a Windows executable that loads its bundled dependencies directly. Keep the entire output folder together, including `_internal`. This avoids unpacking the runtime and both FFmpeg tools at each launch. The adjacent checksum covers the EXE only.
 
 ## Verify a download

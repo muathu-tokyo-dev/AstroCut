@@ -191,6 +191,20 @@ short = Project()
 short.media[src] = p.media[src]
 tid = short.tracks_of("audio")[0].id
 short.clips = [Clip("audio", tid, 0., 2., path=src, gain=-3)]
+neutral = Project.from_dict(short.to_dict())
+neutral.clips[0].gain = 0
+direct, reference = out/"direct.f32", out/"reference.f32"
+with patch.object(fu, "run", side_effect=AssertionError("unnecessary subprocess")):
+    assert livemix.render_stem(neutral, tid, str(direct), str(out))
+with patch.object(livemix, "_plain_pcm", return_value=False):
+    assert livemix.render_stem(neutral, tid, str(reference), str(out))
+assert direct.read_bytes() == reference.read_bytes()
+for key, value in (("gain", -3), ("volume", .4), ("duration", .5), ("in_point", .1)):
+    changed = Project.from_dict(neutral.to_dict())
+    setattr(changed.clips[0], key, value)
+    args = fu.build_audio_mix_command(livemix.stem_project(changed, tid), str(out/"mix.wav"), str(out))
+    assert not livemix._plain_pcm(args, str(direct))
+print("PASS direct PCM matches FFmpeg, gain and trimmed clips use the graph")
 assert livemix.short_prime(short)
 assert not livemix.short_prime(long)
 short.clips[0].reverse = True

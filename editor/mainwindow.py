@@ -83,12 +83,14 @@ class MainWindow(QMainWindow):
         self._gpu_expiry = QTimer(self)
         self._gpu_expiry.setSingleShot(True)
         self._gpu_expiry.timeout.connect(self._drop_idle_gpu)
-        self.gpu_preview_enabled = os.getenv("ASTROCUT_GPU_PREVIEW") == "1"
-        if self.gpu_preview_enabled:
-            from .gpu_preview import Preload, requested
-            if requested():
-                Preload.pool.submit(Preload.warm_runtime)
+        self._gpu_check = None
+        self._gpu_check_timer = QTimer(self)
+        self._gpu_check_timer.setInterval(30)
+        self._gpu_check_timer.timeout.connect(self._resolve_gpu)
         self.gpu_preview_status = ""
+        self.gpu_device = ""
+        self.gpu_preview_enabled = False
+        self._configure_gpu()
         self.renderer.seek_proxies = self.assets.seek_proxies     # the same dict: filled as proxies get made
         self.tmp = tempfiles.make()
         from .preview import PreviewCache
@@ -1438,6 +1440,7 @@ class MainWindow(QMainWindow):
             return
         self.timeline.close_waves()
         self.renderer.clear()
+        self._resolve_gpu()
         if self.gpu_preview_enabled and pr.clips and not self.s.offline:
             self._prime_gpu(opening=True)
         token = self._pending_fit = object()
@@ -1499,6 +1502,12 @@ class MainWindow(QMainWindow):
         # The last drag may still be decoding the exact master we need.
         # Preserve it until the queued render can compare actual targets.
         if self._seeks.active and not self._dragging():
+            if self._seeks.batch:
+                # The playhead is in sequence time. Only cancel after comparing
+                # the actual media targets, including offsets, speed and proxies.
+                targets = self.renderer.seek_targets(self.s.project, self.s.playhead, False)
+                if tuple(targets) != self._seeks.batch:
+                    self._seeks.cancel()
             if not self._render_timer.isActive():
                 self._render_timer.start()
         else:
@@ -1607,6 +1616,9 @@ class MainWindow(QMainWindow):
         # worker gets a snapshot. It cannot start transport or touch UI state.
         if not load_from:
             self._prime_stems(pr)
+            self._resolve_gpu()
+            if self._priming and self.gpu_preview_enabled:
+                self.live.prime_output()
             if self._priming and self.isVisible() and self.windowHandle() and not self.windowHandle().isExposed():
                 # Finish initial dock geometry before resetting a large edit.
                 # Otherwise pending viewport resizes can repaint all clips
@@ -2061,6 +2073,8 @@ class MainWindow(QMainWindow):
             self.stop()
             self._drop_idle_gpu()
             self.timeline.close_waves()
+            self._gpu_check_timer.stop()
+            self._gpu_check = None
             self._seeks.close()
             self.source.seeks.close()
             self._render_timer.stop()
@@ -3448,6 +3462,7 @@ class MainWindow(QMainWindow):
             self.play()
 
     def play(self):
+        self._resolve_gpu()
         if not self.trim.review:
             self.trim.leave()
         self.source.stop()
@@ -3664,11 +3679,13 @@ class MainWindow(QMainWindow):
             if len(pr.clips) >= 100:
                 from .model import PlaybackIndex
                 self._play_index = PlaybackIndex.for_frame(pr, None)
-            self._defer_program_paint = True
-            try:
-                self.render_program()
-            finally:
-                self._defer_program_paint = False
+            # _start_gpu_preview has already presented this exact frame.
+            if self.gpu_preview is None:
+                self._defer_program_paint = True
+                try:
+                    self.render_program()
+                finally:
+                    self._defer_program_paint = False
             if not self.playing:
                 return
         self.live.gpu_monitor = self.gpu_preview is not None and high_rate
@@ -3745,6 +3762,51 @@ class MainWindow(QMainWindow):
             self.player.play()
         else:
             self.player.pause()
+
+    def _configure_gpu(self):
+        from .gpu_preview import Preload, preview_mode, probe_preview, requested
+        self._gpu_check_timer.stop()
+        self._gpu_check = None
+        self.gpu_mode = preview_mode()
+        self.gpu_device = self.gpu_preview_status = ""
+        self.gpu_preview_enabled = False
+        self.renderer.gpu_formats = None
+        if self.gpu_mode == "off" or not requested():
+            return
+        if self.gpu_mode == "auto":
+            self._gpu_check = Preload.pool.submit(probe_preview)
+            self._gpu_check_timer.start()
+        else:
+            self.gpu_preview_enabled = True
+        Preload.pool.submit(Preload.warm_runtime)
+
+    def _resolve_gpu(self):
+        from .gpu_preview import preview_policy, requested
+        result = self._gpu_check
+        if result is None or not result.done():
+            return
+        self._gpu_check_timer.stop()
+        self._gpu_check = None
+        adapter, formats = result.result()
+        enabled, allowed = preview_policy(self.gpu_mode, requested(), formats)
+        self.gpu_device = (f"{adapter} · {', '.join(sorted(formats)).upper()}"
+                           if enabled else "No supported D3D11 video decoder")
+        self.gpu_preview_enabled = enabled
+        self.renderer.gpu_formats = allowed
+        if enabled and self.s.project.clips and hasattr(self, "program") and not self.playing:
+            self._queue_gpu_prime()
+
+    def set_gpu_mode(self, mode):
+        if mode not in ("auto", "on", "off") or os.getenv("ASTROCUT_GPU_PREVIEW") in ("0", "1"):
+            return
+        recent.settings().setValue("gpu_preview_mode", mode)
+        self.stop()
+        self._drop_idle_gpu()
+        self.timeline.close_waves()
+        self._configure_gpu()
+        if self.gpu_preview_enabled:
+            self._queue_gpu_prime()
+        self.request_render()
 
     def _queue_gpu_prime(self):
         if (self.gpu_preview_enabled and not self.playing

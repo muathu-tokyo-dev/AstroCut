@@ -1895,6 +1895,8 @@ class ProgramMonitor(QWidget):
         playback.set_hw_enabled(not playback.hw_enabled())
         self.ctl.stop()
         self.ctl._drop_idle_gpu()
+        self.ctl.timeline.close_waves()
+        self.ctl._configure_gpu()
         self.ctl.renderer.clear()          # reopen the decoders the new way
         self.ctl.request_render()
 
@@ -1943,7 +1945,7 @@ class ProgramMonitor(QWidget):
         a = m.addAction("Hardware Decoding (GPU)", self._toggle_hw)
         a.setCheckable(True)
         a.setChecked(playback.hw_enabled())
-        a.setToolTip("Use supported GPU decoders. On Windows, H.264 defaults to CPU for faster starts.")
+        a.setToolTip("Allow hardware decoding and GPU Preview. Software decoding remains available.")
         if os.name == "nt":
             def prefer_avc(on):
                 from ..recent import settings
@@ -1958,20 +1960,18 @@ class ProgramMonitor(QWidget):
             a.setEnabled(playback.hw_enabled() and os.getenv("ASTROCUT_HW_DECODE") is None)
             a.setToolTip("Request GPU decoding for H.264 as well. Software remains available on failure.")
 
-            def toggle_preview(on):
-                self.ctl.stop()
-                self.ctl._drop_idle_gpu()
-                self.ctl.timeline.close_waves()
-                self.ctl.gpu_preview_enabled = on
-                self.ctl.gpu_preview_status = ""
-                if on:
-                    self.ctl._queue_gpu_prime()
-
-            a = m.addAction("GPU Preview (Experimental)", toggle_preview)
-            a.setCheckable(True)
-            a.setChecked(self.ctl.gpu_preview_enabled)
-            a.setEnabled(playback.hw_enabled() and not os.getenv("ASTROCUT_CPU_RUNNER"))
-            a.setToolTip("Session only. Direct D3D11 playback for up to four supported SDR layers.")
+            menu = m.addMenu("GPU Preview")
+            menu.setEnabled(playback.hw_enabled() and not os.getenv("ASTROCUT_CPU_RUNNER"))
+            forced = os.getenv("ASTROCUT_GPU_PREVIEW") in ("0", "1")
+            for mode, label in (("auto", "Auto (recommended)"), ("on", "On"), ("off", "Off")):
+                item = menu.addAction(label, lambda checked=False, value=mode: self.ctl.set_gpu_mode(value))
+                item.setCheckable(True)
+                item.setChecked(self.ctl.gpu_mode == mode)
+                item.setEnabled(not forced)
+            if forced:
+                menu.addAction("Set by ASTROCUT_GPU_PREVIEW").setEnabled(False)
+            elif self.ctl.gpu_mode == "auto":
+                menu.addAction(self.ctl.gpu_device or "Checking video decoder…").setEnabled(False)
             if self.ctl.gpu_preview_enabled:
                 gpu = self.ctl.gpu_preview
                 status = self.ctl.gpu_preview_status

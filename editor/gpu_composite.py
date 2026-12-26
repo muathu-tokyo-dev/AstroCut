@@ -196,7 +196,7 @@ def mix_code():
         if (dip.w!=0) result=lerp(result,dip.rgb,dip.w*a*col.a);
         dst[p] = float4(result,1);
     }
-    """)
+    """, "composite")
 
 
 def mask_values(mask, aspect):

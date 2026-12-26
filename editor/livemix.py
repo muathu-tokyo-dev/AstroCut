@@ -152,8 +152,56 @@ def render_stem(project: Project, tid: str | None, out_raw: str, work: str) -> b
     return _write_stem(stem_project(project, tid), out_raw, work)
 
 
+def _plain_pcm(args, out_raw):
+    """Avoid launching a process for a neutral, untrimmed 48 kHz stereo PCM16 stem.
+
+    Check the resolved graph, including stream mapping, rather than maintaining a
+    second list of clip, bus and automation rules. Any graph change falls back.
+    """
+    if (len(args) < 20 or args[5:8] != ["-ss", "0", "-t"] or args[9] != "-i"
+            or not isinstance(args[10], str)
+            or not args[10].lower().endswith(".wav") or args[11:14] != ["-f", "lavfi", "-t"]
+            or args[15:17] != ["-i", "anullsrc=r=48000:cl=stereo"]
+            or args[17] not in ("-/filter_complex", "-filter_complex_script")):
+        return False
+    import wave
+    try:
+        with wave.open(args[10], "rb") as source:
+            channels, width, rate, count, encoding, _ = source.getparams()
+            if ((channels, width, rate, encoding) != (2, 2, SR, "NONE")
+                    or not 0 < count <= 90*SR or abs(float(args[8])*SR-count) > .01
+                    or abs(float(args[14])*SR-count) > .01):
+                return False
+            fmt = fu.AFMT
+            graph = [
+                f"[0:a:0]asetpts=PTS-STARTPTS,{fmt},atrim=end_sample={count},apad=whole_len={count},{fmt}[a0]",
+                "[a0]anull[otL0]",
+                f"[1:a]{fmt}[bed]",
+                "[otL0][bed]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[mixed]",
+                f"[mixed]atrim=start_sample=0:end_sample={count},asetpts=PTS-STARTPTS[aout]",
+            ]
+            with open(args[18], encoding="utf-8") as script:
+                if script.read() != ";\n".join(graph):
+                    return False
+            with open(out_raw, "wb") as output:
+                while count:
+                    frames = min(count, 65536)
+                    block = source.readframes(frames)
+                    if len(block) != frames * 4:
+                        return False
+                    samples = np.frombuffer(block, "<i2").astype("<f4")
+                    samples *= 1./32768.
+                    output.write(samples.tobytes())
+                    count -= frames
+        return True
+    except (OSError, EOFError, ValueError, wave.Error):
+        return False
+
+
 def _write_stem(p, out_raw, work):
     args = fu.build_audio_mix_command(p, out_raw + ".wav", work)
+    if _plain_pcm(args, out_raw):
+        return True
     i = args.index("pcm_s16le")
     args[i] = "pcm_f32le"
     args = args[:-1] + ["-f", "f32le", out_raw]
@@ -432,6 +480,19 @@ class LiveMix(QObject):
         return float(lv[0]), float(lv[1])
 
     # ---------------------------------------------------------- output
+    def prime_output(self):
+        """Prepare an idle render endpoint on its owning UI thread, without writing samples."""
+        if (self.running or self._shared or self._idle_output or os.name != "nt"
+                or os.getenv("ASTROCUT_CPU_RUNNER") or os.getenv("ASTROCUT_WASAPI", "1") == "0"):
+            return
+        try:
+            from .wasapi_output import SharedOutput
+            identifier = bytes(QMediaDevices.defaultAudioOutput().id())
+            self._idle_output = SharedOutput(identifier, self.BUFFER_S)
+            self._expiry.start(6000)
+        except (OSError, ValueError):
+            pass  # Start rechecks the current endpoint and retains the normal Qt fallback.
+
     def start(self, project: Project, t: float):
         self.project = project
         self._cursor = max(0, int(round(t * SR)))

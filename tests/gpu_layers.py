@@ -134,7 +134,16 @@ def verify_program(media, window, destroy, pixels, drain):
             mix.draw(layers)
             reader.submit(mix.result_view)
             drain(p)
-            counts, image = reader.poll()
+            # A completed event can still be followed by a nonblocking Map
+            # returning WAS_STILL_DRAWING. Verify this submission before advancing.
+            import time
+            deadline = time.monotonic() + 1.
+            sample = reader.poll()
+            while sample is None:
+                assert reader.pending and time.monotonic() < deadline, ("Scope readback timeout", frame)
+                time.sleep(.001)
+                sample = reader.poll()
+            counts, image = sample
             output = pixels(SimpleNamespace(dev=p.dev, ctx=p.ctx, copy=p.copy,
                                             width=p.width, height=p.height, output=mix.result))
             reduced = cv2.resize(output[:, :, 2::-1], (360, reader.height), interpolation=cv2.INTER_AREA)
