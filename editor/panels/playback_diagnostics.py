@@ -208,6 +208,10 @@ class Diagnostics(QDialog):
         if getattr(getattr(parent, "live", None), "_shared", False):
             stage, selection, observed, detail = self.data[1]
             self.data[1] = (stage, selection, observed, detail + " · WASAPI 48 kHz stereo")
+        gaps = getattr(parent, "frame_gaps", None)
+        if gaps and gaps.worst:
+            stage, selection, observed, detail = self.data[1]
+            self.data[1] = (stage, selection, observed, detail + " · " + gaps.summary())
         for i, row in enumerate(self.data):
             for j, text in enumerate(row):
                 item = QTableWidgetItem(text)

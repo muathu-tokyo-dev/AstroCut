@@ -285,6 +285,13 @@ with patch.object(gp, "requested", return_value=True), patch.object(gp, "Stream"
     dialog = diagnostics.show(w)
     assert dialog.live.isActive() and not dialog.isModal() and diagnostics.show(w) is dialog
     assert dialog.data[0][2] == "D3D11VA" and dialog.data[1][2] == "D3D11"
+    gaps = w.frame_gaps
+    gaps.record(.1, 0, 4_000_000, 100)
+    gaps.record(.2, 98_000_000, 104_000_000, 80_000_100)
+    gaps.record(.25, 150_000_000, 154_000_000, 80_000_100)
+    assert (gaps.over50, gaps.over100, gaps.tick, gaps.timeline) == (2, 1, 6_000_000, 80_000_000)
+    dialog.refresh()
+    assert "timeline paint 80.0 ms" in dialog.summary() and "100.0 ms at 0.200 s" in dialog.summary()
     clip.lumetri = {"hsl_width":60., "hsl_exposure":1.}
     w.render_program()
     assert not w.gpu_preview and w.last_frame is not None

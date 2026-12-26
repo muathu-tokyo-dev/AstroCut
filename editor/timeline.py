@@ -5,6 +5,7 @@ import os
 import copy
 from html import escape
 import math
+import time
 from bisect import bisect_left, bisect_right
 
 import numpy as np
@@ -372,6 +373,7 @@ class TimelineCanvas(QWidget):
         self._strip_cache = None
         self._strip_pending = False
         self.pending_strips = None
+        self.paint_ns = 0
         self._ph_t = None           # where the playhead was last drawn (time)
 
     @property
@@ -1013,6 +1015,7 @@ class TimelineCanvas(QWidget):
         super().update(rect)
 
     def paintEvent(self, e):
+        started = time.perf_counter_ns()
         p = QPainter(self)
         self._ph_t = self.s.playhead
         er = e.rect()
@@ -1026,7 +1029,7 @@ class TimelineCanvas(QWidget):
             self._paint_strip(p, er)
         else:
             self.clear_strip()
-            self._paint_content(p, er)
+            self._paint_content(p, er, e.region())
         if not self.pr.no_seq:
             # The playhead translates the painter to the sticky ruler. Keep the
             # razor in track coordinates even when the timeline scrolls vertically.
@@ -1042,6 +1045,7 @@ class TimelineCanvas(QWidget):
                             start = max(top, y)
                             p.fillRect(QRectF(x, start, 1, y + h - start), QColor("#268dff"))
         p.end()
+        self.paint_ns += time.perf_counter_ns() - started
 
     def _paint_strip(self, p, er):
         # Only the head moves. Keep a small patch of the timeline beneath it.
@@ -1067,7 +1071,10 @@ class TimelineCanvas(QWidget):
             self._strip_cache = cache = (key, area, image)
         p.drawPixmap(cache[1].topLeft(), cache[2])
 
-    def _paint_content(self, p, er):
+    def _paint_content(self, p, er, region=None):
+        # A distant hover and a playhead strip can arrive in one Qt paint.
+        # The bounding box alone would redraw all clips between them.
+        sparse = region is not None and region.rectCount() > 1 and er.width() > 48
         W, H = self.width(), self.height()
         ex0, ex1, ey0, ey1 = er.left() - 4, er.right() + 4, er.top(), er.bottom()
         p.fillRect(self.rect(), QColor(theme.TIMELINE_BG))
@@ -1106,6 +1113,11 @@ class TimelineCanvas(QWidget):
             cl = self._paint_range(tr, max(HEADER_W-4, ex0), ex1)
             if self.trim_monitor and self.trim_monitor.pending:
                 cl = [self.trim_monitor.shown(c) for c in cl]
+            if sparse:
+                # Transition blocks can extend outside the clip. Their paint
+                # pass below still needs the candidates from the full range.
+                cl = [c for c in cl if c.trans_in or c.trans_out or c.audio_fade_in or c.audio_fade_out
+                      or region.intersects(self.clip_rect(c, ty, h).adjusted(-4, -2, 4, 2).toAlignedRect())]
             ordered = sorted(cl, key=lambda c: c.id in dragged) if dragged else cl
             for c in ordered:
                 ext = ((c.trans_in or {}).get("dur", 0) + (c.trans_out or {}).get("dur", 0)) * self.pps
@@ -2638,10 +2650,41 @@ class TimelineCanvas(QWidget):
         elif e.position().y() < self.ruler_y() + RULER_H:
             self.zoom_fit()
 
+    def _damage_hover(self, key):
+        """Invalidate one trim bracket or fade block in timeline coordinates."""
+        if key is None:
+            return
+        cid, side = key
+        clip = self.pr.clip(cid)
+        if clip is not None:
+            for track, ty, h in self.rows():
+                if track.id != clip.track_id:
+                    continue
+                if side in ("l", "r"):
+                    # The bracket has an eight-pixel stub, even at high zoom.
+                    r = self.clip_rect(clip, ty, h)
+                    x = r.left() if side == "l" else r.right()
+                    area = QRectF(x - 8, ty, 16, h)
+                else:
+                    area = self.transitions.block(clip, side, ty, h)
+                if area is not None:
+                    self.update(area.toAlignedRect().adjusted(-2, -2, 2, 2))
+                    return
+                break
+        # The old row or transition may have disappeared during an edit.
+        self.update()
+
     def _set_hover_edge(self, he):
         if he != self._hover_edge:
-            self._hover_edge = he
-            self.update()
+            old, self._hover_edge = self._hover_edge, he
+            self._damage_hover(old)
+            self._damage_hover(he)
+
+    def _set_hover_transition(self, key):
+        if key != self.transitions.hover:
+            old, self.transitions.hover = self.transitions.hover, key
+            self._damage_hover(old)
+            self._damage_hover(key)
 
     def _razor_cut(self, pos, modifiers):
         """Resolve the same snapped edit for hover and click, including linked audio."""
@@ -2701,9 +2744,10 @@ class TimelineCanvas(QWidget):
             self.unsetCursor()
             self._razor_active = False
         self._set_razor_guide(None)
-        if self._hover_button or self.transitions.hover:
-            self._hover_button = self.transitions.hover = None
-            self.update()
+        if self._hover_button:
+            self._hover_button = None
+            self.update(0, 0, HEADER_W, self.height())
+        self._set_hover_transition(None)
         self._set_hover_edge(None)
         super().leaveEvent(e)
 
@@ -2722,9 +2766,7 @@ class TimelineCanvas(QWidget):
             self._hover_button = button
             self.update(0, 0, HEADER_W, self.height())
         hit = self.transitions.hit(pos) if self.s.tool == "select" else None
-        if self.transitions.hover != (hit and hit[0]):
-            self.transitions.hover = hit and hit[0]
-            self.update()
+        self._set_hover_transition(hit and hit[0])
         if razor:
             self._set_hover_edge(None)
             self.setCursor(tool_cursor("razor" if cut else "razor_blocked"))

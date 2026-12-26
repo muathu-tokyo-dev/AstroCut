@@ -42,7 +42,7 @@ from .monitor_seek import LatestSeek
 from .audio_sync import AudioSync
 from .session import Session
 from .preview import playback_frame
-from .playback import presentation_priority
+from .playback import FrameGaps, presentation_priority
 from .timeline import TOOLS, TimelinePanel, fmt_tc
 
 SETTLE_MS = 200     # no new frame asked for this long = the scrubbing stopped: draw from the original
@@ -105,6 +105,7 @@ class MainWindow(QMainWindow):
         self.play_t0 = 0.0
         self.clock = QElapsedTimer()
         self.audio_sync = AudioSync()
+        self.frame_gaps = FrameGaps()
         self.play_timer = QTimer(self)
         self.play_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.play_timer.setSingleShot(True)
@@ -3862,6 +3863,7 @@ class MainWindow(QMainWindow):
             # Fill the first reverse window before either monitor clock runs.
             self._render_program()
         self.clock.start()
+        self.frame_gaps = FrameGaps()
         self.program.dropped.reset()       # the dropped frame indicator starts again with each playback
         self.program.set_playing(True)
         self._use_audio = with_audio
@@ -3976,6 +3978,7 @@ class MainWindow(QMainWindow):
                 self.player.setPosition(round(seek*1000))
 
     def _tick(self):
+        started = time.perf_counter_ns()
         t = self._now()
         if self._paced_shuttle() and t > 0.:
             # One exact source stride per display interval. Use the elapsed
@@ -4046,6 +4049,10 @@ class MainWindow(QMainWindow):
                 self._rendering_tick = False
             self._render_timer.stop()
             self.render_program()
+            if defer and self.shuttle == 1. and not self.trim.review and self.playing:
+                self.frame_gaps.record(t, started, time.perf_counter_ns(), tl.paint_ns)
+            else:
+                self.frame_gaps.last = None
         finally:
             if defer:
                 strips, tl.pending_strips = tl.pending_strips, None

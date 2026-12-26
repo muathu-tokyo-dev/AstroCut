@@ -28,6 +28,29 @@ import numpy as np
 from . import ffmpeg_utils as fu
 
 
+class FrameGaps:
+    """Constant-space Program tick timing for 50–60 fps. No inference about display refresh."""
+    def __init__(self):
+        self.last = None
+        self.paint = self.over50 = self.over100 = 0
+        self.worst = self.position = self.tick = self.timeline = 0
+
+    def record(self, position, start, end, paint):
+        if self.last is not None:
+            gap = end - self.last
+            self.over50 += gap >= 50_000_000
+            self.over100 += gap >= 100_000_000
+            if gap > self.worst:
+                self.worst, self.position = gap, position
+                self.tick, self.timeline = end - start, paint - self.paint
+        self.last, self.paint = end, paint
+
+    def summary(self):
+        return (f"Program tick gaps ≥50 ms: {self.over50}, ≥100 ms: {self.over100}"
+                f" · longest {self.worst/1e6:.1f} ms at {self.position:.3f} s"
+                f" · timeline paint {self.timeline/1e6:.1f} ms · tick work {self.tick/1e6:.1f} ms")
+
+
 class FrameAlarm:
     """A local, single-shot Windows deadline. Never change global timer resolution."""
 

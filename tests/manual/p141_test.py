@@ -426,6 +426,68 @@ try:
 finally:
     r.close()
 assert budget.total==0
+# Moving the trim bracket must update both ends without repainting intervening clips.
+from PyQt6.QtGui import QRegion
+proj = c.pr
+track = proj.tracks_of("video")[-1]
+items = [Clip("video", track.id, 2.*i, 2., path=p.clips[0].path) for i in range(80)]
+saved = proj.clips
+proj.clips = items
+c._index_rows()
+c.zoom_fit()
+s.playhead = 0.
+c.clear_strip()
+
+
+def rail_image(previous=None, dirty=None):
+    image = previous.copy() if previous is not None else QPixmap(c.size())
+    if previous is None:
+        image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    try:
+        if dirty is None:
+            c.render(painter)
+        else:
+            c.render(painter, dirty.boundingRect().topLeft(), dirty)
+    finally:
+        painter.end()
+    return image
+
+
+def hover_pixels(previous, change, key, head=False):
+    with patch.object(c, "update", wraps=c.update) as damage:
+        change(key)
+    region = QRegion()
+    for call in damage.call_args_list:
+        assert len(call.args) == 1 and call.args[0].width() <= 32, call
+        region |= QRegion(call.args[0])
+    assert not region.isEmpty()
+    if head:
+        region |= QRegion(QRect(HEADER_W, 0, 18, c.height()))
+    with patch.object(c, "_paint_clip", wraps=c._paint_clip) as draw:
+        partial = rail_image(previous, region)
+        assert draw.call_count < 40, draw.call_count
+    whole = rail_image()
+    assert partial.toImage() == whole.toImage(), key
+    return whole
+
+
+try:
+    image = rail_image()
+    for key in [(items[4].id, "l"), (items[70].id, "r"), None]:
+        image = hover_pixels(image, c._set_hover_edge, key, head=True)
+    items[5].trans_in = {"type": "dissolve", "dur": .6}
+    c._index_rows()
+    image = rail_image()
+    for key in [(items[5].id, "in"), None]:
+        image = hover_pixels(image, c._set_hover_transition, key)
+    with patch.object(c, "update") as damage:
+        c._damage_hover(("removed", "l"))
+        damage.assert_called_once_with()
+finally:
+    proj.clips = saved
+    c._index_rows()
+check(True, "sparse bracket and transition updates match full redraw across distant clips")
 w.s.dirty = False
 w.close()
 print("FAILS:",len(fail))
