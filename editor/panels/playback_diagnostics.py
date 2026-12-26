@@ -208,6 +208,12 @@ class Diagnostics(QDialog):
         if getattr(getattr(parent, "live", None), "_shared", False):
             stage, selection, observed, detail = self.data[1]
             self.data[1] = (stage, selection, observed, detail + " · WASAPI 48 kHz stereo")
+        waves = getattr(getattr(parent, "timeline", None), "wave_cache", None)
+        if waves:
+            stage, selection, observed, detail = self.data[1]
+            status = ("CPU fallback" if waves.stopped.is_set() else
+                      f"D3D11 {waves.renders} built / {waves.hits} hits" if waves.renders else "preparing")
+            self.data[1] = (stage, selection, observed, detail + " | Timeline waveforms: " + status)
         gaps = getattr(parent, "frame_gaps", None)
         if gaps and gaps.worst:
             stage, selection, observed, detail = self.data[1]

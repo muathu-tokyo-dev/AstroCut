@@ -130,8 +130,8 @@ class Window(MainWindow):
         if self.s.project.seq_id != r["sequence"]:
             r["discarded"] = True
 
-    def _render_program(self, prepared=None):
-        super()._render_program(prepared)
+    def _render_program(self, prepared=None, *, sample_time=None):
+        super()._render_program(prepared, sample_time=sample_time)
         if prepared is not None and self.active is not None:
             self.active.update(render_end=now(), raster=self.program.view.render_size)
 

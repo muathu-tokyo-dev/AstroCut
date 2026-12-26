@@ -26,12 +26,12 @@ from editor.theme import apply_theme
 class Window(MainWindow):
     row = None
 
-    def _render_program(self, prepared=None):
+    def _render_program(self, prepared=None, *, sample_time=None):
         row = self.row
         if row is None or "begin" in row or (release and prepared is None):
-            return super()._render_program(prepared)
+            return super()._render_program(prepared, sample_time=sample_time)
         row["begin"] = now()
-        super()._render_program(prepared)
+        super()._render_program(prepared, sample_time=sample_time)
         if self._seeks.active:
             row.pop("begin")
         else:

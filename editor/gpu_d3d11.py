@@ -374,3 +374,99 @@ class Presenter:
             method(self.ctx, 111, None)()  # Flush
         self.pool.close()
         self.release_since(0)
+
+
+class ComputeDevice:
+    _make = Presenter._make
+    release_since = Presenter.release_since
+
+    def __init__(self, code):
+        self.refs = []
+        dev, ctx = P(), P()
+        create = c.WinDLL("d3d11.dll", winmode=0x800).D3D11CreateDevice
+        create.argtypes = [P, U, P, U, P, U, U, P, P, P]
+        check(create(None, 1, None, 0, (U*1)(0xb000), 1, 7, ref(dev), None, ref(ctx)))
+        self.refs.extend((dev, ctx))
+        self.dev, self.ctx = dev, ctx
+        try:
+            shader = self._make(method(dev, 18, HR, P, c.c_size_t, P, P), code, len(code), None)
+            method(ctx, 69, None, P, P, U)(shader, None, 0)
+        except Exception:
+            self.close()
+            raise
+
+    def close(self):
+        if self.refs:
+            method(self.ctx, 110, None)()
+            self.release_since(0)
+
+
+class ScrubGrade(ComputeDevice):
+    """One worker-owned staging pair for graded fit-view seeks, never playback."""
+    upload_curve = Presenter.upload_curve
+    _look = Presenter._look
+
+    def __init__(self):
+        self.pool = ResourcePool()
+        super().__init__(shader_code())
+        self.last_curve = self.size = None
+        try:
+            make = method(self.dev, 3, HR, P, P, P)
+            self.table = self._make(make, (U*6)(CURVE_WORDS*4, 0, 8, 0, 64, 4), None)
+            self.view = self._make(method(self.dev, 7, HR, P, P, P), self.table, None)
+            self.update = method(self.ctx, 48, None, P, U, P, P, U, U)
+            params = self._make(make, (U*6)(32, 0, 4, 0, 0, 0), None)
+            args = (c.c_float*8)(1.)
+            c.cast(args, c.POINTER(U))[4] = 2
+            self.update(params, 0, None, args, 0, 0)
+            method(self.ctx, 71, None, U, U, P)(0, 1, ref(params))
+            self.mark = len(self.refs)
+        except Exception:
+            self.close()
+            raise
+
+    def _allocate(self, w, h):
+        self.release_since(self.mark)
+        texture = method(self.dev, 5, HR, P, P, P)
+        desc = (U*11)(w, h, 1, 1, RGBA, 1, 0, 0, 8, 0, 0)
+        self.source = self._make(texture, desc, None)
+        self.input = self._make(method(self.dev, 7, HR, P, P, P), self.source, None)
+        desc[8] = 128
+        self.output = self._make(texture, desc, None)
+        self.target = self._make(method(self.dev, 8, HR, P, P, P), self.output, None)
+        desc[7:10] = 3, 0, 0x20000
+        self.stage = self._make(texture, desc, None)
+        self.size = w, h
+
+    def apply(self, frame, curve):
+        import cv2
+        import numpy as np
+        h, w = frame.shape[:2]
+        if self.size != (w, h):
+            self._allocate(w, h)
+        look = self.upload_curve(curve)
+        rgba = cv2.cvtColor(frame, cv2.COLOR_BGR2RGBA)
+        self.update(self.source, 0, None, rgba.ctypes.data, w*4, 0)
+        bind = method(self.ctx, 67, None, U, U, P)
+        bind_out = method(self.ctx, 68, None, U, U, P, P)
+        bind(2, 3, (P*3)(self.view, look, self.input))
+        bind_out(0, 1, ref(self.target), None)
+        method(self.ctx, 41, None, U, U, U)((w+15)//16, (h+15)//16, 1)
+        bind_out(0, 1, (P*1)(), None)
+        bind(2, 3, (P*3)())
+        method(self.ctx, 47, None, P, P)(self.stage, self.output)
+        mapped = (c.c_uint64*2)()
+        check(method(self.ctx, 14, HR, P, U, U, U, P)(self.stage, 0, 1, 0, mapped))
+        try:
+            pitch = mapped[1] & 0xffffffff
+            if pitch < w*4:
+                raise ValueError("Invalid seek surface pitch")
+            buf = (c.c_ubyte*(pitch*h)).from_address(mapped[0])
+            pixels = np.ndarray((h, w, 4), np.uint8, buf, strides=(pitch, 4, 1))
+            return cv2.cvtColor(pixels, cv2.COLOR_RGBA2BGR)
+        finally:
+            method(self.ctx, 15, None, P, U)(self.stage, 0)
+
+    def close(self):
+        self.pool.close()
+        super().close()

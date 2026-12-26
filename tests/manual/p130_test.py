@@ -164,6 +164,34 @@ try:
         assert drained() and worker.call_count == 1 and w._seeks._dispatcher is None
         assert w._seeks.slot.reader.last_idx == 30
     print("PASS reuse only the exact drag target on release")
+    # Moving faster than decode must not starve the monitor. Preserve one
+    # sample while dragging and collapse intermediate targets into the last.
+    started.clear()
+    resume.clear()
+    with patch.object(ms, "decode", side_effect=delayed) as worker:
+        pm.scrub.drag = "seek"
+        w.s.set_playhead(.5)
+        end = perf_counter()+5
+        while not started.is_set() and perf_counter()<end:
+            QTest.qWait(3)
+        try:
+            assert started.is_set()
+            task = w._seeks.batch
+            for pos in (.6, .7, .8):
+                w.s.set_playhead(pos)
+                QTest.qWait(4)
+            assert not task.cancelled.is_set() and not w._seeks.pending
+        finally:
+            resume.set()
+        while not drained() and perf_counter()<end:
+            QTest.qWait(4)
+        assert drained() and worker.call_count == 2 and w._seeks.slot.reader.last_idx == 24
+        pm.scrub.drag = None
+        pm.scrub.released.emit()
+        while not drained() and perf_counter()<end:
+            QTest.qWait(4)
+        assert drained() and w.s.playhead == .8
+    print("PASS uninterrupted drag sample, latest position and exact release")
     started.clear()
     resume.clear()
     with patch.object(ms, "decode", delayed):

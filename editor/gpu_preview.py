@@ -37,11 +37,14 @@ class Layer:
     blend: str = "normal"
     matte: tuple = ()
     key_only: bool = False
+    optical: tuple | None = None
+    transition: tuple = ()
 
     @property
     def simple(self):
         return (not self.overlays and self.opacity == 1 and not self.mask and self.sigma < .3
-                and not self.motion and self.blend == "normal" and not self.matte and not self.key_only)
+                and not self.motion and self.blend == "normal" and not self.matte
+                and not self.key_only and not self.transition and not self.optical)
 
 
 MOTION = ("scale", "rotation", "pos_x", "pos_y", "anchor_x", "anchor_y")
@@ -97,16 +100,18 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
         return _reject(reason, "Unsupported source timing, geometry or color format")
     if not playback.streamable(clip) or clip.speed != 1 or clip.remap != 1:
         return _reject(reason, "Clip retiming or non-video layer")
-    # transition_mods already resolves leading/trailing handles, alignment,
-    # paired dissolves and the one-frame midpoint. Only opacity is composable.
     if clip.blend not in BLEND_MODES:
         return _reject(reason, "Unsupported blend mode")
-    if mods.moved or mods.overlay:
-        return _reject(reason, "Transition requires the software renderer")
+    if (mods.offscreen and clip.blend != "normal") or (mods.optical and (
+            clip.track_matte or mods.matte or mods.film is not None or mods.additive is not None
+            or mods.non_additive is not None)):
+        return _reject(reason, "Optical or blended offscreen transition")
+    if mods.overlay and (clip.mask or clip.blend != "normal" or clip.track_matte):
+        return _reject(reason, "Dip on masked or blended layer")
     if any(k not in MOTION and k != "opacity" and not k.startswith(("fx:", "mask:")) for k in clip.keyframes):
         return _reject(reason, "Unsupported animated property")
     tk = min(max(t, clip.start), clip.end - 1e-4)
-    motion = tuple(clip.value(k, tk) for k in MOTION)
+    motion = _motion(clip, tk, mods)
     if not all(math.isfinite(v) for v in motion) or motion[0] <= 0.:
         return _reject(reason, "Invalid motion transform")
     fx = _effects(clip, tk, size, project, reason)
@@ -119,7 +124,19 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
     index = math.floor(renderer.source_time(project, clip, t) * m.fps + 1e-6)
     opacity = max(0., min(1., clip.value("opacity", tk))) * mods.opacity
     return Layer(m, index, lut, opacity, mask, sigma, axes, repeat, blur_mask,
-                 None if motion == DEFAULT_MOTION else motion, blend=clip.blend)
+                 None if motion == DEFAULT_MOTION and not mods.pieces else motion,
+                 blend=clip.blend, transition=_transition(mods, project), optical=mods.optical)
+
+
+def _motion(clip, tk, mods):
+    scale, angle, x, y, ax, ay = (clip.value(k, tk) for k in MOTION)
+    return scale*mods.scale, angle, x+mods.dx, y+mods.dy, ax, ay
+
+
+def _transition(mods, project):
+    if mods.wipe or mods.pieces or mods.overlay or (mods.offscreen and not mods.optical):
+        return mods, project.width
+    return ()
 
 
 def _effects(clip, tk, size, project, reason):
@@ -177,6 +194,7 @@ class Overlay:
     repeat: bool = False
     blend: str = "normal"
     matte: tuple = ()
+    transition: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -190,7 +208,7 @@ class Adjustment:
     blur_mask: dict | None
     motion = mask = None
     blend = "normal"
-    matte = ()
+    matte = transition = ()
 
 
 def _adjustment(clip, mods, t, size, project, reason):
@@ -207,7 +225,8 @@ def _adjustment(clip, mods, t, size, project, reason):
 
 
 def _overlay(project, clip, mods, t):
-    if (mods.moved or mods.overlay or clip.blend not in BLEND_MODES
+    if (mods.optical or mods.overlay or (mods.offscreen and clip.blend != "normal")
+            or clip.blend not in BLEND_MODES
             or clip.mask or effects.active(clip) or not color.is_identity(clip.lumetri)):
         return None
     if clip.kind == "image":
@@ -215,10 +234,11 @@ def _overlay(project, clip, mods, t):
         if not m or m.offline or not clip.path.lower().endswith(".png") or not os.path.isfile(clip.path):
             return None
     tk = min(max(t, clip.start), clip.end - 1e-4)
-    motion = tuple(clip.value(k, tk) for k in MOTION)
+    motion = _motion(clip, tk, mods)
     if motion[0] <= 0 or not all(math.isfinite(v) for v in motion):
         return None
-    return Overlay(clip, tk, max(0., min(1., clip.value("opacity", tk))) * mods.opacity, motion, blend=clip.blend)
+    return Overlay(clip, tk, max(0., min(1., clip.value("opacity", tk))) * mods.opacity, motion,
+                   blend=clip.blend, transition=_transition(mods, project))
 
 
 def scene(renderer, project, t, size, reason=None):
@@ -263,6 +283,8 @@ def scene(renderer, project, t, size, reason=None):
             if tid not in sources:
                 group = []
                 for source, changes in matte[tid]:
+                    if changes.offscreen or changes.overlay:
+                        return _reject(reason, "Transition on matte source")
                     plane = picture(source, changes)
                     if plane is None:
                         return None
@@ -289,6 +311,21 @@ def scene(renderer, project, t, size, reason=None):
     if sum(x.media.width*x.media.height for x in result) > 2*4096*2160:
         return _reject(reason, "Source pixel budget exceeded")
     return result
+
+
+def scrub_curve(renderer, project, t, targets):
+    """Only pre-grade the single fitted blit where the CPU would grade once."""
+    if len(targets) != 1 or not requested() or project.settings.get("sdr709"):
+        return None
+    layers, mattes = renderer._layers(project, t)
+    if len(layers) != 1 or mattes:
+        return None
+    clip, mods = layers[0]
+    if (clip.id != targets[0].key or not clip.lumetri or clip.interp != "sampling"
+            or not renderer._plain_full(project, clip, mods, t)):
+        return None
+    curve = _lumetri(clip.lumetri, IDENTITY, None)
+    return None if curve == IDENTITY else curve
 
 
 def plan(renderer, project, t):
@@ -418,7 +455,8 @@ class Preload:
             # Optional. Normal startup still checks the actual driver and frame.
             log.debug("GPU runtime warmup unavailable", exc_info=True)
 
-    def __init__(self, project, size, layers, offset, at):
+    def __init__(self, project, size, layers, offset, at, *, base_only=False):
+        self.base_only = base_only
         self.at = at
         self.offset = offset
         self.paths = tuple(playback.source_key(x.media.path) for x in layers)
@@ -426,7 +464,10 @@ class Preload:
         self.indices = tuple(x.index for x in layers)
         mix = len(layers) > 1 or not layers[0].simple
         self.jobs = []
-        for x in layers[offset:]:
+        if any(getattr(x, "optical", None) for x in layers):
+            from .gpu_optical import optical_code
+            self.pool.submit(optical_code)
+        for x in layers[offset:1 if base_only else None]:
             spec = DecodeSource(x.media.path, x.media.width, x.media.height, x.media.fps)
             self.jobs.append(self.pool.submit(self._prepare, size, spec, x.index, x.curve, mix))
 
@@ -699,7 +740,14 @@ class ProgramGPU:
             keep = _prefix(self.key[3], paths)
             if keep == len(paths) or (len(paths) == 1 and paths[0] in self.key[3][1:len(self.streams)]):
                 continue
-            extra = layers[keep:]
+            # A base cut can occur in the middle of a transition on a
+            # higher track. Those secondary devices already have both sources.
+            base_only = (keep == 0 and len(paths) > 1 and len(paths) == len(self.streams)
+                         and paths[1:] == self.key[3][1:len(paths)])
+            if (keep == 1 and len(paths) == 2 and len(self.streams) == 3
+                    and paths[1] == self.key[3][2]):
+                continue
+            extra = layers[:1] if base_only else layers[keep:]
             # An inactive suffix can fill the pool just before a base cut.
             # Keep the active layers and any parked prefix needed at this edge.
             needed = max(len(self.streams), keep)
@@ -716,7 +764,7 @@ class ProgramGPU:
                 # replacement so driver teardown never blocks the next frame.
                 for unused in slots[needed:]:
                     Preload.pool.submit(unused.close)
-            self.ahead = Preload(pr, size, layers, keep, edge)
+            self.ahead = Preload(pr, size, layers, keep, edge, base_only=base_only)
             return
 
     def can_resume(self, win, size):
@@ -890,6 +938,13 @@ class ProgramGPU:
             if prepared:
                 replace_base = batch.offset == 0
                 self.prefetched += len(prepared)
+                if (getattr(batch, "base_only", False) and len(layers) == len(self.streams)
+                        and key[3][1:] == self.key[3][1:len(layers)]):
+                    if self.mixer:
+                        self.mixer.close()
+                        self.mixer = None
+                    prepared.extend(self.streams[1:])
+                    del self.streams[1:]
         elif self.ahead and self.key and self.key[3][:len(layers)] != key[3]:
             self.cancel_preload()
         # At the end of an A/B dissolve, B is already open as a secondary.
@@ -904,6 +959,15 @@ class ProgramGPU:
                     prepared = [self.streams.pop(i)]
                     replace_base = True
                     break
+        if (not prepared and len(layers) == 2 and len(self.streams) == 3
+                and self.key[:3] == key[:3] and self.key[3][0] == key[3][0]
+                and self.key[3][1] != key[3][1] and self.key[3][2] == key[3][1]
+                and 0 <= layers[1].index-self.streams[2].index <= 8):
+            # Drop the outgoing overlay and keep its already decoded partner.
+            if self.mixer:
+                self.mixer.close()
+                self.mixer = None
+            prepared = [self.streams.pop()]
         if replace_base:
             # A flip-model chain owns its HWND. Overlap the two surfaces.
             self.stop(retiring=True)

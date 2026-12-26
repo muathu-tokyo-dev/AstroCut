@@ -36,6 +36,11 @@ size = (960, 540)
 with patch.object(clip, "trans_in", dict(type="cross", dur=.5)):
     assert gp.scene(r, pr, .25, size)[0].opacity == .5
     assert gp.scene(r, pr, 1., size)[0].simple
+from editor.model import TRANSITIONS
+for name in TRANSITIONS:
+    with patch.object(clip, "trans_in", dict(type=name, dur=.5)):
+        assert gp.scene(r, pr, .25, size), name
+        assert gp.scene(r, pr, 1., size)[0].simple, name
 with patch.object(clip, "trans_out", dict(type="cross", dur=.5)):
     assert gp.scene(r, pr, 4.75, size)[0].opacity == .5
 with patch.object(clip, "keyframes", {"scale":[[0., 1.], [1., .5]], "pos_x":[[0., .3]]}):
@@ -244,6 +249,12 @@ with patch.object(gp.Preload.pool, "submit", side_effect=lambda *args: Future())
     assert not group.parked and group.key[3] == paths[:1]
     assert [call.args[0] for call in submit.call_args_list[:3]] == [s.close for s in retired]
     assert submit.call_count == 4
+    group.cancel_preload()
+    # A new base under a running overlay needs only one new device.
+    group.streams *= 2
+    group.key = (*group.key[:3], ("old-base", paths[1]))
+    group._look_ahead(ctl, size, 0.)
+    assert group.ahead.base_only and group.ahead.offset == 0 and len(group.ahead.jobs) == 1
     group.cancel_preload()
 print("PASS bounded lookahead, stale project/size/time, cancellation and partial startup")
 

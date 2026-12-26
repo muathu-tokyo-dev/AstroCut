@@ -1961,6 +1961,7 @@ class ProgramMonitor(QWidget):
             def toggle_preview(on):
                 self.ctl.stop()
                 self.ctl._drop_idle_gpu()
+                self.ctl.timeline.close_waves()
                 self.ctl.gpu_preview_enabled = on
                 self.ctl.gpu_preview_status = ""
                 if on:

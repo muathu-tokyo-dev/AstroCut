@@ -329,6 +329,7 @@ class TimelineCanvas(QWidget):
         super().__init__(parent)
         self.s = session
         self.assets = assets
+        self.wave_cache = None
         # paintEvent covers the full dirty region with an opaque background.
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.pps = 60.0
@@ -1793,9 +1794,28 @@ class TimelineCanvas(QWidget):
         self.update()
         return True
 
+    def close_waves(self):
+        if self.wave_cache is not None:
+            self.wave_cache.close()
+            self.wave_cache = None
+
     def _paint_wave(self, p, c, wave, wr: QRectF, dirty=None):
         x0 = max(wr.left(), HEADER_W)
         x1 = min(wr.right(), self.width())
+        if (x1-x0 >= 32 and wr.height() >= 6 and isinstance(wave, np.ndarray)
+                and getattr(self.window(), "gpu_preview_enabled", False)):
+            from .gpu_preview import requested
+            if requested():
+                if self.wave_cache is None:
+                    from .gpu_waveform import WaveCache
+                    self.wave_cache = WaveCache(self)
+                volume = 1. if c.animated("volume") else min(4., c.volume)
+                offset = (c.in_point+(int(x0)-wr.left())/self.pps*c.speed)*WAVE_RATE
+                image = self.wave_cache.image(wave, int(x1)-int(x0), round(wr.height()),
+                                              offset, c.speed*WAVE_RATE/self.pps, volume, WAVE_FLOOR_DB)
+                if image is not None:
+                    p.drawImage(QPointF(int(x0), wr.top()), image)
+                    return
         # The playhead damages two narrow strips. Include adjacent samples to
         # preserve line joins, keeping the original source-time origin.
         if dirty is not None:

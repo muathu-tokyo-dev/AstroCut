@@ -1436,6 +1436,7 @@ class MainWindow(QMainWindow):
             self._update_title()
             self.request_render()
             return
+        self.timeline.close_waves()
         self.renderer.clear()
         if self.gpu_preview_enabled and pr.clips and not self.s.offline:
             self._prime_gpu(opening=True)
@@ -1479,6 +1480,11 @@ class MainWindow(QMainWindow):
         self._sync_timecode()
         if not self.playing:
             self.timeline.ensure_visible(t)
+            # Mouse events can outpace decoding indefinitely. Finish the current
+            # sample, then jump directly to the newest cursor position.
+            if (self._dragging() and self._seeks.active and not self._release_seek
+                    and getattr(self, "_drag_seek_serial", None) == self._seeks.serial):
+                return
         if not getattr(self, "_rendering_tick", False):
             self._pending_direct = not self.playing and t != self._paused_t
             self.request_render()
@@ -2054,6 +2060,7 @@ class MainWindow(QMainWindow):
                 self.meter_dialog.shutdown()
             self.stop()
             self._drop_idle_gpu()
+            self.timeline.close_waves()
             self._seeks.close()
             self.source.seeks.close()
             self._render_timer.stop()
@@ -3200,7 +3207,7 @@ class MainWindow(QMainWindow):
         if not self._seeks.closed:
             self._render_program()
 
-    def _render_program(self, prepared=None):
+    def _render_program(self, prepared=None, *, sample_time=None):
         pr = self.s.project
         sc = min(1.0, 960 / max(pr.width, pr.height)) * self.program.scale(True) if self.playing else \
             min(1.0, 1280 / max(pr.width, pr.height)) * self.program.scale(False)
@@ -3212,7 +3219,7 @@ class MainWindow(QMainWindow):
             sc = max(sc, min(1.0, fs.width() / max(1, pr.width), fs.height() / max(1, pr.height)))
         W = max(2, int(pr.width * sc) // 2 * 2)
         H = max(2, int(pr.height * sc) // 2 * 2)
-        t = self.s.playhead
+        t = self.s.playhead if sample_time is None else sample_time
         # playing forward: GPU decode-ahead streams (playback.py); paused / scrubbing / J-K-L back: seeking readers
         if ((self.renderer.streaming and self.shuttle <= 0)
                 or (self.renderer.backward and self.shuttle >= 0)):
@@ -3239,7 +3246,7 @@ class MainWindow(QMainWindow):
             if targets and (not direct or self.renderer.direct_seek(targets)):
                 self._settle.stop()
                 def signature():
-                    return (self.s.project.seq_id, self.s.playhead, self.s.history.index,
+                    return (self.s.project.seq_id, t if dragging else self.s.playhead, self.s.history.index,
                             len(self.s.history.states), self.renderer.use_proxy,
                             self._render_size(False), self.program.view.zoom, self._dragging())
 
@@ -3255,14 +3262,24 @@ class MainWindow(QMainWindow):
                         target = targets[0]
                         sig = (target.path, target.width, *target.stamp)
                         self.renderer.accept_reader(target, self._seeks.take_avc(sig, target.seconds))
-                    self._render_program(frames or {})
+                    behind = dragging and t != self.s.playhead
+                    if not behind or frames:
+                        self._render_program(frames or {}, sample_time=t)
+                    if behind and self._dragging() and not self.playing:
+                        self.request_render()
 
                 if released and self._seeks.finish_drag(targets, ready):
                     return
                 if direct:
                     self._seeks.submit(targets, ready, detach=self.renderer.detach_reader)
                 else:
-                    self._seeks.submit(targets, ready)
+                    curve = None
+                    if dragging and self.gpu_preview_enabled:
+                        from .gpu_preview import scrub_curve
+                        curve = scrub_curve(self.renderer, pr, t, targets)
+                    self._seeks.submit(targets, ready, curve=curve)
+                    if dragging:
+                        self._drag_seek_serial = self._seeks.serial
                 return
         if released:
             self._seeks.cancel()
@@ -3360,13 +3377,13 @@ class MainWindow(QMainWindow):
         if arr is not self.last_frame:
             self.last_frame = scope_pixels(img, arr) if arr.flags.writeable else arr
         self.scopes.set_frame(self.last_frame)
-        if self.gpu_preview_enabled and not self.playing:
+        if self.gpu_preview_enabled and not self.playing and not dragging:
             self._queue_gpu_prime()
         # playheadChanged already synchronized the controls during _tick.
         if not self.playing and (released or not self.renderer.stats.get("repeat")):
             self._sync_timecode()
         if dragging:
-            self.program.tc.display(pr.clock, t)
+            self.program.tc.display(pr.clock, self.s.playhead)
 
     def seek(self, t):
         rate = 1 if t>=self.s.playhead else -1

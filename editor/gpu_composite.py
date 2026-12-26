@@ -56,6 +56,7 @@ def mix_code():
     Texture2D<float4> previous : register(t1);
     Texture2D<float4> original : register(t2);
     Texture2D<float4> keyImage : register(t3);
+    Texture2D<float> distanceField : register(t4);
     SamplerState linearClamp : register(s0);
     RWTexture2D<float4> dst : register(u0);
     struct Mask { float4 shape; float4 rotation; float4 mode; };
@@ -66,6 +67,7 @@ def mix_code():
         Mask clipMask; Mask blurMask;
         float4 weights[5];
         float blend; float keyMode; float writeKey; float adjustment;
+        float4 transition; float4 border; float4 dip; float4 pieces;
     };
     float3 blendRGB(float3 b, float3 s) {
         if (blend==1) return min(b,s);
@@ -110,6 +112,22 @@ def mix_code():
         if (transformLayer != 0) {
             // Inverse of QPainter translate, rotate, scale, then anchor offset.
             float2 d = p + 0.5 - centers.xy;
+            if (pieces.x != 0) {
+                // Split travels perpendicular to the seam. Sliding bands
+                // travel parallel to it and alternate their direction.
+                float2 uv = (p+0.5)/size;
+                bool row = pieces.y != 0;
+                float coord = row ? uv.y : uv.x;
+                bool split = pieces.x == 1;
+                float polarity = split ? (coord<0.5 ? -1 : 1)
+                                       : (((int)(coord*pieces.w)&1) ? 1 : -1);
+                float shift = polarity*pieces.z*(split ? 0.5 : 1);
+                if (split && (coord-0.5)*polarity < abs(shift)) {
+                    dst[p] = bottom!=0 ? float4(0,0,0,1-writeKey) : previous[p];
+                    return;
+                }
+                d -= (row==split ? float2(0,shift) : float2(shift,0))*size;
+            }
             float2 q = float2(dot(d,inverse.xy),dot(d,inverse.zw)) + centers.zw;
             uint sw, sh;
             src.GetDimensions(sw, sh);
@@ -130,6 +148,10 @@ def mix_code():
         if (transformLayer == 0) col *= coverage(clipMask,p+0.5,size);
         if (isolate != 0) { dst[p]=col; return; }
         float a = opacity;
+        if (transition.x==5) {
+            float x=(p.x+0.5)/w;
+            if (x<transition.y || x>=transition.z) a=0;
+        }
         float4 back = bottom != 0 ? float4(0,0,0,0) : previous[p];
         if (writeKey != 0) {
             // Matte sources accumulate on transparent black, preserving coverage.
@@ -155,6 +177,23 @@ def mix_code():
             float3 straight = saturate(col.rgb/max(col.a,0.000001));
             result = lerp(base,blendRGB(base,straight),col.a*a);
         }
+        float t=transition.y;
+        if (transition.x==1) {
+            float dist=(distanceField[p]-t)*border.w;
+            float cover=saturate(0.5-dist/transition.z);
+            result=lerp(base,result,cover);
+            if (transition.w>0.01)
+                result=lerp(result,border.rgb,saturate(0.5*transition.w+0.5-abs(dist)));
+        } else if (transition.x==2) {
+            float3 straight=saturate(col.rgb/max(col.a,0.000001));
+            float3 linearColor=lerp(pow(base,2.2),pow(straight,2.2),col.a*a*t);
+            result=pow(round(linearColor*4095)/4095,1.0/2.2);
+        } else if (transition.x==3) {
+            result=saturate(base*min(1,2*(1-t))+col.rgb*a*min(1,2*t));
+        } else if (transition.x==4) {
+            result=max(base*(1-t),col.rgb*a*t);
+        }
+        if (dip.w!=0) result=lerp(result,dip.rgb,dip.w*a*col.a);
         dst[p] = float4(result,1);
     }
     """)
@@ -227,7 +266,7 @@ class Mixer:
         self.shader = p.pool.get(p, "mix", lambda: p._make(
             method(p.dev, 18, HR, P, c.c_size_t, P, P), code, len(code), None))
         self.params = p.pool.get(p, "params", lambda: p._make(
-            method(p.dev, 3, HR, P, P, P), (U * 6)(256, 0, 4, 0, 0, 0), None))
+            method(p.dev, 3, HR, P, P, P), (U * 6)(320, 0, 4, 0, 0, 0), None))
 
         def target(fmt):
             tex = p._make(method(p.dev, 5, HR, P, P, P),
@@ -266,18 +305,25 @@ class Mixer:
             transform = co, si, -si, co, tx, ty, ax*w, ay*h
         args = (*transform, *mask_values(layer.mask, aspect), *mask_values(layer.blur_mask, aspect), *k)
 
+        extra = field = None
+        if layer.transition:
+            from .gpu_transitions import constants
+            extra, field = constants(p, layer.transition)
+
         def run(src, target, horizontal=False, vertical=False, isolate=False, motion=False):
-            values = (c.c_float * 64)(layer.opacity, i == 0, horizontal, vertical,
+            values = (c.c_float * 80)(layer.opacity, i == 0, horizontal, vertical,
                                       len(k)-1, layer.repeat, isolate, motion, *args)
             values[60:64] = (BLENDS.index(layer.blend), layer.matte[0] if layer.matte else 0,
                              write_key, adjustment)
+            if extra is not None:
+                values[64:80] = extra
             p.update(self.params, 0, None, values, 0, 0)
             prev = outputs[(i-1)%2][1] if i else None
-            p.bind(0, 4, (P * 4)(src, prev, view, key))
+            p.bind(0, 5, (P * 5)(src, prev, view, key, field))
             p.bind_out(0, 1, ref(target[2]), None)
             p.dispatch((p.width+15)//16, (p.height+15)//16, 1)
             p.bind_out(0, 1, (P*1)(), None)
-            p.bind(0, 4, (P*4)())
+            p.bind(0, 5, (P*5)())
 
         src = view
         if len(k) > 1 and layer.axes in ("both", "h"):
@@ -301,7 +347,7 @@ class Mixer:
     def _grade(self, src, target, curve, opacity):
         p = self.dest
         look = p.upload_curve(curve)
-        values = (c.c_float * 64)(opacity)
+        values = (c.c_float * 80)(opacity)
         c.cast(values, c.POINTER(U))[4] = 2  # RGBA input instead of NV12
         p.update(self.params, 0, None, values, 0, 0)
         p.set_shader(p.shader, None, 0)
@@ -345,10 +391,10 @@ class Mixer:
 
         def video(i, count, targets=None, key=None):
             if i == 0:
-                self._layer(count, self.first, layers[i], key=key)
+                self._layer(count, self.first, layers[i], targets=targets, key=key)
             else:
                 bridge = self.shared[i-1]
-                if targets is not None:
+                if i >= visible:
                     bridge.publish()
                 with locked(bridge.reader, 1):
                     self._layer(count, bridge.view, layers[i], targets=targets, key=key)
@@ -377,8 +423,31 @@ class Mixer:
             return last_view
 
         count = 0
+        outgoing = None
         for i, layer in enumerate(layers[:visible]):
-            video(i, count, key=matte(layer))
+            if layer.optical:
+                from dataclasses import replace
+                from . import gpu_optical
+                role, data, _, _ = layer.optical
+                index = int(role == "in")
+                plane = p.pool.get(p, ("optical", index), lambda: self._target(RGBA))
+                video(i, 0, [plane])
+                if role == "out":
+                    following = layers[i+1].optical if i+1 < visible and not layer.overlays else None
+                    if following and following[1] is data and following[0] == "in":
+                        outgoing = plane[1]
+                        continue
+                    a, b = plane[1], None
+                else:
+                    a, b = outgoing, plane[1]
+                outgoing = None
+                view = gpu_optical.process(self, a, b, layer.optical)
+                # Only the isolated pair receives the optical transform.
+                plain = replace(layer, mask=None, blur_mask=None, sigma=0., motion=None,
+                                transition=(), optical=None, opacity=1.)
+                self._layer(count, view, plain)
+            else:
+                video(i, count, key=matte(layer))
             count += 1
             for item in layer.overlays:
                 if isinstance(item, Adjustment):

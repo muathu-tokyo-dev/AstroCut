@@ -363,6 +363,204 @@ def verify_effects(media, window, destroy, pixels, folder):
         destroy(hwnd)
 
 
+def verify_transitions(media, window, destroy, pixels):
+    """Compare shader pixels to Qt motion and the production transition compositor."""
+    from types import SimpleNamespace
+    from PyQt6.QtGui import QPainter, QImage
+    from PyQt6.QtWidgets import QApplication
+    from editor import optical
+    from editor.model import TRANSITIONS
+    from editor.gpu_composite import Mixer
+    app = QApplication.instance() or QApplication([])
+    w, h = size = (480, 270)
+    pr = Project(width=1920, height=1080, fps=60)
+    tid = pr.tracks_of("video")[-1].id
+    pr.media[media.path] = media
+    a = Clip("video", tid, 0., 1., path=media.path)
+    b = Clip("video", tid, 1., 1., path=media.path, in_point=.5)
+    pr.clips = [a, b]
+    r, hwnd = render.Renderer(), window()
+    streams = [gpu_preview.Stream(), gpu_preview.Stream()]
+    mix = None
+    frames, scores = [], {}
+    try:
+        for i, stream in enumerate(streams):
+            stream.prepare(media, 0, hwnd if not i else None, size)
+            p = stream.presenter
+            y, x = np.indices((h, w), dtype=np.uint8)
+            rgba = np.dstack((x//2+115*i, y//2+30, np.full_like(x, 215-160*i), np.full_like(x, 255)))
+            p.update(p.output, 0, None, rgba.ctypes.data, rgba.strides[0], 0)
+            frames.append(render.np_to_qimage(rgba[:, :, 2::-1].copy()))
+        mix = Mixer([s.presenter for s in streams])
+        p = mix.dest
+        for kind in TRANSITIONS:
+            b.trans_in = dict(type=kind, dur=.8)
+            for phase in (.21, .50, .79, .37):
+                if phase == .37:
+                    b.trans_in["params"] = dict(reverse=True, softness=12., border_width=6.,
+                                                border_color="#77aacc", direction="top", center_x=37.)
+                t = .6+.8*phase
+                layers = gpu_preview.scene(r, pr, t, size)
+                assert layers and len(layers) == 2, kind
+                mix.draw(layers)
+                actual = pixels(SimpleNamespace(dev=p.dev, ctx=p.ctx, copy=p.copy, width=w,
+                                                height=h, output=mix.result))[:, :, 2::-1]
+                canvas = QImage(w, h, QImage.Format.Format_RGB32)
+                canvas.fill(0)
+                for (clip, mods), img in zip(r._layers(pr, t)[0], frames):
+                    if mods.opacity <= .001:
+                        continue
+                    off = mods.offscreen
+                    dst = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied) if off else canvas
+                    if off:
+                        dst.fill(0)
+                    painter = QPainter(dst)
+                    try:
+                        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                        parts = [(None, 0, 0)]
+                        if mods.pieces:
+                            tag, orientation, amount, *num = mods.pieces
+                            parts = (render._band_pieces(orientation, amount, w, h, *num) if tag == "bands"
+                                     else render._split_pieces(orientation, amount, w, h))
+                        for rect, dx, dy in parts:
+                            painter.save()
+                            if rect:
+                                painter.translate(dx, dy)
+                                painter.setClipRect(rect)
+                            r._paint_layer(painter, clip, img, t, w, h, w, h, 0., mods.scale, mods.opacity, mods)
+                            painter.restore()
+                    finally:
+                        painter.end()
+                    if off and not mods.optical:
+                        render.composite_offscreen(render.image_view(canvas), render.image_view(dst),
+                                                   mods, w, h, w/pr.width)
+                if kind in optical.KINDS:
+                    _, _, progress, params = mods.optical
+                    images = [x.convertToFormat(QImage.Format.Format_RGB32) for x in frames]
+                    expected = optical.process(*map(render.image_view, images), kind, progress, params)
+                    canvas = render.np_to_qimage(expected)
+                delta = np.abs(actual.astype(np.int16)-render.image_view(canvas)[:, :, :3])
+                scores[kind] = max(scores.get(kind, 0.), round(float(delta.mean()), 4))
+        print("GPU transition worst frame MAE", scores)
+        assert max(scores.values()) < 1., scores
+    finally:
+        if mix:
+            mix.close()
+        for stream in streams:
+            stream.close()
+        r.clear()
+        destroy(hwnd)
+
+
+def verify_waveforms():
+    """Validate direct D3D11 graphics, invalidation and the Qt timeline cache."""
+    import time
+    from unittest.mock import patch
+    from PyQt6.QtCore import QRectF
+    from PyQt6.QtGui import QImage, QPainter
+    from PyQt6.QtWidgets import QApplication, QWidget
+    from editor.timeline import TimelineCanvas, wave_display, peak_columns
+
+    app = QApplication.instance() or QApplication([])
+    canvas = QWidget()
+    canvas.resize(1800, 100)
+    canvas.gpu_preview_enabled, canvas.wave_cache = True, None
+    rng = np.random.default_rng(42)
+    wave = np.asarray(rng.random(320000)**6, np.float32)
+    clip = Clip("audio", "audio", 0., 1800., in_point=.0115, volume=.52)
+    rect = QRectF(250., 0., 1400., 64.)
+    img = QImage(1800, 64, QImage.Format.Format_RGB32)
+    painter = QPainter(img)
+
+    def paint():
+        TimelineCanvas._paint_wave(canvas, painter, clip, wave, rect)
+
+    try:
+        with patch.object(gpu_preview, "requested", return_value=True):
+            for step in (.2, 1.5, 31., 332.67):
+                canvas.pps = 200/step
+                paint()
+                cache = canvas.wave_cache
+                deadline = time.monotonic()+10
+                while cache.pending and time.monotonic() < deadline:
+                    app.processEvents()
+                    time.sleep(.002)
+                assert not cache.pending and not cache.stopped.is_set()
+                before = cache.hits
+                paint()
+                assert cache.hits == before+1
+                raster = next(reversed(cache.images.values()))[1]
+                edges = np.floor(2.3+np.arange(1401)*step)
+                peaks = wave_display(peak_columns(wave, edges)*.52)
+                expected = np.maximum(1., (peaks[1:]+peaks[:-1])*31.)
+                data = render.image_view(raster)
+                assert np.array_equal(data[32, 10], [56, 86, 21, 255])
+                height = (data[:, :-1, 3] > 0).sum(axis=0)
+                assert abs(height-expected).max() < 1.01
+            assert cache.renders == 4 and cache.used <= cache.limit
+            samples = {False: [], True: []}
+            for enabled in (False, True, True, False):
+                canvas.gpu_preview_enabled = enabled
+                for _ in range(50):
+                    start = time.perf_counter()
+                    paint()
+                    samples[enabled].append((time.perf_counter()-start)*1000)
+            print("Waveform repaint 1400x64 CPU and cached GPU bitmap p50/p95 ms",
+                  [np.percentile(values, [50, 95]).round(4) for values in samples.values()])
+            canvas.gpu_preview_enabled = True
+            clip.volume = .2
+            paint()
+            assert cache.pending
+            wave = wave.copy()
+            paint()
+            assert len(cache.pending) == 2
+    finally:
+        painter.end()
+        TimelineCanvas.close_waves(canvas)
+        canvas.close()
+
+
+def verify_scrub_grade(media, folder):
+    """Only dragging uses the optional grade. Release still owns the raw master."""
+    from unittest.mock import patch
+    from editor import color, monitor_seek
+    pr = Project(width=1920, height=1080, fps=60)
+    clip = Clip("video", pr.tracks_of("video")[-1].id, 0., 1., path=media.path)
+    pr.media[media.path] = media
+    pr.clips = [clip]
+    clip.lumetri = dict(lut=str(folder/"grade.cube"), lut_intensity=65., vignette=25.,
+                        hsl_width=88., hsl_hue=290., hsl_hue_shift=-32.)
+    r, slot = render.Renderer(), monitor_seek._Slot()
+    try:
+        with patch.object(gpu_preview, "requested", return_value=True):
+            for t in (.15, .6, .4):
+                targets = r.seek_targets(pr, t, True)
+                batch = monitor_seek._Batch(targets, slot)
+                batch.curve = gpu_preview.scrub_curve(r, pr, t, targets)
+                assert batch.curve
+                ready = monitor_seek.decode(batch)
+                assert ready.graded is not None
+                raw = ready[clip.id]
+                cpu = color.apply_lumetri(raw, clip.lumetri)
+                diff = np.abs(ready.graded.astype(np.int16)-cpu)
+                assert diff.mean() < .6 and diff.max() <= 4, (diff.mean(), diff.max())
+                r.seek_frames = ready
+                r.scrubbing = True
+                with patch.object(render, "apply_lumetri", side_effect=AssertionError("double grade")):
+                    img, buf = r.render(pr, t, 960, 540)
+                    assert np.array_equal(buf[:, :, :3], ready.graded)
+                r.scrubbing = False
+                img, buf = r.render(pr, t, 960, 540)
+                assert np.array_equal(buf[:, :, :3], cpu)
+            with patch.object(clip, "rotation", 7.):
+                assert gpu_preview.scrub_curve(r, pr, t, targets) is None
+        print("GPU scrub grade, master release and motion fallback OK")
+    finally:
+        slot.clear()
+        r.clear()
+
+
 def _check_counts(image, counts):
     import cv2
 

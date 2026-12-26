@@ -1111,6 +1111,7 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
         if 0 < data["dur"] * project.clock.fps <= 1.00001:
             p = .5
         prm = transition_params(data)
+        previous_matte = m.matte
         s = _smooth(p)
         if kind in optical.KINDS:
             m.optical = (role, data, optical.phase(data, p), prm)
@@ -1219,6 +1220,10 @@ def transition_mods(project: Project, c: Clip, t: float, nb=None):
                     m.opacity *= 1 - p
             m.dx += (1 - m.scale) * (prm["center_x"] / 100 - .5)
             m.dy += (1 - m.scale) * (prm["center_y"] / 100 - .5)
+
+        if m.matte is not previous_matte:
+            # Keep the same alignment, easing and single-frame phase on D3D11.
+            m.matte.gpu = kind, prm, s, role
 
     if tin:
         d = max(1e-3, tin["dur"])
@@ -2296,7 +2301,10 @@ class Renderer:
         if c.interp != "sampling" and c.hold < 0:
             frame = self._interpolated(project, c, st, frame)
         if not is_identity(c.lumetri):
-            frame = apply_lumetri(frame, c.lumetri)
+            graded = (getattr(self.seek_frames, "graded", None)
+                      if self.scrubbing and not self.export and not self._depth
+                      and self.seek_frames.get(c.id) is frame else None)
+            frame = graded if graded is not None else apply_lumetri(frame, c.lumetri)
         if frame.shape[1] != W or frame.shape[0] != H:
             frame = cv2.resize(frame, (W, H), interpolation=cv2.INTER_AREA if frame.shape[1] > W
                                else cv2.INTER_LINEAR)

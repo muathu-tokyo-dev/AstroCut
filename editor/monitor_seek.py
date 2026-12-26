@@ -35,6 +35,21 @@ class _Slot:
     """One decoder per serial executor. Close only after its final operation."""
     reader = key = None
 
+    def __init__(self):
+        self.extra = []
+        self.grade = None
+        self.grade_failed = False
+
+    def lanes(self, count):
+        # Preserve up to four readers across adjacent multi-layer requests.
+        # All use the shared frame budget and the same serial worker.
+        size = min(3, max(0, count-1))
+        while len(self.extra) > size:
+            self.extra.pop().clear()
+        while len(self.extra) < size:
+            self.extra.append(_Slot())
+        return (self, *self.extra)
+
     @staticmethod
     def signature(target):
         return target.path, target.stamp, target.fps, target.width, target.avc, hw_enabled()
@@ -56,7 +71,7 @@ class _Slot:
     def open(self, target):
         key = self.signature(target)
         if self.key != key:
-            self.clear()
+            self._close_reader()
             self.reader = CvReader(target.path, target.fps, target.width, avc=target.avc)
             # The next drag target is unpredictable. Avoid converting 23 extra frames.
             self.reader.BACK_FILL = 0
@@ -64,6 +79,13 @@ class _Slot:
         return self.reader
 
     def clear(self):
+        if self.grade is not None:
+            self.grade.close()
+            self.grade = None
+        self.lanes(1)
+        self._close_reader()
+
+    def _close_reader(self):
         if self.reader is not None:
             self.reader.close()
             self.reader = self.key = None
@@ -78,14 +100,21 @@ class _Batch(tuple):
         return batch
 
 
+class _Frames(dict):
+    # Keep the master intact for an exact handoff if release wins the race.
+    graded = None
+
+
 def decode(targets):
-    result = {}
+    result = _Frames()
     slot = getattr(targets, "slot", None)
     incoming = getattr(targets, "incoming", None)
     if incoming is not None:
         slot.clear()
         slot.reader, slot.key = incoming, slot.signature(targets[0])
-    for target in targets:
+    lanes = slot.lanes(len(targets)) if slot else (None,)
+    for i, target in enumerate(targets):
+        slot = lanes[min(i, len(lanes)-1)]
         if slot and targets.cancelled.is_set():
             return {}
         reader = slot.open(target) if slot else CvReader(target.path, target.fps, target.width, avc=target.avc)
@@ -107,6 +136,19 @@ def decode(targets):
                 reader.cap.allow_native = False
             if not slot:
                 reader.close()
+    curve = getattr(targets, "curve", None)
+    if (slot and len(targets) == 1 and curve and not slot.grade_failed
+            and not targets.cancelled.is_set() and frame.ndim == 3 and frame.shape[2] == 3):
+        try:
+            if slot.grade is None:
+                from .gpu_d3d11 import ScrubGrade
+                slot.grade = ScrubGrade()
+            result.graded = slot.grade.apply(frame, curve)
+        except Exception:
+            if slot.grade:
+                slot.grade.close()
+                slot.grade = None
+            slot.grade_failed = True
     return result
 
 
@@ -154,6 +196,8 @@ class LatestSeek(QObject):
             return None
         self.idle.stop()
         self.slot.reader = self.slot.key = None
+        if self.slot.grade is not None or self.slot.extra:
+            self.tail = self.pool.submit(self.slot.clear)
         r.BACK_FILL = type(r).BACK_FILL
         r._signature = signature
         return r
@@ -184,11 +228,12 @@ class LatestSeek(QObject):
             self._watch_dispatch()
         return True
 
-    def submit(self, targets, present, *, detach=None):
+    def submit(self, targets, present, *, detach=None, curve=None):
         if self.closed:
             return
         targets = tuple(targets)
-        available = self.idle.isActive() and self.active is None and len(targets) == 1
+        available = (self.idle.isActive() and self.active is None and len(targets) == 1
+                     and not curve)
         self.idle.stop()
         self.cancel()
         if available:
@@ -200,14 +245,15 @@ class LatestSeek(QObject):
                 self.idle.start()
                 present({target.key: frame})
                 return
-        self.pending = self.serial, targets, present, detach
+        self.pending = self.serial, targets, present, detach, curve
         if not self.active:
             self._start()
 
     def _start(self):
-        serial, targets, present, detach = self.pending
+        serial, targets, present, detach, curve = self.pending
         self.pending = None
         self.batch = _Batch(targets, self.slot)
+        self.batch.curve = curve
         # Move the idle UI decoder only when this request actually starts.
         # A superseded pending request never takes ownership of a reader.
         if detach:

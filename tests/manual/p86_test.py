@@ -107,7 +107,12 @@ try:
         wait(lambda: w._seeks.active and sm.seeks.active and entered.is_set())
         for i in range(1, 100):
             move((17*i)%119)
-        assert len(trace["worker_calls"]) == 2 and w._seeks.pending and sm.seeks.pending
+        # Source queues its replacement. Program keeps one live sample
+        # and collects the latest cursor position when the worker finishes.
+        assert len(trace["worker_calls"]) == 2 and sm.seeks.pending
+        assert w._seeks.active and not w._seeks.pending and not w._seeks.batch.cancelled.is_set()
+        assert w._seeks.active[0] == w._seeks.serial
+        assert abs(s.playhead-((17*99)%119)/30) < 1e-6
         seq = p.seq_id
         s.new_sequence("Other")
         assert p.seq_id != seq
