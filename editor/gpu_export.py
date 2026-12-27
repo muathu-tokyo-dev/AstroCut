@@ -1,9 +1,9 @@
-"""Opt-in direct D3D11 export. Never present or read back the composite."""
+"""Direct D3D11 export. Never present or read back the composite."""
 import ctypes as c
 from fractions import Fraction
 from functools import lru_cache
 import os
-from pathlib import Path
+from .gpu_decode import Device, Decoder, Frame, libraries, check
 import time
 
 from . import ffmpeg_utils as fu
@@ -12,11 +12,11 @@ AVERROR_EOF = -541478725
 P, I, S = c.c_void_p, c.c_int, c.c_char_p
 
 
-@lru_cache(maxsize=1)
-def nv12_code():
+@lru_cache(maxsize=2)
+def nv12_code(depth=8):
     from .gpu_d3d11 import compile_cs
     # Match the ordinary 8-bit OpenCV I420 conversion (limited 601, co-sited chroma).
-    return compile_cs(b"""
+    src = b"""
     Texture2D<float4> src : register(t0);
     RWTexture2D<float> y : register(u0);
     RWTexture2D<float2> uv : register(u1);
@@ -38,58 +38,61 @@ def nv12_code():
             }
         }
     }
-    """, "export_nv12")
-
-
-def libraries():
-    import av
-    directory = Path(av.__file__).resolve().parent.parent / "av.libs"
-    # Only the binaries shipped with this copy of PyAV. The bridge checks ABI.
-    def module(name):
-        path, = directory.glob(name + "-*.dll")
-        return c.CDLL(str(path))
-    return module("avutil-60"), module("avcodec-62")
-
-
-def check(rc):
-    if rc < 0:
-        raise RuntimeError(f"Native export error {rc} (0x{rc & 0xffffffff:08x})")
+    """
+    if depth == 10:
+        # SDR graphics still have 8-bit RGB precision. Preserve fractional
+        # color conversion in P010 rather than rounding to I420 first.
+        src = src.replace(b"(16+floor(l/1048576+.5))/255", b"(64+floor(l/262144+.5))*64/65535")
+        src = src.replace(b"(128+floor(float2(u,v)/1048576+.5))/255",
+                          b"(512+floor(float2(u,v)/262144+.5))*64/65535")
+    return compile_cs(src, "export_p010" if depth == 10 else "export_nv12")
 
 
 class Encoder:
-    def __init__(self, gpu, size, fps, name, options):
-        self.util, self.codec = libraries()
-        lib = self.lib = c.CDLL(str(Path(__file__).with_name("astro_export.dll")))
-        lib.astro_open.argtypes = [P, P, P, P, S, c.c_size_t, S, I, I, I, I, P]
-        lib.astro_send.argtypes = [P, P, c.c_int64]
-        lib.astro_receive.argtypes = [P, P, P, P]
-        lib.astro_close.argtypes = [P]
-        lib.astro_close.restype = None
-        code = nv12_code()
+    def __init__(self, gpu, size, fps, name, options, depth=8, hdr=0):
+        self.lib, self.util, self.codec = libraries()
+        lib = self.lib
+        code = b"" if hdr else nv12_code(depth)
+        self.bframes = 0 if "baseline" in options else 2
+        self.next_pts = 0
+        self.pending = set()
+        self.last_dts = None
         rate = Fraction(fu.rate_arg(fps))
         args = (S * (len(options)+1))(*(x.encode() for x in options))
         self.ptr = P()
         self.count = 0
         try:
-            check(lib.astro_open(c.byref(self.ptr), self.util._handle, self.codec._handle, gpu,
-                                 code, len(code), name.encode(), *size, rate.numerator, rate.denominator, args))
+            check(lib.astro_open_v2(c.byref(self.ptr), self.util._handle, self.codec._handle, gpu,
+                                 code, len(code), name.encode(), *size, rate.numerator, rate.denominator, args,
+                                 self.bframes, depth, hdr))
         except BaseException:
             self.close()
             raise
 
     def write(self, view, index, pipe):
-        check(self.lib.astro_send(self.ptr, view, index))
-        data, pts, key = P(), c.c_int64(), I()
+        if isinstance(view, Frame):
+            check(self.lib.astro_copy10(self.ptr, view.texture, view.slice, index))
+        else:
+            check(self.lib.astro_send(self.ptr, view, index))
+        data, pts, dts, key = P(), c.c_int64(), c.c_int64(), I()
         while True:
-            n = self.lib.astro_receive(self.ptr, c.byref(data), c.byref(pts), c.byref(key))
-            if n == AVERROR_EOF and view is None and self.count == index:
+            n = self.lib.astro_receive_v2(self.ptr, c.byref(data), c.byref(pts), c.byref(dts), c.byref(key))
+            if n == AVERROR_EOF and view is None and self.count == self.next_pts == index:
                 return
             if n == 0 and view is not None:
                 return
             check(n)
-            if not n or pts.value != self.count:
-                raise ValueError("Missing or reordered hardware packet")
-            pipe.write(c.string_at(data, n), self.count, bool(key.value))
+            t, dt = pts.value, dts.value
+            if (not n or t < self.next_pts or t in self.pending or t > index
+                    or dt > t or dt < -16 or (self.last_dts is not None and dt <= self.last_dts)
+                    or len(self.pending) > 32):
+                raise ValueError("Invalid packet order or timestamp")
+            self.last_dts = dt
+            self.pending.add(t)
+            while self.next_pts in self.pending:
+                self.pending.remove(self.next_pts)
+                self.next_pts += 1
+            pipe.write(c.string_at(data, n), t, dt, bool(key.value))
             self.count += 1
 
     def close(self):
@@ -97,9 +100,47 @@ class Encoder:
         self.ptr = P()
 
 
-def request(st):
+class Prepared:
+    """Move an entire device and encoder together after the audio-prep overlap."""
+    def __init__(self, st, fps, opts):
+        self.encoder = None
+        self.device = Device()
+        try:
+            cmd = fu.encode_command(st["format"], *st["size"], fps, "-", "",
+                                    crf=st.get("crf", 19), hw=st["hw"], opts=opts)
+            self.options, _ = commands(cmd)
+            self.encoder = Encoder(self.device.gpu, st["size"], fps, st["hw"], self.options,
+                                   st.get("bit_depth", 8), st.get("hdr", 0))
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        if self.encoder:
+            self.encoder.close()
+        self.device.close()
+
+
+def request(st, pr=None):
     override = os.getenv("ASTROCUT_GPU_EXPORT")
-    return override == "1" if override is not None else bool(st.get("gpu_export"))
+    if override in ("0", "1"):
+        return override == "1"
+    if st.get("bit_depth") == 10:
+        return st.get("gpu_mode") != "off"
+    if st.get("gpu_mode") != "auto":
+        return bool(st.get("gpu_export"))
+    if pr is None or not (st.get("hw") or "").endswith("_qsv"):
+        return False
+    a, b = st["range"]
+    clips = [x for x in pr.clips if x.enabled and x.start < b and x.end > a and x.kind != "audio"]
+    video = [x for x in clips if x.kind == "video"]
+    if not video or any(x.reverse or x.interp != "sampling" for x in video):
+        return False
+    # Short plain cuts can spend more time initializing D3D11 than rendering.
+    heavy = any(x.effects or x.lumetri or x.mask or x.trans_in or x.kind != "video" for x in clips)
+    if b-a < 3 and not heavy and len({x.track_id for x in video}) < 2:
+        return False
+    return all(x.path in pr.media and pr.media[x.path].vcodec in ("h264", "hevc") for x in video)
 
 
 def eligible(st, plan, filters, tags, order):
@@ -108,13 +149,16 @@ def eligible(st, plan, filters, tags, order):
     w, h = st["size"]
     return (fmt and hw in {fmt+"_"+backend for backend in ("qsv", "nvenc", "amf")}
             and 0 < w <= 4096 and 0 < h <= 2160 and not (w%2 or h%2)
-            and st.get("bit_depth", 8) == 8 and st.get("pix_fmt", "yuv420p") == "yuv420p"
+            and ((st.get("bit_depth", 8) == 8 and not st.get("hdr")
+                  and st.get("pix_fmt", "yuv420p") == "yuv420p") or
+                 (fmt == "hevc" and st.get("bit_depth") == 10
+                  and st.get("pix_fmt") == "p010le" and st.get("hdr", 0) in (0, 16, 18)))
             and st.get("interp", "sampling") == "sampling"
             and not (filters or tags or order or st.get("use_proxies") or st.get("mrq")
                      or plan.cache
                      or (st.get("rate") and st["rate"][0] == "vbr2"))
             and (not st.get("profile") or str(st["profile"]).lower() in
-                 (("baseline", "high", "main") if fmt == "h264" else ("main",)))
+                 (("baseline", "high", "main") if fmt == "h264" else ("main10",) if st.get("bit_depth") == 10 else ("main",)))
             and plan.plain and not plan.pr.settings.get("sdr709"))
 
 
@@ -150,21 +194,26 @@ class Packets:
         self.stream = self.container.add_mux_stream(name.split("_")[0], rate=rate, width=size[0],
                                                     height=size[1], time_base=self.tick)
 
-    def write(self, data, index, key):
+    def write(self, data, index, dts, key):
         import av
         packet = av.Packet(data)
         packet.stream = self.stream
         packet.time_base = self.tick
-        packet.pts = packet.dts = index
+        packet.pts, packet.dts = index, dts
         packet.duration = 1
         packet.is_keyframe = key
         self.container.mux(packet)
 
 
-def verify(path, size, fps, count, audio):
+def verify(path, size, fps, count, audio, depth, hdr):
     import av
     with av.open(path) as f:
         v = f.streams.video[0]
+        cc = v.codec_context
+        if depth == 10 and cc.pix_fmt != "yuv420p10le":
+            raise ValueError("Encoder did not produce HEVC Main10")
+        if hdr and (cc.color_trc, cc.color_primaries, cc.colorspace, cc.color_range) != (hdr, 9, 9, 1):
+            raise ValueError("Unexpected HDR output metadata")
         tick = 1/Fraction(fu.rate_arg(fps))
         if ((v.width, v.height) != size or v.frames != count or v.start_time != 0
                 or abs(v.duration*v.time_base - count*tick) > v.time_base
@@ -173,84 +222,73 @@ def verify(path, size, fps, count, audio):
 
 
 class Stack:
-    """Private decoders. Pin only the first device for the encoder across edits."""
-    def __init__(self):
+    """One device and a bounded cache of readers, including repeated inputs at different times."""
+    def __init__(self, hdr=0, device=None):
+        self.device = device or Device()
         self.streams = []
+        self.parked = []
         self.paths = ()
-        self.host = self.mixer = self.bridge = None
-        self.marks = []
+        self.hdr = hdr
+        self.mixer = None
+        self.opens = self.reuses = 0
 
-    def select(self, paths):
-        from .gpu_preview import Stream
+    def select(self, layers):
+        paths = tuple(x.media.path for x in layers)
         if paths == self.paths:
             return
         if self.mixer:
             self.mixer.close()
             self.mixer = None
-        for presenter, mark in self.marks:
-            presenter.release_since(mark)
-        self.marks.clear()
-        self.bridge = None
-        keep = 0
-        for a, b in zip(self.paths, paths):
-            if a != b:
-                break
-            keep += 1
-        for s in self.streams[keep:]:
-            if s is not self.host:
-                s.close()
-        self.streams = self.streams[:keep]
-        for i in range(keep, len(paths)):
-            if i == 0 and self.host and paths[i] == self.host.path:
-                self.streams.append(self.host)
+        self.parked.extend(self.streams)
+        self.streams = []
+        for x in layers:
+            choices = [s for s in self.parked if s.path == x.media.path]
+            if choices:
+                s = min(choices, key=lambda s: abs(s.index-x.index))
+                self.parked.remove(s)
+                self.reuses += 1
             else:
-                self.streams.append(Stream())
+                s = Decoder(self.device, x.media)
+                self.opens += 1
+            self.streams.append(s)
+        while (len(self.parked) > 2 or (self.parked and
+               (len(self.parked)+len(self.streams) > 6 or
+                sum(s.size[0]*s.size[1] for s in self.parked+self.streams) > 2*4096*2160))):
+            self.parked.pop(0).close()
         self.paths = paths
 
     def render(self, renderer, project, t, size):
         from .gpu_preview import scene
-        from .gpu_composite import Mixer, SharedLayer
+        from .gpu_composite import Mixer
         reasons = []
         layers = scene(renderer, project, t, size, reasons, export_pass=True)
         if not layers:
             raise ValueError(", ".join(reasons) or "Unsupported sequence")
-        self.select(tuple(x.media.path for x in layers))
+        if self.hdr:
+            from .gpu_preview import IDENTITY
+            x = layers[0]
+            if (len(layers) != 1 or not x.simple or x.curve != IDENTITY or x.flip
+                    or (x.media.width, x.media.height) != size):
+                raise ValueError("HDR requires a matching full-frame source without effects or overlays")
+        self.select(layers)
         for s, x in zip(self.streams, layers):
-            s.prepare(x.media, x.index, None, size, export_pass=True)
-            if s.frame.color_range == 2 or s.frame.colorspace not in (1, 2, 5, 6):
-                raise ValueError("Unsupported source range or matrix")
-            s.presenter.convert(s.frame, x.curve)
-        base = self.streams[0]
-        if self.host is None:
-            self.host = base
-        p = base.presenter
-        if base is not self.host and not self.bridge:
-            self.marks = [(d, len(d.refs)) for d in (p, self.host.presenter)]
-            self.bridge = SharedLayer(p, self.host.presenter)
+            s.prepare(x.media, x.index, size, self.hdr)
+            if self.hdr:
+                return s.frame
+            s.presenter.convert(s.frame, x.curve, flip=x.flip)
         if len(layers) == 1 and layers[0].simple:
-            return p.output, p.output_view
+            return self.streams[0].presenter.output_view
         if not self.mixer:
             self.mixer = Mixer([s.presenter for s in self.streams])
         self.mixer.draw(layers, renderer, project, present=False)
-        return self.mixer.result, self.mixer.result_view
-
-    def write(self, frame, encoder, i, pipe):
-        from .gpu_composite import locked
-        texture, view = frame
-        if self.bridge is None:
-            encoder.write(view, i, pipe)
-        else:
-            b = self.bridge
-            with locked(b.writer, 0):
-                b.source.copy(b.shared, texture)
-                b.flush()
-            with locked(b.reader, 1):
-                encoder.write(b.view, i, pipe)
+        return self.mixer.result_view
 
     def close(self):
-        self.select(())
-        if self.host:
-            self.host.close()
+        if self.mixer:
+            self.mixer.close()
+        for s in self.streams+self.parked:
+            s.close()
+        self.device.close()
 
 
 def encode(job, plan, layers, times, count, size, fps, cmd, work, log):
@@ -259,11 +297,19 @@ def encode(job, plan, layers, times, count, size, fps, cmd, work, log):
     options, mux = commands(cmd)
     renderer = Renderer(export=True)
     renderer.export_layers = layers
-    stack = Stack()
-    proc = encoder = packets = None
+    depth, hdr = job.st.get("bit_depth", 8), job.st.get("hdr", 0)
+    renderer.gpu_transfer = hdr
     start = time.monotonic()
+    monitor = getattr(job, "gpu_sample", None)
+    sample_every = max(1, round(fps*5))
     with open(log, "wb") as err:
+        ready = job.take_gpu()
+        stack = Stack(hdr, ready.device if ready else None)
+        proc = packets = None
+        encoder = ready.encoder if ready else None
         try:
+            if ready and ready.options != options:
+                raise ValueError("Encoder settings changed during preparation")
             for i, (t, _, weight) in enumerate(times):
                 if job.cancelled:
                     raise InterruptedError()
@@ -271,10 +317,14 @@ def encode(job, plan, layers, times, count, size, fps, cmd, work, log):
                     raise ValueError("Interpolated output")
                 frame = stack.render(renderer, plan.pr, t, size)
                 if not i:
-                    encoder = Encoder(stack.host.presenter.dev, size, fps, cmd[cmd.index("-c:v")+1], options)
+                    if not encoder:
+                        encoder = Encoder(stack.device.gpu, size, fps, cmd[cmd.index("-c:v")+1], options, depth, hdr)
+                    job.attempts[-1]["first_frame_ms"] = round((time.monotonic()-job.render_started)*1000, 2)
                     proc = fu.popen_in(mux, 1 << 20, stderr=err, stdout=subprocess.DEVNULL, cwd=work)
                     packets = Packets(proc.stdin, cmd[cmd.index("-c:v")+1], size, fps)
-                stack.write(frame, encoder, i, packets)
+                encoder.write(frame, i, packets)
+                if monitor and (i % sample_every == 0 or i+1 == count):
+                    monitor(stack.device.gpu, i+1)
                 if i % 5 == 0:
                     job.progress.emit((i+1)/count, f"GPU • Frame {i+1}/{count}")
             if job.cancelled:
@@ -287,7 +337,9 @@ def encode(job, plan, layers, times, count, size, fps, cmd, work, log):
             proc.stdin.close()
             if proc.wait():
                 raise RuntimeError("GPU mux failed")
-            verify(cmd[-1], size, fps, count, "-c:a" in mux)
+            verify(cmd[-1], size, fps, count, "-c:a" in mux, depth, hdr)
+            job.attempts[-1].update(decoder_opens=stack.opens, decoder_reuses=stack.reuses,
+                                    b_frame_limit=encoder.bframes, devices=1, bit_depth=depth, hdr=hdr)
             return time.monotonic()-start
         finally:
             if proc and proc.poll() is None:

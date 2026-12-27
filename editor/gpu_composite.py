@@ -299,7 +299,8 @@ class Mixer:
         # Keep a boundary so a layer change can retire just the mixer views.
         self.marks = [(s, len(s.refs)) for s in presenters]
         self.dest = p = presenters[0]
-        self.shared = [SharedLayer(s, p) for s in presenters[1:]]
+        self.shared = [None if s.dev.value == p.dev.value else SharedLayer(s, p) for s in presenters[1:]]
+        self.local = [s.output_view for s in presenters]
         self.first = p.output_view
         code = mix_code()
         self.shader = p.pool.get(p, "mix", lambda: p._make(
@@ -434,13 +435,17 @@ class Mixer:
         p.set_params(0, 1, ref(self.params))
         visible = next((i for i, x in enumerate(layers) if x.key_only), len(layers))
         for bridge in self.shared[:visible-1]:
-            bridge.publish()
+            if bridge:
+                bridge.publish()
 
         def video(i, count, targets=None, key=None):
             if i == 0:
                 self._layer(count, self.first, layers[i], targets=targets, key=key)
             else:
                 bridge = self.shared[i-1]
+                if bridge is None:
+                    self._layer(count, self.local[i], layers[i], targets=targets, key=key)
+                    return
                 if i >= visible:
                     bridge.publish()
                 with locked(bridge.reader, 1):

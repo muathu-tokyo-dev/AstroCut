@@ -1,0 +1,145 @@
+"""Job-local D3D11 decode. PyAV demuxes packets, libavcodec owns each decoder surface."""
+import ctypes as c
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+import time
+
+from .gpu_d3d11 import P, Presenter
+
+I, L, S = c.c_int, c.c_int64, c.c_char_p
+NOPTS = -(1 << 63)
+
+
+def check(rc):
+    if rc < 0:
+        raise RuntimeError(f"Native export error {rc} (0x{rc & 0xffffffff:08x})")
+
+
+@lru_cache(maxsize=1)
+def libraries():
+    import av
+    directory = Path(av.__file__).resolve().parent.parent / "av.libs"
+
+    def module(name):
+        path, = directory.glob(name + "-*.dll")
+        return c.CDLL(str(path))
+
+    lib = c.CDLL(str(Path(__file__).with_name("astro_export.dll")))
+    lib.astro_device.argtypes = [P, P, P, P]
+    lib.astro_decoder.argtypes = [P, P, S, S, I, I, I, I, I]
+    lib.astro_feed.argtypes = [P, P, I, L, L]
+    lib.astro_decode.argtypes = [P, P]
+    lib.astro_flush.argtypes = [P]
+    lib.astro_flush.restype = None
+    lib.astro_open_v2.argtypes = [P, P, P, P, S, c.c_size_t, S, I, I, I, I, P, I, I, I]
+    lib.astro_send.argtypes = [P, P, L]
+    lib.astro_copy10.argtypes = [P, P, I, L]
+    lib.astro_receive_v2.argtypes = [P, P, P, P, P]
+    lib.astro_close.argtypes = [P]
+    lib.astro_close.restype = None
+    return lib, module("avutil-60"), module("avcodec-62")
+
+
+class Device:
+    def __init__(self):
+        self.lib, util, codec = libraries()
+        self.ptr, self.gpu = P(), P()
+        try:
+            check(self.lib.astro_device(c.byref(self.ptr), util._handle, codec._handle, c.byref(self.gpu)))
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        self.lib.astro_close(self.ptr)
+        self.ptr = P()
+
+
+@dataclass(frozen=True)
+class Frame:
+    texture: int
+    slice: int
+    pts: int
+    width: int
+    height: int
+    colorspace: int
+    color_range: int
+    color_trc: int
+    primaries: int
+    depth: int
+
+
+class Decoder:
+    """A Frame is valid only until the next receive or flush on this decoder."""
+    def __init__(self, device, media):
+        import av
+        self.lib, self.ptr = device.lib, P()
+        self.index = -1
+        self.frame = self.presenter = self.packets = None
+        self.path = media.path
+        self.container = av.open(self.path)
+        try:
+            self.stream = st = self.container.streams.video[0]
+            cc = st.codec_context
+            self.rate = st.average_rate
+            self.size = media.width, media.height
+            if (st.start_time not in (None, 0) or not self.rate or not st.time_base
+                    or abs(float(self.rate) - media.fps) > .001
+                    or (st.base_rate and self.rate != st.base_rate)
+                    or cc.name not in ("h264", "hevc") or st.sample_aspect_ratio not in (None, 1)
+                    or (cc.width, cc.height) != self.size or int(st.metadata.get("rotate", 0))):
+                raise ValueError("Unsupported timing, geometry or codec")
+            extra = cc.extradata or b""
+            check(self.lib.astro_decoder(c.byref(self.ptr), device.ptr, cc.name.encode(), extra,
+                                         len(extra), st.time_base.numerator, st.time_base.denominator,
+                                         *self.size))
+        except BaseException:
+            self.close()
+            raise
+
+    def prepare(self, media, index, size, hdr):
+        if self.size != (media.width, media.height) or abs(float(self.rate)-media.fps) > .001:
+            raise ValueError("Source changed within export")
+        if self.packets is None or index < self.index or index > self.index+8:
+            if index or self.packets is not None:
+                self.container.seek(int(index/(self.rate*self.stream.time_base)), stream=self.stream)
+                self.lib.astro_flush(self.ptr)
+            self.packets = self.container.demux(self.stream)
+            self.index = -1
+        until = time.monotonic()+5
+        out = (L*10)()
+        while self.index < index:
+            if time.monotonic() > until:
+                raise ValueError("Decoder timeout")
+            rc = self.lib.astro_decode(self.ptr, out)
+            check(rc)
+            if not rc:
+                packet = next(self.packets)
+                check(self.lib.astro_feed(self.ptr, packet.buffer_ptr, packet.size,
+                                          packet.pts if packet.pts is not None else NOPTS,
+                                          packet.dts if packet.dts is not None else NOPTS))
+                continue
+            f = Frame(*out)
+            pos = float(f.pts*self.stream.time_base*self.rate)
+            n = round(pos)
+            if (not f.texture or f.pts == NOPTS or n < 0 or n > index or abs(pos-n) > .05
+                    or (self.index >= 0 and self.index+1 != n) or (f.width, f.height) != self.size):
+                raise ValueError("Discontinuous or mismatched GPU picture")
+            if hdr:
+                if (f.depth, f.primaries, f.colorspace, f.color_range, f.color_trc) != (10, 9, 9, 1, hdr):
+                    raise ValueError("HDR requires matching limited-range BT.2020 P010 video")
+            elif (f.depth != 8 or f.color_range not in (0, 1) or f.colorspace not in (1, 2, 5, 6)
+                  or f.color_trc in (16, 18)):
+                raise ValueError("Unsupported SDR source format")
+            self.index, self.frame = n, f
+        if not hdr and self.presenter is None:
+            self.presenter = Presenter(self.frame, None, *size)
+
+    def close(self):
+        if self.presenter:
+            self.presenter.close()
+        self.frame = self.packets = self.presenter = None
+        self.lib.astro_close(self.ptr)
+        self.ptr = P()
+        self.container.close()

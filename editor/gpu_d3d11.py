@@ -86,7 +86,7 @@ def shader_code():
     Texture3D<float4> look : register(t3);
     SamplerState linearClamp : register(s0);
     RWTexture2D<float4> outputImage : register(u0);
-    cbuffer Frame : register(b0) { float2 visible; float2 padded; uint hd; };
+    cbuffer Frame : register(b0) { float2 visible; float2 padded; uint hd; uint flip; };
     Texture2D<float4> composite : register(t4);
     float ramp(float x, float center, float span) {
         if (span < 0.0000005) return step(center,x);
@@ -198,7 +198,8 @@ def shader_code():
             outputImage[tid.xy]=float4(lerp(base.rgb,adjusted/255.0,visible.x),base.a);
             return;
         }
-        float2 pos=(tid.xy+0.5)*visible/float2(w,h);
+        uint2 pixel=uint2((flip&1) ? w-1-tid.x : tid.x, (flip&2) ? h-1-tid.y : tid.y);
+        float2 pos=(pixel+0.5)*visible/float2(w,h);
         float y=Y.SampleLevel(linearClamp,clamp(pos,0.5,visible-0.5)/padded,0)*255;
         float2 uv=UV.SampleLevel(linearClamp,clamp(pos,1.0,visible-1.0)/padded,0)*255-128;
         float3 redBlue=hd ? float3(1.792741,-0.532909,2.112402)
@@ -206,7 +207,7 @@ def shader_code():
         float3 rgb=(y-16)*1.164384 + redBlue*uv.yyx;
         rgb.g-=uv.x*(hd ? 0.213249 : 0.391762);
         uint3 b=uint3(clamp(rgb+0.5,0,255));
-        outputImage[tid.xy]=float4(grade(b,tid.xy,float2(w,h)),255)/255.0;
+        outputImage[tid.xy]=float4(grade(b,pixel,float2(w,h)),255)/255.0;
     }
     """
     return compile_cs(src, "preview")
@@ -237,6 +238,10 @@ def compile_cs(src, name=None):
 
 
 def surface(frame):
+    if not hasattr(frame, "format"):
+        from .gpu_decode import Frame
+        if isinstance(frame, Frame) and frame.depth == 8:
+            return P(frame.texture), frame.slice
     if (frame.format.name != "d3d11" or frame.sw_format.name != "nv12" or frame.is_corrupt
             or frame.color_range not in (0, 1) or frame.colorspace not in (1, 2, 5, 6)
             or frame.color_trc in (16, 18) or frame.interlaced_frame or frame.rotation):
@@ -330,6 +335,7 @@ class Presenter:
         method(texture, 10, None, P)(desc)
         if desc[4] != NV12 or desc[2] != 1 or desc[0] < frame.width or desc[1] < frame.height:
             raise ValueError("Unsupported decoder surface")
+        self.shared_device = not hasattr(frame, "format")
         self.slices = desc[3]
         make_tex = method(d, 5, HR, P, P, P)
         self.yuv = self._make(make_tex, (U * 11)(desc[0], desc[1], 1, 1, NV12, 1, 0, 0, 8, 0, 0), None)
@@ -345,6 +351,7 @@ class Presenter:
         self.update = method(ctx, 48, None, P, U, P, P, U, U)
         constants = (c.c_float * 8)(frame.width, frame.height, desc[0], desc[1])
         c.cast(constants, c.POINTER(U))[4] = int(frame.colorspace == 1)
+        self.constants, self.flip = constants, 0
         self.update(self.params, 0, None, constants, 0, 0)
         code = shader_code()
         self.shader = self._make(method(d, 18, HR, P, c.c_size_t, P, P), code, len(code), None)
@@ -409,7 +416,11 @@ class Presenter:
             self.last_curve = curve
         return look
 
-    def convert(self, frame, curve):
+    def convert(self, frame, curve, *, flip=0):
+        if self.flip != flip:
+            self.flip, self.converted_frame = flip, None
+            c.cast(self.constants, c.POINTER(U))[5] = flip
+            self.update(self.params, 0, None, self.constants, 0, 0)
         # A 30 fps plane on a 60 fps sequence often repeats. Retain the actual
         # AVFrame, not its recyclable pool index. External LUTs can change on disk.
         self.repeated = (frame is self.converted_frame and not isinstance(curve, tuple)
@@ -448,7 +459,7 @@ class Presenter:
             release(self.refs.pop())
 
     def close(self):
-        if hasattr(self, "ctx") and self.refs:
+        if hasattr(self, "ctx") and self.refs and not getattr(self, "shared_device", False):
             # The decoder is private to this preview and is closed immediately afterwards.
             method(self.ctx, 110, None)()  # ClearState
             method(self.ctx, 111, None)()  # Flush

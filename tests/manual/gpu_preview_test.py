@@ -27,20 +27,34 @@ from editor import gpu_export as ge
 from editor.panels.export import ExportDialog, FramePlan
 with patch.object(fu, "available_encoders", return_value=["h264_qsv", "hevc_qsv"]):
     dialog = ExportDialog(pr, sys.argv[2], "Native export")
-    assert not dialog.gpu_export.isChecked()
+    assert dialog.gpu_export.currentData() == "auto"
     dialog.hw.setCurrentIndex(dialog.hw.findData("exact:h264_qsv"))
-    dialog.gpu_export.setChecked(True)
+    dialog.gpu_export.setCurrentIndex(dialog.gpu_export.findData("on"))
     assert dialog.collect()["gpu_export"]
     saved = dialog.preset_values()
-    dialog.gpu_export.setChecked(False)
+    dialog.gpu_export.setCurrentIndex(dialog.gpu_export.findData("off"))
     dialog.apply_values(saved)
     assert dialog.collect()["gpu_export"]
     dialog.hw.setCurrentIndex(dialog.hw.findText("Software Encoding"))
     assert not dialog.collect()["gpu_export"]
+    dialog.fmt.setCurrentIndex(dialog.fmt.findData("mp4_hevc"))
+    dialog.hw.setCurrentIndex(0)
+    dialog.gpu_depth.setCurrentIndex(dialog.gpu_depth.findData(16))
+    assert dialog.collect()["bit_depth"] == 10 and dialog.collect()["hdr"] == 16
+    hdr_preset = dialog.preset_values()
+    dialog.gpu_depth.setCurrentIndex(0)
+    dialog.apply_values(hdr_preset)
+    assert dialog.collect()["profile"] == "main10" and dialog.collect()["hdr"] == 16
     dialog.close()
 st = dict(format="mp4_h264", hw="h264_qsv", size=(1280, 720))
 plan = FramePlan(pr, st, *st["size"])
 assert ge.eligible(st, plan, [], [], None)
+auto = dict(st, gpu_mode="auto", range=(0., 1.))
+assert not ge.request(auto, pr)
+assert ge.request(dict(auto, range=(0., 4.)), pr)
+assert not ge.request(dict(auto, range=(0., 4.), hw="h264_nvenc"), pr)
+with patch.dict(os.environ, ASTROCUT_GPU_EXPORT="0"):
+    assert not ge.request(dict(auto, gpu_export=True, gpu_mode="on"), pr)
 assert ge.eligible(dict(st, profile="High", level="4.2"), plan, [], [], None)
 for reject in (dict(hw=""), dict(use_proxies=True), dict(interp="optical"), dict(bit_depth=10),
                dict(profile="High10"), dict(rate=("vbr2", 10, 15)), dict(size=(1279, 720))):

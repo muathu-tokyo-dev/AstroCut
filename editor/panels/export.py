@@ -140,6 +140,14 @@ class ExportJob(QThread):
         self.attempts = []
         self.timings = {}
         self.cancelled = False
+        self._gpu_future = self._gpu_pool = None
+        self._direct = False
+
+    def take_gpu(self):
+        if self._gpu_future is None:
+            return None
+        future, self._gpu_future = self._gpu_future, None
+        return future.result()
 
     def cancel(self):
         self.cancelled = True
@@ -156,7 +164,7 @@ class ExportJob(QThread):
     def run(self):
         st = deepcopy(self.st)
         pr = Project.from_dict(deepcopy(self.pd))
-        started = time.monotonic()
+        started = self.render_started = time.monotonic()
         work = tempfiles.make("export")
         final = st["out"]
         fmt = st["format"]
@@ -184,6 +192,23 @@ class ExportJob(QThread):
                 self.review_paths, _ = review_sources(pr)
             if not video and not audio:
                 raise RuntimeError("Nothing to export: turn on Export Video or Export Audio.")
+            if video and (st.get("hdr") or st.get("bit_depth", 8) != 8):
+                if (st.get("bit_depth") != 10 or fmt != "mp4_hevc" or not st.get("hw")
+                        or (st.get("rate") and st["rate"][0] == "vbr2")):
+                    raise ValueError("Main10 requires single-pass hardware HEVC.")
+            if video and st.get("hw") and not os.getenv("ASTROCUT_CPU_RUNNER"):
+                from .. import gpu_export
+                self._direct = gpu_export.request(st, pr)
+                if (audio and self._direct and not st.get("use_proxies")
+                        and not (st.get("rate") and st["rate"][0] == "vbr2")
+                        and st.get("interp", "sampling") == "sampling"):
+                    # Initialize both device and encoder while FFmpeg prepares the audio mix.
+                    from concurrent.futures import ThreadPoolExecutor
+                    self._gpu_pool = ThreadPoolExecutor(1)
+                    rate = exact_rate(float(st.get("fps") or pr.rate))
+                    self._gpu_future = self._gpu_pool.submit(gpu_export.Prepared, st, rate, self._opts(st, video))
+            if video and not self._direct and st.get("bit_depth") == 10:
+                raise ValueError("Main10 requires GPU Rendering.")
             wav = os.path.join(work, "mix.wav") if audio else ""
             if audio:
                 if st.get("channels") == 6 and fmt == "mp3":
@@ -257,6 +282,10 @@ class ExportJob(QThread):
         finally:
             es.discard(*(p for p, _ in pairs))          # never the destination: it is only touched by finalize
             tempfiles.remove(work)
+            if self._gpu_pool:
+                self._gpu_pool.shutdown(wait=True)
+                if self._gpu_future and self._gpu_future.exception() is None:
+                    self.take_gpu().close()
 
     @staticmethod
     def _can_retry(st):
@@ -321,7 +350,7 @@ class ExportJob(QThread):
             err_path = os.path.join(work, f"encoder_log{k}.txt")
             if not p and st.get("hw") and not os.getenv("ASTROCUT_CPU_RUNNER"):
                 from .. import gpu_export
-                if gpu_export.request(st):
+                if self._direct:
                     row = self.attempts[-1]
                     if gpu_export.eligible(st, plan, vf, tags, order):
                         try:
@@ -338,8 +367,12 @@ class ExportJob(QThread):
                             row["gpu_fallback"] = str(exc)[:180] or type(exc).__name__
                             if self.cancelled:
                                 raise InterruptedError() from exc
+                            if st.get("bit_depth") == 10:
+                                raise ValueError(f"Main10 export stopped. {exc}") from exc
                             self.progress.emit(0., "Restarting with standard rendering…")
                     else:
+                        if st.get("bit_depth") == 10:
+                            raise ValueError("Incompatible Main10 settings. Use direct frame sampling without output filters.")
                         row["gpu_fallback"] = "Incompatible export settings"
             errf = open(err_path, "wb")     # a file, not a pipe: an encoder that prints a lot can never block
             # a pipe holding a few frames: the encoder works while the next frame is drawn

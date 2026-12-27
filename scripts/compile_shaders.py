@@ -9,6 +9,7 @@ def build(directory):
     directory.mkdir()
     for name, function in (
         ("export_nv12", gpu_export.nv12_code),
+        ("export_p010", lambda: gpu_export.nv12_code(10)),
         ("preview", gpu_d3d11.shader_code),
         ("composite", gpu_composite.mix_code),
         ("optical", gpu_optical.optical_code),

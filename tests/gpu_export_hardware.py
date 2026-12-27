@@ -76,6 +76,10 @@ base, _ = export("standard", gpu=False, rate=("vbr1", 8., 12.))
 direct, result = export("direct", rate=("vbr1", 8., 12.), profile="High", level="4.2")
 assert result.get("pipeline") == "D3D11"
 check(direct, 45, 30)
+assert result["devices"] == 1 and result["decoder_reuses"] > 0
+if backend == "qsv":
+    with av.open(str(direct)) as f:
+        assert any(int(frame.pict_type) == 3 for frame in f.decode(video=0))
 with av.open(str(base)) as x, av.open(str(direct)) as y:
     diffs = []
     for left, right in zip(x.decode(video=0), y.decode(video=0)):
@@ -89,9 +93,38 @@ check(hevc, 45, 30)
 frac, result = export("fractional", fps=30000/1001, audio=False, rate=("cbr", 10., 10.))
 assert result.get("pipeline") == "D3D11"
 check(frac, 45, 30000/1001, False)
+from editor import effects
+pr.clips[-1].effects = [effects.new_effect(name, str(i)) for i, name in enumerate(
+    ("horizontal_flip", "gamma", "vertical_flip", "posterize"))]
+main10, result = export("main10", codec="hevc", bit_depth=10, pix_fmt="p010le", profile="main10")
+assert result.get("pipeline") == "D3D11"
+check(main10, 45, 30)
+with av.open(str(main10)) as f:
+    assert f.streams.video[0].codec_context.pix_fmt == "yuv420p10le"
+pr.clips[-1].effects = []
 export("cancel", cancel=True, replace=True)
 pr.clips[1].enabled = pr.clips[-1].enabled = False
 gap, result = export("gap")
 assert result.get("gpu_fallback") and "pipeline" not in result
 check(gap, 45, 30)
+for transfer in (16, 18):
+    src = str(root/f"hdr{transfer}.mp4")
+    fu.run([fu.FFMPEG, "-v", "error", "-f", "lavfi", "-i",
+            "testsrc2=size=1280x720:rate=30:duration=1.5,format=yuv420p10le", "-c:v", "libx265",
+            "-preset", "ultrafast", "-x265-params",
+            f"pools=3:log-level=error:colorprim=9:transfer={transfer}:colormatrix=9:range=limited",
+            "-pix_fmt", "yuv420p10le", src], check=True)
+    pr.media[src] = fu.probe(src)
+    pr.clips = [Clip("video", lo, 0., 1.5, path=src)]
+    path, result = export(f"out{transfer}", codec="hevc", bit_depth=10, pix_fmt="p010le",
+                          profile="main10", hdr=transfer, audio=False)
+    assert result.get("pipeline") == "D3D11"
+    check(path, 45, 30, False)
+    with av.open(src) as source, av.open(str(path)) as f:
+        cc = f.streams.video[0].codec_context
+        assert (cc.pix_fmt, cc.color_trc, cc.colorspace, cc.color_primaries, cc.color_range) == (
+            "yuv420p10le", transfer, 9, 9, 1)
+        for left, right in zip(source.decode(video=0), f.decode(video=0)):
+            x, y = (frame.to_ndarray(format="yuv420p10le") for frame in (left, right))
+            assert cv2.norm(x, y, cv2.NORM_L1)/x.size < 12
 print("OK")

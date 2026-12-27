@@ -89,7 +89,7 @@ def decode(path, flags):
     return fu.run([fu.FFMPEG, "-v", "error", "-xerror", "-i", str(path), *flags, "-"], check=True).stdout
 
 
-for case in ("before", "partial", "explicit", "cancel", "legacy", "incompatible", "control"):
+for case in ("before", "partial", "explicit", "cancel", "legacy", "incompatible", "h264_10bit", "control"):
     dest = out/(case+".mp4")
     files = [dest, dest.with_suffix(".vi.srt"), dest.with_suffix(".en.srt")]
     for path in files:
@@ -100,6 +100,9 @@ for case in ("before", "partial", "explicit", "cancel", "legacy", "incompatible"
     if case == "legacy":
         del st["encoder_mode"]
     if case == "incompatible":
+        # Exercise the no-retry gate after an actual encoder pipe failure.
+        st["pix_fmt"] = "yuv422p"
+    if case == "h264_10bit":
         st["bit_depth"] = 10
     if case == "control":
         st["hw"] = ""
@@ -116,6 +119,13 @@ for case in ("before", "partial", "explicit", "cancel", "legacy", "incompatible"
     assert len(results) == 1 and all(not Path(t).exists() for t in temps)
     assert ok == (case in ("before", "partial", "control")), (case, msg)
     matrix[case] = dict(ok=ok, attempts=job.attempts, timings=job.timings)
+    if case == "h264_10bit":
+        # Main10 is an explicit HEVC hardware request. It must never
+        # reach the H.264 pipe or silently publish an 8-bit replacement.
+        assert not ok and "Main10 requires single-pass hardware HEVC" in msg, msg
+        assert not temps and not job.attempts and not job._can_retry(job.st)
+        assert all(f.read_bytes() == b"old" for f in files)
+        continue
     if not ok:
         assert len(temps) == 1 and all(f.read_bytes() == b"old" for f in files)
         assert ("Cancelled" in msg if case == "cancel" else "Retry" in msg), msg

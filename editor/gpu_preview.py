@@ -67,6 +67,7 @@ class Layer:
     optical: tuple | None = None
     transition: tuple = ()
     fit_xy: tuple = (1., 1.)
+    flip: int = 0
 
     @property
     def simple(self):
@@ -163,7 +164,8 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
     if (m.native_fps or video_format.fields(m)
             or video_format.source_par(m) != 1
             or not (0 < m.fps <= 120) or not (0 < m.width <= 4096 and 0 < m.height <= 4096)
-            or m.video_format.get("color_transfer") in ("smpte2084", "arib-std-b67")):
+            or (m.video_format.get("color_transfer") in ("smpte2084", "arib-std-b67")
+                and not getattr(renderer, "gpu_transfer", 0))):
         return _reject(reason, "Unsupported source timing, geometry or color format")
     tk = min(max(t, clip.start), clip.end - 1e-4)
     if clip.reverse or clip.interp != "sampling":
@@ -190,10 +192,10 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
     motion = _motion(clip, tk, mods)
     if not all(math.isfinite(v) for v in motion) or motion[0] <= 0.:
         return _reject(reason, "Invalid motion transform")
-    fx = _effects(clip, tk, size, project, reason)
+    fx = _effects(clip, tk, size, project, reason, export=renderer.export)
     if fx is None:
         return None
-    lut, mask, sigma, axes, repeat, blur_mask = fx
+    lut, mask, sigma, axes, repeat, blur_mask, flip = fx
     lut = _lumetri(clip.lumetri, lut, reason)
     if lut is None:
         return None
@@ -201,7 +203,7 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
     opacity = max(0., min(1., clip.value("opacity", tk))) * mods.opacity
     return Layer(m, index, lut, opacity, mask, sigma, axes, repeat, blur_mask,
                  None if motion == DEFAULT_MOTION and not mods.pieces and fit == (1., 1.) else motion,
-                 fit_xy=fit,
+                 fit_xy=fit, flip=flip,
                  blend=clip.blend, transition=_transition(mods, project), optical=mods.optical)
 
 
@@ -216,7 +218,7 @@ def _transition(mods, project):
     return ()
 
 
-def _effects(clip, tk, size, project, reason):
+def _effects(clip, tk, size, project, reason, *, export=False):
     stack = effects.active(clip)
     sigma, axes, repeat, blur_mask = 0., "both", False, None
     if stack and stack[-1]["type"] == "gaussian_blur":
@@ -227,8 +229,17 @@ def _effects(clip, tk, size, project, reason):
         blur_mask = clip.fx_mask_at(blur, tk)
         if not 0 <= sigma <= 6 or axes not in ("both", "h", "v"):
             return _reject(reason, "Blur outside single-scale range")
+    flip = 0
+    if export:
+        for item in stack:
+            if item["type"] in ("horizontal_flip", "vertical_flip"):
+                if item.get("mask"):
+                    return _reject(reason, "Masked flip")
+                flip ^= 1 if item["type"] == "horizontal_flip" else 2
+        stack = [e for e in stack if e["type"] not in ("horizontal_flip", "vertical_flip")]
     for effect in stack:
-        if effect.get("mask") or effect["type"] not in effects._BYTE_TONES:
+        if effect.get("mask") or (effect["type"] not in effects._BYTE_TONES
+                                  and not (export and effect["type"] == "posterize")):
             return _reject(reason, "Effect or mask: " + effect["type"])
     mask = {**MASK_DEFAULT, **clip.mask_at(tk)} if clip.mask else None
     for mk in (mask, blur_mask):
@@ -237,7 +248,7 @@ def _effects(clip, tk, size, project, reason):
                 return _reject(reason, "Invalid freeform mask")
     steps = tuple((e["type"], tuple(effects.resolved_params(clip, e, tk).items()), None) for e in stack)
     lut = effects._tone_lut(steps).tobytes() if steps else IDENTITY
-    return lut, mask, sigma, axes, repeat, blur_mask
+    return lut, mask, sigma, axes, repeat, blur_mask, flip
 
 
 def _lumetri(d, lut, reason):
@@ -300,7 +311,7 @@ def _adjustment(clip, mods, t, size, project, reason):
     fx = _effects(clip, tk, size, project, reason)
     if fx is None:
         return None
-    tones, _, sigma, axes, repeat, blur_mask = fx
+    tones, _, sigma, axes, repeat, blur_mask, _ = fx
     curve = _lumetri(clip.lumetri, IDENTITY, reason)
     if curve is None:
         return None

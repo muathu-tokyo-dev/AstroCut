@@ -880,11 +880,20 @@ class ExportDialog(QDialog):
         self.hw.addItem("Software Encoding", "")
         self.hw.setToolTip("Auto may retry a failed hardware encode once using software.")
         s.form.addRow("Performance:", self.hw)
-        self.gpu_export = QCheckBox("GPU Rendering (Beta)")
+        self.gpu_export = QComboBox()
+        for label, key in (("Auto", "auto"), ("On", "on"), ("Off", "off")):
+            self.gpu_export.addItem(label, key)
         self.gpu_export.setToolTip(
-            "Use GPU Preview effects and compositing for supported 8-bit H.264/HEVC videos. "
-            "Colors and edges can differ slightly. Incompatible jobs restart with standard rendering.")
-        s.form.addRow("", self.gpu_export)
+            "Auto uses direct GPU rendering on compatible Intel QSV jobs. "
+            "On also attempts NVENC and AMF. Incompatible 8-bit jobs restart with standard rendering.")
+        s.form.addRow("GPU Rendering:", self.gpu_export)
+        self.gpu_depth = QComboBox()
+        for label, code in (("8-bit SDR", 8), ("Main10 SDR", 10), ("Main10 HDR PQ", 16), ("Main10 HLG", 18)):
+            self.gpu_depth.addItem(label, code)
+        self.gpu_depth.setToolTip(
+            "Main10 requires hardware HEVC. HDR preserves matching BT.2020 P010 sources at native size "
+            "with cuts only. SDR graphics are composited in 8-bit. Unsupported Main10 jobs stop safely.")
+        s.form.addRow("HEVC Output:", self.gpu_depth)
         self.enc_section = s
         v.addWidget(s)
         s = Section("Bitrate Settings")
@@ -932,9 +941,9 @@ class ExportDialog(QDialog):
         self.fps.currentIndexChanged.connect(self._fps_edited)
         self.width_.valueChanged.connect(lambda _: self._size_edited("w"))
         self.height_.valueChanged.connect(lambda _: self._size_edited("h"))
-        for c in (self.size_match, self.fps_match, self.profile_match, self.level_match, self.key_on, self.chain, self.gpu_export):
+        for c in (self.size_match, self.fps_match, self.profile_match, self.level_match, self.key_on, self.chain):
             c.toggled.connect(self._changed)
-        for c in (self.profile, self.level, self.hw, self.rate_mode, self.codec):
+        for c in (self.profile, self.level, self.hw, self.rate_mode, self.codec, self.gpu_export, self.gpu_depth):
             c.currentIndexChanged.connect(self._changed)
         self.key_dist.valueChanged.connect(self._changed)
 
@@ -1128,7 +1137,8 @@ class ExportDialog(QDialog):
         if hw and mode == "vbr2":
             mode = "vbr1"
         review = video and self.use_proxies.isChecked()
-        st = {"gpu_export": self.gpu_export.isChecked() and bool(hw) and video,
+        mode_gpu = self.gpu_export.currentData()
+        st = {"gpu_export": mode_gpu == "on" and bool(hw) and video, "gpu_mode": mode_gpu,
               "use_proxies": review, "encoder_mode": "auto" if auto else "explicit",
               "preview_file": self.preview_file if not review and self.use_previews.isChecked() and self.use_previews.isEnabled() else "",
               "out": self.out_path, "format": fmt, "size": self._size(), "fps": self._fps(), "range": self._range(),
@@ -1158,6 +1168,9 @@ class ExportDialog(QDialog):
                 st["level"] = self.level.currentText()
             if self.key_on.isChecked():
                 st["keyint"] = int(self.key_dist.value())
+        if fmt == "mp4_hevc" and video and self.gpu_depth.currentData() != 8:
+            transfer = self.gpu_depth.currentData()
+            st.update(bit_depth=10, profile="main10", pix_fmt="p010le", hdr=transfer if transfer > 10 else 0)
         if fmt == "mov_prores":
             st["prores"] = self.codec.currentData()
         if fmt in ("wav", "mov_prores"):
@@ -1174,7 +1187,7 @@ class ExportDialog(QDialog):
     def preset_values(self, with_effects: bool = True) -> dict:
         st = self.collect()
         keys = ("rate", "profile", "level", "keyint", "abitrate", "arate", "channels", "bits", "prores", "hw", "encoder_mode",
-                "captions", "scaling", "mrq", "interp", "gpu_export")
+                "captions", "scaling", "mrq", "interp", "gpu_export", "gpu_mode", "bit_depth", "hdr")
         vals = {k: st[k] for k in keys if k in st}
         vals["size"] = None if self.size_match.isChecked() else list(st["size"])
         vals["fps"] = None if self.fps_match.isChecked() else st["fps"]
@@ -1271,8 +1284,11 @@ class ExportDialog(QDialog):
                             i = combo.findText("Software Encoding")
                     if i >= 0:
                         combo.setCurrentIndex(i)
-            if "gpu_export" in vals:
-                self.gpu_export.setChecked(bool(vals["gpu_export"]))
+            if "gpu_export" in vals or "gpu_mode" in vals:
+                key = vals.get("gpu_mode", "on" if vals.get("gpu_export") else "off")
+                self.gpu_export.setCurrentIndex(max(0, self.gpu_export.findData(key)))
+            depth = vals.get("hdr") or vals.get("bit_depth", 8)
+            self.gpu_depth.setCurrentIndex(max(0, self.gpu_depth.findData(depth)))
             if "mrq" in vals:
                 self.mrq.setChecked(bool(vals["mrq"]))
             if "video" in vals:
@@ -1470,6 +1486,10 @@ class ExportDialog(QDialog):
         self.level.setEnabled(not self.level_match.isChecked())
         hwsel = bool(self.hw.currentData())
         self.gpu_export.setEnabled(br and hwsel and self.video.isChecked())
+        self.enc_section.form.setRowVisible(self.gpu_depth, fmt == "mp4_hevc")
+        self.gpu_depth.setEnabled(self.video.isChecked() and hwsel and self.gpu_export.currentData() != "off")
+        if fmt == "mp4_hevc" and self.gpu_depth.currentData() != 8:
+            self.profile.setEnabled(False)
         i2 = self.rate_mode.findData("vbr2")
         item = self.rate_mode.model().item(i2)
         if item is not None:
@@ -1734,8 +1754,10 @@ class ExportDialog(QDialog):
                 enc = ", Hardware Encoding" if st["hw"] else ", Software Encoding"
                 if st.get("encoder_mode") == "auto":
                     enc += " (Auto)"
-                if st.get("gpu_export"):
-                    enc += ", GPU Rendering requested"
+                if st.get("hw") and st.get("gpu_mode") != "off":
+                    enc += ", GPU Rendering " + self.gpu_export.currentText()
+                if st.get("bit_depth") == 10:
+                    enc += ", " + self.gpu_depth.currentText()
             shown = (min(W, 640), int(H * min(W, 640) / max(1, W))) if fmt == "gif" else (W, H)
             out.append(f"{shown[0]}x{shown[1]} ({ratio}), {_rate_text(15 if fmt == 'gif' else fps)} fps, {fields}{enc}, "
                        f"{clk.show(dur, duration=True)}")
@@ -1910,6 +1932,9 @@ class ExportDialog(QDialog):
                 != QMessageBox.StandardButton.Yes:
             return None
         st = self.collect()
+        if st.get("bit_depth") == 10 and (not st.get("hw") or st.get("gpu_mode") == "off"):
+            QMessageBox.warning(self, "HEVC", "Choose hardware encoding and GPU Rendering for Main10.")
+            return None
         if es.reference_track(st["effects"]) is not None and not self.reference.currentData():
             QMessageBox.warning(self, "Source Overlay", "Select a reference video track.")
             return None
