@@ -2,6 +2,15 @@
 
 This file replaces PROJECT_STATUS. Read [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and the [current matrix](docs/feature-matrix.md) before proposing changes. Check Git first. Consult the [technical map](TECHNICAL_MAP.md) by module and the [test guide](TEST_GUIDE.md) before testing. Follow the astrocut-workflow and RTK skills. Retain logs and exit codes. Commit each approved completed part with accurate attribution, push, and report.
 
+## Windows 1.3.7 portable candidate
+
+Owner-approved GPU Playback Stability and Memory Optimization. Local Downloads portable EXE and ZIP, SHA-256 of ZIP 25dd5ee1f40a3e9e03fc6af4dc0e26e190fd23815ed827990397188b126086cb. No public release.
+
+- Start priming as soon as the probe completes. Avoid opening a duplicate decoder when Play interrupts a valid warmup. Look ahead up to 1.45 s for large sources, retain the incoming decoder when a mixed-transfer dissolve ends and retire window and compute resources separately. Park large secondary streams for 450 ms. Use compact FP16 neighborhoods on eligible static small inserts and reuse the private conversion target on eligible overlays.
+- Three pairs of EXE runs per synthetic 240-frame 4K case, 1.3.6 to 1.3.7, median steady fps. Mixed PQ 27.56 to 31.37, SDR 88.48 to 92.83, layered SDR 40.12 to 44.92, PQ 43.99 to 40.43, HLG 35.25 to 31.36. Mixed final DXGI local usage went from 1279.18 to 1093.87 MiB.
+- Intel Iris Xe, Windows SDR, hidden native DXGI surface, real-time muted Qt audio. Observed 17,845 of 18,000 video submissions on the 10-minute 2160p30 EXE test, 155 skipped deadlines, 2000.8 MiB maximum sampled DXGI local usage. Frame gap p95 36.25 ms, max 274.74 ms. Synthetic 30 s pattern repeated 20 times with cuts, seeks, HLG to SDR dissolves, color and text. No measurement of physical display timing or acoustic latency. The old unpaced EXE stopped at frame 90 on one run of this fixture. The long test is new in 1.3.7. GTX 1660 Super unavailable.
+- All 184 manual scripts passed in three isolated groups. Compact versus full-reference playback differed by at most one byte code. Monitor and export suites passed. The playback suite exceeded a seek deadline under simultaneous CPU tests and passed in isolation. The first A/B batch was excluded after the recent projects registry value changed while separate 1.3.1 sessions were active. No settings were restored or overwritten. The repeated comparisons used per-pair and full-run registry guards. The packaged application opened the 321-clip test project. See TEST_GUIDE for av benchmark mode.
+
 ## Windows 1.3.6 portable candidate
 
 Owner-approved FP16 and HDR Program playback, SDR optimization and 4K measurements. The local Downloads folder and ZIP contain the same tested Windows x64 portable build. ZIP SHA-256 4234b7597295f30c6ca3d699c07c44d9a8f27fd9e9e156adb1967d0c79a2585d. No public release.

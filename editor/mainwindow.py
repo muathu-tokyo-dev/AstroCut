@@ -3801,7 +3801,9 @@ class MainWindow(QMainWindow):
         self.gpu_preview_enabled = enabled
         self.renderer.gpu_formats = allowed
         if enabled and self.s.project.clips and hasattr(self, "program") and not self.playing:
-            self._queue_gpu_prime()
+            # Auto detection may finish after the project was opened. Start
+            # immediately rather than waiting out the interactive seek debounce.
+            self._prime_gpu(opening=True)
 
     def set_gpu_native(self, enabled):
         self.stop()
@@ -3895,6 +3897,11 @@ class MainWindow(QMainWindow):
         self.gpu_preview_status = ""
         if idle is not None:
             if allowed and idle.widget is None and idle.ahead is not None:
+                if not idle.ahead.ready() and idle.current(self, size):
+                    # Do not discard the first warmup and open a second cold
+                    # decoder synchronously on Play. Recovery owns the job.
+                    self._gpu_recovery.pending = idle
+                    return
                 try:
                     idle.finish_prime(self, size)
                 except Exception:

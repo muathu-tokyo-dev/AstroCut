@@ -68,6 +68,9 @@ def color_code():
     cbuffer Frame : register(b0) {
         float2 visible; float2 padded; uint matrixCode; uint flip; uint sourceTrc; uint targetTrc;
     };
+    cbuffer Tile : register(b1) {
+        float2 tileOrigin; float2 canvas; float2 inverseScale; float2 center; float2 anchor;
+    };
     float param(uint i) { return asfloat(curve[i]); }
     float knot(uint channel, float x) {
         uint start=782+129*channel, n=(uint)param(start);
@@ -154,6 +157,14 @@ def color_code():
             return;
         }
         uint2 px=uint2((flip&1) ? w-1-tid.x : tid.x,(flip&2) ? h-1-tid.y : tid.y);
+        if (matrixCode&32) {
+            // One 2x2 block per covered canvas pixel. Evaluate the same
+            // neighbors before nonlinear grading and HDR conversion.
+            extent=canvas;
+            float2 d=tileOrigin+float2(tid.xy/2)+.5-center;
+            float2 q=d*inverseScale+anchor;
+            px=uint2(clamp(floor(q-.5)+float2(tid.xy&1),0,extent-1));
+        }
         float2 pos=(px+.5)*visible/extent;
         float scale=(matrixCode&16) ? 65535./256 : 255;
         float y=(Y.SampleLevel(linearClamp,clamp(pos,.5,visible-.5)/padded,0)*scale-16)/219;

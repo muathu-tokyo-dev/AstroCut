@@ -343,7 +343,12 @@ class ResourcePool:
 
 
 class Presenter:
-    def __init__(self, frame, hwnd, width, height, *, fp16=False, hdr=0):
+    def __init__(self, frame, hwnd, width, height, *, fp16=False, hdr=0, tile=()):
+        self.tile = tile
+        if tile:
+            if hwnd is not None or not hdr or not fp16:
+                raise ValueError("A compact tile requires a secondary HDR presenter")
+            width, height = tile[:2]
         self.display_mode = "SDR"
         self.display = None
         self.hdr = hdr
@@ -408,6 +413,10 @@ class Presenter:
             fields[4] |= (16 if fmt == 104 else 0) | (8 if frame.colorspace == 9 else 0)
             fields[6] = frame.color_trc if frame.color_trc in (16, 18) else 0
             fields[7] = self.hdr
+        if self.tile:
+            fields[4] |= 32
+            self.tile_params = self._make(make_buf, (U * 6)(48, 0, 4, 0, 0, 0), None)
+            self.update(self.tile_params, 0, None, (c.c_float*12)(*self.tile[2:]), 0, 0)
         self.constants, self.flip = constants, 0
         self.update(self.params, 0, None, constants, 0, 0)
         if self.target_format == 10:
@@ -430,6 +439,7 @@ class Presenter:
         method(ctx, 70, None, U, U, P)(0, 1, ref(self.sampler))
 
     def attach(self, hwnd):
+        mark = len(self.refs)
         d = self.dev
         dx = self._make(method(d, 0, HR, P, P), DXGI_DEVICE)
         adapter = self._make(method(dx, 7, HR, P))
@@ -461,6 +471,15 @@ class Presenter:
             from .gpu_display import Display
             self.display = Display(self, swap.mode[4], direct=bool(swap.usage & 0x400))
         self.present = method(self.chain, 8, HR, U, U)
+        self.window_refs = self.refs[mark:]
+        del self.refs[mark:]
+
+    def detach_window(self):
+        # Only DXGI window objects need synchronous UI-thread teardown.
+        # Decoder, compute targets and pools can retire on the owning worker.
+        while getattr(self, "window_refs", None):
+            release(self.window_refs.pop())
+        self.display = self.present = self.chain = self.back = None
 
     def _look(self, path):
         from .color import load_cube
@@ -511,6 +530,8 @@ class Presenter:
         self.converted_frame = None
         self.set_shader(self.shader, None, 0)
         self.set_params(0, 1, ref(self.params))
+        if self.tile:
+            self.set_params(1, 1, ref(self.tile_params))
         texture, index = surface(frame, fp16=self.target_format == 10, hdr=self.hdr)
         if (texture.value != self.source or frame.color_trc != self.transfer or index >= self.slices or
                 (frame.width, frame.height, frame.colorspace) != self.shape):
@@ -548,6 +569,7 @@ class Presenter:
             method(self.ctx, 110, None)()  # ClearState
             method(self.ctx, 111, None)()  # Flush
         self.converted_frame = None
+        self.detach_window()
         self.pool.close()
         self.release_since(0)
 

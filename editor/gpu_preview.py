@@ -71,6 +71,7 @@ class Layer:
     interpolation: str = "sampling"
     fraction: float = 0.
     signal: int = 0
+    tile: tuple = ()
 
     @property
     def simple(self):
@@ -384,6 +385,24 @@ def _overlay(project, clip, mods, t):
                    blend=clip.blend, transition=_transition(mods, project))
 
 
+def _inset_tile(layer, size):
+    """Pack just the four original FP16 texels sampled by each inset pixel."""
+    if (layer.signal < 16 or not layer.motion or layer.motion[1] or layer.sigma >= .3
+            or layer.mask or layer.blur_mask or layer.matte or layer.transition
+            or layer.optical or layer.blend != "normal" or layer.flip):
+        return ()
+    w, h = size
+    scale, _, x, y, ax, ay = layer.motion
+    fx, fy = layer.fit_xy
+    sx, sy = scale*fx, scale*fy
+    if w*h < 1920*1080 or min(sx, sy) < .001 or max(sx, sy) > .40:
+        return ()
+    # Leave guards for fractional translations and antialiasing at both edges.
+    left, top = math.floor(x*w-ax*w*sx)-2, math.floor(y*h-ay*h*sy)-2
+    return (2*(math.ceil(w*sx)+5), 2*(math.ceil(h*sy)+5), left, top,
+            w, h, (1./scale)/fx, (1./scale)/fy, x*w, y*h, ax*w, ay*h)
+
+
 def scene(renderer, project, t, size, reason=None, *, export_pass=False):
     """Bottom-to-top layers. Never render a partial stack on failure."""
     if (renderer.export and not export_pass) or project.settings.get("sdr709"):
@@ -451,6 +470,10 @@ def scene(renderer, project, t, size, reason=None, *, export_pass=False):
             mode = 1 + bool(key.get("luma")) + 2*bool(key.get("reverse"))
             item = replace(item, matte=(mode, tid, sources[tid]))
         if isinstance(item, Layer):
+            if result and signal and not clip.keyframes and not clip.trans_in and not mods.offscreen:
+                tile = _inset_tile(item, size)
+                if tile:
+                    item = replace(item, tile=tile)
             result.append(item)
         elif result:
             base = result[-1]
@@ -497,6 +520,7 @@ class Stream:
     """One private decoder. Ownership transfers only after worker completion."""
     def __init__(self):
         self.signal = 0
+        self.tile = ()
         self.container = self.decoder = self.frame = self.presenter = None
         self.index = -1
 
@@ -546,7 +570,10 @@ class Stream:
             self._seek(index)
         # Bound additional decoding after a seek. A complete, correct frame
         # remains usable even when a busy driver took longer to return it.
-        deadline = time.perf_counter() + (5. if export_pass else .25 if self.index < 0 else .05)
+        # A 4K decoder may have to emit a GOP before the first visible
+        # sample. Give the preroll worker its full planning horizon.
+        initial = (1.5 if hwnd is None else .65) if self.size[0]*self.size[1] > 1920*1080 else .25
+        deadline = time.perf_counter() + (5. if export_pass else initial if self.index < 0 else .05)
         while self.index < index:
             frame = next(self.decoder)
             if frame.pts is None or (frame.width, frame.height) != self.size:
@@ -560,15 +587,26 @@ class Stream:
             self.frame, self.index = frame, n
         if first:
             self.output = hwnd, size
-            self.presenter = Presenter(self.frame, hwnd, *size, fp16=bool(self.signal),
+            self.presenter = Presenter(self.frame, hwnd, *size, tile=self.tile, fp16=bool(self.signal),
                                        hdr=self.signal if self.signal in (16, 18) else 0)
+
+    def retarget(self, signal, size):
+        from .gpu_d3d11 import Presenter
+        self.detach()
+        self.signal = signal
+        self.tile = ()
+        self.presenter = Presenter(self.frame, None, *size, fp16=bool(signal),
+                                   hdr=signal if signal in (16, 18) else 0)
 
     def detach(self):
         # DXGI resources belong to the UI. Codec destruction after a cut can
         # take another frame, so hand the detached decoder to the same worker.
         if self.presenter:
-            self.presenter.close()
-            self.presenter = None
+            if getattr(self.presenter, "window_refs", None):
+                self.presenter.detach_window()
+            else:
+                self.presenter.close()
+                self.presenter = None
 
     def close(self):
         try:
@@ -606,7 +644,7 @@ def _keys(layers):
     # A transfer change also invalidates preloaded and parked presentation resources.
     keys = tuple(playback.source_key(x.media.path) for x in layers)
     signal = getattr(layers[0], "signal", 0)
-    return tuple((key, signal) for key in keys) if signal else keys
+    return tuple((key, signal, x.tile) for key, x in zip(keys, layers)) if signal else keys
 
 
 class Preload:
@@ -622,6 +660,10 @@ class Preload:
             shader_code()
             from .gpu_composite import mix_code
             mix_code()
+            from .gpu_display import display_code
+            from .gpu_color import color_code
+            color_code()
+            display_code()
         except Exception:
             # Optional. Normal startup still checks the actual driver and frame.
             log.debug("GPU runtime warmup unavailable", exc_info=True)
@@ -640,11 +682,12 @@ class Preload:
             self.pool.submit(optical_code)
         for x in layers[offset:1 if base_only else None]:
             spec = DecodeSource(x.media.path, x.media.width, x.media.height, x.media.fps)
-            self.jobs.append(self.pool.submit(self._prepare, size, spec, x.index, x.curve, mix, x.signal))
+            self.jobs.append(self.pool.submit(self._prepare, size, spec, x.index, x.curve, mix, x.signal, x.tile))
 
     @staticmethod
-    def _prepare(size, media, index, curve, mix, signal):
+    def _prepare(size, media, index, curve, mix, signal, tile=()):
         stream = Stream()
+        stream.tile = tile
         stream.signal = signal
         try:
             if mix:
@@ -940,8 +983,9 @@ class ProgramGPU:
             view.update()
 
     def _look_ahead(self, win, size, t):
+        horizon = 1.45 if any(s.size[0]*s.size[1] > 1920*1080 for s in self.streams) else .55
         if self.ahead is not None:
-            if self.ahead.at - .65 <= t < self.ahead.at:
+            if self.ahead.at - horizon - .1 <= t < self.ahead.at:
                 return
             self.cancel_preload()
         if self.scan_at is not None and self.scan_at <= t < self.scan_at + .10:
@@ -952,7 +996,7 @@ class ProgramGPU:
         slots = self.streams + self.parked
         if len(self.streams) >= 4:
             return
-        until = t + .55
+        until = t + horizon
         for edge in _edges(pr, t, until):
             if playback_frame(pr, edge) in win.previews.valid:
                 continue
@@ -1046,7 +1090,7 @@ class ProgramGPU:
         for stream in streams:
             try:
                 if retiring:
-                    stream.detach()
+                    # Secondary presenters never own a window.
                     self.retired.append(stream)
                 else:
                     stream.close()
@@ -1088,7 +1132,9 @@ class ProgramGPU:
             if count != len(self.streams):
                 slots = self.streams + self.parked
                 if not self.parked:
-                    self.park_until = now + 2.
+                    large = any(math.prod(getattr(s, "size", (0, 0))) > 1920*1080
+                                for s in slots[count:])
+                    self.park_until = now + (.45 if large else 2.)
                 self.streams, self.parked = slots[:count], slots[count:]
             return True
         # A different source, added layer or expired suffix invalidates the
@@ -1126,6 +1172,7 @@ class ProgramGPU:
                     self.streams[i:i+len(ready)] = ready
                 stream = self.streams[i]
                 stream.signal = layer.signal
+                stream.tile = layer.tile
                 stream.prepare(layer.media, layer.index, hwnd if not i else None, size)
                 stream.presenter.convert(stream.frame, layer.curve)
         finally:
@@ -1171,6 +1218,24 @@ class ProgramGPU:
                     del self.streams[1:]
         elif self.ahead and self.key and self.key[3][:len(layers)] != key[3]:
             self.cancel_preload()
+        if (not prepared and len(layers) == 1 and len(self.streams) > 1 and self.key[:3] == key[:3]
+                and getattr(self.stream, "signal", 0) != layers[0].signal):
+            # The incoming clip of a mixed-transfer dissolve is already decoded.
+            # Replace its color targets, keeping codec state and timestamp.
+            for i, candidate in enumerate(self.streams[1:], 1):
+                previous = self.key[3][i]
+                current = key[3][0]
+                if ((previous[0] if candidate.signal else previous) ==
+                        (current[0] if layers[0].signal else current)
+                        and 0 <= layers[0].index - candidate.index <= 8):
+                    if self.mixer:
+                        self.mixer.close()
+                        self.mixer = None
+                    candidate.retarget(layers[0].signal, size)
+                    prepared = [self.streams.pop(i)]
+                    replace_base = True
+                    self.prefetched += 1
+                    break
         if self.stream and getattr(self.stream, "signal", 0) != layers[0].signal and not replace_base:
             # Enter or leave a wide scene on a fresh HWND even if the base file is unchanged.
             self.stop(retiring=True)
@@ -1224,7 +1289,7 @@ class ProgramGPU:
             screen = view.screen()
             interval = composite_interval(pr.clock.fps, screen.refreshRate() if screen else 0,
                                           sum(not x.key_only for x in layers), self.last_ms)
-            self.mixer.draw(layers, win.renderer, pr, interval=interval)
+            self.mixer.draw(layers, win.renderer, pr, interval=interval, playback=True)
         self._update_scopes(win, simple)
         if not self.widget.isVisible():
             self.widget.show()

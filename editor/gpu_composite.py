@@ -35,7 +35,7 @@ class SharedLayer:
             raise ValueError("Inconsistent GPU layer color space")
         self.source = source
         self.published = False
-        desc = (U * 11)(dest.width, dest.height, 1, 1, dest.target_format, 1, 0, 0, 8 | 32, 0, 256)
+        desc = (U * 11)(source.width, source.height, 1, 1, dest.target_format, 1, 0, 0, 8 | 32, 0, 256)
         self.shared = source._make(method(source.dev, 5, HR, P, P, P), desc, None)
         resource = source._make(method(self.shared, 0, HR, P, P), RESOURCE)
         handle = P()
@@ -130,7 +130,7 @@ def mix_code():
         if (transformLayer != 0) {
             // Inverse of QPainter translate, rotate, scale, then anchor offset.
             float2 d = p + 0.5 - centers.xy;
-            if (pieces.x != 0) {
+            if (pieces.x > 0) {
                 // Split travels perpendicular to the seam. Sliding bands
                 // travel parallel to it and alternate their direction.
                 float2 uv = (p+0.5)/size;
@@ -149,7 +149,8 @@ def mix_code():
             float2 q = float2(dot(d,inverse.xy),dot(d,inverse.zw)) + centers.zw;
             uint sw, sh;
             src.GetDimensions(sw, sh);
-            float2 extent = float2(sw, sh);
+            bool tiled = pieces.x < 0;
+            float2 extent = tiled ? float2(size) : float2(sw, sh);
             float2 edge = saturate(min(q, extent-q) + 0.5);
             // A translated or scaled picture often covers only a corner.
             // Do not skip distance borders, nonlinear dissolves or matte writes.
@@ -158,7 +159,8 @@ def mix_code():
                 dst[p] = bottom!=0 ? float4(0,0,0,1) : previous[p];
                 return;
             }
-            col = src.SampleLevel(linearClamp,q/extent,0)*edge.x*edge.y;
+            float2 uv = tiled ? (2*(p-pieces.zw)+.5+frac(q-.5))/float2(sw,sh) : q/extent;
+            col = src.SampleLevel(linearClamp,uv,0)*edge.x*edge.y;
             if (graphic && isHDR) col.rgb=fromSignal(col.rgb/max(col.a,1e-7),0)*col.a;
         }
         if (horizontal != 0 || vertical != 0) {
@@ -328,7 +330,8 @@ class Mixer:
                     p._make(method(p.dev, 8, HR, P, P, P), tex, None))
 
         self._target = target
-        self.outputs = [p.pool.get(p, ("output", i), lambda: target(p.target_format)) for i in range(2)]
+        self.outputs = []
+        self.in_place = False
         self.temp = None
         self.isolated = None
 
@@ -382,11 +385,13 @@ class Mixer:
                              write_key, adjustment)
             if extra is not None:
                 values[64:80] = extra
+            elif getattr(layer, "tile", ()):
+                values[76:80] = -1, 0, *layer.tile[2:4]
             # A small unrotated title or PiP over a finished composite only
             # changes its footprint. Never modify a retained decoder surface.
             width, height = p.width, p.height
             region = None
-            if (motion and i and not write_key and not (i == 1 and self.direct_base)
+            if (motion and i and not write_key and (self.in_place or not (i == 1 and self.direct_base))
                     and angle == 0. and not layer.transition and layer.blend == "normal"
                     and not adjustment and not layer.matte):
                 left = max(0, math.floor(tx-(ax*w+1)*scale*fx))
@@ -396,7 +401,7 @@ class Mixer:
                 if right <= left or bottom <= top:
                     outputs.reverse()
                     return
-                if (right-left)*(bottom-top) < width*height*.4:
+                if self.in_place or (right-left)*(bottom-top) < width*height*.4:
                     region = (U*6)(left, top, 0, right, bottom, 1)
                     width, height = right-left, bottom-top
                     values[82:84] = left, top
@@ -470,9 +475,29 @@ class Mixer:
             self._layer(count, src, item, adjustment=True)
         return count+1
 
-    def draw(self, layers, renderer=None, project=None, *, interval=0, present=True):
+    def draw(self, layers, renderer=None, project=None, *, interval=0, present=True, playback=False):
         from .gpu_preview import Adjustment
         p = self.dest
+        # On a private playback presenter only, composite small inserts onto
+        # the converted image. Never write the decoder texture. Invalidate
+        # conversion even on failure or a held frame could accumulate overlays.
+        def insert(x):
+            return (x.motion and x.motion[1] == 0 and not x.transition and not x.matte
+                    and not x.mask and x.sigma < .3 and x.blend == "normal"
+                    and not getattr(x, "key_only", False) and not getattr(x, "optical", None))
+
+        self.in_place = (playback and not p.shared_device and len(layers) > 1
+                         and layers[0].simple and layers[1].motion is not None
+                         and layers[1].motion[0] <= .55
+                         and all(insert(x) and all(map(insert, x.overlays)) for x in layers[1:]))
+        def target(i):
+            return p.pool.get(p, ("output", i), lambda: self._target(p.target_format))
+
+        if self.in_place:
+            p.converted_frame = None
+            self.outputs = [(p.output, p.output_view, p.target), target(1)]
+        else:
+            self.outputs = [target(0), target(1)]
         p.set_shader(self.shader, None, 0)
         p.set_params(0, 1, ref(self.params))
         visible = next((i for i, x in enumerate(layers) if x.key_only), len(layers))

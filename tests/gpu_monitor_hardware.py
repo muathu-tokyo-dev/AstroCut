@@ -139,4 +139,50 @@ with patch.object(gp, "_child", lambda parent: Surface(size)):
     finally:
         gpu.stop()
         win.renderer.clear()
+# Compare compact 2x2 footprints and dirty-region blending against
+# full-size FP16 processing. Include fractional translation, edge clipping,
+# a repeated frame, a seek, and an additional graphic.
+chart = str(root/"detail.mp4")
+fu.run([fu.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=1",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", chart], check=True)
+pr.media[chart] = fu.probe(chart)
+size = (1920, 1080)
+pr.width, pr.height = size
+pr.clips = [Clip("video", lo, 0., 1., path=paths[16]),
+            Clip("video", hi, 0., 1., path=chart, scale=.317, pos_x=.8883, pos_y=.6073, opacity=.65)]
+from editor.model import Track
+pr.tracks.insert(0, Track("video", "V3"))
+pr.clips.append(Clip("text", pr.tracks[0].id, 0., 1., text="AstroCut", pos_y=.67, font_size=57))
+
+
+def compare(compact):
+    from editor.gpu_composite import Mixer
+    original = Mixer.draw
+    def draw(self, *args, **kw):
+        kw["playback"] = compact
+        return original(self, *args, **kw)
+    tile = gp._inset_tile if compact else lambda *_: ()
+    gpu = gp.ProgramGPU(surface_factory=lambda _: Surface(size))
+    win = controller(pr, size)
+    rows = []
+    try:
+        with patch.object(gp, "_inset_tile", tile), patch.object(Mixer, "draw", draw):
+            for index in (0, 0, 1, 6, 2):
+                win.s.playhead = index/30
+                assert gpu.display(win, size), gpu.reason
+                assert bool(gpu.streams[1].presenter.tile) == compact
+                assert bool(gpu.mixer.in_place) == compact
+                image = display.still_image(gpu.stream.presenter, gpu.mixer.result_view)
+                rows.append(image_view(image).copy())
+    finally:
+        gpu.stop()
+        win.renderer.clear()
+    assert np.array_equal(rows[0], rows[1])
+    return rows
+
+
+baseline, compact = compare(False), compare(True)
+diff = np.abs(np.asarray(compact, dtype=np.int16)-baseline)
+print("FP16 inset mean, peak", diff.mean(), diff.max())
+assert diff.mean() < .01 and diff.max() <= 3
 print("OK")
