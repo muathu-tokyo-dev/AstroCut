@@ -6,6 +6,7 @@ import time
 
 import av
 import cv2
+import numpy as np
 from PyQt6.QtWidgets import QApplication
 
 if os.getenv("ASTROCUT_CPU_RUNNER"):
@@ -127,4 +128,62 @@ for transfer in (16, 18):
         for left, right in zip(source.decode(video=0), f.decode(video=0)):
             x, y = (frame.to_ndarray(format="yuv420p10le") for frame in (left, right))
             assert cv2.norm(x, y, cv2.NORM_L1)/x.size < 12
+    assert result["direct_p010"] == 45 and not result["fp16_frames"]
+    # Exercise a cut from original P010 to mixed linear-light video and back.
+    pr.clips += [Clip("video", hi, .5, .5, path=b, opacity=.25, scale=.5)]
+    mixed, result = export(f"mixed{transfer}", codec="hevc", bit_depth=10, pix_fmt="p010le",
+                           profile="main10", hdr=transfer, audio=False)
+    assert result["direct_p010"] == 30 and result["fp16_frames"] == 15
+    check(mixed, 45, 30, False)
+    with av.open(src) as source, av.open(str(mixed)) as output:
+        for i, (left, right) in enumerate(zip(source.decode(video=0), output.decode(video=0))):
+            x, y = (frame.to_ndarray(format="yuv420p10le")[:720] for frame in (left, right))
+            if i == 20:
+                assert cv2.absdiff(x, y)[250:470, 400:880].mean() > 10
+            if i in (3, 39):
+                assert cv2.absdiff(x, y).mean() < 12
+pr.clips = [Clip("video", lo, 0., 1.5, path=a, speed=.5, interp="flow"),
+            Clip("text", hi, 0., 1.5, text="AstroCut • Tiếng Việt")]
+graded = pr.clips[0]
+graded.lumetri = {"curve_master": [[0., 0.], [.5, .6], [1., 1.]]}
+for mode in ("flow", "blend"):
+    graded.interp = mode
+    path, result = export(mode, codec="hevc", bit_depth=10, pix_fmt="p010le",
+                          profile="main10", audio=False)
+    check(path, 45, 30, False)
+    assert result["fp16_frames"] == 45 and result[mode+"_layers"] == 22
+    assert result["vector_rasters"] == 1
+    with av.open(str(path)) as output:
+        cc = output.streams.video[0].codec_context
+        assert (cc.color_trc, cc.colorspace, cc.color_primaries, cc.color_range) == (1, 1, 1, 1)
+
+# Neutral ramps make rounding, wrong transfer functions and gamma-space
+# compositing observable independently of the editor's own color helpers.
+for transfer in (1, 16):
+    src = str(root/f"ramp{transfer}.mp4")
+    matrix = 1 if transfer == 1 else 9
+    fu.run([fu.FFMPEG, "-v", "error", "-f", "lavfi", "-i",
+            "nullsrc=size=1280x720:rate=30:duration=1.5,format=yuv420p10le,"
+            "geq=lum=64+floor(876*X/1279):cb=512:cr=512", "-c:v", "libx265",
+            "-preset", "ultrafast", "-x265-params",
+            f"pools=3:log-level=error:lossless=1:colorprim={matrix}:transfer={transfer}:"
+            f"colormatrix={matrix}:range=limited", src], check=True)
+    pr.media[src] = fu.probe(src)
+    pr.clips = [Clip("video", lo, 0., 1.5, path=src, opacity=1. if transfer == 1 else .5)]
+    path, result = export(f"graded{transfer}", codec="hevc", bit_depth=10, pix_fmt="p010le",
+                          profile="main10", hdr=0 if transfer == 1 else 16, audio=False,
+                          rate=("vbr1", 10., 12.))
+    assert result["fp16_frames"] == 45
+    check(path, 45, 30, False)
+    with av.open(str(path)) as output:
+        y = next(output.decode(video=0)).to_ndarray(format="yuv420p10le")[:720]
+    reference = 64+np.floor(876*np.arange(1280)/1279)
+    if transfer == 16:
+        p = ((reference-64)/876)**(32/2523)
+        linear = (np.maximum(p-.8359375, 0)/(18.8515625-18.6875*p))**(16384/2610)
+        p = (.5*linear)**(2610/16384)
+        reference = 64+876*((.8359375+18.8515625*p)/(1+18.6875*p))**(2523/32)
+    mae = np.abs(y-reference).mean()
+    print("Main10 transfer, luma MAE, levels", transfer, mae, np.unique(y).size)
+    assert mae < 3 and np.unique(y).size > 400
 print("OK")

@@ -68,6 +68,8 @@ class Layer:
     transition: tuple = ()
     fit_xy: tuple = (1., 1.)
     flip: int = 0
+    interpolation: str = "sampling"
+    fraction: float = 0.
 
     @property
     def simple(self):
@@ -165,10 +167,10 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
             or video_format.source_par(m) != 1
             or not (0 < m.fps <= 120) or not (0 < m.width <= 4096 and 0 < m.height <= 4096)
             or (m.video_format.get("color_transfer") in ("smpte2084", "arib-std-b67")
-                and not getattr(renderer, "gpu_transfer", 0))):
+                and not getattr(renderer, "fp16", False))):
         return _reject(reason, "Unsupported source timing, geometry or color format")
     tk = min(max(t, clip.start), clip.end - 1e-4)
-    if clip.reverse or clip.interp != "sampling":
+    if clip.reverse or clip.interp not in (("sampling", "blend", "flow") if renderer.export else ("sampling",)):
         return _reject(reason, "Reverse or interpolated playback")
     rate = 0. if clip.hold >= 0 else clip.speed * max(0., clip.value("remap", tk))
     if not 0 <= rate <= playback.MAX_RATE or rate*m.fps > 8*project.fps:
@@ -196,14 +198,17 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
     if fx is None:
         return None
     lut, mask, sigma, axes, repeat, blur_mask, flip = fx
-    lut = _lumetri(clip.lumetri, lut, reason)
+    lut = _lumetri(clip.lumetri, lut, reason, precise=getattr(renderer, "fp16", False))
     if lut is None:
         return None
-    index = math.floor(renderer.source_time(project, clip, t) * m.fps + 1e-6)
+    position = renderer.source_time(project, clip, t) * m.fps
+    index = math.floor(position + 1e-6)
+    interpolation = clip.interp if clip.hold < 0 else "sampling"
+    fraction = position-index if interpolation != "sampling" and .05 <= position-index <= .95 else 0.
     opacity = max(0., min(1., clip.value("opacity", tk))) * mods.opacity
     return Layer(m, index, lut, opacity, mask, sigma, axes, repeat, blur_mask,
                  None if motion == DEFAULT_MOTION and not mods.pieces and fit == (1., 1.) else motion,
-                 fit_xy=fit, flip=flip,
+                 fit_xy=fit, flip=flip, interpolation=interpolation, fraction=fraction,
                  blend=clip.blend, transition=_transition(mods, project), optical=mods.optical)
 
 
@@ -251,8 +256,21 @@ def _effects(clip, tk, size, project, reason, *, export=False):
     return lut, mask, sigma, axes, repeat, blur_mask, flip
 
 
-def _lumetri(d, lut, reason):
+@lru_cache(maxsize=32)
+def _precise_lumetri(serialized, lut):
+    import json
+    return _lumetri(json.loads(serialized), lut, None, precise=True, cached=True)
+
+
+def _lumetri(d, lut, reason, *, precise=False, cached=False):
     if not color.is_identity(d):
+        if precise and not cached:
+            import json
+            # Cache only generated tables. External cube contents still refresh on disk.
+            result = _precise_lumetri(json.dumps(d, sort_keys=True), lut)
+            if result is None:
+                return _reject(reason, "Invalid Main10 Lumetri curve or missing LUT")
+            return result
         params = color.lumetri_params(d)
         selective = ()
         if color.selective_active(d):
@@ -264,13 +282,24 @@ def _lumetri(d, lut, reason):
         strength = max(0., min(1., float(params["lut_intensity"])/100)) if path else 0.
         if strength and not os.path.isfile(path):
             return _reject(reason, "Missing Lumetri LUT")
-        grade = color.grade_lut(d)
-        lut = _grade(tuple(float(params[k]) for k in TONE),
+        tone = tuple(float(params[k]) for k in TONE)
+        effects_lut = lut
+        grade = color.grade_lut(d, n=4096 if precise else 256)
+        lut = _grade(tone,
                      (float(params["saturation"]), float(params["vibrance"])),
-                     grade.tobytes() if grade is not None else None, lut,
+                     grade.tobytes() if grade is not None and not precise else None, lut,
                      1. if strength >= .999 else strength, float(params["vignette"]),
                      tuple(float(params[k]) for k in color.HSL_KEY_PARAMS + color.HSL_CORRECTIONS)
                      if color.hsl_active(params) else (), selective)
+        if precise:
+            from .gpu_color import TABLE, tables
+            import numpy as np
+            header = bytearray(lut.ljust(TABLE*4, b"\0"))
+            header[512*4] |= 32
+            if effects_lut != IDENTITY:
+                header[512*4] |= 64
+                header[515*4:771*4] = np.frombuffer(effects_lut, np.uint8).astype("<u4").tobytes()
+            lut = bytes(header) + tables(tone, grade.tobytes() if grade is not None else None)
         if strength:
             lut = lut, path
     return lut
@@ -305,14 +334,14 @@ class Adjustment:
     matte = transition = ()
 
 
-def _adjustment(clip, mods, t, size, project, reason):
+def _adjustment(clip, mods, t, size, project, reason, precise=False):
     tk = min(max(t, clip.start), clip.end - 1e-4)
     opacity = max(0., min(1., clip.value("opacity", tk))) * mods.opacity
     fx = _effects(clip, tk, size, project, reason)
     if fx is None:
         return None
     tones, _, sigma, axes, repeat, blur_mask, _ = fx
-    curve = _lumetri(clip.lumetri, IDENTITY, reason)
+    curve = _lumetri(clip.lumetri, IDENTITY, reason, precise=precise)
     if curve is None:
         return None
     return Adjustment(opacity, curve, tones, sigma, axes, repeat, blur_mask)
@@ -364,7 +393,7 @@ def scene(renderer, project, t, size, reason=None, *, export_pass=False):
     for clip, mods in layers:
         if clip.kind == "adjust":
             overlays += 1
-            item = _adjustment(clip, mods, t, size, project, reason)
+            item = _adjustment(clip, mods, t, size, project, reason, getattr(renderer, "fp16", False))
         else:
             item = picture(clip, mods)
         if item is None:

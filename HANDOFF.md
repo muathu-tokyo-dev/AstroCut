@@ -2,6 +2,12 @@
 
 This file replaces PROJECT_STATUS. Read [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and the [current matrix](docs/feature-matrix.md) before proposing changes. Check Git first. Consult the [technical map](TECHNICAL_MAP.md) by module and the [test guide](TEST_GUIDE.md) before testing. Follow the astrocut-workflow and RTK skills. Retain logs and exit codes. Commit each approved completed part with accurate attribution, push, and report.
 
+## Windows 1.3.5 portable candidate
+
+Export > Video > Encoding Settings > HEVC Output selects Main10 SDR, PQ or HLG. Use hardware HEVC and GPU Rendering. Main10 uses FP16 video and composite targets or direct P010 for matching clean HDR cuts. The export path now supports mixed PQ/HLG and SDR, HDR-to-SDR tone mapping, 4096-entry tone and RGB curves, simple GPU vector fills, forward clip interpolation and DXGI-aware idle decoder trimming. Program is still SDR. See [technical limits](TECHNICAL_MAP.md) and [acceptance checks](TEST_GUIDE.md). Dynamic metadata, HDR monitoring, NVENC and AMF remain unverified or unsupported. Keep the portable build local.
+
+On Iris Xe the packaged EXE exported 600 s of synthetic 720p30 HEVC QSV Main10 PQ with 1,202 clips in 181.82 s. Every video timestamp and all 600 audio markers matched. The 8 s 1080p60 SDR job median increased 2.2% across four pairs. All 184 CPU scripts passed in three isolated groups with unchanged registry snapshots. Both standalone hardware suites passed. The portable app opened a generated sequence and the packaged EXE and native DLL hashes matched the tested versions.
+
 ## Windows 1.3.4 portable candidate
 
 GPU Rendering defaults to Auto in Export > Video > Encoding Settings. Direct rendering reuses Program shaders, one D3D11 device, a bounded decoder cache and a hardware encoder with reordered packets. Use On to attempt supported hardware explicitly or Off for standard rendering. Old preset choices are preserved. Auto targets compatible QSV timelines. Check [the technical map](TECHNICAL_MAP.md) and [hardware acceptance](TEST_GUIDE.md). NVENC and AMF still need tests on their own hardware.

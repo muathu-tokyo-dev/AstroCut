@@ -229,7 +229,10 @@ def compile_cs(src, name=None):
     compile_shader.argtypes = [c.c_char_p, c.c_size_t, P, P, P, c.c_char_p, c.c_char_p, U, U, P, P]
     blob, errors = P(), P()
     try:
-        check(compile_shader(src, len(src), None, None, None, b"main", b"cs_5_0", 1 << 15, 0, ref(blob), ref(errors)))
+        status = compile_shader(src, len(src), None, None, None, b"main", b"cs_5_0", 1 << 15, 0, ref(blob), ref(errors))
+        if status < 0 and errors:
+            raise RuntimeError(c.string_at(method(errors, 3, P)()).decode(errors="replace"))
+        check(status)
         return c.string_at(method(blob, 3, P)(), method(blob, 4, c.c_size_t)())
     finally:
         for ptr in (blob, errors):
@@ -240,7 +243,7 @@ def compile_cs(src, name=None):
 def surface(frame):
     if not hasattr(frame, "format"):
         from .gpu_decode import Frame
-        if isinstance(frame, Frame) and frame.depth == 8:
+        if isinstance(frame, Frame) and frame.depth in (8, 10):
             return P(frame.texture), frame.slice
     if (frame.format.name != "d3d11" or frame.sw_format.name != "nv12" or frame.is_corrupt
             or frame.color_range not in (0, 1) or frame.colorspace not in (1, 2, 5, 6)
@@ -250,6 +253,30 @@ def surface(frame):
     # FFmpeg AV_PIX_FMT_D3D11: data[0] is ID3D11Texture2D*, data[1] the
     # subresource index (a null index is omitted by PyAV).
     return P(planes[0].buffer_ptr), planes[1].buffer_ptr if len(planes) > 1 else 0
+
+
+def residency(device):
+    """DXGI current usage and OS budget, optional on older adapters."""
+    stats = {}
+    dx, base, adapter = P(), P(), P()
+    try:
+        check(method(device, 0, HR, P, P)(DXGI_DEVICE, ref(dx)))
+        check(method(dx, 7, HR, P)(ref(base)))
+        iid = UUID("645967a4-1392-4310-a798-8053ce3e93fd").bytes_le
+        check(method(base, 0, HR, P, P)(iid, ref(adapter)))
+        query = method(adapter, 14, HR, U, U, P)
+        for segment, name in enumerate(("local", "nonlocal")):
+            info = (c.c_uint64*4)()
+            if query(0, segment, info) == 0:
+                stats[name] = info[1]
+                stats[name+"_budget"] = info[0]
+    except (OSError, RuntimeError):
+        pass
+    finally:
+        for obj in (adapter, base, dx):
+            if obj:
+                release(obj)
+    return stats
 
 
 class ResourcePool:
@@ -302,7 +329,13 @@ class ResourcePool:
 
 
 class Presenter:
-    def __init__(self, frame, hwnd, width, height):
+    def __init__(self, frame, hwnd, width, height, *, fp16=False, hdr=0):
+        self.hdr = hdr
+        self.target_format = 10 if fp16 else RGBA
+        self.words = CURVE_WORDS
+        if fp16:
+            from .gpu_color import WORDS
+            self.words = WORDS
         self.refs = []
         self.last_curve = self.converted_frame = self.converted_curve = None
         self.repeated = False
@@ -333,27 +366,38 @@ class Presenter:
         self.ctx = ctx = self._make(method(d, 40, None, P))     # GetImmediateContext
         desc = (U * 11)()
         method(texture, 10, None, P)(desc)
-        if desc[4] != NV12 or desc[2] != 1 or desc[0] < frame.width or desc[1] < frame.height:
+        fmt = 104 if getattr(frame, "depth", 8) == 10 else NV12
+        if desc[4] != fmt or desc[2] != 1 or desc[0] < frame.width or desc[1] < frame.height:
             raise ValueError("Unsupported decoder surface")
         self.shared_device = not hasattr(frame, "format")
         self.slices = desc[3]
         make_tex = method(d, 5, HR, P, P, P)
-        self.yuv = self._make(make_tex, (U * 11)(desc[0], desc[1], 1, 1, NV12, 1, 0, 0, 8, 0, 0), None)
-        self.output = self._make(make_tex, (U * 11)(self.width, self.height, 1, 1, RGBA, 1, 0, 0, 128 | 8, 0, 0), None)
+        self.yuv = self._make(make_tex, (U * 11)(desc[0], desc[1], 1, 1, fmt, 1, 0, 0, 8, 0, 0), None)
+        self.output = self._make(make_tex, (U * 11)(self.width, self.height, 1, 1, self.target_format, 1, 0, 0, 128 | 8, 0, 0), None)
         srv = method(d, 7, HR, P, P, P)
-        y, uv = [self._make(srv, self.yuv, (U * 6)(fmt, 4, 0, 1, 0, 0)) for fmt in (61, 49)]
+        formats = (61, 49) if fmt == NV12 else (56, 35)
+        y, uv = [self._make(srv, self.yuv, (U * 6)(plane, 4, 0, 1, 0, 0)) for plane in formats]
         self.output_view = self._make(srv, self.output, None)
         self.target = self._make(method(d, 8, HR, P, P, P), self.output, None)
         make_buf = method(d, 3, HR, P, P, P)
-        self.table = self._make(make_buf, (U * 6)(CURVE_WORDS*4, 0, 8, 0, 64, 4), None)
+        self.table = self._make(make_buf, (U * 6)(self.words*4, 0, 8, 0, 64, 4), None)
         self.inputs = (P * 3)(y, uv, self._make(srv, self.table, None))
         self.params = self._make(make_buf, (U * 6)(32, 0, 4, 0, 0, 0), None)
         self.update = method(ctx, 48, None, P, U, P, P, U, U)
         constants = (c.c_float * 8)(frame.width, frame.height, desc[0], desc[1])
-        c.cast(constants, c.POINTER(U))[4] = int(frame.colorspace == 1)
+        fields = c.cast(constants, c.POINTER(U))
+        fields[4] = int(frame.colorspace == 1)
+        if self.target_format == 10:
+            fields[4] |= (16 if fmt == 104 else 0) | (8 if frame.colorspace == 9 else 0)
+            fields[6] = frame.color_trc if frame.color_trc in (16, 18) else 0
+            fields[7] = self.hdr
         self.constants, self.flip = constants, 0
         self.update(self.params, 0, None, constants, 0, 0)
-        code = shader_code()
+        if self.target_format == 10:
+            from .gpu_color import color_code
+            code = color_code()
+        else:
+            code = shader_code()
         self.shader = self._make(method(d, 18, HR, P, c.c_size_t, P, P), code, len(code), None)
         # D3D11_SAMPLER_DESC: linear, clamp, no mip levels.
         self.sampler = self._make(method(d, 23, HR, P, P), (U * 13)(21, 3, 3, 3, 0, 1, 1))
@@ -407,11 +451,11 @@ class Presenter:
             look = self._look(path)
         if self.last_curve != curve:
             if len(curve) == 256:
-                data = (U * CURVE_WORDS)(*(v*0x010101 for v in curve))
+                data = (U * self.words)(*(v*0x010101 for v in curve))
                 if curve == bytes(range(256)):
                     data[512] = 16
             else:
-                data = (U * CURVE_WORDS).from_buffer_copy(curve.ljust(CURVE_WORDS*4, b'\0'))
+                data = (U * self.words).from_buffer_copy(curve.ljust(self.words*4, b'\0'))
             self.update(self.table, 0, None, data, 0, 0)
             self.last_curve = curve
         return look
@@ -495,6 +539,7 @@ class ComputeDevice:
 
 class ScrubGrade(ComputeDevice):
     """One worker-owned staging pair for graded fit-view seeks, never playback."""
+    words = CURVE_WORDS
     upload_curve = Presenter.upload_curve
     _look = Presenter._look
 

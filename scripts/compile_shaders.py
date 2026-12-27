@@ -2,7 +2,7 @@
 from pathlib import Path
 import sys
 
-from editor import gpu_composite, gpu_d3d11, gpu_export, gpu_optical, gpu_scopes, gpu_waveform
+from editor import gpu_color, gpu_vector, gpu_motion, gpu_composite, gpu_d3d11, gpu_export, gpu_optical, gpu_scopes, gpu_waveform
 
 
 def build(directory):
@@ -10,6 +10,11 @@ def build(directory):
     for name, function in (
         ("export_nv12", gpu_export.nv12_code),
         ("export_p010", lambda: gpu_export.nv12_code(10)),
+        ("color16", gpu_color.color_code),
+        ("export_p01016", lambda: gpu_color.encode_code(16)),
+        ("export_p01018", lambda: gpu_color.encode_code(18)),
+        ("motion", gpu_motion.motion_code),
+        ("vector", gpu_vector.vector_code),
         ("preview", gpu_d3d11.shader_code),
         ("composite", gpu_composite.mix_code),
         ("optical", gpu_optical.optical_code),

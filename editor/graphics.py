@@ -162,7 +162,7 @@ def make_font(clip: Clip, H: int) -> QFont:
     return f
 
 
-def _render_text(clip: Clip, W: int, H: int) -> QImage | None:
+def _render_text(clip: Clip, W: int, H: int, *, outline=False) -> QImage | tuple | None:
     text = clip.text or ""
     if not text.strip() or clip.text_options.get("hidden"):
         return None
@@ -238,6 +238,9 @@ def _render_text(clip: Clip, W: int, H: int) -> QImage | None:
         path.addText(QPointF(x, y), line_font, line)
         if opts.get("underline"):
             path.addRect(QRectF(x, y+fm.underlinePos(), width, max(1., fm.lineWidth())))
+
+    if outline:
+        return path, iw, ih
 
     def new_img():
         im = QImage(iw, ih, QImage.Format.Format_ARGB32_Premultiplied)

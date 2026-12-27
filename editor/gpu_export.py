@@ -40,19 +40,17 @@ def nv12_code(depth=8):
     }
     """
     if depth == 10:
-        # SDR graphics still have 8-bit RGB precision. Preserve fractional
-        # color conversion in P010 rather than rounding to I420 first.
-        src = src.replace(b"(16+floor(l/1048576+.5))/255", b"(64+floor(l/262144+.5))*64/65535")
-        src = src.replace(b"(128+floor(float2(u,v)/1048576+.5))/255",
-                          b"(512+floor(float2(u,v)/262144+.5))*64/65535")
-    return compile_cs(src, "export_p010" if depth == 10 else "export_nv12")
+        from .gpu_color import encode_code
+        return encode_code(0)
+    return compile_cs(src, "export_nv12")
 
 
 class Encoder:
     def __init__(self, gpu, size, fps, name, options, depth=8, hdr=0):
         self.lib, self.util, self.codec = libraries()
         lib = self.lib
-        code = b"" if hdr else nv12_code(depth)
+        from .gpu_color import encode_code
+        code = encode_code(hdr) if hdr else nv12_code(depth)
         self.bframes = 0 if "baseline" in options else 2
         self.next_pts = 0
         self.pending = set()
@@ -121,6 +119,13 @@ class Prepared:
         self.device.close()
 
 
+def hdr_source(pr, st):
+    a, b = st["range"]
+    return any(x.enabled and x.kind == "video" and x.start < b and x.end > a
+               and x.path in pr.media and pr.media[x.path].video_format.get("color_transfer")
+               in ("smpte2084", "arib-std-b67") for x in pr.clips)
+
+
 def request(st, pr=None):
     override = os.getenv("ASTROCUT_GPU_EXPORT")
     if override in ("0", "1"):
@@ -134,11 +139,11 @@ def request(st, pr=None):
     a, b = st["range"]
     clips = [x for x in pr.clips if x.enabled and x.start < b and x.end > a and x.kind != "audio"]
     video = [x for x in clips if x.kind == "video"]
-    if not video or any(x.reverse or x.interp != "sampling" for x in video):
+    if not video or any(x.reverse or x.interp not in ("sampling", "blend", "flow") for x in video):
         return False
     # Short plain cuts can spend more time initializing D3D11 than rendering.
-    heavy = any(x.effects or x.lumetri or x.mask or x.trans_in or x.kind != "video" for x in clips)
-    if b-a < 3 and not heavy and len({x.track_id for x in video}) < 2:
+    heavy = any(x.interp != "sampling" or x.effects or x.lumetri or x.mask or x.trans_in or x.kind != "video" for x in clips)
+    if b-a < 3 and not heavy and not hdr_source(pr, st) and len({x.track_id for x in video}) < 2:
         return False
     return all(x.path in pr.media and pr.media[x.path].vcodec in ("h264", "hevc") for x in video)
 
@@ -212,8 +217,9 @@ def verify(path, size, fps, count, audio, depth, hdr):
         cc = v.codec_context
         if depth == 10 and cc.pix_fmt != "yuv420p10le":
             raise ValueError("Encoder did not produce HEVC Main10")
-        if hdr and (cc.color_trc, cc.color_primaries, cc.colorspace, cc.color_range) != (hdr, 9, 9, 1):
-            raise ValueError("Unexpected HDR output metadata")
+        expected = (hdr, 9, 9, 1) if hdr else (1, 1, 1, 1)
+        if depth == 10 and (cc.color_trc, cc.color_primaries, cc.colorspace, cc.color_range) != expected:
+            raise ValueError("Unexpected Main10 output metadata")
         tick = 1/Fraction(fu.rate_arg(fps))
         if ((v.width, v.height) != size or v.frames != count or v.start_time != 0
                 or abs(v.duration*v.time_base - count*tick) > v.time_base
@@ -230,10 +236,27 @@ class Stack:
         self.paths = ()
         self.hdr = hdr
         self.mixer = None
-        self.opens = self.reuses = 0
+        self.opens = self.reuses = self.copied = 0
+        self.blends = self.flows = self.evictions = self.draws = 0
+        self.pressure = False
+
+    def trim(self):
+        from .gpu_d3d11 import residency
+        info = residency(self.device.gpu)
+        budget = info.get("local_budget")
+        if budget:
+            # Hysteresis prevents opening and closing the cache on every cut.
+            self.pressure = info["local"] >= budget*(.7 if self.pressure else .85)
+        if self.pressure:
+            while self.parked:
+                self.parked.pop().close()
+                self.evictions += 1
 
     def select(self, layers):
         paths = tuple(x.media.path for x in layers)
+        self.draws += 1
+        if self.draws % 120 == 1 or paths != self.paths:
+            self.trim()
         if paths == self.paths:
             return
         if self.mixer:
@@ -251,10 +274,11 @@ class Stack:
                 s = Decoder(self.device, x.media)
                 self.opens += 1
             self.streams.append(s)
-        while (len(self.parked) > 2 or (self.parked and
+        while (len(self.parked) > (0 if self.pressure else 2) or (self.parked and
                (len(self.parked)+len(self.streams) > 6 or
                 sum(s.size[0]*s.size[1] for s in self.parked+self.streams) > 2*4096*2160))):
             self.parked.pop(0).close()
+            self.evictions += 1
         self.paths = paths
 
     def render(self, renderer, project, t, size):
@@ -264,22 +288,44 @@ class Stack:
         layers = scene(renderer, project, t, size, reasons, export_pass=True)
         if not layers:
             raise ValueError(", ".join(reasons) or "Unsupported sequence")
-        if self.hdr:
-            from .gpu_preview import IDENTITY
-            x = layers[0]
-            if (len(layers) != 1 or not x.simple or x.curve != IDENTITY or x.flip
-                    or (x.media.width, x.media.height) != size):
-                raise ValueError("HDR requires a matching full-frame source without effects or overlays")
-        self.select(layers)
-        for s, x in zip(self.streams, layers):
-            s.prepare(x.media, x.index, size, self.hdr)
-            if self.hdr:
+        from .gpu_preview import IDENTITY
+        x = layers[0]
+        direct = (self.hdr and not x.fraction and len(layers) == 1 and x.simple and x.curve == IDENTITY and not x.flip
+                  and (x.media.width, x.media.height) == size)
+        # Reserve companion decoders across integer frames to avoid reopening at every half step.
+        from dataclasses import replace
+        extra = {i: replace(x, index=x.index+1) for i, x in enumerate(layers)
+                 if x.interpolation != "sampling"}
+        all_layers = [*layers, *extra.values()]
+        if extra and (len(all_layers) > (6 if size[0]*size[1] <= 1280*720 else 4)
+                      or sum(l.media.width*l.media.height for l in all_layers) > 2*4096*2160):
+            raise ValueError("Interpolation decoder budget exceeded")
+        self.select(all_layers)
+        primary = self.streams[:len(layers)]
+        for s, x in zip(primary, layers):
+            if s.prepare(x.media, x.index, size, self.hdr, fp16=renderer.fp16, direct=direct):
+                self.copied += 1
                 return s.frame
             s.presenter.convert(s.frame, x.curve, flip=x.flip)
+        views = [s.presenter.output_view for s in primary]
+        for (i, x), s in zip(extra.items(), self.streams[len(layers):]):
+            if not x.fraction:
+                continue
+            from .gpu_motion import interpolate
+            s.prepare(x.media, x.index, size, self.hdr, fp16=renderer.fp16)
+            s.presenter.convert(s.frame, x.curve, flip=x.flip)
+            flow = x.interpolation == "flow"
+            views[i] = interpolate(primary[i].presenter, s.presenter, x.fraction, flow)
+            self.flows += int(flow)
+            self.blends += int(not flow)
         if len(layers) == 1 and layers[0].simple:
-            return self.streams[0].presenter.output_view
-        if not self.mixer:
-            self.mixer = Mixer([s.presenter for s in self.streams])
+            return views[0]
+        if not self.mixer or len(self.mixer.local) != len(primary):
+            if self.mixer:
+                self.mixer.close()
+            self.mixer = Mixer([s.presenter for s in primary])
+        self.mixer.first = views[0]
+        self.mixer.local = views
         self.mixer.draw(layers, renderer, project, present=False)
         return self.mixer.result_view
 
@@ -298,7 +344,7 @@ def encode(job, plan, layers, times, count, size, fps, cmd, work, log):
     renderer = Renderer(export=True)
     renderer.export_layers = layers
     depth, hdr = job.st.get("bit_depth", 8), job.st.get("hdr", 0)
-    renderer.gpu_transfer = hdr
+    renderer.fp16 = depth == 10 or hdr_source(plan.pr, job.st)
     start = time.monotonic()
     monitor = getattr(job, "gpu_sample", None)
     sample_every = max(1, round(fps*5))
@@ -339,7 +385,11 @@ def encode(job, plan, layers, times, count, size, fps, cmd, work, log):
                 raise RuntimeError("GPU mux failed")
             verify(cmd[-1], size, fps, count, "-c:a" in mux, depth, hdr)
             job.attempts[-1].update(decoder_opens=stack.opens, decoder_reuses=stack.reuses,
-                                    b_frame_limit=encoder.bframes, devices=1, bit_depth=depth, hdr=hdr)
+                                    b_frame_limit=encoder.bframes, devices=1, bit_depth=depth, hdr=hdr,
+                                    fp16_frames=count-stack.copied if renderer.fp16 else 0,
+                                    direct_p010=stack.copied, flow_layers=stack.flows,
+                                    blend_layers=stack.blends, decoder_evictions=stack.evictions,
+                                    vector_rasters=getattr(renderer, "vector_rasters", 0))
             return time.monotonic()-start
         finally:
             if proc and proc.poll() is None:

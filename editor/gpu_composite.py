@@ -54,7 +54,8 @@ class SharedLayer:
 
 @lru_cache(maxsize=1)
 def mix_code():
-    return compile_cs(b"""
+    from .gpu_color import TRANSFER
+    return compile_cs(TRANSFER + b"""
     Texture2D<float4> src : register(t0);
     Texture2D<float4> previous : register(t1);
     Texture2D<float4> original : register(t2);
@@ -73,6 +74,7 @@ def mix_code():
         float4 weights[5];
         float blend; float keyMode; float writeKey; float adjustment;
         float4 transition; float4 border; float4 dip; float4 pieces;
+        float isHDR; float graphic;
     };
     float3 blendRGB(float3 b, float3 s) {
         if (blend==1) return min(b,s);
@@ -154,6 +156,7 @@ def mix_code():
                 return;
             }
             col = src.SampleLevel(linearClamp,q/extent,0)*edge.x*edge.y;
+            if (graphic && isHDR) col.rgb=fromSignal(col.rgb/max(col.a,1e-7),0)*col.a;
         }
         if (horizontal != 0 || vertical != 0) {
             int2 dir = horizontal != 0 ? int2(1,0) : int2(0,1);
@@ -203,17 +206,19 @@ def mix_code():
             float cover=saturate(0.5-dist/transition.z);
             result=lerp(base,result,cover);
             if (transition.w>0.01)
-                result=lerp(result,border.rgb,saturate(0.5*transition.w+0.5-abs(dist)));
+                result=lerp(result,isHDR ? fromSignal(border.rgb,0) : border.rgb,saturate(0.5*transition.w+0.5-abs(dist)));
         } else if (transition.x==2) {
             float3 straight=saturate(col.rgb/max(col.a,0.000001));
             float3 linearColor=lerp(pow(base,2.2),pow(straight,2.2),col.a*a*t);
-            result=pow(round(linearColor*4095)/4095,1.0/2.2);
+            result=isHDR ? lerp(base,col.rgb/max(col.a,1e-7),col.a*a*t)
+                         : pow(round(linearColor*4095)/4095,1.0/2.2);
         } else if (transition.x==3) {
-            result=saturate(base*min(1,2*(1-t))+col.rgb*a*min(1,2*t));
+            result=base*min(1,2*(1-t))+col.rgb*a*min(1,2*t);
+            if(!isHDR) result=saturate(result);
         } else if (transition.x==4) {
             result=max(base*(1-t),col.rgb*a*t);
         }
-        if (dip.w!=0) result=lerp(result,dip.rgb,dip.w*a*col.a);
+        if (dip.w!=0) result=lerp(result,isHDR ? fromSignal(dip.rgb,0) : dip.rgb,dip.w*a*col.a);
         dst[p] = float4(result,1);
     }
     """, "composite")
@@ -249,6 +254,11 @@ def graphic_view(p, item, renderer, project):
     from . import graphics, playback, render
     clip = item.clip
     fit = 1.
+    if renderer.export and clip.kind in ("text", "shape"):
+        from .gpu_vector import vector_view
+        vector = vector_view(p, item, renderer)
+        if vector:
+            return vector
     if clip.kind == "image":
         pixels = renderer._image(clip.path)
         if pixels is None:
@@ -306,7 +316,7 @@ class Mixer:
         self.shader = p.pool.get(p, "mix", lambda: p._make(
             method(p.dev, 18, HR, P, c.c_size_t, P, P), code, len(code), None))
         self.params = p.pool.get(p, "params", lambda: p._make(
-            method(p.dev, 3, HR, P, P, P), (U * 6)(320, 0, 4, 0, 0, 0), None))
+            method(p.dev, 3, HR, P, P, P), (U * 6)(336, 0, 4, 0, 0, 0), None))
 
         def target(fmt):
             tex = p._make(method(p.dev, 5, HR, P, P, P),
@@ -315,7 +325,7 @@ class Mixer:
                     p._make(method(p.dev, 8, HR, P, P, P), tex, None))
 
         self._target = target
-        self.outputs = [p.pool.get(p, ("output", i), lambda: target(RGBA)) for i in range(2)]
+        self.outputs = [p.pool.get(p, ("output", i), lambda: target(p.target_format)) for i in range(2)]
         self.temp = None
         self.isolated = None
 
@@ -326,6 +336,11 @@ class Mixer:
 
     def _layer(self, i, view, layer, geometry=None, *, targets=None, key=None, adjustment=False):
         p = self.dest
+        if p.hdr and (layer.blend != "normal" or getattr(layer, "optical", None)
+                      or layer.matte and layer.matte[0] in (2, 4)):
+            raise ValueError("Unsupported HDR blend, optical transition or luma matte")
+        if geometry is not None:
+            p.set_shader(self.shader, None, 0)
         write_key = targets is not None
         outputs = targets if write_key else self.outputs
         k = kernel(layer.sigma)
@@ -357,8 +372,9 @@ class Mixer:
             extra, field = constants(p, layer.transition)
 
         def run(src, target, horizontal=False, vertical=False, isolate=False, motion=False):
-            values = (c.c_float * 80)(layer.opacity, i == 0, horizontal, vertical,
+            values = (c.c_float * 84)(layer.opacity, i == 0, horizontal, vertical,
                                       len(k)-1, layer.repeat, isolate, motion, *args)
+            values[80:82] = (bool(p.hdr), geometry is not None)
             values[60:64] = (BLENDS.index(layer.blend), layer.matte[0] if layer.matte else 0,
                              write_key, adjustment)
             if extra is not None:
@@ -385,7 +401,7 @@ class Mixer:
             # result, never the backdrop, when moving a filtered layer.
             if layer.mask or len(k) > 1:
                 if self.isolated is None:
-                    self.isolated = p.pool.get(p, "isolate", lambda: self._target(RGBA))
+                    self.isolated = p.pool.get(p, "isolate", lambda: self._target(p.target_format))
                 run(src, self.isolated, vertical=vertical, isolate=True)
                 src = self.isolated[1]
             run(src, outputs[i%2], motion=True)
@@ -395,7 +411,8 @@ class Mixer:
     def _grade(self, src, target, curve, opacity):
         p = self.dest
         look = p.upload_curve(curve)
-        values = (c.c_float * 80)(opacity)
+        values = (c.c_float * 84)(opacity)
+        c.cast(values, c.POINTER(U))[7] = p.hdr
         c.cast(values, c.POINTER(U))[4] = 2  # RGBA input instead of NV12
         p.update(self.params, 0, None, values, 0, 0)
         p.set_shader(p.shader, None, 0)
@@ -422,7 +439,7 @@ class Mixer:
             self._grade(src, self.outputs[count%2], item.tones, strength)
         else:
             if item.tones != IDENTITY:
-                temp = self.dest.pool.get(self.dest, "tones", lambda: self._target(RGBA))
+                temp = self.dest.pool.get(self.dest, "tones", lambda: self._target(self.dest.target_format))
                 self._grade(src, temp, item.tones, 1.)
                 src = temp[1]
             self._layer(count, src, item, adjustment=True)
@@ -460,7 +477,7 @@ class Mixer:
             _, tid, group = item.matte
             if tid == last_track:
                 return last_view
-            targets = [p.pool.get(p, ("matte", j), lambda: self._target(RGBA)) for j in range(2)]
+            targets = [p.pool.get(p, ("matte", j), lambda: self._target(p.target_format)) for j in range(2)]
             n = 0
             for source in group:
                 if isinstance(source, int):
@@ -487,7 +504,7 @@ class Mixer:
                 from . import gpu_optical
                 role, data, _, _ = layer.optical
                 index = int(role == "in")
-                plane = p.pool.get(p, ("optical", index), lambda: self._target(RGBA))
+                plane = p.pool.get(p, ("optical", index), lambda: self._target(p.target_format))
                 video(i, 0, [plane])
                 if role == "out":
                     following = layers[i+1].optical if i+1 < visible and not layer.overlays else None

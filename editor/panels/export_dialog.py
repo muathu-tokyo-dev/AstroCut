@@ -891,8 +891,8 @@ class ExportDialog(QDialog):
         for label, code in (("8-bit SDR", 8), ("Main10 SDR", 10), ("Main10 HDR PQ", 16), ("Main10 HLG", 18)):
             self.gpu_depth.addItem(label, code)
         self.gpu_depth.setToolTip(
-            "Main10 requires hardware HEVC. HDR preserves matching BT.2020 P010 sources at native size "
-            "with cuts only. SDR graphics are composited in 8-bit. Unsupported Main10 jobs stop safely.")
+            "Main10 requires hardware HEVC. FP16 mixes SDR and limited-range BT.2020 PQ/HLG video. "
+            "SDR white is 203 nits in HDR. SDR output tone maps HDR. Unsupported Main10 jobs stop.")
         s.form.addRow("HEVC Output:", self.gpu_depth)
         self.enc_section = s
         v.addWidget(s)

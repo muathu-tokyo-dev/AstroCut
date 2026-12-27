@@ -3,7 +3,7 @@ import ctypes as c
 from functools import lru_cache
 import math
 
-from .gpu_d3d11 import HR, P, U, RGBA, compile_cs, method, ref
+from .gpu_d3d11 import HR, P, U, compile_cs, method, ref
 
 
 @lru_cache(maxsize=1)
@@ -129,10 +129,10 @@ def process(mixer, a, b, spec):
     shader = p.pool.get(p, "optical", lambda: p._make(
         method(p.dev, 18, HR, P, c.c_size_t, P, P), code, len(code), None))
     p.set_shader(shader, None, 0)
-    planes = [p.pool.get(p, ("optical", i), lambda: mixer._target(RGBA)) for i in range(3)]
+    planes = [p.pool.get(p, ("optical", i), lambda: mixer._target(p.target_format)) for i in range(3)]
 
     def run(index, mode, left, right=None, weight=1., args=(), light=None, size=(w, h)):
-        values = (c.c_float*80)(mode, weight, *size, *args)
+        values = (c.c_float*84)(mode, weight, *size, *args)
         target = planes[index]
         p.update(mixer.params, 0, None, values, 0, 0)
         p.bind(0, 3, (P*3)(left, right, light))

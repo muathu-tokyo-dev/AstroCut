@@ -98,7 +98,7 @@ class Decoder:
             self.close()
             raise
 
-    def prepare(self, media, index, size, hdr):
+    def prepare(self, media, index, size, hdr, *, fp16=False, direct=False):
         if self.size != (media.width, media.height) or abs(float(self.rate)-media.fps) > .001:
             raise ValueError("Source changed within export")
         if self.packets is None or index < self.index or index > self.index+8:
@@ -126,15 +126,23 @@ class Decoder:
             if (not f.texture or f.pts == NOPTS or n < 0 or n > index or abs(pos-n) > .05
                     or (self.index >= 0 and self.index+1 != n) or (f.width, f.height) != self.size):
                 raise ValueError("Discontinuous or mismatched GPU picture")
-            if hdr:
-                if (f.depth, f.primaries, f.colorspace, f.color_range, f.color_trc) != (10, 9, 9, 1, hdr):
-                    raise ValueError("HDR requires matching limited-range BT.2020 P010 video")
-            elif (f.depth != 8 or f.color_range not in (0, 1) or f.colorspace not in (1, 2, 5, 6)
-                  or f.color_trc in (16, 18)):
+            if f.color_trc in (16, 18):
+                if not fp16 or (f.depth, f.primaries, f.colorspace, f.color_range) != (10, 9, 9, 1):
+                    raise ValueError("HDR requires limited-range BT.2020 P010 video")
+            elif (f.depth not in ((8, 10) if fp16 else (8,)) or f.color_range not in (0, 1)
+                  or f.colorspace not in (1, 2, 5, 6)
+                  or fp16 and (f.primaries not in (1, 2, 5, 6) or f.color_trc not in (1, 2, 6, 14, 15))):
                 raise ValueError("Unsupported SDR source format")
+            signature = f.depth, f.primaries, f.colorspace, f.color_range, f.color_trc
+            if getattr(self, "signal", signature) != signature:
+                raise ValueError("Source changed color format during export")
+            self.signal = signature
             self.index, self.frame = n, f
-        if not hdr and self.presenter is None:
-            self.presenter = Presenter(self.frame, None, *size)
+        if direct and self.frame.color_trc == hdr:
+            return True
+        if self.presenter is None:
+            self.presenter = Presenter(self.frame, None, *size, fp16=fp16, hdr=hdr)
+        return False
 
     def close(self):
         if self.presenter:

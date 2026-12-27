@@ -369,10 +369,14 @@ class ExportJob(QThread):
                                 raise InterruptedError() from exc
                             if st.get("bit_depth") == 10:
                                 raise ValueError(f"Main10 export stopped. {exc}") from exc
+                            if gpu_export.hdr_source(plan.pr, st):
+                                raise ValueError(f"HDR conversion stopped. {exc}") from exc
                             self.progress.emit(0., "Restarting with standard rendering…")
                     else:
                         if st.get("bit_depth") == 10:
                             raise ValueError("Incompatible Main10 settings. Use direct frame sampling without output filters.")
+                        if gpu_export.hdr_source(plan.pr, st):
+                            raise ValueError("Incompatible HDR conversion settings.")
                         row["gpu_fallback"] = "Incompatible export settings"
             errf = open(err_path, "wb")     # a file, not a pipe: an encoder that prints a lot can never block
             # a pipe holding a few frames: the encoder works while the next frame is drawn

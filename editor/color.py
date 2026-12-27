@@ -91,18 +91,18 @@ def wheel_tint(dx: float, dy: float) -> np.ndarray:
     return (c - c.mean()) * r
 
 
-def grade_lut(d: dict) -> np.ndarray | None:
-    """Curves + Color Wheels as one 256×1×3 BGR uint8 LUT, or None when both are neutral."""
+def grade_lut(d: dict, *, n=256) -> np.ndarray | None:
+    """Byte BGR for the editor, normalized float RGB for Main10."""
     d = d or {}
     curves = {k: d.get(k) for k in CURVE_KEYS}
     wheels = {k: d.get(k) for k in WHEEL_KEYS}
     if all(curve_is_identity(v) for v in curves.values()) and all(wheel_is_identity(v) for v in wheels.values()):
         return None
-    x = np.linspace(0.0, 1.0, 256)
-    master = curve_values(curves["curve_master"])
+    x = np.linspace(0.0, 1.0, n)
+    master = curve_values(curves["curve_master"], n)
     out = []
     for ch, key in enumerate(("curve_red", "curve_green", "curve_blue")):
-        y = np.interp(master, x, curve_values(curves[key]))
+        y = np.interp(master, x, curve_values(curves[key], n))
         shift = np.zeros_like(y)
         for wk, weight in (("wheel_shadows", (1 - y) ** 2), ("wheel_midtones", 4 * y * (1 - y)),
                            ("wheel_highlights", y ** 2)):
@@ -112,6 +112,8 @@ def grade_lut(d: dict) -> np.ndarray | None:
             dx, dy, lum = (list(w) + [0, 0, 0])[:3]
             shift += weight * _WHEEL_GAIN * (wheel_tint(dx, dy)[ch] + float(lum))
         out.append(np.clip(y + shift, 0.0, 1.0))
+    if n != 256:
+        return np.stack(out, axis=-1).astype("<f4")
     r, g, b = out
     return np.clip(np.stack([b, g, r], axis=-1) * 255.0 + 0.5, 0, 255).astype(np.uint8).reshape(256, 1, 3)
 
@@ -314,8 +316,8 @@ def _smooth(e0, e1, x):
 
 
 @lru_cache(maxsize=256)
-def _tone_lut(temperature, tint, exposure, contrast, highlights, shadows, whites, blacks) -> np.ndarray:
-    x = np.arange(256, dtype=np.float32) / 255.0
+def _tone_lut(temperature, tint, exposure, contrast, highlights, shadows, whites, blacks, *, n=256) -> np.ndarray:
+    x = np.arange(n, dtype=np.float32) / (n - 1)
     y = x * (2.0 ** exposure)
     c = contrast / 100.0
     y = (y - 0.5) * (1 + c) + 0.5
@@ -329,6 +331,8 @@ def _tone_lut(temperature, tint, exposure, contrast, highlights, shadows, whites
     g = y * (1 - 0.12 * G)
     b = y * (1 - 0.16 * T) * (1 + 0.06 * G)
     lut = np.stack([b, g, r], axis=-1)  # thứ tự BGR
+    if n != 256:
+        return np.clip(lut, 0., 1.)
     return np.clip(lut * 255.0 + 0.5, 0, 255).astype(np.uint8).reshape(256, 1, 3)
 
 

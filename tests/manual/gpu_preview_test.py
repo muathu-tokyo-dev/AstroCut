@@ -51,6 +51,33 @@ plan = FramePlan(pr, st, *st["size"])
 assert ge.eligible(st, plan, [], [], None)
 auto = dict(st, gpu_mode="auto", range=(0., 1.))
 assert not ge.request(auto, pr)
+from editor import gpu_color
+from unittest.mock import Mock
+import numpy as np
+for interpolate in ("blend", "flow"):
+    clip.interp = interpolate
+    assert ge.request(auto, pr)
+    assert not gp.scene(r, pr, .5, st["size"])
+clip.interp = "sampling"
+lut = gp._lumetri({"curve_master": [[0, 0], [.5, .6], [1, 1]]}, gp.IDENTITY, [], precise=True)
+assert len(lut) == gpu_color.WORDS*4
+channels = np.frombuffer(lut, "<f4", offset=gpu_color.TABLE*4).reshape(2, 4096, 3)
+assert np.unique(channels[1, :, 1]).size > 4000
+assert abs(channels[1, 2048, 1] - .6) < .001
+stack = ge.Stack(device=Mock())
+idle = Mock()
+stack.parked.append(idle)
+with patch("editor.gpu_d3d11.residency", side_effect=[
+        dict(local=86, local_budget=100), dict(local=75, local_budget=100), dict(local=69, local_budget=100)]):
+    stack.trim()
+    assert stack.pressure and stack.evictions == 1 and not stack.parked
+    idle.close.assert_called_once()
+    stack.trim()
+    assert stack.pressure
+    stack.trim()
+    assert not stack.pressure
+stack.close()
+print("PASS export interpolation policy, precise curves and DXGI pressure recovery")
 assert ge.request(dict(auto, range=(0., 4.)), pr)
 assert not ge.request(dict(auto, range=(0., 4.), hw="h264_nvenc"), pr)
 with patch.dict(os.environ, ASTROCUT_GPU_EXPORT="0"):

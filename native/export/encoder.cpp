@@ -193,6 +193,12 @@ EXPORT int astro_open_v2(Session **out, HMODULE util, HMODULE codec, ID3D11Devic
     enc->hw_frames_ctx = s->av_buffer_ref(s->frames);
     if (!enc->hw_frames_ctx) return -10;
     enc->max_b_frames = bframes;
+    if (s->ten && !trc) {
+        enc->color_range = AVCOL_RANGE_MPEG;
+        enc->color_trc = AVCOL_TRC_BT709;
+        enc->colorspace = AVCOL_SPC_BT709;
+        enc->color_primaries = AVCOL_PRI_BT709;
+    }
     if (trc) {
         enc->color_range = AVCOL_RANGE_MPEG;
         enc->color_trc = static_cast<AVColorTransferCharacteristic>(trc);
