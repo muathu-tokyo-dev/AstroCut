@@ -72,7 +72,7 @@ class SwapDesc(c.Structure):
                 ("buffers", U), ("window", P), ("windowed", U), ("effect", U), ("flags", U)]
 
 
-CURVE_WORDS = 782
+CURVE_WORDS = 782 + 5*129
 
 
 @lru_cache(maxsize=1)
@@ -122,8 +122,37 @@ def shader_code():
         float3 corrected=round(v*lerp(float3(1,1,1),saturate(hue-1),s/255.0));
         return (uint3)floor(lerp(float3(rgb),corrected,m)+0.5);
     }
+    float control(uint channel, float x) {
+        uint start=782+129*channel;
+        uint n=(uint)asfloat(curve[start]);
+        if (!n) return 0.5;
+        uint lo=0, hi=n-1;
+        [loop] while (lo+1<hi) {
+            uint mid=(lo+hi)/2;
+            if (x<asfloat(curve[start+1+2*mid])) hi=mid;
+            else lo=mid;
+        }
+        uint i=start+1+2*lo, j=start+1+2*hi;
+        float a=asfloat(curve[i]), b=asfloat(curve[j]);
+        float t=saturate((x-a)/max(b-a,1e-8));
+        return lerp(asfloat(curve[i+1]),asfloat(curve[j+1]),t);
+    }
+    uint3 selectiveGrade(uint3 rgb) {
+        float3 c=float3(rgb)/255;
+        float v=max(c.r,max(c.g,c.b)), d=v-min(c.r,min(c.g,c.b));
+        float s=d/max(v,1e-7);
+        float h=v==c.r ? c.g-c.b : v==c.g ? c.b-c.r+2*d : c.r-c.g+4*d;
+        h=frac(h/max(6*d,1e-7));
+        float luma=dot(c,float3(.2126,.7152,.0722));
+        float gain=8*control(0,h)*control(3,luma)*control(4,s);
+        if(s>1e-5) v=saturate(v*2*control(2,h));
+        h+=control(1,h)-.5;
+        float3 dist=abs(frac(h+float3(0,2.0/3,1.0/3))*6-3);
+        return (uint3)round(255*v*lerp(float3(1,1,1),saturate(dist-1),saturate(s*gain)));
+    }
     // Match OpenCV's 8-bit BGR -> HSV hue bins and saturation LUT.
     uint3 grade(uint3 b, uint2 xy, float2 extent) {
+        if (curve[512]==16) return b;
         uint3 rgb = uint3(curve[b.r]&255, (curve[b.g]>>8)&255, (curve[b.b]>>16)&255);
         if (curve[512] == 0) return rgb;
         int r=rgb.r,g=rgb.g,blue=rgb.b;
@@ -147,6 +176,7 @@ def shader_code():
         }
         rgb = uint3(curve[256+rgb.r]&255,(curve[256+rgb.g]>>8)&255,(curve[256+rgb.b]>>16)&255);
         if (extended) {
+            if (curve[512]&8) rgb=selectiveGrade(rgb);
             if (curve[512]&4) rgb=secondary(rgb);
             float2 pos = float2(xy)*2/extent-1;
             float r = sqrt(dot(pos,pos)*0.75);
@@ -269,7 +299,8 @@ class ResourcePool:
 class Presenter:
     def __init__(self, frame, hwnd, width, height):
         self.refs = []
-        self.last_curve = None
+        self.last_curve = self.converted_frame = self.converted_curve = None
+        self.repeated = False
         self.pool = ResourcePool()
         self.presents = 0
         self.width, self.height = width, height
@@ -370,6 +401,8 @@ class Presenter:
         if self.last_curve != curve:
             if len(curve) == 256:
                 data = (U * CURVE_WORDS)(*(v*0x010101 for v in curve))
+                if curve == bytes(range(256)):
+                    data[512] = 16
             else:
                 data = (U * CURVE_WORDS).from_buffer_copy(curve.ljust(CURVE_WORDS*4, b'\0'))
             self.update(self.table, 0, None, data, 0, 0)
@@ -377,6 +410,13 @@ class Presenter:
         return look
 
     def convert(self, frame, curve):
+        # A 30 fps plane on a 60 fps sequence often repeats. Retain the actual
+        # AVFrame, not its recyclable pool index. External LUTs can change on disk.
+        self.repeated = (frame is self.converted_frame and not isinstance(curve, tuple)
+                         and self.converted_curve == curve)
+        if self.repeated:
+            return
+        self.converted_frame = None
         self.set_shader(self.shader, None, 0)
         self.set_params(0, 1, ref(self.params))
         texture, index = surface(frame)
@@ -392,14 +432,15 @@ class Presenter:
         self.dispatch((self.width + 15) // 16, (self.height + 15) // 16, 1)
         self.bind_out(0, 1, (P * 1)(), None)
         self.bind(0, 4, (P * 4)())
+        self.converted_frame, self.converted_curve = frame, curve
 
     def draw(self, frame, curve):
         self.convert(frame, curve)
         self.finish(self.output)
 
-    def finish(self, result):
+    def finish(self, result, interval=0):
         self.copy(self.back, result)
-        check(self.present(0, 0))
+        check(self.present(interval, 0))
         self.presents += 1
 
     def release_since(self, mark):
@@ -411,6 +452,7 @@ class Presenter:
             # The decoder is private to this preview and is closed immediately afterwards.
             method(self.ctx, 110, None)()  # ClearState
             method(self.ctx, 111, None)()  # Flush
+        self.converted_frame = None
         self.pool.close()
         self.release_since(0)
 

@@ -139,6 +139,8 @@ def rows(renderer, build=None, tests=None, media=None, table=None, gpu=None, rec
         image = ("Image Processing", "GPU Preview", "D3D11", f"{renderer.stats['layers']} layers")
     if recovery is not None and recovery.last_reason:
         why = f"Last fallback at {recovery.last_time:.3f} s · {recovery.last_reason}"
+        counts = ", ".join(f"{reason} ({n})" for reason, n in recovery.reasons.most_common(3))
+        why += f" · Top fallbacks: {counts}"
         if recovery.pending:
             why += " · preparing GPU"
         elif recovery.failures >= 2:

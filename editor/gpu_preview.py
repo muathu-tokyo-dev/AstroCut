@@ -66,6 +66,7 @@ class Layer:
     key_only: bool = False
     optical: tuple | None = None
     transition: tuple = ()
+    fit_xy: tuple = (1., 1.)
 
     @property
     def simple(self):
@@ -80,12 +81,12 @@ TONE = ("temperature", "tint", "exposure", "contrast", "highlights", "shadows", 
 
 
 @lru_cache(maxsize=128)
-def _grade(tone, sat, grade, effects_lut, strength=0., vignette=0., hsl=()):
+def _grade(tone, sat, grade, effects_lut, strength=0., vignette=0., hsl=(), selective=()):
     """Each entry packs RGB and the independent HSV saturation response."""
     import numpy as np
     first = color._tone_lut(*tone).reshape(256, 3)
     adjust_sat = sat != (100., 0.)
-    extended = bool(strength or vignette or hsl)
+    extended = bool(strength or vignette or hsl or selective)
     if not adjust_sat and not extended:
         if grade:
             table = np.frombuffer(grade, np.uint8).reshape(256, 3)
@@ -104,9 +105,21 @@ def _grade(tone, sat, grade, effects_lut, strength=0., vignette=0., hsl=()):
         params = np.array([strength, vignette / 100.], dtype="<f4")
         # Words 513..514: look and vignette. 515..770: FX. 771: original. 772..781: HSL.
         # Pass both LUT weights rounded independently, as in cv2.addWeighted.
+        extra = b""
+        if selective:
+            out[512, 0] |= 8
+            # One length followed by up to 64 (x,y) knots for each curve.
+            knots = np.zeros((5, 129), dtype="<f4")
+            for row, key, points in zip(knots, color.SELECTIVE, selective):
+                if points:
+                    row[0] = len(points)
+                    row[1:1+2*len(points)] = np.ravel(points)
+                    if key.startswith("curve_hue_"):
+                        row[2*len(points)] = row[2]
+            extra = knots.tobytes()
         return (out.tobytes() + params.tobytes()
                 + np.frombuffer(effects_lut, np.uint8).astype("<u4").tobytes()
-                + np.asarray((1.-strength, *hsl), dtype="<f4").tobytes())
+                + np.asarray((1.-strength, *(hsl or (0.,)*10)), dtype="<f4").tobytes() + extra)
     return out.tobytes()
 
 
@@ -115,21 +128,55 @@ def _reject(reason, message):
         reason.append(message)
 
 
+@lru_cache(maxsize=128)
+def _inspect_source(signature):
+    """Read the actual preview stream once per file revision, including old projects."""
+    import av
+    try:
+        with av.open(signature[0]) as container:
+            st = container.streams.video[0]
+            cc = st.codec_context
+            if (not st.average_rate or cc.color_trc in (16, 18)
+                    or st.sample_aspect_ratio not in (None, 1)):
+                return None
+            return cc.name, cc.width, cc.height, float(st.average_rate)
+    except (OSError, ValueError, IndexError, av.FFmpegError):
+        return None
+
+
 def _layer(renderer, project, t, clip, mods, size, reason=None):
-    m = project.media.get(clip.path)
-    if not m or m.offline or m.vcodec not in ("h264", "hevc") or not os.path.isfile(clip.path):
-        return _reject(reason, "Requires online H.264 or HEVC video")
+    original = m = project.media.get(clip.path)
+    if not m or m.offline or not os.path.isfile(clip.path):
+        return _reject(reason, "Offline or missing video")
+    path = renderer._preview_path(clip, m, False)
+    if path != clip.path or not m.vcodec:
+        info = _inspect_source(playback.source_key(path))
+        if not info:
+            return _reject(reason, "Unreadable or unsupported preview stream")
+        codec, width, height, fps = info
+        m = replace(m, path=path, width=width, height=height, fps=fps, vcodec=codec)
+    if m.vcodec not in ("h264", "hevc"):
+        return _reject(reason, "Preview requires H.264 or HEVC video")
     formats = getattr(renderer, "gpu_formats", None)
     if formats is not None and m.vcodec not in formats:
         return _reject(reason, "Automatic GPU mode does not support this codec")
     if (m.native_fps or video_format.fields(m)
-            or (not clip.fit and (m.width, m.height) != (project.width, project.height))
-            or video_format.source_par(m) != 1 or m.width * project.height != m.height * project.width
+            or video_format.source_par(m) != 1
             or not (0 < m.fps <= 120) or not (0 < m.width <= 4096 and 0 < m.height <= 4096)
             or m.video_format.get("color_transfer") in ("smpte2084", "arib-std-b67")):
         return _reject(reason, "Unsupported source timing, geometry or color format")
-    if not playback.streamable(clip) or clip.speed != 1 or clip.remap != 1:
-        return _reject(reason, "Clip retiming or non-video layer")
+    tk = min(max(t, clip.start), clip.end - 1e-4)
+    if clip.reverse or clip.interp != "sampling":
+        return _reject(reason, "Reverse or interpolated playback")
+    rate = 0. if clip.hold >= 0 else clip.speed * max(0., clip.value("remap", tk))
+    if not 0 <= rate <= playback.MAX_RATE or rate*m.fps > 8*project.fps:
+        return _reject(reason, "Source rate exceeds forward decode budget")
+    ratio = (m.width / m.height) / (project.width / project.height)
+    if clip.fit:
+        fit = min(1., ratio), min(1., 1./ratio)
+    else:
+        width = (original.width or m.width) / project.width
+        fit = width, width / ratio
     if clip.blend not in BLEND_MODES:
         return _reject(reason, "Unsupported blend mode")
     if (mods.offscreen and clip.blend != "normal") or (mods.optical and (
@@ -138,9 +185,8 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
         return _reject(reason, "Optical or blended offscreen transition")
     if mods.overlay and (clip.mask or clip.blend != "normal" or clip.track_matte):
         return _reject(reason, "Dip on masked or blended layer")
-    if any(k not in MOTION and k != "opacity" and not k.startswith(("fx:", "mask:")) for k in clip.keyframes):
+    if any(k not in MOTION and k not in ("opacity", "remap") and not k.startswith(("fx:", "mask:")) for k in clip.keyframes):
         return _reject(reason, "Unsupported animated property")
-    tk = min(max(t, clip.start), clip.end - 1e-4)
     motion = _motion(clip, tk, mods)
     if not all(math.isfinite(v) for v in motion) or motion[0] <= 0.:
         return _reject(reason, "Invalid motion transform")
@@ -154,7 +200,8 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
     index = math.floor(renderer.source_time(project, clip, t) * m.fps + 1e-6)
     opacity = max(0., min(1., clip.value("opacity", tk))) * mods.opacity
     return Layer(m, index, lut, opacity, mask, sigma, axes, repeat, blur_mask,
-                 None if motion == DEFAULT_MOTION and not mods.pieces else motion,
+                 None if motion == DEFAULT_MOTION and not mods.pieces and fit == (1., 1.) else motion,
+                 fit_xy=fit,
                  blend=clip.blend, transition=_transition(mods, project), optical=mods.optical)
 
 
@@ -184,8 +231,10 @@ def _effects(clip, tk, size, project, reason):
         if effect.get("mask") or effect["type"] not in effects._BYTE_TONES:
             return _reject(reason, "Effect or mask: " + effect["type"])
     mask = {**MASK_DEFAULT, **clip.mask_at(tk)} if clip.mask else None
-    if any(mk and mk["shape"] not in ("ellipse", "rect") for mk in (mask, blur_mask)):
-        return _reject(reason, "Freeform mask")
+    for mk in (mask, blur_mask):
+        if mk and mk["shape"] not in ("ellipse", "rect"):
+            if mk["shape"] != "path" or len(mk.get("pts") or []) < 3:
+                return _reject(reason, "Invalid freeform mask")
     steps = tuple((e["type"], tuple(effects.resolved_params(clip, e, tk).items()), None) for e in stack)
     lut = effects._tone_lut(steps).tobytes() if steps else IDENTITY
     return lut, mask, sigma, axes, repeat, blur_mask
@@ -194,8 +243,12 @@ def _effects(clip, tk, size, project, reason):
 def _lumetri(d, lut, reason):
     if not color.is_identity(d):
         params = color.lumetri_params(d)
+        selective = ()
         if color.selective_active(d):
-            return _reject(reason, "Lumetri selective curve")
+            selective = tuple(tuple(map(tuple, d.get(key) or ())) for key in color.SELECTIVE)
+            for points in selective:
+                if len(points) > 64 or any(a[0] >= b[0] for a, b in zip(points, points[1:])):
+                    return _reject(reason, "Lumetri selective curve knot limit or order")
         path = params["lut"]
         strength = max(0., min(1., float(params["lut_intensity"])/100)) if path else 0.
         if strength and not os.path.isfile(path):
@@ -206,7 +259,7 @@ def _lumetri(d, lut, reason):
                      grade.tobytes() if grade is not None else None, lut,
                      1. if strength >= .999 else strength, float(params["vignette"]),
                      tuple(float(params[k]) for k in color.HSL_KEY_PARAMS + color.HSL_CORRECTIONS)
-                     if color.hsl_active(params) else ())
+                     if color.hsl_active(params) else (), selective)
         if strength:
             lut = lut, path
     return lut
@@ -273,8 +326,8 @@ def _overlay(project, clip, mods, t):
 
 def scene(renderer, project, t, size, reason=None):
     """Bottom-to-top layers. Never render a partial stack on failure."""
-    if renderer.export or renderer.use_proxy or project.settings.get("sdr709"):
-        return _reject(reason, "Export, proxies or managed video format")
+    if renderer.export or project.settings.get("sdr709"):
+        return _reject(reason, "Export or managed video format")
     layers, matte = renderer._layers(project, t)
     if not layers:
         return _reject(reason, "Gap")
@@ -335,9 +388,14 @@ def scene(renderer, project, t, size, reason=None):
             result[-1] = replace(base, overlays=base.overlays + (item,))
         else:
             return _reject(reason, "Missing video base")
-        if overlays > 8 or len(result) + len(keys) > 4:
-            return _reject(reason, "More than four video layers or eight graphics/adjustments")
+        if overlays > 8 or len(result) + len(keys) > 6:
+            return _reject(reason, "Video or graphics layer budget exceeded")
     result.extend(keys)
+    # Two additional low-resolution streams only at a bounded output size.
+    # Lookahead is disabled at four streams, so these slots are never speculative.
+    if len(result) > 4 and (size[0]*size[1] > 1280*720 or
+                            any(x.media.width*x.media.height > 1280*720 for x in result)):
+        return _reject(reason, "High-resolution decoder budget exceeded")
     if sum(x.media.width*x.media.height for x in result) > 2*4096*2160:
         return _reject(reason, "Source pixel budget exceeded")
     return result
@@ -607,6 +665,8 @@ class Recovery:
         self.scan = None
         self.failures = 0
         self.retry_after = 0.
+        from collections import Counter
+        self.reasons = Counter()
         self.last_reason = ""
         self.last_time = None
         self.returns = 0
@@ -619,6 +679,7 @@ class Recovery:
 
     def fallback(self, reason, t, fault=False):
         self.cancel()
+        self.reasons[reason] += 1
         self.last_reason, self.last_time = reason, t
         if fault:
             self.failures += 1
@@ -670,6 +731,16 @@ class Recovery:
                 self.pending = ProgramGPU()
                 self.pending.ahead = Preload(pr, size, layers, 0, at)
                 return
+
+
+def composite_interval(fps, refresh, videos, previous_ms):
+    """Keep consecutive composites from replacing each other before scanout.
+
+    Windows can report 59 for 59.94 Hz. Do not wait on a slow display,
+    after an overrun, or when presenting a single decoded picture.
+    """
+    return int(videos >= 2 and 50 <= fps <= 60.1 and abs(refresh-fps) <= 1.01
+               and previous_ms < 1000/fps)
 
 
 class ProgramGPU:
@@ -1021,7 +1092,10 @@ class ProgramGPU:
             self._convert(pr, t, layers, hwnd, size)
             if self.mixer is None:
                 self.mixer = Mixer([s.presenter for s in self.streams])
-            self.mixer.draw(layers, win.renderer, pr)
+            screen = view.screen()
+            interval = composite_interval(pr.clock.fps, screen.refreshRate() if screen else 0,
+                                          sum(not x.key_only for x in layers), self.last_ms)
+            self.mixer.draw(layers, win.renderer, pr, interval=interval)
         self._update_scopes(win, simple)
         if not self.widget.isVisible():
             self.widget.show()

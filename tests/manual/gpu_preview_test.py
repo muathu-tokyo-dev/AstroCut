@@ -23,6 +23,12 @@ r = Renderer()
 with patch.dict(os.environ, ASTROCUT_HW_DECODE="1", ASTROCUT_GPU_PREVIEW="1"):
     assert not gp.requested()
 assert gp.plan(r, pr, 1.)[1:] == (30, gp.IDENTITY)
+assert gp.composite_interval(60., 59., 2, 5.) == 1
+assert gp.composite_interval(59.94, 60., 3, 4.) == 1
+assert gp.composite_interval(50., 50., 2, 8.) == 1
+for values in [(60, 30, 2, 5), (60, 144, 2, 5), (60, 60, 1, 5),
+               (60, 60, 3, 17), (24, 24, 2, 5), (60, 0, 2, 5)]:
+    assert gp.composite_interval(*values) == 0
 formats = frozenset({"h264"})
 assert gp.preview_policy("auto", True, formats) == (True, formats)
 assert gp.preview_policy("auto", True, frozenset())[0] is False
@@ -52,12 +58,39 @@ with patch.object(color, "load_cube", return_value=table):
         assert native_core.color_pass(src[:, ::2], table, cube=True) is None
 print("PASS exact native lookup and vignette with alpha and fallback")
 for name, value in (("mask", dict(MASK_DEFAULT)), ("scale", 2.), ("rotation", 1.),
-                    ("opacity", .4), ("reverse", True), ("speed", 2.), ("blend", "screen"),
+                    ("opacity", .4), ("reverse", True), ("speed", 5.), ("blend", "screen"),
                     ("trans_in", {"type": "cross", "dur": 2.})):
     with patch.object(clip, name, value):
         assert gp.plan(r, pr, 1.) is None, name
 with patch.object(r, "use_proxy", True):
+    assert gp.plan(r, pr, 1.)[0].path == path
+    with patch.object(pr.media[path], "proxy", path+".missing"):
+        assert gp.plan(r, pr, 1.)[0].path == path
+with patch.object(pr.media[path], "vcodec", ""):
+    assert gp.plan(r, pr, 1.)[0].vcodec == "h264" and not pr.media[path].vcodec
+for speed in (.25, .5, 1.5, 2., 4.):
+    with patch.object(clip, "speed", speed):
+        assert gp.plan(r, pr, .2)[1] == int(6*speed)
+with patch.object(clip, "keyframes", {"remap": [[0., 0.], [1., 2.], [2., .5]]}):
+    for t in (.2, .5, .75, 1., 1.25):
+        assert gp.plan(r, pr, t)[1] == int(r.source_time(pr, clip, t)*30+1e-6)
+with patch.object(clip, "hold", .4):
+    assert gp.plan(r, pr, 1.)[1] == 12
+with patch.object(pr, "width", 720), patch.object(pr, "height", 1280):
+    item = gp.scene(r, pr, 1., (270, 480))[0]
+    assert not item.simple and item.fit_xy == (1., 81./256)
+with patch.object(clip, "interp", "blending"):
     assert gp.plan(r, pr, 1.) is None
+from editor.model import default_tracks
+light = Project(width=1280, height=720, tracks=default_tracks(7, 1))
+light.media[path] = pr.media[path]
+for tr in list(light.visual_tracks_bottom_up())[:7]:
+    light.clips.append(Clip("video", tr.id, 0., 1., path=path, opacity=.6))
+    items = gp.scene(r, light, .1, (960, 540))
+    assert (len(items) if items else None) == (len(light.clips) if len(light.clips) <= 6 else None)
+light.clips.pop()
+assert not gp.scene(r, light, .1, (1920, 1080))
+print("PASS legacy codec, proxy default, speed, remapping, hold, portrait and decoder limits")
 with patch.dict(pr.media[path].video_format, color_transfer="smpte2084"):
     assert gp.plan(r, pr, 1.) is None
 size = (960, 540)
@@ -107,7 +140,8 @@ with patch.object(title, "track_matte", dict(track=key.id, luma=True, reverse=Tr
 with patch.object(source, "kind", "adjust"), patch.object(source, "lumetri", {"contrast": 20.}):
     assert any(isinstance(x, gp.Adjustment) for x in gp.scene(r, pr, .5, size)[0].overlays)
     with patch.object(source, "lumetri", {"curve_hue_sat": [[.3, .9]]}):
-        assert gp.scene(r, pr, .5, size) is None
+        assert any(isinstance(x, gp.Adjustment) and x.curve[2048] & 8
+                   for x in gp.scene(r, pr, .5, size)[0].overlays)
 pr.clips.pop()
 pr.tracks.remove(key)
 with patch.object(title, "kind", "image"), patch.object(title, "path", path+".missing.png"):
@@ -385,11 +419,12 @@ with patch.object(gp, "requested", return_value=True), patch.object(gp, "Stream"
     assert (gaps.over50, gaps.over100, gaps.tick, gaps.timeline) == (2, 1, 6_000_000, 80_000_000)
     dialog.refresh()
     assert "timeline paint 80.0 ms" in dialog.summary() and "100.0 ms at 0.200 s" in dialog.summary()
-    clip.lumetri = {"curve_hue_sat": [[.3, .9]]}
+    clip.lumetri = {"curve_hue_sat": [[i/64, .9] for i in range(65)]}
     w.render_program()
     assert not w.gpu_preview and w.last_frame is not None
     dialog.refresh()
     assert dialog.data[1][2] == "CPU" and "selective" in dialog.summary()
+    assert "Top fallbacks:" in dialog.summary() and sum(w._gpu_recovery.reasons.values()) == 1
     clip.lumetri = {}
     pending = Future()
     with patch.object(gp.Preload.pool, "submit", return_value=pending):

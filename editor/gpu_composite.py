@@ -32,6 +32,7 @@ class SharedLayer:
     """The producer owns the legacy handle. The compositor owns its opened view."""
     def __init__(self, source, dest):
         self.source = source
+        self.published = False
         desc = (U * 11)(dest.width, dest.height, 1, 1, RGBA, 1, 0, 0, 8 | 32, 0, 256)
         self.shared = source._make(method(source.dev, 5, HR, P, P, P), desc, None)
         resource = source._make(method(self.shared, 0, HR, P, P), RESOURCE)
@@ -45,8 +46,10 @@ class SharedLayer:
 
     def publish(self):
         with locked(self.writer, 0):
-            self.source.copy(self.shared, self.source.output)
-            self.flush()
+            if not self.published or not self.source.repeated:
+                self.source.copy(self.shared, self.source.output)
+                self.flush()
+                self.published = True
 
 
 @lru_cache(maxsize=1)
@@ -57,6 +60,8 @@ def mix_code():
     Texture2D<float4> original : register(t2);
     Texture2D<float4> keyImage : register(t3);
     Texture2D<float> distanceField : register(t4);
+    Texture2D<float> clipPath : register(t5);
+    Texture2D<float> blurPath : register(t6);
     SamplerState linearClamp : register(s0);
     RWTexture2D<float4> dst : register(u0);
     struct Mask { float4 shape; float4 rotation; float4 mode; };
@@ -109,6 +114,14 @@ def mix_code():
         int2 p = tid.xy;
         int2 size = int2(w,h);
         float4 col = src[p];
+        // Plain video, including the opacity ramp of a Cross Dissolve.
+        [branch] if (transformLayer==0 && radius==0 && clipMask.mode.x==0 &&
+                     blend==0 && keyMode==0 && writeKey==0 && adjustment==0 &&
+                     transition.x==0 && dip.w==0 && isolate==0) {
+            float3 bg = bottom!=0 ? 0 : previous[p].rgb;
+            dst[p]=float4(col.rgb*opacity + bg*(1-col.a*opacity),1);
+            return;
+        }
         if (transformLayer != 0) {
             // Inverse of QPainter translate, rotate, scale, then anchor offset.
             float2 d = p + 0.5 - centers.xy;
@@ -133,6 +146,13 @@ def mix_code():
             src.GetDimensions(sw, sh);
             float2 extent = float2(sw, sh);
             float2 edge = saturate(min(q, extent-q) + 0.5);
+            // A translated or scaled picture often covers only a corner.
+            // Do not skip distance borders, nonlinear dissolves or matte writes.
+            [branch] if (min(edge.x,edge.y)==0 && transition.x==0 &&
+                         blend==0 && writeKey==0 && isolate==0) {
+                dst[p] = bottom!=0 ? float4(0,0,0,1) : previous[p];
+                return;
+            }
             col = src.SampleLevel(linearClamp,q/extent,0)*edge.x*edge.y;
         }
         if (horizontal != 0 || vertical != 0) {
@@ -144,8 +164,8 @@ def mix_code():
         }
         if (horizontal != 0) { dst[p]=col; return; }
         if (transformLayer == 0 && blurMask.mode.x != 0)
-            col = lerp(original[p],col,coverage(blurMask,p+0.5,size));
-        if (transformLayer == 0) col *= coverage(clipMask,p+0.5,size);
+            col = lerp(original[p],col,blurMask.mode.x==3 ? blurPath[p] : coverage(blurMask,p+0.5,size));
+        if (transformLayer == 0) col *= clipMask.mode.x==3 ? clipPath[p] : coverage(clipMask,p+0.5,size);
         if (isolate != 0) { dst[p]=col; return; }
         float a = opacity;
         if (transition.x==5) {
@@ -202,6 +222,8 @@ def mix_code():
 def mask_values(mask, aspect):
     if not mask:
         return (0.,)*12
+    if mask["shape"] == "path":
+        return (0.,)*8 + (3., 0., 0., 0.)
     f = mask["expansion"]
     rx = max(.001, mask["w"]*.5 + f)
     ry = max(.001, mask["h"]*.5 + f*aspect)
@@ -254,6 +276,23 @@ def graphic_view(p, item, renderer, project):
     return p.pool.get(p, key, upload, w*h*4), (w, h, fit)
 
 
+def path_view(p, mask):
+    """Keep only the coverage plane in the input LRU. Video stays on the device."""
+    if not mask or mask["shape"] != "path":
+        return None
+    w, h = p.width, p.height
+
+    def upload():
+        from .render import mask_alpha
+        alpha = mask_alpha(w, h, mask)
+        desc = (U*11)(w, h, 1, 1, 61, 1, 0, 1, 8, 0, 0)  # R8_UNORM
+        initial = (c.c_uint64*2)(alpha.ctypes.data, alpha.strides[0])
+        tex = p._make(method(p.dev, 5, HR, P, P, P), desc, initial)
+        return p._make(method(p.dev, 7, HR, P, P, P), tex, None)
+
+    return p.pool.get(p, ("path", repr(sorted(mask.items()))), upload, w*h)
+
+
 class Mixer:
     def __init__(self, presenters):
         # Presenters allocate all permanent resources before the mixer.
@@ -302,10 +341,16 @@ class Mixer:
                 # A half-pixel sample here would soften every other glyph edge.
                 tx = math.floor(tx-ax*w+.5) + ax*w
                 ty = math.floor(ty-ay*h+.5) + ay*h
-            transform = co, si, -si, co, tx, ty, ax*w, ay*h
+            fx, fy = getattr(layer, "fit_xy", (1., 1.))
+            transform = co/fx, si/fx, -si/fy, co/fy, tx, ty, ax*w, ay*h
         args = (*transform, *mask_values(layer.mask, aspect), *mask_values(layer.blur_mask, aspect), *k)
 
         extra = field = None
+        clip_path = path_view(p, layer.mask)
+        if clip_path and layer.blur_mask and layer.blur_mask["shape"] == "path":
+            if 2*p.width*p.height > p.pool.limit:
+                raise ValueError("Path mask pair exceeds GPU budget")
+        blur_path = path_view(p, layer.blur_mask)
         if layer.transition:
             from .gpu_transitions import constants
             extra, field = constants(p, layer.transition)
@@ -319,11 +364,13 @@ class Mixer:
                 values[64:80] = extra
             p.update(self.params, 0, None, values, 0, 0)
             prev = outputs[(i-1)%2][1] if i else None
-            p.bind(0, 5, (P * 5)(src, prev, view, key, field))
+            if i == 1 and not write_key and self.direct_base:
+                prev = self.first
+            p.bind(0, 7, (P * 7)(src, prev, view, key, field, clip_path, blur_path))
             p.bind_out(0, 1, ref(target[2]), None)
             p.dispatch((p.width+15)//16, (p.height+15)//16, 1)
             p.bind_out(0, 1, (P*1)(), None)
-            p.bind(0, 5, (P*5)())
+            p.bind(0, 7, (P*7)())
 
         src = view
         if len(k) > 1 and layer.axes in ("both", "h"):
@@ -380,7 +427,7 @@ class Mixer:
             self._layer(count, src, item, adjustment=True)
         return count+1
 
-    def draw(self, layers, renderer=None, project=None):
+    def draw(self, layers, renderer=None, project=None, *, interval=0):
         from .gpu_preview import Adjustment
         p = self.dest
         p.set_shader(self.shader, None, 0)
@@ -422,9 +469,14 @@ class Mixer:
             last_track, last_view = tid, targets[(n-1)%2][1] if n else None
             return last_view
 
-        count = 0
+        # The converted bottom video is already opaque RGBA. Read it directly
+        # in the second pass without writing a redundant full-screen copy.
+        self.direct_base = visible > 1 and layers[0].simple and not layers[1].optical
+        count = int(self.direct_base)
         outgoing = None
         for i, layer in enumerate(layers[:visible]):
+            if i == 0 and self.direct_base:
+                continue
             if layer.optical:
                 from dataclasses import replace
                 from . import gpu_optical
@@ -460,4 +512,4 @@ class Mixer:
                     self._layer(count, view, item, geometry, key=key)
                     count += 1
         self.result, self.result_view, _ = self.outputs[(count-1)%2]
-        p.finish(self.result)
+        p.finish(self.result, interval)

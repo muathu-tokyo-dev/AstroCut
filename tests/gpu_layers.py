@@ -35,6 +35,9 @@ def verify_layers(fixtures, window, destroy, pixels):
             for i, frame in enumerate((0, 1, 2, 7, 11, 17, 20, 25, 31, 36, 38, 42)):
                 t = frame / 60
                 clip.mask.update(invert=bool(i%2), shape="rect" if i%3 == 0 else "ellipse")
+                if i >= 10:
+                    clip.mask.update(shape="path", pts=[[.2,.2], [.9,.2], [.5,.85]])
+                    blur["mask"].update(shape="path", pts=[[.1,.3], [.8,.4], [.3,.8]])
                 blur["params"].update(dimensions=("both", "h", "v")[i%3], repeat_edges=bool(i%2),
                                       blurriness=(0., 8., 20., 24.)[i%4])
                 layers = gpu_preview.scene(renderer, project, t, size)
@@ -76,6 +79,50 @@ def verify_layers(fixtures, window, destroy, pixels):
                 stream.close()
             renderer.clear()
             destroy(hwnd)
+
+
+def verify_retime(master, proxy, window, destroy, pixels):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from editor.gpu_composite import Mixer
+
+    pr = Project(width=1080, height=1920, fps=60)
+    pr.media[master.path] = replace(master, proxy=proxy.path)
+    clip = Clip("video", pr.tracks_of("video")[-1].id, 0., 1.8, path=master.path,
+                speed=1.25, keyframes={"remap": [[0., .25], [.6, 1.5], [1.2, .5]]})
+    pr.clips = [clip]
+    r, hwnd = render.Renderer(), window()
+    r.use_proxy = True
+    stream = gpu_preview.Stream()
+    mix = None
+    size = (288, 512)
+    try:
+        indices = []
+        for n in range(65):
+            t = n/pr.fps
+            layer, = gpu_preview.scene(r, pr, t, size)
+            assert layer.media.path == proxy.path and layer.media.fps == proxy.fps
+            stream.prepare(layer.media, layer.index, hwnd, size)
+            indices.append(stream.index)
+            assert stream.index == int(r.source_time(pr, clip, t)*proxy.fps+1e-6)
+            p = stream.presenter
+            p.convert(stream.frame, layer.curve)
+            if mix is None:
+                mix = Mixer([p])
+            mix.draw([layer])
+        result = pixels(SimpleNamespace(dev=p.dev, ctx=p.ctx, copy=p.copy, width=p.width,
+                                        height=p.height, output=mix.result))
+        assert not result[:174,:,:3].any() and not result[338:,:,:3].any()
+        assert result[177:335,:,:3].mean() > 5 and len(set(indices)) < len(indices)
+        r.use_proxy = False
+        assert gpu_preview.scene(r, pr, 0., size)[0].media.path == master.path
+        print("GPU proxy, sampled retime and portrait fit OK", len(indices), indices[-1])
+    finally:
+        if mix:
+            mix.close()
+        stream.close()
+        r.clear()
+        destroy(hwnd)
 
 
 def verify_program(media, window, destroy, pixels, drain):
@@ -304,6 +351,15 @@ def verify_effects(media, window, destroy, pixels, folder):
             layer, = gpu_preview.scene(r, pr, 0., size)
             p.convert(streams[0].frame, layer.curve)
             check("HSL"+str(j), pixels(p)[:, :, 2::-1], color.apply_lumetri(raw, grade), .5, 3)
+        for curve_key in [*color.SELECTIVE, None]:
+            grade = {k: [[0., .5], [.25, .32], [.73, .68], [1., .5]]
+                     for k in color.SELECTIVE if k == curve_key or curve_key is None}
+            if curve_key is None:
+                grade.update(contrast=6., vignette=25.)
+            a.lumetri = grade
+            layer, = gpu_preview.scene(r, pr, 0., size)
+            p.convert(streams[0].frame, layer.curve)
+            check(curve_key or "combined curves", pixels(p)[:, :, 2::-1], color.apply_lumetri(raw, grade), .5, 3)
         a.lumetri = {}
         # Cross all 256x256 byte pairs including burn/dodge singularities.
         y, x = np.indices(size[::-1], dtype=np.uint8)
