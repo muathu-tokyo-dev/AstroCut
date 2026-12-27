@@ -27,6 +27,9 @@ def main():
     app.setApplicationName("AstroCut")
     app.setWindowIcon(QIcon(ICON))
     apply_theme(app)
+    if sys.argv[1:2] == ["--benchmark-preview"]:
+        from editor.preview_benchmark import run
+        sys.exit(run(sys.argv[2:]))
     if sys.argv[1:2] == ["--benchmark-export"]:
         from editor.export_benchmark import run
         sys.exit(run(sys.argv[2:]))

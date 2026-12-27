@@ -77,6 +77,7 @@ class MainWindow(QMainWindow):
         self.assets = Assets()
         self.renderer = Renderer()
         self.gpu_preview = self._idle_gpu = self._gpu_recovery = None
+        self.gpu_native = self.settings.value("gpu_native_preview", False, type=bool)
         self._gpu_prime_timer = QTimer(self)
         self._gpu_prime_timer.setSingleShot(True)
         self._gpu_prime_timer.timeout.connect(self._prime_gpu)
@@ -3214,7 +3215,11 @@ class MainWindow(QMainWindow):
     # ================================================================ xem / phát
     def _render_size(self, playing: bool) -> tuple[int, int]:
         pr = self.s.project
-        sc = min(1.0, (960 if playing else 1280) / max(pr.width, pr.height)) * self.program.scale(playing)
+        limit = 960 if playing else 1280
+        if playing and self.gpu_native and self.gpu_preview_enabled:
+            limit = min(4096, max(pr.width, pr.height), int((4096*2160/(pr.width*pr.height))**.5
+                                                          * max(pr.width, pr.height)))
+        sc = min(1.0, limit / max(pr.width, pr.height)) * self.program.scale(playing)
         return max(2, int(pr.width * sc) // 2 * 2), max(2, int(pr.height * sc) // 2 * 2)
 
     def render_program(self):
@@ -3310,13 +3315,13 @@ class MainWindow(QMainWindow):
             self._settle.start()
         leaving_gpu = self.gpu_preview is not None
         if leaving_gpu:
-            if self.playing and self.gpu_preview.display(self, (W, H)):
+            if self.playing and self.gpu_preview.display(self, self._render_size(True) if self.gpu_native else (W, H)):
                 return
             if self.playing and self._gpu_recovery:
                 self._gpu_recovery.fallback(self.gpu_preview.reason, t, self.gpu_preview.fault)
             self._end_gpu_preview()
         elif self.playing and self._gpu_recovery:
-            gpu = self._gpu_recovery.poll(self, (W, H))
+            gpu = self._gpu_recovery.poll(self, self._render_size(True) if self.gpu_native else (W, H))
             if gpu is not None:
                 # The matching frame is on screen. Leave audio, clock and
                 # sequence position alone when retiring the CPU readers.
@@ -3798,6 +3803,13 @@ class MainWindow(QMainWindow):
         if enabled and self.s.project.clips and hasattr(self, "program") and not self.playing:
             self._queue_gpu_prime()
 
+    def set_gpu_native(self, enabled):
+        self.stop()
+        self._drop_idle_gpu()
+        self.gpu_native = bool(enabled)
+        self.settings.setValue("gpu_native_preview", self.gpu_native)
+        self._queue_gpu_prime()
+
     def set_gpu_mode(self, mode):
         if mode not in ("auto", "on", "off") or os.getenv("ASTROCUT_GPU_PREVIEW") in ("0", "1"):
             return
@@ -3829,6 +3841,7 @@ class MainWindow(QMainWindow):
                 self._drop_idle_gpu()
                 gpu = None
             if gpu is not None and gpu.widget is not None:
+                gpu.paused(self, size)
                 return
             if gpu is None:
                 gpu = ProgramGPU()
@@ -3840,6 +3853,8 @@ class MainWindow(QMainWindow):
                 self._gpu_prime_timer.start(16)
             elif not gpu.finish_prime(self, size):
                 self._drop_idle_gpu()
+            else:
+                gpu.paused(self, size)
         except Exception:
             self._drop_idle_gpu()
 
@@ -3865,7 +3880,7 @@ class MainWindow(QMainWindow):
                 self._gpu_expiry.start(6000)
             else:
                 gpu.stop()
-            self.gpu_preview_status = gpu.reason or f"D3D11 · {gpu.frames} frames"
+            self.gpu_preview_status = gpu.reason or f"D3D11 · {gpu.display_mode} · {gpu.frames} frames"
 
     def _start_gpu_preview(self):
         from .gpu_preview import ProgramGPU, Recovery, requested

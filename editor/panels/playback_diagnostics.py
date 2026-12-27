@@ -130,6 +130,7 @@ def rows(renderer, build=None, tests=None, media=None, table=None, gpu=None, rec
             hits, misses, used = stats["pool"]
             details += (f" · base pool {hits} hits / {misses} allocations"
                         f" · cached inputs {used/1048576:.1f} MiB")
+        details += " · " + getattr(gpu, "display_mode", "SDR")
         if gpu.scopes and gpu.scopes.mode >= 0:
             details += " · GPU scopes"
         image = ("Image Processing", "GPU Preview", "D3D11", details)

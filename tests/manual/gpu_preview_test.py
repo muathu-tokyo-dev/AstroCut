@@ -399,6 +399,15 @@ w.show()
 app.processEvents()
 s = w.s
 p = s.project
+p.width, p.height = 3840, 2160
+with patch.object(w.program, "scale", return_value=1.):
+    w.gpu_preview_enabled = True
+    w.set_gpu_native(True)
+    assert w._render_size(True) == (3840, 2160)
+    assert w._render_size(False) == (1280, 720)
+    w.set_gpu_native(False)
+    assert w._render_size(True) == (960, 540)
+    w.gpu_preview_enabled = False
 p.width, p.height = 1280, 720
 p.media[path] = pr.media[path]
 clip.track_id = p.tracks_of("video")[-1].id

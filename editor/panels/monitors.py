@@ -1968,6 +1968,13 @@ class ProgramMonitor(QWidget):
                 item.setCheckable(True)
                 item.setChecked(self.ctl.gpu_mode == mode)
                 item.setEnabled(not forced)
+            menu.addSeparator()
+            native = menu.addAction("Use Sequence Resolution (up to 4K)")
+            native.setCheckable(True)
+            native.setChecked(self.ctl.gpu_native)
+            native.setToolTip("Apply Playback Resolution to the sequence instead of the 960 px preview. "
+                              "Full uses up to 4K. FP16 HDR follows Windows HDR during playback.")
+            native.triggered.connect(self.ctl.set_gpu_native)
             if forced:
                 menu.addAction("Set by ASTROCUT_GPU_PREVIEW").setEnabled(False)
             elif self.ctl.gpu_mode == "auto":
@@ -1976,7 +1983,8 @@ class ProgramMonitor(QWidget):
                 gpu = self.ctl.gpu_preview
                 status = self.ctl.gpu_preview_status
                 if gpu:
-                    status = f"D3D11 · {len(gpu.streams)} layer(s) · {gpu.frames} frames"
+                    status = (f"D3D11 · {gpu.display_mode} · {gpu.key[2][0]}×{gpu.key[2][1]}"
+                              f" · {len(gpu.streams)} layer(s) · {gpu.frames} frames")
                     if gpu.reused:
                         status += " · reused"
                     elif gpu.primed:

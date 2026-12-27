@@ -5,7 +5,7 @@ from functools import lru_cache
 import math
 from uuid import UUID
 
-from .gpu_d3d11 import HR, P, U, RGBA, TEXTURE2D, check, compile_cs, method, ref
+from .gpu_d3d11 import HR, P, U, TEXTURE2D, check, compile_cs, method, ref
 
 RESOURCE = UUID("035f3ab4-482e-4e50-b41f-8a7f8bd8960b").bytes_le
 MUTEX = UUID("9d8e1289-d7b3-465f-8126-250e349af85d").bytes_le
@@ -31,9 +31,11 @@ BLENDS = ("normal", "darken", "multiply", "color_burn", "lighten", "screen",
 class SharedLayer:
     """The producer owns the legacy handle. The compositor owns its opened view."""
     def __init__(self, source, dest):
+        if source.target_format != dest.target_format or source.hdr != dest.hdr:
+            raise ValueError("Inconsistent GPU layer color space")
         self.source = source
         self.published = False
-        desc = (U * 11)(dest.width, dest.height, 1, 1, RGBA, 1, 0, 0, 8 | 32, 0, 256)
+        desc = (U * 11)(dest.width, dest.height, 1, 1, dest.target_format, 1, 0, 0, 8 | 32, 0, 256)
         self.shared = source._make(method(source.dev, 5, HR, P, P, P), desc, None)
         resource = source._make(method(self.shared, 0, HR, P, P), RESOURCE)
         handle = P()
@@ -74,7 +76,7 @@ def mix_code():
         float4 weights[5];
         float blend; float keyMode; float writeKey; float adjustment;
         float4 transition; float4 border; float4 dip; float4 pieces;
-        float isHDR; float graphic;
+        float isHDR; float graphic; float2 origin;
     };
     float3 blendRGB(float3 b, float3 s) {
         if (blend==1) return min(b,s);
@@ -112,6 +114,7 @@ def mix_code():
     void main(uint3 tid:SV_DispatchThreadID) {
         uint w,h;
         dst.GetDimensions(w,h);
+        tid.xy += (uint2)origin;
         if (tid.x>=w || tid.y>=h) return;
         int2 p = tid.xy;
         int2 size = int2(w,h);
@@ -379,15 +382,37 @@ class Mixer:
                              write_key, adjustment)
             if extra is not None:
                 values[64:80] = extra
+            # A small unrotated title or PiP over a finished composite only
+            # changes its footprint. Never modify a retained decoder surface.
+            width, height = p.width, p.height
+            region = None
+            if (motion and i and not write_key and not (i == 1 and self.direct_base)
+                    and angle == 0. and not layer.transition and layer.blend == "normal"
+                    and not adjustment and not layer.matte):
+                left = max(0, math.floor(tx-(ax*w+1)*scale*fx))
+                top = max(0, math.floor(ty-(ay*h+1)*scale*fy))
+                right = min(width, math.ceil(tx+((1-ax)*w+1)*scale*fx))
+                bottom = min(height, math.ceil(ty+((1-ay)*h+1)*scale*fy))
+                if right <= left or bottom <= top:
+                    outputs.reverse()
+                    return
+                if (right-left)*(bottom-top) < width*height*.4:
+                    region = (U*6)(left, top, 0, right, bottom, 1)
+                    width, height = right-left, bottom-top
+                    values[82:84] = left, top
             p.update(self.params, 0, None, values, 0, 0)
             prev = outputs[(i-1)%2][1] if i else None
             if i == 1 and not write_key and self.direct_base:
                 prev = self.first
             p.bind(0, 7, (P * 7)(src, prev, view, key, field, clip_path, blur_path))
             p.bind_out(0, 1, ref(target[2]), None)
-            p.dispatch((p.width+15)//16, (p.height+15)//16, 1)
+            p.dispatch((width+15)//16, (height+15)//16, 1)
             p.bind_out(0, 1, (P*1)(), None)
             p.bind(0, 7, (P*7)())
+            if region is not None:
+                p.copy_slice(outputs[(i-1)%2][0], 0, left, top, 0, target[0], 0, region)
+                # The caller advances the ping-pong index after each layer.
+                outputs.reverse()
 
         src = view
         if len(k) > 1 and layer.axes in ("both", "h"):
@@ -535,4 +560,4 @@ class Mixer:
                     count += 1
         self.result, self.result_view, _ = self.outputs[(count-1)%2]
         if present:
-            p.finish(self.result, interval)
+            p.finish(self.result, interval, self.result_view)

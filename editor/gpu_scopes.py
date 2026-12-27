@@ -10,13 +10,14 @@ from .gpu_d3d11 import HR, P, U, check, compile_cs, method, ref, release
 
 @lru_cache(maxsize=1)
 def _code():
-    return compile_cs(b"""
+    from .gpu_color import TRANSFER
+    return compile_cs(TRANSFER + b"""
     Texture2D<float4> picture : register(t0);
     RWStructuredBuffer<uint> result : register(u0);
     cbuffer Params : register(b0) {
         uint2 size; uint2 small;
         uint luma; uint parade; uint hist; uint vectorBase;
-        uint thumb; uint3 pad;
+        uint thumb; uint hdr; uint2 pad;
     }
     [numthreads(16,16,1)]
     void main(uint3 tid:SV_DispatchThreadID) {
@@ -32,7 +33,9 @@ def _code():
                 sum += picture[int2(x,y)].rgb*overlap.x*overlap.y;
             }
         }
-        uint3 rgb = (uint3)clamp(round(sum*(255.0/(step.x*step.y))),0,255);
+        // Scopes and the Lumetri thumbnail are SDR display references.
+        float3 average=sum/(step.x*step.y);
+        uint3 rgb = (uint3)clamp(round((hdr ? toSignal(average,0) : average)*255),0,255);
         uint column = tid.x*256;
         if (thumb) result[thumb+tid.y*small.x+tid.x] =
             rgb.b | (rgb.g<<8) | (rgb.r<<16) | 0xff000000;
@@ -83,7 +86,7 @@ class ScopeReader:
             self.shader = p._make(method(p.dev, 18, HR, P, c.c_size_t, P, P), code, len(code), None)
             buf = method(p.dev, 3, HR, P, P, P)
             self.params = p._make(buf, (U*6)(48, 0, 4, 0, 0, 0), None)
-            p.update(self.params, 0, None, (U*12)(p.width, p.height, 360, h, *self.offsets, self.image), 0, 0)
+            p.update(self.params, 0, None, (U*12)(p.width, p.height, 360, h, *self.offsets, self.image, p.hdr), 0, 0)
             self.bins = p._make(buf, (U*6)(4*self.count, 0, 128, 0, 64, 4), None)
             self.out = p._make(method(p.dev, 8, HR, P, P, P), self.bins, None)
             self.stage = p._make(buf, (U*6)(4*self.count, 3, 0, 0x20000, 0, 0), None)

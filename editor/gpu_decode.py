@@ -34,6 +34,7 @@ def libraries():
     lib.astro_flush.restype = None
     lib.astro_open_v2.argtypes = [P, P, P, P, S, c.c_size_t, S, I, I, I, I, P, I, I, I]
     lib.astro_send.argtypes = [P, P, L]
+    lib.astro_copy8.argtypes = [P, P, I, L]
     lib.astro_copy10.argtypes = [P, P, I, L]
     lib.astro_receive_v2.argtypes = [P, P, P, P, P]
     lib.astro_close.argtypes = [P]
@@ -138,8 +139,14 @@ class Decoder:
                 raise ValueError("Source changed color format during export")
             self.signal = signature
             self.index, self.frame = n, f
-        if direct and self.frame.color_trc == hdr:
-            return True
+        if direct:
+            if hdr and self.frame.color_trc == hdr:
+                return True
+            # Ordinary export encodes limited 601. Explicit 709 must still go
+            # through RGB. Unspecified NV12 uses the same 601 default as preview.
+            if (not fp16 and self.frame.depth == 8 and self.frame.colorspace in (2, 5, 6)
+                    and self.frame.color_trc in (1, 2, 6) and self.frame.primaries in (1, 2, 5, 6)):
+                return True
         if self.presenter is None:
             self.presenter = Presenter(self.frame, None, *size, fp16=fp16, hdr=hdr)
         return False

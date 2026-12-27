@@ -60,6 +60,10 @@ def decoder_formats():
             yes = U()
             if supports(UUID(profile).bytes_le, NV12, ref(yes)) == 0 and yes.value:
                 formats.add(name)
+        main10 = UUID("107af0e0-ef1a-4d19-aba8-67a163073d13").bytes_le
+        yes = U()
+        if supports(main10, 104, ref(yes)) == 0 and yes.value:
+            formats.add("hevc10")
         return desc.description, frozenset(formats)
     finally:
         for obj in (adapter, dx, video, device):
@@ -240,15 +244,25 @@ def compile_cs(src, name=None):
                 release(ptr)
 
 
-def surface(frame):
+def p010(frame):
+    return frame.sw_format.name == "p010le" if hasattr(frame, "format") else frame.depth == 10
+
+
+def surface(frame, *, fp16=False, hdr=0):
     if not hasattr(frame, "format"):
         from .gpu_decode import Frame
         if isinstance(frame, Frame) and frame.depth in (8, 10):
             return P(frame.texture), frame.slice
-    if (frame.format.name != "d3d11" or frame.sw_format.name != "nv12" or frame.is_corrupt
-            or frame.color_range not in (0, 1) or frame.colorspace not in (1, 2, 5, 6)
-            or frame.color_trc in (16, 18) or frame.interlaced_frame or frame.rotation):
-        raise ValueError("Expected progressive SDR NV12")
+    if (frame.format.name != "d3d11" or frame.is_corrupt or frame.interlaced_frame or frame.rotation
+            or frame.sw_format.name not in (("nv12", "p010le") if fp16 else ("nv12",))):
+        raise ValueError("Expected progressive NV12 or Main10 P010")
+    if frame.color_trc in (16, 18):
+        if (not hdr or not p010(frame) or frame.color_range != 1
+                or frame.colorspace != 9 or frame.color_primaries != 9):
+            raise ValueError("HDR preview requires limited-range BT.2020 PQ or HLG P010")
+    elif (frame.color_range not in (0, 1) or frame.colorspace not in (1, 2, 5, 6)
+          or fp16 and (frame.color_trc not in (1, 2, 6, 14, 15) or frame.color_primaries not in (1, 2, 5, 6))):
+        raise ValueError("Unsupported SDR signal")
     planes = frame.planes
     # FFmpeg AV_PIX_FMT_D3D11: data[0] is ID3D11Texture2D*, data[1] the
     # subresource index (a null index is omitted by PyAV).
@@ -330,6 +344,8 @@ class ResourcePool:
 
 class Presenter:
     def __init__(self, frame, hwnd, width, height, *, fp16=False, hdr=0):
+        self.display_mode = "SDR"
+        self.display = None
         self.hdr = hdr
         self.target_format = 10 if fp16 else RGBA
         self.words = CURVE_WORDS
@@ -359,14 +375,15 @@ class Presenter:
         return obj
 
     def _init(self, frame, hwnd):
-        texture, _ = surface(frame)
+        texture, _ = surface(frame, fp16=self.target_format == 10, hdr=self.hdr)
+        self.transfer = frame.color_trc
         self.source = texture.value
         self.shape = frame.width, frame.height, frame.colorspace
         self.dev = d = self._make(method(texture, 3, None, P))  # GetDevice
         self.ctx = ctx = self._make(method(d, 40, None, P))     # GetImmediateContext
         desc = (U * 11)()
         method(texture, 10, None, P)(desc)
-        fmt = 104 if getattr(frame, "depth", 8) == 10 else NV12
+        fmt = 104 if p010(frame) else NV12
         if desc[4] != fmt or desc[2] != 1 or desc[0] < frame.width or desc[1] < frame.height:
             raise ValueError("Unsupported decoder surface")
         self.shared_device = not hasattr(frame, "format")
@@ -421,8 +438,28 @@ class Presenter:
         factory = self._make(method(adapter, 6, HR, P, P), DXGI_FACTORY)
         swap = SwapDesc((U * 7)(self.width, self.height, 0, 1, RGBA), (U * 2)(1, 0),
                         32, 2, hwnd, 1, 4, 0)
-        self.chain = self._make(method(factory, 10, HR, P, P, P), d, ref(swap))
+        create = method(factory, 10, HR, P, P, P)
+        if self.hdr:
+            swap.mode[4] = 10
+        if self.target_format == 10:
+            swap.usage |= 0x400  # DXGI_USAGE_UNORDERED_ACCESS
+        try:
+            self.chain = self._make(create, d, ref(swap))
+        except OSError:
+            if self.target_format != 10:
+                raise
+            swap.usage = 32
+            try:
+                self.chain = self._make(create, d, ref(swap))
+            except OSError:
+                if not self.hdr:
+                    raise
+                swap.mode[4] = RGBA
+                self.chain = self._make(create, d, ref(swap))
         self.back = self._make(method(self.chain, 9, HR, U, P, P), 0, TEXTURE2D)
+        if self.target_format == 10:
+            from .gpu_display import Display
+            self.display = Display(self, swap.mode[4], direct=bool(swap.usage & 0x400))
         self.present = method(self.chain, 8, HR, U, U)
 
     def _look(self, path):
@@ -474,8 +511,8 @@ class Presenter:
         self.converted_frame = None
         self.set_shader(self.shader, None, 0)
         self.set_params(0, 1, ref(self.params))
-        texture, index = surface(frame)
-        if (texture.value != self.source or index >= self.slices or
+        texture, index = surface(frame, fp16=self.target_format == 10, hdr=self.hdr)
+        if (texture.value != self.source or frame.color_trc != self.transfer or index >= self.slices or
                 (frame.width, frame.height, frame.colorspace) != self.shape):
             raise ValueError("Decoder format changed")
         look = self.upload_curve(curve)
@@ -493,8 +530,11 @@ class Presenter:
         self.convert(frame, curve)
         self.finish(self.output)
 
-    def finish(self, result, interval=0):
-        self.copy(self.back, result)
+    def finish(self, result, interval=0, view=None):
+        if self.display:
+            result = self.display.map(self, view if view is not None else self.output_view)
+        if result is not self.back:
+            self.copy(self.back, result)
         check(self.present(interval, 0))
         self.presents += 1
 

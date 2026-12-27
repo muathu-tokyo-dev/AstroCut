@@ -78,6 +78,7 @@ direct, result = export("direct", rate=("vbr1", 8., 12.), profile="High", level=
 assert result.get("pipeline") == "D3D11"
 check(direct, 45, 30)
 assert result["devices"] == 1 and result["decoder_reuses"] > 0
+assert 0 < result["direct_nv12"] < 45 and not result["direct_p010"]
 if backend == "qsv":
     with av.open(str(direct)) as f:
         assert any(int(frame.pict_type) == 3 for frame in f.decode(video=0))

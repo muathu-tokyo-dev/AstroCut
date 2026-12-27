@@ -69,7 +69,8 @@ class Encoder:
 
     def write(self, view, index, pipe):
         if isinstance(view, Frame):
-            check(self.lib.astro_copy10(self.ptr, view.texture, view.slice, index))
+            copy = self.lib.astro_copy10 if view.depth == 10 else self.lib.astro_copy8
+            check(copy(self.ptr, view.texture, view.slice, index))
         else:
             check(self.lib.astro_send(self.ptr, view, index))
         data, pts, dts, key = P(), c.c_int64(), c.c_int64(), I()
@@ -290,7 +291,7 @@ class Stack:
             raise ValueError(", ".join(reasons) or "Unsupported sequence")
         from .gpu_preview import IDENTITY
         x = layers[0]
-        direct = (self.hdr and not x.fraction and len(layers) == 1 and x.simple and x.curve == IDENTITY and not x.flip
+        direct = ((self.hdr or not renderer.fp16) and not x.fraction and len(layers) == 1 and x.simple and x.curve == IDENTITY and not x.flip
                   and (x.media.width, x.media.height) == size)
         # Reserve companion decoders across integer frames to avoid reopening at every half step.
         from dataclasses import replace
@@ -387,7 +388,8 @@ def encode(job, plan, layers, times, count, size, fps, cmd, work, log):
             job.attempts[-1].update(decoder_opens=stack.opens, decoder_reuses=stack.reuses,
                                     b_frame_limit=encoder.bframes, devices=1, bit_depth=depth, hdr=hdr,
                                     fp16_frames=count-stack.copied if renderer.fp16 else 0,
-                                    direct_p010=stack.copied, flow_layers=stack.flows,
+                                    direct_p010=stack.copied if hdr else 0,
+                                    direct_nv12=stack.copied if depth == 8 else 0, flow_layers=stack.flows,
                                     blend_layers=stack.blends, decoder_evictions=stack.evictions,
                                     vector_rasters=getattr(renderer, "vector_rasters", 0))
             return time.monotonic()-start

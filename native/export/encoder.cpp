@@ -126,7 +126,8 @@ struct Session {
         if (original) {
             D3D11_TEXTURE2D_DESC desc;
             original->GetDesc(&desc);
-            if (!ten || desc.Format != DXGI_FORMAT_P010 || desc.Width < UINT(width) ||
+            const DXGI_FORMAT expected = ten ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
+            if (desc.Format != expected || desc.MipLevels != 1 || desc.Width < UINT(width) ||
                 desc.Height < UINT(height) || index >= desc.ArraySize) return -12;
             context->CopySubresourceRegion(dest, slice, 0, 0, 0, original, index, &box);
         } else {
@@ -215,6 +216,12 @@ EXPORT int astro_send(Session *s, ID3D11ShaderResourceView *view, int64_t pts) {
 }
 
 EXPORT int astro_copy10(Session *s, ID3D11Texture2D *texture, int slice, int64_t pts) {
+    if (!s->ten || !texture || slice < 0) return -12;
+    return s->submit(nullptr, pts, texture, slice);
+}
+
+EXPORT int astro_copy8(Session *s, ID3D11Texture2D *texture, int slice, int64_t pts) {
+    if (s->ten || !texture || slice < 0) return -12;
     return s->submit(nullptr, pts, texture, slice);
 }
 

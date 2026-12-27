@@ -70,6 +70,7 @@ class Layer:
     flip: int = 0
     interpolation: str = "sampling"
     fraction: float = 0.
+    signal: int = 0
 
     @property
     def simple(self):
@@ -139,15 +140,30 @@ def _inspect_source(signature):
         with av.open(signature[0]) as container:
             st = container.streams.video[0]
             cc = st.codec_context
-            if (not st.average_rate or cc.color_trc in (16, 18)
-                    or st.sample_aspect_ratio not in (None, 1)):
+            if not st.average_rate or st.sample_aspect_ratio not in (None, 1):
                 return None
-            return cc.name, cc.width, cc.height, float(st.average_rate)
+            trc = cc.color_trc if cc.color_trc in (16, 18) else 10 if cc.pix_fmt == "yuv420p10le" else 0
+            return cc.name, cc.width, cc.height, float(st.average_rate), trc
     except (OSError, ValueError, IndexError, av.FFmpegError):
         return None
 
 
-def _layer(renderer, project, t, clip, mods, size, reason=None):
+def signal_of(renderer, clip, m):
+    if not m:
+        return 0
+    path = renderer._preview_path(clip, m, False)
+    if path != clip.path or not m.vcodec or (m.vcodec == "hevc" and not m.video_format.get("profile")):
+        info = _inspect_source(playback.source_key(path))
+        return info[-1] if info else 0
+    fmt = m.video_format
+    if fmt.get("color_transfer") == "smpte2084":
+        return 16
+    if fmt.get("color_transfer") == "arib-std-b67":
+        return 18
+    return 10 if fmt.get("profile") == "Main 10" or fmt.get("bits_per_raw_sample") == "10" else 0
+
+
+def _layer(renderer, project, t, clip, mods, size, reason=None, signal=0):
     original = m = project.media.get(clip.path)
     if not m or m.offline or not os.path.isfile(clip.path):
         return _reject(reason, "Offline or missing video")
@@ -156,18 +172,21 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
         info = _inspect_source(playback.source_key(path))
         if not info:
             return _reject(reason, "Unreadable or unsupported preview stream")
-        codec, width, height, fps = info
+        codec, width, height, fps, _ = info
         m = replace(m, path=path, width=width, height=height, fps=fps, vcodec=codec)
     if m.vcodec not in ("h264", "hevc"):
         return _reject(reason, "Preview requires H.264 or HEVC video")
     formats = getattr(renderer, "gpu_formats", None)
-    if formats is not None and m.vcodec not in formats:
+    source = signal_of(renderer, clip, original) if signal else 0
+    if source and m.vcodec != "hevc":
+        return _reject(reason, "Main10 preview requires HEVC")
+    if formats is not None and ("hevc10" if source else m.vcodec) not in formats:
         return _reject(reason, "Automatic GPU mode does not support this codec")
     if (m.native_fps or video_format.fields(m)
             or video_format.source_par(m) != 1
             or not (0 < m.fps <= 120) or not (0 < m.width <= 4096 and 0 < m.height <= 4096)
             or (m.video_format.get("color_transfer") in ("smpte2084", "arib-std-b67")
-                and not getattr(renderer, "fp16", False))):
+                and path == clip.path and not signal and not getattr(renderer, "fp16", False))):
         return _reject(reason, "Unsupported source timing, geometry or color format")
     tk = min(max(t, clip.start), clip.end - 1e-4)
     if clip.reverse or clip.interp not in (("sampling", "blend", "flow") if renderer.export else ("sampling",)):
@@ -198,7 +217,7 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
     if fx is None:
         return None
     lut, mask, sigma, axes, repeat, blur_mask, flip = fx
-    lut = _lumetri(clip.lumetri, lut, reason, precise=getattr(renderer, "fp16", False))
+    lut = _lumetri(clip.lumetri, lut, reason, precise=bool(signal) or getattr(renderer, "fp16", False))
     if lut is None:
         return None
     position = renderer.source_time(project, clip, t) * m.fps
@@ -208,7 +227,7 @@ def _layer(renderer, project, t, clip, mods, size, reason=None):
     opacity = max(0., min(1., clip.value("opacity", tk))) * mods.opacity
     return Layer(m, index, lut, opacity, mask, sigma, axes, repeat, blur_mask,
                  None if motion == DEFAULT_MOTION and not mods.pieces and fit == (1., 1.) else motion,
-                 fit_xy=fit, flip=flip, interpolation=interpolation, fraction=fraction,
+                 fit_xy=fit, flip=flip, interpolation=interpolation, fraction=fraction, signal=signal,
                  blend=clip.blend, transition=_transition(mods, project), optical=mods.optical)
 
 
@@ -257,20 +276,21 @@ def _effects(clip, tk, size, project, reason, *, export=False):
 
 
 @lru_cache(maxsize=32)
-def _precise_lumetri(serialized, lut):
+def _cached_lumetri(serialized, lut, precise):
     import json
-    return _lumetri(json.loads(serialized), lut, None, precise=True, cached=True)
+    return _lumetri(json.loads(serialized), lut, None, precise=precise, cached=True)
 
 
 def _lumetri(d, lut, reason, *, precise=False, cached=False):
     if not color.is_identity(d):
-        if precise and not cached:
+        if not cached and (precise or any(d.get(k) for k in color.GRADE_KEYS)):
             import json
             # Cache only generated tables. External cube contents still refresh on disk.
-            result = _precise_lumetri(json.dumps(d, sort_keys=True), lut)
-            if result is None:
-                return _reject(reason, "Invalid Main10 Lumetri curve or missing LUT")
-            return result
+            result = _cached_lumetri(json.dumps(d, sort_keys=True), lut, precise)
+            if result is not None:
+                return result
+            # Re-evaluate failures for file recovery and the original diagnostic.
+            _cached_lumetri.cache_clear()
         params = color.lumetri_params(d)
         selective = ()
         if color.selective_active(d):
@@ -371,9 +391,18 @@ def scene(renderer, project, t, size, reason=None, *, export_pass=False):
     layers, matte = renderer._layers(project, t)
     if not layers:
         return _reject(reason, "Gap")
+    signal = 0
+    if not renderer.export:
+        # Every device in a scene must use one working space, including matte sources.
+        for group in (layers, *matte.values()):
+            for video, _ in group:
+                if video.kind == "video":
+                    incoming = signal_of(renderer, video, project.media.get(video.path))
+                    if incoming and signal < 16:
+                        signal = incoming
     if len(layers) == 1 and layers[0][0].kind == "video" and not layers[0][0].track_matte:
         clip, mods = layers[0]
-        item = _layer(renderer, project, t, clip, mods, size, reason)
+        item = _layer(renderer, project, t, clip, mods, size, reason, signal)
         return [item] if item else None
     from . import track_matte
     result, keys, sources = [], [], {}
@@ -382,7 +411,7 @@ def scene(renderer, project, t, size, reason=None, *, export_pass=False):
     def picture(clip, mods):
         nonlocal overlays
         if clip.kind == "video":
-            return _layer(renderer, project, t, clip, mods, size, reason)
+            return _layer(renderer, project, t, clip, mods, size, reason, signal)
         if clip.kind in ("text", "shape", "image"):
             overlays += 1
             item = _overlay(project, clip, mods, t)
@@ -393,7 +422,7 @@ def scene(renderer, project, t, size, reason=None, *, export_pass=False):
     for clip, mods in layers:
         if clip.kind == "adjust":
             overlays += 1
-            item = _adjustment(clip, mods, t, size, project, reason, getattr(renderer, "fp16", False))
+            item = _adjustment(clip, mods, t, size, project, reason, bool(signal) or getattr(renderer, "fp16", False))
         else:
             item = picture(clip, mods)
         if item is None:
@@ -467,6 +496,7 @@ def plan(renderer, project, t):
 class Stream:
     """One private decoder. Ownership transfers only after worker completion."""
     def __init__(self):
+        self.signal = 0
         self.container = self.decoder = self.frame = self.presenter = None
         self.index = -1
 
@@ -514,6 +544,8 @@ class Stream:
             raise ValueError("Source or target changed")
         elif index < self.index or index > self.index + 8:
             self._seek(index)
+        # Bound additional decoding after a seek. A complete, correct frame
+        # remains usable even when a busy driver took longer to return it.
         deadline = time.perf_counter() + (5. if export_pass else .25 if self.index < 0 else .05)
         while self.index < index:
             frame = next(self.decoder)
@@ -522,12 +554,14 @@ class Stream:
             pos = float(frame.pts * frame.time_base * self.rate)
             n = round(pos)
             if (abs(pos - n) > .05 or n > index or n < 0 or
-                    (self.index >= 0 and n != self.index + 1) or time.perf_counter() > deadline):
+                    (self.index >= 0 and n != self.index + 1)
+                    or (n < index and time.perf_counter() > deadline)):
                 raise ValueError("Discontinuous or late GPU frame")
             self.frame, self.index = frame, n
         if first:
             self.output = hwnd, size
-            self.presenter = Presenter(self.frame, hwnd, *size)
+            self.presenter = Presenter(self.frame, hwnd, *size, fp16=bool(self.signal),
+                                       hdr=self.signal if self.signal in (16, 18) else 0)
 
     def detach(self):
         # DXGI resources belong to the UI. Codec destruction after a cut can
@@ -568,6 +602,13 @@ def _child(parent):
     return widget
 
 
+def _keys(layers):
+    # A transfer change also invalidates preloaded and parked presentation resources.
+    keys = tuple(playback.source_key(x.media.path) for x in layers)
+    signal = getattr(layers[0], "signal", 0)
+    return tuple((key, signal) for key in keys) if signal else keys
+
+
 class Preload:
     """One cancellable batch. Only the worker touches its private devices until take()."""
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gpu-preroll")
@@ -589,7 +630,7 @@ class Preload:
         self.base_only = base_only
         self.at = at
         self.offset = offset
-        self.paths = tuple(playback.source_key(x.media.path) for x in layers)
+        self.paths = _keys(layers)
         self.target = id(project), project.seq_id, size
         self.indices = tuple(x.index for x in layers)
         mix = len(layers) > 1 or not layers[0].simple
@@ -599,11 +640,12 @@ class Preload:
             self.pool.submit(optical_code)
         for x in layers[offset:1 if base_only else None]:
             spec = DecodeSource(x.media.path, x.media.width, x.media.height, x.media.fps)
-            self.jobs.append(self.pool.submit(self._prepare, size, spec, x.index, x.curve, mix))
+            self.jobs.append(self.pool.submit(self._prepare, size, spec, x.index, x.curve, mix, x.signal))
 
     @staticmethod
-    def _prepare(size, media, index, curve, mix):
+    def _prepare(size, media, index, curve, mix, signal):
         stream = Stream()
+        stream.signal = signal
         try:
             if mix:
                 from .gpu_composite import mix_code
@@ -784,7 +826,8 @@ def composite_interval(fps, refresh, videos, previous_ms):
 
 
 class ProgramGPU:
-    def __init__(self):
+    def __init__(self, *, surface_factory=None):
+        self.surface_factory = surface_factory
         self.widget = self.mixer = self.key = None
         self.streams = []
         self.parked = []
@@ -800,6 +843,7 @@ class ProgramGPU:
         self.fault = False
         self.last_ms = 0.
         self.adapter = ""
+        self.display_mode = "SDR"
 
     @property
     def stream(self):
@@ -827,7 +871,7 @@ class ProgramGPU:
         layers = scene(win.renderer, pr, t, size) if _eligible(win, t) else None
         if not layers:
             return False
-        paths = tuple(playback.source_key(x.media.path) for x in layers)
+        paths = _keys(layers)
         if self.ahead is not None:
             return self.ahead.matches(pr, size, paths, layers)
         return (self.can_resume(win, size) and self.key[3][:len(paths)] == paths
@@ -840,14 +884,14 @@ class ProgramGPU:
         layers = scene(win.renderer, pr, t, size) if _eligible(win, t) else None
         if not layers:
             return False
-        paths = tuple(playback.source_key(x.media.path) for x in layers)
+        paths = _keys(layers)
         if not self.ahead.matches(pr, size, paths, layers):
             return False
         batch, self.ahead = self.ahead, None
         self.streams = batch.take()
         if not self.streams:
             return False
-        self.widget = _child(win.program.view)
+        self.widget = (self.surface_factory or _child)(win.program.view)
         hwnd = int(self.widget.winId())
         self.key = (id(pr), hwnd, size, paths)
         self.stream.attach(hwnd)
@@ -858,6 +902,42 @@ class ProgramGPU:
             self.mixer = Mixer([s.presenter for s in self.streams])
         self.primed = True
         return True
+
+    def paused(self, win, size):
+        """Reuse the primed devices without putting a swap chain above editing handles."""
+        if not self.stream or not getattr(self.stream, "signal", 0):
+            return
+        pr, t = win.s.project, win.s.playhead
+        view = win.program.view
+        if not _eligible(win, t) or view.image is None or win._dragging():
+            return
+        layers = scene(win.renderer, pr, t, size)
+        if (not layers or len(layers) != len(self.streams) or self.key[3] != _keys(layers)
+                or any(s.presenter is None for s in self.streams)):
+            return
+        from .gpu_display import still_image
+        from .gpu_composite import Mixer
+        from .render import image_view, scope_pixels
+        self._convert(pr, t, layers, int(self.widget.winId()), size)
+        p = self.stream.presenter
+        if len(layers) == 1 and layers[0].simple:
+            result = p.output_view
+        else:
+            if self.mixer is None:
+                self.mixer = Mixer([s.presenter for s in self.streams])
+            self.mixer.draw(layers, win.renderer, pr, present=False)
+            result = self.mixer.result_view
+        image = still_image(p, result)
+        if not image.isNull():
+            from PyQt6.QtCore import Qt
+            if image.size() != view.image.size():
+                image = image.scaled(view.image.size(), Qt.AspectRatioMode.IgnoreAspectRatio,
+                                     Qt.TransformationMode.SmoothTransformation)
+            view.image = image
+            win.last_frame = scope_pixels(image, image_view(image))
+            win.scopes.set_frame(win.last_frame)
+            win.gpu_preview_status = "FP16 · paused SDR reference"
+            view.update()
 
     def _look_ahead(self, win, size, t):
         if self.ahead is not None:
@@ -879,7 +959,7 @@ class ProgramGPU:
             layers = scene(win.renderer, pr, edge, size)
             if not layers:
                 return
-            paths = tuple(playback.source_key(x.media.path) for x in layers)
+            paths = _keys(layers)
             keep = _prefix(self.key[3], paths)
             if keep == len(paths) or (len(paths) == 1 and paths[0] in self.key[3][1:len(self.streams)]):
                 continue
@@ -1045,6 +1125,7 @@ class ProgramGPU:
                     ready = tail.take()
                     self.streams[i:i+len(ready)] = ready
                 stream = self.streams[i]
+                stream.signal = layer.signal
                 stream.prepare(layer.media, layer.index, hwnd if not i else None, size)
                 stream.presenter.convert(stream.frame, layer.curve)
         finally:
@@ -1064,11 +1145,11 @@ class ProgramGPU:
             self.reason = reasons[0] if reasons else "Unsupported preview"
             return False
         if self.widget is None:
-            self.widget = _child(view)
+            self.widget = (self.surface_factory or _child)(view)
         view.aspect = pr.width / pr.height
         self.widget.setGeometry(view.fit_rect().toRect())
         hwnd = int(self.widget.winId())
-        key = (id(pr), hwnd, size, tuple(playback.source_key(x.media.path) for x in layers))
+        key = (id(pr), hwnd, size, _keys(layers))
         prepared = None
         replace_base = False
         if (self.ahead and self.key and self.key[:3] == key[:3]
@@ -1090,6 +1171,13 @@ class ProgramGPU:
                     del self.streams[1:]
         elif self.ahead and self.key and self.key[3][:len(layers)] != key[3]:
             self.cancel_preload()
+        if self.stream and getattr(self.stream, "signal", 0) != layers[0].signal and not replace_base:
+            # Enter or leave a wide scene on a fresh HWND even if the base file is unchanged.
+            self.stop(retiring=True)
+            self.widget = (self.surface_factory or _child)(view)
+            self.widget.setGeometry(view.fit_rect().toRect())
+            hwnd = int(self.widget.winId())
+            key = id(pr), hwnd, size, key[3]
         # At the end of an A/B dissolve, B is already open as a secondary.
         # Retire A's HWND, but retain B's current decoder and PTS.
         if (not prepared and len(layers) == 1 and len(self.streams) > 1 and self.key[:3] == key[:3]
@@ -1115,7 +1203,7 @@ class ProgramGPU:
             # A flip-model chain owns its HWND. Overlap the two surfaces.
             self.stop(retiring=True)
             self.streams = prepared + [Stream() for _ in range(len(layers)-len(prepared))]
-            self.widget = _child(view)
+            self.widget = (self.surface_factory or _child)(view)
             self.widget.setGeometry(view.fit_rect().toRect())
             hwnd = int(self.widget.winId())
             self.key = id(pr), hwnd, size, key[3]
@@ -1126,6 +1214,7 @@ class ProgramGPU:
         simple = len(layers) == 1 and layers[0].simple
         if simple:
             x = layers[0]
+            first.signal = x.signal
             first.show(x.media, x.index, x.curve, hwnd, size)
         else:
             from .gpu_composite import Mixer
@@ -1148,6 +1237,7 @@ class ProgramGPU:
         view.render_size = size
         view.native = pr.width, pr.height
         self.adapter = getattr(getattr(first, "presenter", None), "adapter_name", "")
+        self.display_mode = getattr(getattr(first, "presenter", None), "display_mode", "SDR")
         overlays = sum(len(x.overlays) for x in layers)
         pool = getattr(getattr(first, "presenter", None), "pool", None)
         win.renderer.stats = {"layers": len(layers)+overlays, "decoded": len(layers), "gpu": True,
