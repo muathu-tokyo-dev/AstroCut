@@ -2322,8 +2322,10 @@ class MainWindow(QMainWindow):
         else:
             tr = self._text_track(t, dur) if key == "text" else self._free_video_track(t, dur)
             if key == "text":
-                c = Clip("text", tr.id, t, dur, text="New Text Layer", shadows=[{"color": "#000000", "dx": 3.0, "dy": 3.0,
-                                                                        "blur": 6.0, "opacity": 0.7}])
+                from PyQt6.QtGui import QFontDatabase
+                family = "Lucida Console" if "Lucida Console" in QFontDatabase.families() else "Arial"
+                c = Clip("text", tr.id, t, dur, text="New Text Layer", font_family=family, font_size=100,
+                         bold=False, outline_color="#ffffff", text_options={"align": "left"})
             elif key in ("rect", "ellipse"):
                 c = Clip("shape", tr.id, t, dur, shape=key, shape_w=0.3 if key == "rect" else 0.18,
                          shape_h=0.12 if key == "rect" else 0.32)

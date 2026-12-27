@@ -254,6 +254,40 @@ QTest.qWait(150)
 assert w.effect_controls.text_field.toPlainText() == text.text
 assert w.effect_controls.text_field.hasFocus()
 w.grab().save(str(out/"workspace.png"))
+from editor import graphics
+from editor.panels.text_inspector import Glyph
+from PyQt6.QtWidgets import QCheckBox
+ins = w.effect_controls.text_inspector
+assert ins.c is text
+def control(name):
+    return next(x for x in ins.findChildren(Glyph) if x.toolTip() == name)
+control("Underline").click()
+control("All Caps").click()
+assert text.text_options["underline"] and text.text_options["caps"] == "all"
+next(b for b in ins.findChildren(QCheckBox) if b.accessibleName() == "Enable Stroke").click()
+assert text.outline_width == 4
+ins.option("uniform", False)
+ins.change_prop("text_horizontal", .7)
+ins.option("tracking", 35)
+before = graphics.layer(text, 960, 540)
+assert before and text.text_horizontal == .7
+ins.add_layer("Shadow")
+ins = w.effect_controls.text_inspector
+assert text.shadows and graphics.layer(text, 960, 540).cacheKey() != before.cacheKey()
+s.set_playhead(text.start)
+ins.animate_text(True)
+s.set_playhead(text.start+.25)
+ins.field.setPlainText("Second title")
+assert graphics.source_text(text, text.start) == "Game highlights"
+assert graphics.source_text(text, text.start+.5) == "Second title"
+s.set_playhead(text.start)
+assert ins.field.toPlainText() == "Game highlights"
+snapshot = str(out/"title.hcproj")
+p.save(snapshot)
+restored = Project.load(snapshot).clip(text.id)
+assert restored.text_options == text.text_options and restored.text_horizontal == .7
+assert graphics.source_text(restored, restored.start+.5) == "Second title"
+print("PASS Text Inspector styling, animation, composite cache and reopen")
 copy = s.place_synthetic(text.syn_ref, 55., text.track_id)[0]
 assert copy.kind == "text" and copy.text == text.text
 s.structure()

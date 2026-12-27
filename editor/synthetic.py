@@ -52,7 +52,7 @@ LEADER_CUES = (("cue_out", "Cue Blip on Out"), ("cue_2", "Cue Blip on 2"),
 
 def text_style(clip):
     from copy import deepcopy
-    fields = ("text paragraph_width font_family font_size bold italic color gradient color2 "
+    fields = ("text paragraph_width text_options text_horizontal font_family font_size bold italic color gradient color2 "
               "outline_color outline_width bg_enabled bg_color bg_opacity shadows pos_x pos_y")
     return {k: deepcopy(getattr(clip, k)) for k in fields.split()}
 

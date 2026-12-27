@@ -752,6 +752,8 @@ class Clip:
     paragraph_width: float = 0.
     shape_points: list = field(default_factory=list)
     text: str = ""
+    text_options: dict = field(default_factory=dict)
+    text_horizontal: float = 1.
     font_family: str = "Arial"
     font_size: int = 72
     bold: bool = True
@@ -1973,7 +1975,7 @@ _FIELD_LABELS = (
     (("volume", "pan", "muted", "audio_fade_in", "audio_fade_out"), "Audio"),
     (("role", "denoise", "enhance", "duck", "duck_amount", "dehum", "deess", "reverb",
       "reverb_type", "rumble", "dereverb", "dyn_gate", "dyn_comp", "dyn_limit", "eq"), "Essential Sound"),
-    (("text", "font_family", "font_size", "bold", "italic", "color", "gradient", "color2", "outline_color",
+    (("text", "text_options", "text_horizontal", "font_family", "font_size", "bold", "italic", "color", "gradient", "color2", "outline_color",
       "outline_width", "bg_enabled", "bg_color", "bg_opacity", "shadows"), "Edit Text"),
     (("shape", "shape_w", "shape_h", "fill", "stroke_color", "stroke_width", "radius"), "Edit Shape"),
 )

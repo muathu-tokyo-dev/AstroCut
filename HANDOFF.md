@@ -2,6 +2,16 @@
 
 This file replaces PROJECT_STATUS. Read [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and the [current matrix](docs/feature-matrix.md) before proposing changes. Check Git first. Consult the [technical map](TECHNICAL_MAP.md) by module and the [test guide](TEST_GUIDE.md) before testing. Follow the astrocut-workflow and RTK skills. Retain logs and exit codes. Commit each approved completed part with accurate attribution, push, and report.
 
+## Windows 1.3.2 portable candidate r2
+
+Build with scripts/build-release.ps1 -Folder and keep _internal alongside the executable. This is a local candidate. GPU Preview still defaults to Auto. See the technical map for proxy selection, retiming limits, presentation pacing and fallback. The Text Inspector edits the base text layer. Source Text holds content until the next change. Mask with Text uses the other layers inside one graphic. Kerning remains automatic.
+
+Three local projects were sampled read-only. Missing codec metadata accounted for 26,521 of 27,750 samples on one sequence. All 26,521 became eligible and five 60-frame excerpts presented through D3D11. Another project had 4,076 samples with missing media and 43 unsupported layers. The third kept 386/386 eligible samples. Proxy verification used a marked synthetic source in the EXE and a 30 fps source in a 60 fps portrait hardware test.
+
+Intel Iris Xe, 1080p60 marked playback with audio, four alternating pairs per case, 1.3.1 single EXE versus 1.3.2 r2 folder build. Median first visible frame fell from 8.83–9.73 s to 2.36–2.57 s. Immediate Play to motion went from 912 to 80 ms on cuts, 673 to 100 ms on transitions and 1008 to 119 ms on a speed ramp with transitions, pen masks and selective curves. Visible FPS during six seconds from motion went from 58.83 to 58.58, 58.00 to 57.58 and 10.00 to 58.33 respectively. One 1.3.1 retime run ended early after the measurement window and was retained. Median worst transition gap went from 50 to 33 ms. With a 1.5 s delay before Play, transition FPS was 58.17 versus 57.50. Do not claim a general FPS increase or long-run sync.
+
+Isolated transition work fell from 2.90 to 2.35 ms per frame before pacing. A separate sync interval experiment improved capture cadence but added about 8 ms of median render-to-capture delay. The hardware suite passed, including 39 transitions. The pre-pacing candidate passed 184/184 CPU scripts. The r2 run passed 182/184, REG_SAME. Both graph_test and p100_test also failed in isolation on 05f6029. During linked A/V graph growth the axis overlapped Position X by 25 px on the first pass and cleared after 40 ms. After switching to Editing the divider still occupied its old position. An extra 20 ms in a diagnostic copy allowed the full p100 export and package checks to pass. Original assertions are unchanged.
+
 ## Windows 1.3.1 candidate
 
 GPU Preview now defaults to Auto. This supersedes earlier opt-in notes. The user can select Auto, On or Off on the Program wrench menu. The current GitHub release is still 1.3.0. Keep the hardware decoding switch, per-codec NV12 checks, frame validation and automatic fallback. Short neutral stereo PCM16 files can supply pre-fader samples without spawning FFmpeg. Any different graph uses the original path. On supported high-rate projects, prepare the idle output at open and skip a duplicate first GPU draw.
