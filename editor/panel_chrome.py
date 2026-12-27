@@ -133,6 +133,14 @@ class PanelChrome(QWidget):
                     obj = obj.parentWidget()
         elif kind in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show, QEvent.Type.Hide):
             if isinstance(obj, (QDockWidget, QTabBar)) and obj.parentWidget() is self.host:
+                # A workspace restore can move both docks after the last
+                # timer tick. Keep the hit target aligned on that same event.
+                docks = getattr(self.host, "docks", {})
+                if ("timeline" in docks and "program" in docks
+                        and obj in (docks["timeline"], docks["program"])
+                        and kind in (QEvent.Type.Move, QEvent.Type.Resize)
+                        and hasattr(self.host, "_maximized_state")):
+                    self.divider.sync()
                 self.refresh.start(0)
         return False
 

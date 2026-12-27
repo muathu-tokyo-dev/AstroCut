@@ -686,11 +686,18 @@ class KeyLanes(QWidget):
         # Refresh nested size hints before the page can compress a resized
         # graph over its numeric field for one layout pass.
         widget = axis.spacer.parentWidget()
+        layouts = []
         while widget is not None:
             if widget.layout() is not None:
-                widget.layout().invalidate()
+                layouts.append(widget.layout())
+                layouts[-1].invalidate()
             if widget is self.ec._page:
                 self.ec._update_page_height()
+                # Deliver the new geometry before the drag reads the axis again.
+                if self.ec.body.layout():
+                    self.ec.body.layout().activate()
+                for layout in reversed(layouts):
+                    layout.activate()
                 break
             widget = widget.parentWidget()
         self.updateGeometry()
