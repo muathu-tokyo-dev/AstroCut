@@ -324,9 +324,9 @@ def _overlay(project, clip, mods, t):
                    blend=clip.blend, transition=_transition(mods, project))
 
 
-def scene(renderer, project, t, size, reason=None):
+def scene(renderer, project, t, size, reason=None, *, export_pass=False):
     """Bottom-to-top layers. Never render a partial stack on failure."""
-    if renderer.export or project.settings.get("sdr709"):
+    if (renderer.export and not export_pass) or project.settings.get("sdr709"):
         return _reject(reason, "Export or managed video format")
     layers, matte = renderer._layers(project, t)
     if not layers:
@@ -464,7 +464,7 @@ class Stream:
         self.prepare(media, index, hwnd, size)
         self.presenter.draw(self.frame, curve)
 
-    def prepare(self, media, index, hwnd, size):
+    def prepare(self, media, index, hwnd, size, *, export_pass=False):
         from .gpu_d3d11 import Presenter
         first = self.container is None
         if first:
@@ -474,7 +474,7 @@ class Stream:
             raise ValueError("Source or target changed")
         elif index < self.index or index > self.index + 8:
             self._seek(index)
-        deadline = time.perf_counter() + (.25 if self.index < 0 else .05)
+        deadline = time.perf_counter() + (5. if export_pass else .25 if self.index < 0 else .05)
         while self.index < index:
             frame = next(self.decoder)
             if frame.pts is None or (frame.width, frame.height) != self.size:

@@ -880,6 +880,11 @@ class ExportDialog(QDialog):
         self.hw.addItem("Software Encoding", "")
         self.hw.setToolTip("Auto may retry a failed hardware encode once using software.")
         s.form.addRow("Performance:", self.hw)
+        self.gpu_export = QCheckBox("GPU Rendering (Beta)")
+        self.gpu_export.setToolTip(
+            "Use GPU Preview effects and compositing for supported 8-bit H.264/HEVC videos. "
+            "Colors and edges can differ slightly. Incompatible jobs restart with standard rendering.")
+        s.form.addRow("", self.gpu_export)
         self.enc_section = s
         v.addWidget(s)
         s = Section("Bitrate Settings")
@@ -927,7 +932,7 @@ class ExportDialog(QDialog):
         self.fps.currentIndexChanged.connect(self._fps_edited)
         self.width_.valueChanged.connect(lambda _: self._size_edited("w"))
         self.height_.valueChanged.connect(lambda _: self._size_edited("h"))
-        for c in (self.size_match, self.fps_match, self.profile_match, self.level_match, self.key_on, self.chain):
+        for c in (self.size_match, self.fps_match, self.profile_match, self.level_match, self.key_on, self.chain, self.gpu_export):
             c.toggled.connect(self._changed)
         for c in (self.profile, self.level, self.hw, self.rate_mode, self.codec):
             c.currentIndexChanged.connect(self._changed)
@@ -1123,7 +1128,8 @@ class ExportDialog(QDialog):
         if hw and mode == "vbr2":
             mode = "vbr1"
         review = video and self.use_proxies.isChecked()
-        st = {"use_proxies": review, "encoder_mode": "auto" if auto else "explicit",
+        st = {"gpu_export": self.gpu_export.isChecked() and bool(hw) and video,
+              "use_proxies": review, "encoder_mode": "auto" if auto else "explicit",
               "preview_file": self.preview_file if not review and self.use_previews.isChecked() and self.use_previews.isEnabled() else "",
               "out": self.out_path, "format": fmt, "size": self._size(), "fps": self._fps(), "range": self._range(),
               "crf": 19, "preset": "medium", "hw": hw or "", "video": video, "audio": sound,
@@ -1168,7 +1174,7 @@ class ExportDialog(QDialog):
     def preset_values(self, with_effects: bool = True) -> dict:
         st = self.collect()
         keys = ("rate", "profile", "level", "keyint", "abitrate", "arate", "channels", "bits", "prores", "hw", "encoder_mode",
-                "captions", "scaling", "mrq", "interp")
+                "captions", "scaling", "mrq", "interp", "gpu_export")
         vals = {k: st[k] for k in keys if k in st}
         vals["size"] = None if self.size_match.isChecked() else list(st["size"])
         vals["fps"] = None if self.fps_match.isChecked() else st["fps"]
@@ -1265,6 +1271,8 @@ class ExportDialog(QDialog):
                             i = combo.findText("Software Encoding")
                     if i >= 0:
                         combo.setCurrentIndex(i)
+            if "gpu_export" in vals:
+                self.gpu_export.setChecked(bool(vals["gpu_export"]))
             if "mrq" in vals:
                 self.mrq.setChecked(bool(vals["mrq"]))
             if "video" in vals:
@@ -1461,6 +1469,7 @@ class ExportDialog(QDialog):
         self.profile.setEnabled(not self.profile_match.isChecked())
         self.level.setEnabled(not self.level_match.isChecked())
         hwsel = bool(self.hw.currentData())
+        self.gpu_export.setEnabled(br and hwsel and self.video.isChecked())
         i2 = self.rate_mode.findData("vbr2")
         item = self.rate_mode.model().item(i2)
         if item is not None:
@@ -1725,6 +1734,8 @@ class ExportDialog(QDialog):
                 enc = ", Hardware Encoding" if st["hw"] else ", Software Encoding"
                 if st.get("encoder_mode") == "auto":
                     enc += " (Auto)"
+                if st.get("gpu_export"):
+                    enc += ", GPU Rendering requested"
             shown = (min(W, 640), int(H * min(W, 640) / max(1, W))) if fmt == "gif" else (W, H)
             out.append(f"{shown[0]}x{shown[1]} ({ratio}), {_rate_text(15 if fmt == 'gif' else fps)} fps, {fields}{enc}, "
                        f"{clk.show(dur, duration=True)}")

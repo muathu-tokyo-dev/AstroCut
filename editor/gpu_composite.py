@@ -427,7 +427,7 @@ class Mixer:
             self._layer(count, src, item, adjustment=True)
         return count+1
 
-    def draw(self, layers, renderer=None, project=None, *, interval=0):
+    def draw(self, layers, renderer=None, project=None, *, interval=0, present=True):
         from .gpu_preview import Adjustment
         p = self.dest
         p.set_shader(self.shader, None, 0)
@@ -512,4 +512,5 @@ class Mixer:
                     self._layer(count, view, item, geometry, key=key)
                     count += 1
         self.result, self.result_view, _ = self.outputs[(count-1)%2]
-        p.finish(self.result, interval)
+        if present:
+            p.finish(self.result, interval)

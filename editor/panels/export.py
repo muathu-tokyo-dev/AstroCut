@@ -269,8 +269,13 @@ class ExportJob(QThread):
     def encoder_summary(self):
         if not self.attempts:
             return ""
-        return " · " + " → ".join(f"{r['backend']} ({r['status']}, {r['seconds']:.2f}s, "
-                                   f"{r['previews']} previews)" for r in self.attempts)
+        def summary(r):
+            detail = " · D3D11" if r.get("pipeline") == "D3D11" else ""
+            if r.get("gpu_fallback"):
+                detail = " · Standard rendering (" + r["gpu_fallback"] + ")"
+            return (f"{r['backend']} ({r['status']}, {r['seconds']:.2f}s, "
+                    f"{r['previews']} previews){detail}")
+        return " · " + " → ".join(map(summary, self.attempts))
 
     def _encode(self, pr, st, fmt, a, b, wav, tmp, work, opts):
         W, H = st["size"]
@@ -314,6 +319,28 @@ class ExportJob(QThread):
                 if tc:
                     cmd[-1:-1] = ["-timecode", tc]
             err_path = os.path.join(work, f"encoder_log{k}.txt")
+            if not p and st.get("hw") and not os.getenv("ASTROCUT_CPU_RUNNER"):
+                from .. import gpu_export
+                if gpu_export.request(st):
+                    row = self.attempts[-1]
+                    if gpu_export.eligible(st, plan, vf, tags, order):
+                        try:
+                            times = es.seq_frame_times(a, b, in_fps, seq_fps, interp)
+                            row["gpu_seconds"] = gpu_export.encode(
+                                self, plan, layers, times, n, (W, H), fps, cmd, work, err_path)
+                            row["pipeline"] = "D3D11"
+                            break
+                        except InterruptedError:
+                            raise
+                        except Exception as exc:
+                            # Never splice two render paths. The ordinary encoder
+                            # truncates only this job's unpublished temporary file.
+                            row["gpu_fallback"] = str(exc)[:180] or type(exc).__name__
+                            if self.cancelled:
+                                raise InterruptedError() from exc
+                            self.progress.emit(0., "Restarting with standard rendering…")
+                    else:
+                        row["gpu_fallback"] = "Incompatible export settings"
             errf = open(err_path, "wb")     # a file, not a pipe: an encoder that prints a lot can never block
             # a pipe holding a few frames: the encoder works while the next frame is drawn
             proc = fu.popen_in(cmd, max(16 << 20, W * H * 4 * 3), stderr=errf, stdout=subprocess.DEVNULL,

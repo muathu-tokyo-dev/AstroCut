@@ -29,6 +29,12 @@ Follow [o3](tests/manual/o3_test.py) and [o4](tests/manual/o4_test.py). Add the 
 
 ## Find the relevant tests
 
+### Direct GPU export on Windows
+
+Run [gpu_export_hardware](tests/gpu_export_hardware.py) with the project Python, a fresh directory and qsv, nvenc or amf. This is a standalone hardware test outside run_all. Keep the temporary INI, offscreen Qt and registry safeguards. Generated 720p video and tone exercise VBR H.264 with base changes A to B to A, HEVC, CBR at 30000/1001 without audio, cancellation over an existing destination, and restart after a gap. Require OK, exit 0, REG_SAME, D3D11 on supported jobs and gpu_fallback only on the gap. Verify decoded frame count, timestamps, timecode, audio duration, metadata and decoded error. Only Intel QSV has hardware evidence so far. The CPU gpu_preview_test covers the checkbox, presets, eligibility and remux options.
+
+For a timing comparison, alternate standard and direct jobs with the same project, range, hardware encoder, rate settings and audio. Time ExportJob separately from launch. Compare decoded timestamps and color, actual bytes, stream timing and audio. GPU call timings include queueing. For isolated batches wait on a D3D11 event before and after each batch. Inspect Export Queue for D3D11 or the reason for standard rendering.
+
 For the 1.3.2 portable build, extract the entire directory. Check that Program > Enable Proxies displays a visibly marked proxy both paused and playing. Toggle back to the clean master. verify_retime checks 65 frames with a different proxy rate, sampled speed ramp and landscape source in a portrait sequence. verify_layers compares path and blur coverage to the CPU. verify_effects exercises all five selective curves separately and together. The CPU planner tests include missing codec metadata and limits at six and seven streams.
 
 For visible FPS, alternate matched pairs with fresh settings. Keep immediate Play separate from a 1.5 second wait. Count increasing frame IDs over the first six seconds of motion and reject isolated misreads followed by a lower valid ID. Keep slow runs. Measure the GPU work separately from the desktop capture.

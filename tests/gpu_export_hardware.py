@@ -1,0 +1,97 @@
+"""Hardware export acceptance test. Only generated files in a fresh directory."""
+import os
+from pathlib import Path
+import sys
+import time
+
+import av
+import cv2
+from PyQt6.QtWidgets import QApplication
+
+if os.getenv("ASTROCUT_CPU_RUNNER"):
+    raise SystemExit("Standalone GPU validation only")
+root = Path(sys.argv[1]).resolve()
+root.mkdir(parents=True, exist_ok=False)
+os.environ.update(ASTROCUT_SETTINGS=str(root/"test.ini"), QT_QPA_PLATFORM="offscreen",
+                  QT_QPA_FONTDIR=r"C:\Windows\Fonts")
+os.environ.pop("ASTROCUT_GPU_EXPORT", None)
+sys.path.insert(0, os.getcwd())
+from editor import ffmpeg_utils as fu
+from editor.model import Clip, Project
+from editor.panels.export import ExportJob
+
+app = QApplication([])
+backend = sys.argv[2] if len(sys.argv) > 2 else "qsv"
+pr = Project(width=1280, height=720, fps=30)
+lo, hi = [tr.id for tr in pr.tracks_of("video")[-2:]][::-1]
+a, b = [str(root/name) for name in ("a.mp4", "b.mp4")]
+for path, filt in ((a, "testsrc2"), (b, "smptebars")):
+    fu.run([fu.FFMPEG, "-v", "error", "-f", "lavfi", "-i", filt+"=size=1280x720:rate=30:duration=3",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-c:v", "libx264",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", path], check=True)
+    pr.media[path] = fu.probe(path)
+pr.clips = [Clip("video", lo, i*.5, .5, path=path) for i, path in enumerate((a, b, a))]
+pr.clips.extend([Clip("audio", pr.tracks_of("audio")[0].id, 0., 1.5, path=a),
+                 Clip("video", hi, .25, 1., path=b, scale=.4, opacity=.8,
+                      lumetri={"exposure": .5})])
+
+
+def export(tag, codec="h264", gpu=True, cancel=False, **kwargs):
+    dst = root/(tag+".mp4")
+    settings = dict(out=str(dst), format="mp4_"+codec, hw=codec+"_"+backend, gpu_export=gpu,
+                    size=(1280, 720), fps=30, range=(0., 1.5), video=True, captions="none",
+                    audio=True, start_tc="00:00:01:00", metadata={"title": "GPU validation"})
+    settings.update(kwargs)
+    job = ExportJob(pr.to_dict(), settings)
+    events = []
+    job.done.connect(lambda *args: events.append(args))
+    if cancel:
+        dst.write_bytes(b"keep")
+        job.progress.connect(lambda n, _: job.cancel() if n > .2 else None)
+    start = time.perf_counter()
+    job.run()
+    print(tag, round(time.perf_counter()-start, 3), events, job.attempts)
+    if cancel:
+        assert not events[0][0] and job.attempts[0]["status"] == "cancelled"
+        assert dst.read_bytes() == b"keep"
+    else:
+        assert events[0][0] and job.attempts[0]["status"] == "encoded"
+    return dst, job.attempts[0]
+
+
+def check(path, count, rate, audio=True):
+    with av.open(str(path)) as f:
+        v = f.streams.video[0]
+        assert v.frames == count and f.metadata["title"] == "GPU validation"
+        assert v.metadata["timecode"] == "00:00:01:00"
+        assert bool(f.streams.audio) == audio
+        if audio:
+            a = f.streams.audio[0]
+            assert abs(float(a.duration*a.time_base)-1.5) < .002
+        timestamps = [frame.pts*frame.time_base for frame in f.decode(video=0)]
+        assert len(timestamps) == count and all(abs(t-i/rate) < 1e-6 for i, t in enumerate(timestamps))
+
+
+base, _ = export("standard", gpu=False, rate=("vbr1", 8., 12.))
+direct, result = export("direct", rate=("vbr1", 8., 12.), profile="High", level="4.2")
+assert result.get("pipeline") == "D3D11"
+check(direct, 45, 30)
+with av.open(str(base)) as x, av.open(str(direct)) as y:
+    diffs = []
+    for left, right in zip(x.decode(video=0), y.decode(video=0)):
+        l, r = (f.to_ndarray(format="bgr24") for f in (left, right))
+        diffs.append(cv2.norm(l, r, cv2.NORM_L1)/l.size)
+    print("BGR MAE (mean / worst frame)", sum(diffs)/len(diffs), max(diffs))
+    assert len(diffs) == 45 and max(diffs) < 6.
+hevc, result = export("hevc", codec="hevc", profile="Main")
+assert result.get("pipeline") == "D3D11"
+check(hevc, 45, 30)
+frac, result = export("fractional", fps=30000/1001, audio=False, rate=("cbr", 10., 10.))
+assert result.get("pipeline") == "D3D11"
+check(frac, 45, 30000/1001, False)
+export("cancel", cancel=True, replace=True)
+pr.clips[1].enabled = pr.clips[-1].enabled = False
+gap, result = export("gap")
+assert result.get("gpu_fallback") and "pipeline" not in result
+check(gap, 45, 30)
+print("OK")

@@ -22,6 +22,38 @@ pr.clips.append(clip)
 r = Renderer()
 with patch.dict(os.environ, ASTROCUT_HW_DECODE="1", ASTROCUT_GPU_PREVIEW="1"):
     assert not gp.requested()
+
+from editor import gpu_export as ge
+from editor.panels.export import ExportDialog, FramePlan
+with patch.object(fu, "available_encoders", return_value=["h264_qsv", "hevc_qsv"]):
+    dialog = ExportDialog(pr, sys.argv[2], "Native export")
+    assert not dialog.gpu_export.isChecked()
+    dialog.hw.setCurrentIndex(dialog.hw.findData("exact:h264_qsv"))
+    dialog.gpu_export.setChecked(True)
+    assert dialog.collect()["gpu_export"]
+    saved = dialog.preset_values()
+    dialog.gpu_export.setChecked(False)
+    dialog.apply_values(saved)
+    assert dialog.collect()["gpu_export"]
+    dialog.hw.setCurrentIndex(dialog.hw.findText("Software Encoding"))
+    assert not dialog.collect()["gpu_export"]
+    dialog.close()
+st = dict(format="mp4_h264", hw="h264_qsv", size=(1280, 720))
+plan = FramePlan(pr, st, *st["size"])
+assert ge.eligible(st, plan, [], [], None)
+assert ge.eligible(dict(st, profile="High", level="4.2"), plan, [], [], None)
+for reject in (dict(hw=""), dict(use_proxies=True), dict(interp="optical"), dict(bit_depth=10),
+               dict(profile="High10"), dict(rate=("vbr2", 10, 15)), dict(size=(1279, 720))):
+    assert not ge.eligible(dict(st, **reject), plan, [], [], None)
+for hw in ("h264_qsv", "hevc_qsv", "h264_nvenc", "hevc_amf"):
+    fmt = "mp4_"+hw.split("_")[0]
+    cmd = fu.encode_command(fmt, 1280, 720, 29.97, "out.mp4", "mix.wav", hw=hw,
+                            opts={"metadata": {"title": "tag"}, "keyint": 45})
+    args, mux = ge.commands(cmd)
+    assert "rawvideo" not in mux and "-shortest" not in mux and "title=tag" in mux
+    assert mux[mux.index("-c:v")+1] == "copy" and "1:a" in mux and "nut" in mux
+    assert args[-2:] == ["g", "45"] and ("hvc1" in mux) == hw.startswith("hevc")
+print("PASS GPU export selection, presets, compatibility gates and packet mux options")
 assert gp.plan(r, pr, 1.)[1:] == (30, gp.IDENTITY)
 assert gp.composite_interval(60., 59., 2, 5.) == 1
 assert gp.composite_interval(59.94, 60., 3, 4.) == 1
