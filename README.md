@@ -9,12 +9,13 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.3.0/AstroCut-1.3.0-Windows-x64.exe">Download for Windows x64 · 320 MB</a></strong>
-  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.3.0">What's new in 1.3.0</a>
+  <strong><a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.4.0/AstroCut-1.4.0-Portable.zip">Windows x64 portable ZIP · 338 MB</a></strong>
+  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.4.0/AstroCut-1.4.0-Windows-x64.exe">Single EXE · 320 MB</a>
+  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.4.0">What's new in 1.4.0</a>
   · <a href="docs/README.md">Documentation</a>
 </p>
 
-**Run the EXE and choose New Project.** Python, FFmpeg, and FFprobe are included. Startup may take a few seconds while the app unpacks its files.
+**Extract the portable ZIP and run the EXE inside.** Keep the `_internal` folder next to the EXE. You can also run the single EXE, which unpacks at startup. Both builds include Python, FFmpeg and FFprobe. See the [release notes](docs/releases/1.4.0.md) for checks and known limits.
 
 ![The Solar Ridge project in AstroCut with Glow controls, the Program Monitor, and a multitrack timeline](docs/editor.png)
 
@@ -25,6 +26,6 @@
 3. Drag a transition from **Effects** onto a cut. Adjust its timing in **Effect Controls**.
 4. Press **Ctrl+S** to save your `.hcproj` and **Ctrl+M** to export. Keep your original media alongside the project.
 
-The [1.3.0 download](docs/releases/1.3.0.md) uses **GPU Preview (Experimental)** for the current session. Newer builds default to **Auto**. Open the Program Monitor wrench menu and choose **GPU Preview → Auto, On or Off**. Your choice is saved on this computer. **Hardware Decoding (GPU)** must be enabled. **Playback Diagnostics** shows the active device and any fallback.
+GPU Preview defaults to **Auto**. Choose **GPU Preview → Preview Size** for lightweight playback, QHD, DCI 2K or sequence resolution up to 4K. Open the Program Monitor wrench menu and choose **GPU Preview → Auto, On or Off**. Your choice is saved on this computer. **Hardware Decoding (GPU)** must be enabled. **Playback Diagnostics** shows the active device and any fallback.
 
 AstroCut remembers each sequence’s playhead, zoom, and scroll position on this computer. If playback stutters, try **1/2** preview resolution or proxies. Your export resolution stays the same.

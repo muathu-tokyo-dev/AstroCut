@@ -2,9 +2,9 @@
 
 This file replaces PROJECT_STATUS. Read [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and the [current matrix](docs/feature-matrix.md) before proposing changes. Check Git first. Consult the [technical map](TECHNICAL_MAP.md) by module and the [test guide](TEST_GUIDE.md) before testing. Follow the astrocut-workflow and RTK skills. Retain logs and exit codes. Commit each approved completed part with accurate attribution, push, and report.
 
-## Windows 1.4.0 portable candidate
+## Windows 1.4.0 release
 
-Owner-approved real-world playback and adaptive performance work. Local Windows x64 portable folder and ZIP in Downloads. ZIP SHA-256 3c37002426656c28091c62eeb7f948c3d5a2a7d63e545db2d713518f068e4fe6. No public release.
+Owner-approved [private GitHub release](docs/releases/1.4.0.md) for Windows x64. Application revision 0403b31. Portable ZIP SHA-256 3c37002426656c28091c62eeb7f948c3d5a2a7d63e545db2d713518f068e4fe6. Single EXE SHA-256 6b13b187132860ee20e56c3b38f84a9cb4180fe763529cde64add20cc424beeb. With only Windows directories on PATH, the single EXE opened Unicode project paths, submitted 900/900 UHD frames with muted WASAPI and encoded a QHD sample via QSV. All 240 exported frames decoded successfully.
 
 - New Sequence > 2K, H.264 / HEVC presets and Program > GPU Preview > Preview Size now cover QHD and DCI 2K. Full caps fit the aspect ratio. Lightweight stays the default. Program settings leave project and export dimensions alone. The final EXE submitted 300/300 frames at the QHD cap and produced eight-second 2560 × 1440 AVC and 2048 × 1080 HEVC files through D3D11 and Intel QSV.
 - Shared preview reuses compatible inactive MP4 decoders via the existing native flush API. AC changes slow speculative work. DXGI pressure sheds idle surfaces. Optional adaptive scaling preserves the decoder and device. HLG has a direct SDR display pass. Rapid sequence switches defer preparation. The seek cache retains small exact pictures under the shared cap.
