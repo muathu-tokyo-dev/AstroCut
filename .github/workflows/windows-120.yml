@@ -1,0 +1,37 @@
+name: Package AstroCut 1.2.0
+on:
+  push:
+    branches: [build/windows-1.2.0]
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.event.created && github.run_attempt == 1
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: candidate
+          ref: d617faa430cedae9f3b9fee8a2e4d2ed2cb21b55
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Test and build Windows package
+        working-directory: candidate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ../scripts/build-120.ps1 -Stage "$env:RUNNER_TEMP/stage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-120
+          retention-days: 2
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/stage/assets/*
+            ${{ runner.temp }}/stage/notes.md
