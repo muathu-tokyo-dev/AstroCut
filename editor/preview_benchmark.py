@@ -104,6 +104,7 @@ def measure(pr, size, count):
         drain(p)
         end = time.perf_counter()
         return dict(adapter=gpu.adapter, size=size, frames=gpu.frames, modes=modes,
+                    **counters(gpu),
                     first_ms=(first-start)*1000, total_seconds=end-start, fps=count/(end-start),
                     steady_fps=(count-1)/(end-first), submit_ms_p50_p95_p99=np.percentile(
                         times, [50, 95, 99]).tolist(), memory=residency(p.dev))
@@ -112,13 +113,30 @@ def measure(pr, size, count):
         win.renderer.clear()
 
 
-def timed(pr, size, count, root):
+def counters(gpu):
+    stack = gpu.native
+    if not stack:
+        return {"shared_device": False}
+    return dict(shared_device=True, decoder_opens=stack.opens, evictions=stack.evictions,
+                warm_errors=stack.warm_errors, direct_hdr=stack.direct,
+                output_changes=stack.output.switches, presents=stack.output.presents)
+
+
+def timed(pr, size, count, root, *, use_live=False):
     """Play against a wall clock with a real muted Qt output, never a microphone."""
     from PyQt6.QtCore import QCoreApplication, QUrl
     from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
     from . import ffmpeg_utils as fu
 
+    from .audio_sync import AudioSync
+    from .livemix import LiveMix, supported, has_audio
+    from .model import PlaybackIndex
     fps = float(pr.clock.fps)
+    live = LiveMix(str(root)) if use_live else None
+    clock = AudioSync()
+    corrections = 0
+    endpoint_s = 0.
+    levels = []
     win = controller(pr, size)
     gpu = gp.ProgramGPU(surface_factory=lambda parent: Surface(size))
     audio = QAudioOutput()
@@ -135,14 +153,45 @@ def timed(pr, size, count, root):
             raise RuntimeError("No audio output device")
         if not gpu.prime(win, size):
             raise RuntimeError("Unsupported initial GPU scene")
-        wav = root/"mix.wav"
-        cmd = fu.build_audio_mix_command(pr, str(wav), str(root), end=count/fps)
-        if not cmd:
-            raise ValueError("A timeline with audio is required")
-        fu.run(cmd, check=True, timeout=300)
-        player.setSource(QUrl.fromLocalFile(str(wav.resolve())))
+        if live:
+            if not supported(pr) or not has_audio(pr):
+                raise ValueError("A supported live audio project is required")
+            live.volume = 0.
+            live.gpu_monitor = True
+            endpoint = now()
+            live.prime_output()
+            endpoint_s = now()-endpoint
+            if not live.install(pr, live.render(pr, live.missing(pr))):
+                raise RuntimeError("Cannot render playback stems")
+            # Record the strongest pre-mute sample in each one-second bin
+            # while the actual monitor mixes and feeds the endpoint.
+            original = live.mix
+            def measured(project, offset, frames):
+                block = original(project, offset, frames)
+                at = 0
+                while at < frames:
+                    sec, pos = divmod(offset+at, 48000)
+                    length = min(frames-at, 48000-pos)
+                    if sec >= count/fps:
+                        break
+                    while len(levels) <= sec:
+                        levels.append([-1., -1])
+                    row = np.abs(block[at:at+length, 0])
+                    k = int(row.argmax())
+                    if row[k] > levels[sec][0]:
+                        levels[sec] = [float(row[k]), pos+k]
+                    at += length
+                return block
+            live.mix = measured
+        else:
+            wav = root/"mix.wav"
+            cmd = fu.build_audio_mix_command(pr, str(wav), str(root), end=count/fps)
+            if not cmd:
+                raise ValueError("A timeline with audio is required")
+            fu.run(cmd, check=True, timeout=300)
+            player.setSource(QUrl.fromLocalFile(str(wav.resolve())))
         loaded = QMediaPlayer.MediaStatus.LoadedMedia
-        while not gpu.ahead.ready() or player.mediaStatus() != loaded:
+        while not gpu.ahead.ready() or (not live and player.mediaStatus() != loaded):
             events()
             if now()-start > 320 or player.error() != QMediaPlayer.Error.NoError:
                 raise RuntimeError(player.errorString() or "Media load timeout")
@@ -155,16 +204,22 @@ def timed(pr, size, count, root):
         drain(gpu.stream.presenter)
         first = now()
         modes[gpu.display_mode] = 1
-        player.play()
-        # Opening an output endpoint is asynchronous. A call to play() does
-        # not establish the audio epoch. Count any pictures missed at startup.
-        while not player.position():
+        if live:
+            live.start(pr, 0.)
+            if not live.has_output():
+                raise RuntimeError("Audio output did not open")
+        else:
+            player.play()
+        def position():
+            return live.position() if live else player.position()/1000
+        while not position():
             events()
             if now()-first > 10:
                 raise RuntimeError(player.errorString() or "Audio did not start")
             time.sleep(.001)
         audio_start = now()
-        epoch = audio_start-player.position()/1000
+        epoch = audio_start-position()
+        index = None
         last = epoch
         next_sample = i = 1
         dropped = 0
@@ -182,8 +237,21 @@ def timed(pr, size, count, root):
                 i = target
                 win.s.playhead = i/fps
                 t = now()
-                if not gpu.display(win, size):
-                    raise RuntimeError(f"Frame {i}: {gpu.reason}")
+                if live:
+                    if not live.has_output():
+                        raise RuntimeError("Lost audio output")
+                    target_s = clock.observe(t, t-epoch, live.position(), fps, "live")
+                    if target_s is not None:
+                        live.seek(target_s)
+                        corrections += 1
+                if len(pr.clips) >= 100 and gpu.native:
+                    index = PlaybackIndex.for_frame(pr, index)
+                    pr._frame_index = index
+                try:
+                    if not gpu.display(win, size):
+                        raise RuntimeError(f"Frame {i}: {gpu.reason}")
+                finally:
+                    pr._frame_index = None
                 p = gpu.stream.presenter
                 elapsed = now()
                 ms = (elapsed-t)*1000
@@ -196,7 +264,7 @@ def timed(pr, size, count, root):
                 if i >= next_sample or gap > 66:
                     events()
                     memory = residency(p.dev)
-                    offset = player.position()-1000*win.s.playhead
+                    offset = 1000*(position()-win.s.playhead)
                     if i >= next_sample:
                         next_sample = (int(i/fps)+1)*fps
                         offsets.append(offset)
@@ -208,17 +276,23 @@ def timed(pr, size, count, root):
                     print(json.dumps(sample), file=log, flush=True)
                 i += 1
         drain(gpu.stream.presenter)
-        while player.mediaStatus() != QMediaPlayer.MediaStatus.EndOfMedia:
+        while (position() < count/fps if live else
+               player.mediaStatus() != QMediaPlayer.MediaStatus.EndOfMedia):
             events()
             if now()-epoch > count/fps+5:
                 raise RuntimeError(player.errorString() or "Audio did not finish")
             time.sleep(.003)
-        if abs(player.duration()-1000*count/fps) > 100 or gpu.frames+dropped != count:
+        final_audio = position()*1000 if live else player.duration()
+        if live:
+            (root/"levels.json").write_text(json.dumps(levels), encoding="utf8")
+        if abs(final_audio-1000*count/fps) > 100 or gpu.frames+dropped != count:
             raise ValueError("Audio length or video accounting mismatch")
         def stats(a):
             return np.percentile(a, [50, 95, 99, 100]).tolist()
         return dict(adapter=gpu.adapter, size=size, audio_device=audio.device().description(),
-                    audio_ms=player.duration(), elapsed_s=now()-epoch,
+                    **counters(gpu), audio_ms=final_audio, elapsed_s=now()-epoch,
+                    endpoint_ms=1000*endpoint_s, corrections=corrections,
+                    audio_path=("WASAPI" if live._shared else "Qt sink") if live else "Qt player",
                     ready_s=ready-start, first_primed_ms=1000*(first-ready),
                     audio_start_ms=1000*(audio_start-first),
                     modes=modes, frames=gpu.frames, dropped=dropped, prefetched=gpu.prefetched,
@@ -227,12 +301,14 @@ def timed(pr, size, count, root):
                     max_local=max((row["local"] for row in samples if row["local"] is not None), default=None))
     finally:
         player.stop()
+        if live:
+            live.release()
         gpu.stop()
         win.renderer.clear()
 
 
 def run(args):
-    paced = len(args) == 5 and args[-1] == "av"
+    paced = len(args) == 5 and args[-1] in ("av", "live")
     if ((len(args) != 4 and not paced) or os.getenv("QT_QPA_PLATFORM") != "offscreen"
             or not os.getenv("ASTROCUT_SETTINGS", "").lower().endswith(".ini")
             or os.getenv("ASTROCUT_CPU_RUNNER")):
@@ -250,7 +326,8 @@ def run(args):
             raise ValueError("Unsupported size or duration")
         ratio = min(1., 960/max(w, h)) if level == "fit" else 1.
         size = tuple(max(2, int(x*ratio)//2*2) for x in (w, h))
-        result = timed(pr, size, count, root) if paced else measure(pr, size, count)
+        result = (timed(pr, size, count, root, use_live=args[-1] == "live")
+                  if paced else measure(pr, size, count))
     except Exception as exc:
         result = dict(error=str(exc))
     (root/"result.json").write_text(json.dumps(result, indent=2), encoding="utf8")

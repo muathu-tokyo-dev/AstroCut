@@ -103,11 +103,11 @@ class Display:
 
     def map(self, p, view, *, snapshot=False):
         now = time.monotonic()
-        if now >= self.next_probe:
+        if now >= self.next_probe or getattr(self, "transfer", None) != p.hdr:
             self.next_probe = now + 1.
-            wide = self.floating and hdr_enabled(p.chain) and enable_scrgb(p.chain)
-            if wide != self.wide:
-                self.wide = wide
+            wide = bool(p.hdr and self.floating and hdr_enabled(p.chain) and enable_scrgb(p.chain))
+            if wide != self.wide or getattr(self, "transfer", None) != p.hdr:
+                self.wide, self.transfer = wide, p.hdr
                 p.update(self.params, 0, None, (U*4)(p.hdr, self.floating, wide), 0, 0)
                 source = {16: "PQ", 18: "HLG", 0: "SDR"}[p.hdr]
                 output = "HDR scRGB" if wide else "SDR tone map" if p.hdr else "SDR"

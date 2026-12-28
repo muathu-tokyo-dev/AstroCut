@@ -155,7 +155,7 @@ pr.tracks.insert(0, Track("video", "V3"))
 pr.clips.append(Clip("text", pr.tracks[0].id, 0., 1., text="AstroCut", pos_y=.67, font_size=57))
 
 
-def compare(compact):
+def compare(compact, native=False):
     from editor.gpu_composite import Mixer
     original = Mixer.draw
     def draw(self, *args, **kw):
@@ -166,12 +166,16 @@ def compare(compact):
     win = controller(pr, size)
     rows = []
     try:
-        with patch.object(gp, "_inset_tile", tile), patch.object(Mixer, "draw", draw):
+        with (patch.object(gp, "_inset_tile", tile), patch.object(Mixer, "draw", draw),
+              patch.object(gp, "shared_preview", return_value=native)):
             for index in (0, 0, 1, 6, 2):
                 win.s.playhead = index/30
                 assert gpu.display(win, size), gpu.reason
                 assert bool(gpu.streams[1].presenter.tile) == compact
                 assert bool(gpu.mixer.in_place) == compact
+                if native:
+                    assert gpu.native and gpu.mixer.shared == [None]
+                    assert len({s.presenter.dev.value for s in gpu.streams}) == 1
                 image = display.still_image(gpu.stream.presenter, gpu.mixer.result_view)
                 rows.append(image_view(image).copy())
     finally:
@@ -185,4 +189,47 @@ baseline, compact = compare(False), compare(True)
 diff = np.abs(np.asarray(compact, dtype=np.int16)-baseline)
 print("FP16 inset mean, peak", diff.mean(), diff.max())
 assert diff.mean() < .01 and diff.max() <= 3
+shared = compare(True, True)
+assert np.max(np.abs(np.asarray(shared, dtype=np.int16)-compact)) <= 1
+
+# Switch the actual decoder inputs on one HWND. Test the fused compute
+# path against the two-pass still even on a desktop using scRGB.
+size = (640, 360)
+pr.width, pr.height = 3840, 2160
+pr.clips = [Clip("video", lo, i*.4, .4, path=path)
+            for i, path in enumerate((base, paths[16], paths[18], base))]
+gpu = gp.ProgramGPU(surface_factory=lambda _: Surface(size))
+win = controller(pr, size)
+try:
+    assert gpu.prime(win, size)
+    assert gpu.ahead.jobs[0].result(timeout=20)
+    assert gpu.finish_prime(win, size)
+    output = gpu.native.output
+    chain = output.chain.value
+    for index in (0, 1, 12, 13, 24, 25, 36, 13, 25, 0):
+        win.s.playhead = index/30
+        assert gpu.display(win, size), gpu.reason
+        assert output.chain.value == chain and gpu.native.output is output
+        s = gpu.stream
+        p = s.presenter
+        assert p.dev.value == output.dev.value
+        assert p.hdr == (0, 16, 18, 0)[index//12]
+        if p.hdr:
+            layer, = gp.scene(win.renderer, pr, win.s.playhead, size)
+            p.convert(s.frame, layer.curve)
+            reference = display.still_image(p, p.output_view)
+            mark = len(p.refs)
+            try:
+                screen = display.Display(p, display.RGBA)
+                p.convert(s.frame, layer.curve, screen=screen.target)
+                with patch.object(display.Display, "map", return_value=screen.texture):
+                    actual = display.still_image(p, p.output_view)
+                delta = np.abs(image_view(actual).astype(np.int16)-image_view(reference))
+                assert delta.max() <= 2, (p.hdr, delta.max())
+            finally:
+                p.release_since(mark)
+    assert output.presents == 10 and gpu.native.warm_errors == 0
+finally:
+    gpu.stop()
+    win.renderer.clear()
 print("OK")

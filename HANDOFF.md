@@ -2,6 +2,16 @@
 
 This file replaces PROJECT_STATUS. Read [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and the [current matrix](docs/feature-matrix.md) before proposing changes. Check Git first. Consult the [technical map](TECHNICAL_MAP.md) by module and the [test guide](TEST_GUIDE.md) before testing. Follow the astrocut-workflow and RTK skills. Retain logs and exit codes. Commit each approved completed part with accurate attribution, push, and report.
 
+## Windows 1.3.8 portable candidate
+
+Owner-approved Native GPU Playback and Color Switching. Windows x64 portable EXE and ZIP in Downloads. ZIP SHA-256 6548c806016cf70cb4184b8eef18745726ee40c6ddcb5cd8aa81d775fe4ad3bc. No public release.
+
+- Reuse the native C++ D3D11 decoder API for eligible Windows Program sequences above 1080p area. Keep one device and an independent display across color changes. Decode future inputs into inactive slots, monitor DXGI pressure and fuse simple HDR-to-SDR playback. Prepare audio at project open for more frame rates. See TECHNICAL_MAP and TEST_GUIDE for limits and measurement modes.
+- Iris Xe, Windows SDR, same synthetic 961-clip 2160p30 timeline. First minute with muted Qt playback in both packaged versions, 1.3.7 to 1.3.8. Skipped deadlines fell from 72 to 8 of 1800. Gaps of at least 100 ms fell from 12 to 2, worst 1160.00 to 233.58 ms. Peak sampled local MiB rose from 1975.84 to 2978.65. Qt clock start remained slow at 1142 ms. Startup and disk caches can differ.
+- Full 30 minutes on 1.3.8 with LiveMix and WASAPI. 53,986 Presents, 14 missed deadlines (0.026%, below 0.1%), 29.992 submissions/s. Gap p95 35.29 ms, p99 40.48 ms, three gaps at least 100 ms, max 207.69 ms on the first graded PQ inset and title. Six decoder opens, no evictions, preload errors or display reattachments. Sampled local peak 3032.5 MiB, plateau after minute ten. Ready 2.829 s including endpoint preparation, primed first frame 28.85 ms, advancing audio 19.99 ms later. All 1800 pre-mute markers matched. Absolute cursor vs picture time sampled once per second had p95 5 ms, p99 15 ms, max 120 ms with one automatic correction. Hidden DXGI and muted output do not measure visible refresh or acoustic sync. A first attempt interrupted by Windows Modern Standby (165 s gap) was stopped and retained separately. The complete test requested temporary wakefulness.
+- Three alternating pairs per 240-frame 4K scene, median steady fps without pacing, 1.3.7 to 1.3.8. PQ 57.81 to 112.21, HLG 56.62 to 114.08, mixed PQ 41.58 to 44.35, layered SDR 59.60 to 62.71, single SDR 120.61 to 116.93. Single SDR first picture 469 to 513 ms. Extra warm slots trade memory for stability. No physical HDR, GTX 1660 Super or low-budget GPU validation.
+- All 184 manual scripts, an additional timeline resume check and the standalone playback, monitor and export hardware suites passed. Verified same-device composition and compared fused output with FP16 stills. Packaged application opened the 961-clip fixture. Check the first layered PQ cut, SDR startup and memory cost before broadening the default.
+
 ## Windows 1.3.7 portable candidate
 
 Owner-approved GPU Playback Stability and Memory Optimization. Local Downloads portable EXE and ZIP, SHA-256 of ZIP 25dd5ee1f40a3e9e03fc6af4dc0e26e190fd23815ed827990397188b126086cb. No public release.

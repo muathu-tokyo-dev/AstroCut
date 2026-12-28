@@ -486,7 +486,8 @@ class Mixer:
                     and not x.mask and x.sigma < .3 and x.blend == "normal"
                     and not getattr(x, "key_only", False) and not getattr(x, "optical", None))
 
-        self.in_place = (playback and not p.shared_device and len(layers) > 1
+        self.in_place = (playback and (not p.shared_device or getattr(p, "preview_only", False))
+                         and len(layers) > 1
                          and layers[0].simple and layers[1].motion is not None
                          and layers[1].motion[0] <= .55
                          and all(insert(x) and all(map(insert, x.overlays)) for x in layers[1:]))

@@ -3546,7 +3546,9 @@ class MainWindow(QMainWindow):
 
     def _prime_stems(self, pr):
         """Prepare bounded pre-fader audio alongside project setup and GPU preload."""
-        if (self._priming or self._mixing or self.playing or not 50 <= pr.clock.fps <= 60.1
+        from .gpu_preview import shared_preview
+        if (self._priming or self._mixing or self.playing or not (
+                50 <= pr.clock.fps <= 60.1 or shared_preview(pr) and 23 <= pr.clock.fps <= 60.1)
                 or len(pr.clips) > 2000 or not livemix.supported(pr)
                 or not fu.ffmpeg_ok()):
             return
@@ -3629,6 +3631,9 @@ class MainWindow(QMainWindow):
                 self.renderer.stream_w = max(320, min(960, self._render_size(True)[0]))
                 self.renderer._resume_layers(pr, self.s.playhead, self._seeks.take_avc)
             return
+        from .gpu_preview import shared_preview
+        if self.gpu_preview_enabled and shared_preview(pr):
+            self.live.prime_output()
         snap = Project.from_dict(pr.to_dict(), copy=False)
         if todo is None:
             todo = self.live.missing(pr)
@@ -3678,7 +3683,9 @@ class MainWindow(QMainWindow):
         self._live_on = True
         self._live_checked = self.s.audio_version
         pr = self.s.project
-        high_rate = self.shuttle == 1. and not self.trim.review and 50 <= pr.clock.fps <= 60.1
+        native = getattr(self.gpu_preview, "native", None) is not None
+        high_rate = (self.shuttle == 1. and not self.trim.review
+                     and (50 <= pr.clock.fps <= 60.1 or native))
         if high_rate:
             # Prepare the first composite before the sink starts consuming
             # samples. Do not let a slow first render advance the media clock.
@@ -4020,7 +4027,8 @@ class MainWindow(QMainWindow):
                 self._schedule_frame(remaining)
                 return
         self._next_frame_time = None
-        if (self.shuttle == 1. or self._paced_shuttle()) and not self.trim.review and 50 <= self.s.project.clock.fps <= 60.1:
+        if ((self.shuttle == 1. or self._paced_shuttle()) and not self.trim.review
+                and (50 <= self.s.project.clock.fps <= 60.1 or getattr(self.gpu_preview, "native", None))):
             with presentation_priority():
                 pr = self.s.project
                 if len(pr.clips) >= 100:

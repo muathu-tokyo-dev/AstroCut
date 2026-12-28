@@ -116,6 +116,9 @@ def rows(renderer, build=None, tests=None, media=None, table=None, gpu=None, rec
         count = len(gpu.streams)
         suffix = "" if count == 1 else "s"
         detail = f"{count} active decoder{suffix} · {len(gpu.parked)} parked · {gpu.prefetched} preloaded"
+        native = getattr(gpu, "native", None)
+        if native:
+            detail += f" · 1 shared device · {native.opens} opens · {native.evictions} evictions"
         if gpu.adapter:
             detail = gpu.adapter + " · " + detail
         route = "reused" if gpu.reused else "primed" if gpu.primed else "cold"

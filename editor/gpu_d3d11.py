@@ -516,14 +516,22 @@ class Presenter:
             self.last_curve = curve
         return look
 
-    def convert(self, frame, curve, *, flip=0):
+    def convert(self, frame, curve, *, flip=0, screen=None):
+        # An unlayered HDR video can tone-map directly to an SDR back
+        # buffer. The regular FP16 target remains available to scopes/edits.
+        direct = screen is not None
+        if direct != getattr(self, "direct_screen", False):
+            self.direct_screen = direct
+            self.converted_frame = None
+            c.cast(self.constants, c.POINTER(U))[7] = 0 if direct else self.hdr
+            self.update(self.params, 0, None, self.constants, 0, 0)
         if self.flip != flip:
             self.flip, self.converted_frame = flip, None
             c.cast(self.constants, c.POINTER(U))[5] = flip
             self.update(self.params, 0, None, self.constants, 0, 0)
         # A 30 fps plane on a 60 fps sequence often repeats. Retain the actual
         # AVFrame, not its recyclable pool index. External LUTs can change on disk.
-        self.repeated = (frame is self.converted_frame and not isinstance(curve, tuple)
+        self.repeated = (not direct and frame is self.converted_frame and not isinstance(curve, tuple)
                          and self.converted_curve == curve)
         if self.repeated:
             return
@@ -541,7 +549,7 @@ class Presenter:
         self.bind(0, 3, self.inputs)
         if look:
             self.bind(3, 1, ref(look))
-        self.bind_out(0, 1, ref(self.target), None)
+        self.bind_out(0, 1, ref(screen if direct else self.target), None)
         self.dispatch((self.width + 15) // 16, (self.height + 15) // 16, 1)
         self.bind_out(0, 1, (P * 1)(), None)
         self.bind(0, 4, (P * 4)())

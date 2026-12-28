@@ -99,10 +99,13 @@ class Decoder:
             self.close()
             raise
 
-    def prepare(self, media, index, size, hdr, *, fp16=False, direct=False):
+    def read(self, media, index, *, fp16=False, packet_budget=None):
+        """Return False only for incremental preroll. No graphics or window ownership."""
         if self.size != (media.width, media.height) or abs(float(self.rate)-media.fps) > .001:
             raise ValueError("Source changed within export")
-        if self.packets is None or index < self.index or index > self.index+8:
+        if (self.packets is None or index < self.index
+                or index > self.index+8 and getattr(self, "_seeking", None) != index):
+            self._seeking = index
             if index or self.packets is not None:
                 self.container.seek(int(index/(self.rate*self.stream.time_base)), stream=self.stream)
                 self.lib.astro_flush(self.ptr)
@@ -116,6 +119,10 @@ class Decoder:
             rc = self.lib.astro_decode(self.ptr, out)
             check(rc)
             if not rc:
+                if packet_budget is not None:
+                    if not packet_budget:
+                        return False
+                    packet_budget -= 1
                 packet = next(self.packets)
                 check(self.lib.astro_feed(self.ptr, packet.buffer_ptr, packet.size,
                                           packet.pts if packet.pts is not None else NOPTS,
@@ -135,10 +142,15 @@ class Decoder:
                   or fp16 and (f.primaries not in (1, 2, 5, 6) or f.color_trc not in (1, 2, 6, 14, 15))):
                 raise ValueError("Unsupported SDR source format")
             signature = f.depth, f.primaries, f.colorspace, f.color_range, f.color_trc
-            if getattr(self, "signal", signature) != signature:
-                raise ValueError("Source changed color format during export")
-            self.signal = signature
+            if getattr(self, "_signature", signature) != signature:
+                raise ValueError("Source changed color format during decode")
+            self._signature = signature
             self.index, self.frame = n, f
+        self._seeking = None
+        return True
+
+    def prepare(self, media, index, size, hdr, *, fp16=False, direct=False):
+        self.read(media, index, fp16=fp16)
         if direct:
             if hdr and self.frame.color_trc == hdr:
                 return True

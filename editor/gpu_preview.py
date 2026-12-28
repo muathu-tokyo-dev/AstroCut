@@ -647,6 +647,13 @@ def _keys(layers):
     return tuple((key, signal, x.tile) for key, x in zip(keys, layers)) if signal else keys
 
 
+def shared_preview(project):
+    # Use the native export decoder ABI only on high-resolution sequences.
+    return (os.name == "nt" and not os.getenv("ASTROCUT_CPU_RUNNER")
+            and project.width*project.height > 1920*1080
+            and os.getenv("ASTROCUT_SHARED_PREVIEW", "1") != "0")
+
+
 class Preload:
     """One cancellable batch. Only the worker touches its private devices until take()."""
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gpu-preroll")
@@ -668,7 +675,7 @@ class Preload:
             # Optional. Normal startup still checks the actual driver and frame.
             log.debug("GPU runtime warmup unavailable", exc_info=True)
 
-    def __init__(self, project, size, layers, offset, at, *, base_only=False):
+    def __init__(self, project, size, layers, offset, at, *, base_only=False, shared=False, future=()):
         self.base_only = base_only
         self.at = at
         self.offset = offset
@@ -677,12 +684,35 @@ class Preload:
         self.indices = tuple(x.index for x in layers)
         mix = len(layers) > 1 or not layers[0].simple
         self.jobs = []
+        self.shared = shared
+        if shared:
+            specs = tuple(replace(x, media=DecodeSource(x.media.path, x.media.width, x.media.height,
+                                  x.media.fps), overlays=()) for x in (*layers, *future))
+            self.jobs.append(self.pool.submit(self._native, size, specs[:len(layers)], specs[len(layers):]))
+            return
         if any(getattr(x, "optical", None) for x in layers):
             from .gpu_optical import optical_code
             self.pool.submit(optical_code)
         for x in layers[offset:1 if base_only else None]:
             spec = DecodeSource(x.media.path, x.media.width, x.media.height, x.media.fps)
             self.jobs.append(self.pool.submit(self._prepare, size, spec, x.index, x.curve, mix, x.signal, x.tile))
+
+    @staticmethod
+    def _native(size, layers, future):
+        stack = None
+        try:
+            from .gpu_playback import NativeStack
+            stack = NativeStack(size)
+            stack.select(layers)
+            for s, x in zip(stack.active, layers):
+                s.presenter.convert(s.frame, x.curve)
+            stack.preroll(future)
+            return stack
+        except Exception:
+            if stack:
+                stack.close()
+            log.debug("Shared D3D11 preroll unavailable", exc_info=True)
+            return None
 
     @staticmethod
     def _prepare(size, media, index, curve, mix, signal, tile=()):
@@ -870,6 +900,7 @@ def composite_interval(fps, refresh, videos, previous_ms):
 
 class ProgramGPU:
     def __init__(self, *, surface_factory=None):
+        self.native = None
         self.surface_factory = surface_factory
         self.widget = self.mixer = self.key = None
         self.streams = []
@@ -906,7 +937,21 @@ class ProgramGPU:
         layers = scene(win.renderer, pr, t, size) if opening or _eligible(win, t) else None
         if not layers:
             return False
-        self.ahead = Preload(pr, size, layers, 0, t)
+        shared = shared_preview(pr)
+        future = []
+        if shared and t < .04 and any(c.kind == "audio" and c.enabled for c in pr.clips):
+            # Only snapshot early edits at project start. Never warm a long
+            # list on a seek or send the project itself to the worker.
+            try:
+                seen = {x.media.path for x in layers}
+                for edge in _edges(pr, t, t+6.1)[:4]:
+                    for x in scene(win.renderer, pr, edge, size) or ():
+                        if x.media.path not in seen and x.index <= 15:
+                            seen.add(x.media.path)
+                            future.append(x)
+            except Exception:
+                log.debug("Initial GPU lookahead unavailable", exc_info=True)
+        self.ahead = Preload(pr, size, layers, 0, t, shared=shared, future=future[:3])
         return True
 
     def current(self, win, size):
@@ -931,12 +976,21 @@ class ProgramGPU:
         if not self.ahead.matches(pr, size, paths, layers):
             return False
         batch, self.ahead = self.ahead, None
-        self.streams = batch.take()
-        if not self.streams:
+        prepared = batch.take()
+        if not prepared:
             return False
+        if batch.shared:
+            self.native, = prepared
+            self.streams = self.native.active
+        else:
+            self.streams = prepared
         self.widget = (self.surface_factory or _child)(win.program.view)
         hwnd = int(self.widget.winId())
         self.key = (id(pr), hwnd, size, paths)
+        if self.native:
+            self.native.attach(hwnd)
+            self.primed = True
+            return True
         self.stream.attach(hwnd)
         if len(self.streams) < len(layers):
             self.streams.extend(Stream() for _ in range(len(layers)-len(self.streams)))
@@ -961,15 +1015,20 @@ class ProgramGPU:
         from .gpu_display import still_image
         from .gpu_composite import Mixer
         from .render import image_view, scope_pixels
-        self._convert(pr, t, layers, int(self.widget.winId()), size)
-        p = self.stream.presenter
-        if len(layers) == 1 and layers[0].simple:
-            result = p.output_view
+        if self.native:
+            result = self.native.render(layers, win, 0, present=False)
+            self.streams, self.mixer = self.native.active, self.native.mixer
+            p = self.stream.presenter
         else:
-            if self.mixer is None:
-                self.mixer = Mixer([s.presenter for s in self.streams])
-            self.mixer.draw(layers, win.renderer, pr, present=False)
-            result = self.mixer.result_view
+            self._convert(pr, t, layers, int(self.widget.winId()), size)
+            p = self.stream.presenter
+            if len(layers) == 1 and layers[0].simple:
+                result = p.output_view
+            else:
+                if self.mixer is None:
+                    self.mixer = Mixer([s.presenter for s in self.streams])
+                self.mixer.draw(layers, win.renderer, pr, present=False)
+                result = self.mixer.result_view
         image = still_image(p, result)
         if not image.isNull():
             from PyQt6.QtCore import Qt
@@ -1075,6 +1134,10 @@ class ProgramGPU:
         self.release_cover()
         self._close_scopes()
         self.cancel_preload()
+        if self.native:
+            self.native.close()
+            self.native = self.mixer = None
+            self.streams, self.parked = [], []
         if retiring and self.stream and self.widget is not None:
             # Leave the last frame behind the new surface through its first
             # Present. Otherwise DWM can briefly expose the paused Qt image.
@@ -1197,6 +1260,28 @@ class ProgramGPU:
         self.widget.setGeometry(view.fit_rect().toRect())
         hwnd = int(self.widget.winId())
         key = (id(pr), hwnd, size, _keys(layers))
+        if self.native or (not self.streams and shared_preview(pr)):
+            if self.native and self.key[:3] != key[:3]:
+                return False
+            if not self.native:
+                from .gpu_playback import NativeStack
+                self.native = NativeStack(size)
+                self.native.attach(hwnd)
+            if self.key != key:
+                self._close_scopes()
+            self.key = key
+            screen = view.screen()
+            interval = composite_interval(pr.clock.fps, screen.refreshRate() if screen else 0,
+                                          sum(not x.key_only for x in layers), self.last_ms)
+            old_presenter = self.stream.presenter if self.streams else None
+            self.native.render(layers, win, interval)
+            if self.native.active[0].presenter is not old_presenter:
+                self._close_scopes()
+            self.streams = self.native.active
+            self.parked = [s for s in self.native.slots if s not in self.streams]
+            self.mixer = self.native.mixer
+            self.prefetched = self.native.prefetched
+            return self._shown(win, size, layers, len(layers) == 1 and layers[0].simple)
         prepared = None
         replace_base = False
         if (self.ahead and self.key and self.key[:3] == key[:3]
@@ -1290,6 +1375,10 @@ class ProgramGPU:
             interval = composite_interval(pr.clock.fps, screen.refreshRate() if screen else 0,
                                           sum(not x.key_only for x in layers), self.last_ms)
             self.mixer.draw(layers, win.renderer, pr, interval=interval, playback=True)
+        return self._shown(win, size, layers, simple)
+
+    def _shown(self, win, size, layers, simple):
+        view, pr, t, first = win.program.view, win.s.project, win.s.playhead, self.stream
         self._update_scopes(win, simple)
         if not self.widget.isVisible():
             self.widget.show()
@@ -1310,10 +1399,14 @@ class ProgramGPU:
                               "pool": pool.stats() if pool else None}
         self.frames += 1
         try:
-            if not self.cover and not os.getenv("ASTROCUT_CPU_RUNNER"):
+            if self.native:
+                self.native.lookahead(win, t)
+            elif not self.cover and not os.getenv("ASTROCUT_CPU_RUNNER"):
                 self._look_ahead(win, size, t)
         except Exception:
             # Speculation must never invalidate a successfully presented frame.
+            if self.native:
+                self.native.warm_errors += 1
             log.debug("GPU cut planning failed", exc_info=True)
         self.reason = ""
         return True
