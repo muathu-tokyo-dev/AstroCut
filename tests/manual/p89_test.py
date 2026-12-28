@@ -177,6 +177,33 @@ live._expiry.timeout.emit()
 assert live._idle_output is None
 again.close.assert_called_once()
 print("PASS shared output pause, device failure, Qt fallback and expiry")
+# No hardware access. Check both expiry races and transfer of the idle
+# render client without passing the enumerator or service across threads.
+from unittest.mock import patch
+from editor import wasapi_output as wa
+from concurrent.futures import Future
+
+for state in ("expired", "ready", "adopted"):
+    prime = wa.OutputPrime.__new__(wa.OutputPrime)
+    prime.future = Future()
+    prime.identifier, prime.seconds = b"fake", .12
+    output = Mock()
+    client = object()
+    output.objects = ["enumerator", "endpoint", client]
+    with patch.object(wa, "SharedOutput", return_value=output), patch.object(wa, "release") as release:
+        if state == "expired":
+            prime.close()
+        prime._prepare()
+        assert output.objects == ["enumerator", "endpoint"]
+        output.close.assert_called_once()
+        if state == "adopted":
+            assert prime.take() is client
+        prime.close()
+        if state == "adopted":
+            release.assert_not_called()
+        else:
+            release.assert_called_once_with(client)
+
 w.s.dirty = False
 w.close()
 (out/"sync.json").write_text(json.dumps(report, indent=2))

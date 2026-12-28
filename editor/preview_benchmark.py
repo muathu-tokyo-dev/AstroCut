@@ -118,7 +118,8 @@ def counters(gpu):
     if not stack:
         return {"shared_device": False}
     return dict(shared_device=True, decoder_opens=stack.opens, evictions=stack.evictions,
-                warm_errors=stack.warm_errors, direct_hdr=stack.direct,
+                warm_errors=stack.warm_errors, direct_hdr=stack.direct, direct_sdr=stack.direct_sdr,
+                decoder_slices=[s.presenter.slices for s in stack.slots if s.presenter],
                 output_changes=stack.output.switches, presents=stack.output.presents)
 
 
@@ -136,6 +137,7 @@ def timed(pr, size, count, root, *, use_live=False):
     clock = AudioSync()
     corrections = 0
     endpoint_s = 0.
+    prime = None
     levels = []
     win = controller(pr, size)
     gpu = gp.ProgramGPU(surface_factory=lambda parent: Surface(size))
@@ -159,7 +161,7 @@ def timed(pr, size, count, root, *, use_live=False):
             live.volume = 0.
             live.gpu_monitor = True
             endpoint = now()
-            live.prime_output()
+            prime = live.prime_output()
             endpoint_s = now()-endpoint
             if not live.install(pr, live.render(pr, live.missing(pr))):
                 raise RuntimeError("Cannot render playback stems")
@@ -291,7 +293,8 @@ def timed(pr, size, count, root, *, use_live=False):
             return np.percentile(a, [50, 95, 99, 100]).tolist()
         return dict(adapter=gpu.adapter, size=size, audio_device=audio.device().description(),
                     **counters(gpu), audio_ms=final_audio, elapsed_s=now()-epoch,
-                    endpoint_ms=1000*endpoint_s, corrections=corrections,
+                    endpoint_ms=1000*((prime.elapsed or 0.) if prime else endpoint_s),
+                    prime_call_ms=1000*endpoint_s, corrections=corrections,
                     audio_path=("WASAPI" if live._shared else "Qt sink") if live else "Qt player",
                     ready_s=ready-start, first_primed_ms=1000*(first-ready),
                     audio_start_ms=1000*(audio_start-first),

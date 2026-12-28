@@ -175,6 +175,7 @@ def compare(compact, native=False):
                 assert bool(gpu.mixer.in_place) == compact
                 if native:
                     assert gpu.native and gpu.mixer.shared == [None]
+                    assert gpu.mixer.pool is gpu.native.mix_pools[10]
                     assert len({s.presenter.dev.value for s in gpu.streams}) == 1
                 image = display.still_image(gpu.stream.presenter, gpu.mixer.result_view)
                 rows.append(image_view(image).copy())
@@ -214,7 +215,8 @@ try:
         p = s.presenter
         assert p.dev.value == output.dev.value
         assert p.hdr == (0, 16, 18, 0)[index//12]
-        if p.hdr:
+        assert 0 < p.slices <= 20
+        if p.hdr or p.target_format == display.RGBA:
             layer, = gp.scene(win.renderer, pr, win.s.playhead, size)
             p.convert(s.frame, layer.curve)
             reference = display.still_image(p, p.output_view)
@@ -225,10 +227,23 @@ try:
                 with patch.object(display.Display, "map", return_value=screen.texture):
                     actual = display.still_image(p, p.output_view)
                 delta = np.abs(image_view(actual).astype(np.int16)-image_view(reference))
-                assert delta.max() <= 2, (p.hdr, delta.max())
+                assert delta.max() <= (2 if p.hdr else 0), (p.hdr, delta.max())
             finally:
                 p.release_since(mark)
     assert output.presents == 10 and gpu.native.warm_errors == 0
+    if not output.display.floating and output.display.texture is output.back:
+        assert gpu.native.direct_sdr == 4 and gpu.native.direct == 6
+    print("Native decoder slices", [s.presenter.slices for s in gpu.native.slots if s.presenter])
+    # Under memory pressure, release parked decoders and suspend warmup.
+    from editor import gpu_playback as native
+    with patch.object(native, "residency", return_value={"local_budget": 100, "local": 80}):
+        gpu.native.frames = 90
+        assert gpu.display(win, size), gpu.reason
+        assert gpu.native.pressure and len(gpu.native.slots) == 1
+    with patch.object(native, "residency", return_value={"local_budget": 100, "local": 50}):
+        gpu.native.frames = 180
+        assert gpu.display(win, size), gpu.reason
+        assert not gpu.native.pressure
 finally:
     gpu.stop()
     win.renderer.clear()

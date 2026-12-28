@@ -318,9 +318,10 @@ class Mixer:
         self.local = [s.output_view for s in presenters]
         self.first = p.output_view
         code = mix_code()
-        self.shader = p.pool.get(p, "mix", lambda: p._make(
+        self.pool = getattr(p, "mix_pool", p.pool)
+        self.shader = self.pool.get(p, "mix", lambda: p._make(
             method(p.dev, 18, HR, P, c.c_size_t, P, P), code, len(code), None))
-        self.params = p.pool.get(p, "params", lambda: p._make(
+        self.params = self.pool.get(p, "params", lambda: p._make(
             method(p.dev, 3, HR, P, P, P), (U * 6)(336, 0, 4, 0, 0, 0), None))
 
         def target(fmt):
@@ -334,6 +335,10 @@ class Mixer:
         self.in_place = False
         self.temp = None
         self.isolated = None
+
+    def scratch(self, index):
+        p = self.dest
+        return self.pool.get(p, ("output", index), lambda: self._target(p.target_format))
 
     def close(self):
         for presenter, mark in self.marks:
@@ -491,14 +496,12 @@ class Mixer:
                          and layers[0].simple and layers[1].motion is not None
                          and layers[1].motion[0] <= .55
                          and all(insert(x) and all(map(insert, x.overlays)) for x in layers[1:]))
-        def target(i):
-            return p.pool.get(p, ("output", i), lambda: self._target(p.target_format))
 
         if self.in_place:
             p.converted_frame = None
-            self.outputs = [(p.output, p.output_view, p.target), target(1)]
+            self.outputs = [(p.output, p.output_view, p.target), self.scratch(1)]
         else:
-            self.outputs = [target(0), target(1)]
+            self.outputs = [self.scratch(0), self.scratch(1)]
         p.set_shader(self.shader, None, 0)
         p.set_params(0, 1, ref(self.params))
         visible = next((i for i, x in enumerate(layers) if x.key_only), len(layers))

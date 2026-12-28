@@ -481,15 +481,16 @@ class LiveMix(QObject):
 
     # ---------------------------------------------------------- output
     def prime_output(self):
-        """Prepare an idle render endpoint on its owning UI thread, without writing samples."""
+        """Overlap driver startup with stem rendering. No audio writes until Play."""
         if (self.running or self._shared or self._idle_output or os.name != "nt"
                 or os.getenv("ASTROCUT_CPU_RUNNER") or os.getenv("ASTROCUT_WASAPI", "1") == "0"):
             return
         try:
-            from .wasapi_output import SharedOutput
+            from .wasapi_output import OutputPrime
             identifier = bytes(QMediaDevices.defaultAudioOutput().id())
-            self._idle_output = SharedOutput(identifier, self.BUFFER_S)
-            self._expiry.start(6000)
+            self._idle_output = OutputPrime(identifier, self.BUFFER_S)
+            self._expiry.start(15000)
+            return self._idle_output
         except (OSError, ValueError):
             pass  # Start rechecks the current endpoint and retains the normal Qt fallback.
 
@@ -502,14 +503,16 @@ class LiveMix(QObject):
         if (self.gpu_monitor and os.name == "nt" and not os.getenv("ASTROCUT_CPU_RUNNER")
                 and os.getenv("ASTROCUT_WASAPI", "1") != "0"):
             try:
-                from .wasapi_output import SharedOutput
+                from .wasapi_output import OutputPrime, SharedOutput
                 identifier = bytes(QMediaDevices.defaultAudioOutput().id())
                 if self._idle_output and self._idle_output.identifier != identifier:
                     self._drop_output()
-                output = self._idle_output or SharedOutput(identifier, self.BUFFER_S)
+                output = self._idle_output
+                if output is None or isinstance(output, OutputPrime):
+                    output = SharedOutput(identifier, self.BUFFER_S, primed=output)
                 self._use_shared(output)
             except (OSError, ValueError):
-                pass  # Qt handles other device formats and unavailable endpoints.
+                self._drop_output()  # Qt handles other formats or unavailable endpoints.
         self._start_sink()
         self._pump()
         self._feed.start()

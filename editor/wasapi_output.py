@@ -1,5 +1,8 @@
-"""Shared Windows playback for the 48 kHz stereo GPU monitor. UI thread only."""
+"""Shared 48 kHz stereo playback. Render service and writes stay on the UI thread."""
 import ctypes as c
+from concurrent.futures import Future, InvalidStateError
+import threading
+import time
 from uuid import UUID
 
 import numpy as np
@@ -7,20 +10,63 @@ import numpy as np
 from .gpu_d3d11 import HR, P, U, check, method, ref, release
 
 
+class OutputPrime:
+    """Prepare an idle endpoint, never a stream writer, on a private STA."""
+
+    def __init__(self, identifier, seconds):
+        self.identifier = identifier
+        self.future = Future()
+        self.seconds = seconds
+        self.elapsed = None
+        threading.Thread(target=self._prepare, daemon=True, name="audio-prime").start()
+
+    def _prepare(self):
+        start = time.perf_counter()
+        output = None
+        client = None
+        try:
+            output = SharedOutput(self.identifier, self.seconds, prepare=True)
+            # Only transfer an agile IAudioClient. Leave the enumerator,
+            # endpoint and COM apartment on their creating thread.
+            client = output.objects.pop()
+        except (OSError, ValueError):
+            pass
+        finally:
+            self.elapsed = time.perf_counter()-start
+            try:
+                self.future.set_result(client)
+            except InvalidStateError:  # expired while the driver was opening
+                if client:
+                    release(client)
+            if output:
+                output.close()
+
+    def take(self):
+        client = self.future.result(timeout=1.5)
+        self.future = None
+        return client
+
+    def close(self):
+        if self.future and not self.future.cancel():
+            client = self.take()
+            if client:
+                release(client)
+
+
 class SharedOutput:
     """Fill the first endpoint buffer before Start. Never acquire a capture device."""
-    def __init__(self, identifier, seconds):
+    def __init__(self, identifier, seconds, *, prepare=False, primed=None):
         self.identifier = identifier
         self.objects = []
         self.started = self.initialized = False
         self.volume = 1.
         try:
-            self._open(identifier, seconds)
+            self._open(identifier, seconds, prepare, primed)
         except Exception:
             self.close()
             raise
 
-    def _open(self, identifier, seconds):
+    def _open(self, identifier, seconds, prepare, primed):
         if not identifier.startswith(b"{0.0.0."):
             raise ValueError("Unknown output endpoint")
         ole = c.windll.ole32
@@ -28,6 +74,13 @@ class SharedOutput:
         if hr != -2147417850:  # RPC_E_CHANGED_MODE: thread already has a COM apartment
             check(hr)
             self.initialized = True
+
+        if primed:
+            client = primed.take()
+            if client:
+                self.objects.append(client)
+                self._render_service(client)
+                return
 
         def obtain(fn, *args):
             obj = P()
@@ -40,6 +93,11 @@ class SharedOutput:
         device = obtain(method(enum, 5, HR, c.c_wchar_p, P), identifier.decode("utf8"))
         client = obtain(method(device, 3, HR, P, U, P, P),
                         UUID("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2").bytes_le, 23, None)
+        if prepare:
+            agile = P()
+            iid = UUID("94EA2B94-E9CC-49E0-C0FF-EE64CA8F5B90").bytes_le  # IAgileObject
+            check(method(client, 0, HR, P, P)(iid, ref(agile)))
+            release(agile)
         fmt = P()
         check(method(client, 8, HR, P)(ref(fmt)))
         try:
@@ -54,10 +112,16 @@ class SharedOutput:
                 0, 0, round(seconds*10000000), 0, fmt, None))
         finally:
             ole.CoTaskMemFree(fmt)
+        if not prepare:
+            self._render_service(client)
+
+    def _render_service(self, client):
         capacity = U()
         check(method(client, 4, HR, P)(ref(capacity)))
         self.capacity = capacity.value
-        render = obtain(method(client, 14, HR, P, P), UUID("F294ACFC-3146-4483-A7BF-ADDCA7C260E2").bytes_le)
+        render = P()
+        check(method(client, 14, HR, P, P)(UUID("F294ACFC-3146-4483-A7BF-ADDCA7C260E2").bytes_le, ref(render)))
+        self.objects.append(render)
         self._padding = method(client, 6, HR, P)
         self._start = method(client, 10, HR)
         self._stop = method(client, 11, HR)

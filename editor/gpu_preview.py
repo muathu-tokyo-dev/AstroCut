@@ -675,7 +675,7 @@ class Preload:
             # Optional. Normal startup still checks the actual driver and frame.
             log.debug("GPU runtime warmup unavailable", exc_info=True)
 
-    def __init__(self, project, size, layers, offset, at, *, base_only=False, shared=False, future=()):
+    def __init__(self, project, size, layers, offset, at, *, base_only=False, shared=False, future=(), mix_signal=None):
         self.base_only = base_only
         self.at = at
         self.offset = offset
@@ -688,7 +688,7 @@ class Preload:
         if shared:
             specs = tuple(replace(x, media=DecodeSource(x.media.path, x.media.width, x.media.height,
                                   x.media.fps), overlays=()) for x in (*layers, *future))
-            self.jobs.append(self.pool.submit(self._native, size, specs[:len(layers)], specs[len(layers):]))
+            self.jobs.append(self.pool.submit(self._native, size, specs[:len(layers)], specs[len(layers):], mix_signal))
             return
         if any(getattr(x, "optical", None) for x in layers):
             from .gpu_optical import optical_code
@@ -698,7 +698,7 @@ class Preload:
             self.jobs.append(self.pool.submit(self._prepare, size, spec, x.index, x.curve, mix, x.signal, x.tile))
 
     @staticmethod
-    def _native(size, layers, future):
+    def _native(size, layers, future, mix_signal):
         stack = None
         try:
             from .gpu_playback import NativeStack
@@ -706,7 +706,7 @@ class Preload:
             stack.select(layers)
             for s, x in zip(stack.active, layers):
                 s.presenter.convert(s.frame, x.curve)
-            stack.preroll(future)
+            stack.preroll(future, mix_signal)
             return stack
         except Exception:
             if stack:
@@ -939,19 +939,42 @@ class ProgramGPU:
             return False
         shared = shared_preview(pr)
         future = []
+        mix_signal = title = None
         if shared and t < .04 and any(c.kind == "audio" and c.enabled for c in pr.clips):
             # Only snapshot early edits at project start. Never warm a long
             # list on a seek or send the project itself to the worker.
             try:
                 seen = {x.media.path for x in layers}
-                for edge in _edges(pr, t, t+6.1)[:4]:
-                    for x in scene(win.renderer, pr, edge, size) or ():
-                        if x.media.path not in seen and x.index <= 15:
-                            seen.add(x.media.path)
-                            future.append(x)
+                for edge in _edges(pr, t, t+15.1)[:5]:
+                    if edge > t+6.1 and mix_signal is None:
+                        break
+                    upcoming = scene(win.renderer, pr, edge, size) or ()
+                    mixing = len(upcoming) > 1 or (upcoming and not upcoming[0].simple)
+                    if mixing and mix_signal is None:
+                        mix_signal = upcoming[0].signal
+                        title = next((item for x in upcoming for item in x.overlays
+                                      if isinstance(item, Overlay) and item.clip.kind == "text"), None)
+                        # Both layers may restart at the same edit. Preload
+                        # private copies even if the source is already active.
+                        future.extend(x for x in upcoming if x.index <= 15)
+                        seen.update(x.media.path for x in upcoming)
+                    else:
+                        for x in upcoming:
+                            if x.media.path not in seen and x.index <= 15:
+                                seen.add(x.media.path)
+                                future.append(x)
             except Exception:
                 log.debug("Initial GPU lookahead unavailable", exc_info=True)
-        self.ahead = Preload(pr, size, layers, 0, t, shared=shared, future=future[:3])
+        self.ahead = Preload(pr, size, layers, 0, t, shared=shared, future=future[:4],
+                             mix_signal=mix_signal)
+        if title:
+            # The Qt glyph cache belongs on the UI thread, in parallel with
+            # device creation. A changed title naturally has a different key.
+            try:
+                from . import graphics
+                graphics.layer(title.clip, *size, title.time)
+            except Exception:
+                log.debug("Title warmup unavailable", exc_info=True)
         return True
 
     def current(self, win, size):
@@ -1274,7 +1297,8 @@ class ProgramGPU:
             interval = composite_interval(pr.clock.fps, screen.refreshRate() if screen else 0,
                                           sum(not x.key_only for x in layers), self.last_ms)
             old_presenter = self.stream.presenter if self.streams else None
-            self.native.render(layers, win, interval)
+            sources = tuple(k[0] for k in key[3]) if layers[0].signal else key[3]
+            self.native.render(layers, win, interval, sources=sources)
             if self.native.active[0].presenter is not old_presenter:
                 self._close_scopes()
             self.streams = self.native.active

@@ -9,7 +9,7 @@ import time
 
 from . import playback
 from .gpu_composite import Mixer
-from .gpu_d3d11 import P, Presenter, check, method, residency
+from .gpu_d3d11 import P, RGBA, Presenter, ResourcePool, check, method, residency
 from .gpu_decode import Decoder, Device
 from .gpu_display import hdr_enabled
 
@@ -55,7 +55,8 @@ class Output(Presenter):
     def show(self, p, result, view, interval, direct):
         self.hdr = p.hdr
         if direct:
-            self.display_mode = "FP16 " + ("PQ" if p.hdr == 16 else "HLG") + " → SDR tone map"
+            self.display_mode = ("FP16 " + ("PQ" if p.hdr == 16 else "HLG") + " → SDR tone map"
+                                 if p.hdr else "SDR")
         elif p.target_format == 10 or self.display.floating:
             # Display uses the active compute bindings and a stable output UAV.
             self.update, self.set_shader, self.set_params = p.update, p.set_shader, p.set_params
@@ -82,6 +83,10 @@ class NativeStack:
     def __init__(self, size):
         self.size = size
         self.device = Device()
+        # One mixer runs at a time. Only its scratch outputs and constants
+        # can be shared. Decoder pictures and their conversion targets stay private.
+        self.mix_pools = {}
+        self.direct_sdr = 0
         self.slots = []
         self.active = []
         self.output = self.mixer = self.pending = None
@@ -105,9 +110,10 @@ class NativeStack:
         s.close()
         self.evictions += 1
 
-    def _acquire(self, layer, reserved, *, speculative=False):
+    def _acquire(self, layer, reserved, *, speculative=False, key=None):
         media = layer.media
-        key = playback.source_key(media.path)
+        if key is None:
+            key = playback.source_key(media.path)
         free = [s for s in self.slots if s not in reserved]
         choices = [s for s in free if s.key == key]
         if choices:
@@ -131,6 +137,7 @@ class NativeStack:
                 raise ValueError("No decoder slot available")
             self._remove(free.pop(0))
         s = Decoder(self.device, media)
+        s.lib.astro_preview_pool(s.ptr)
         s.key = key
         s.warmed = False
         s.signal = 0
@@ -147,9 +154,14 @@ class NativeStack:
             s.signal = x.signal
             s.presenter = Presenter(s.frame, None, *self.size, fp16=bool(x.signal),
                                     hdr=x.signal if x.signal in (16, 18) else 0, tile=x.tile)
-            s.presenter.preview_only = True
+            p = s.presenter
+            p.preview_only = True
+            if not x.tile:
+                if p.target_format not in self.mix_pools:
+                    self.mix_pools[p.target_format] = ResourcePool()
+                p.mix_pool = self.mix_pools[p.target_format]
 
-    def select(self, layers):
+    def select(self, layers, sources=None):
         if self.frames % 90 == 0:
             info = residency(self.device.gpu)
             if info.get("local_budget"):
@@ -158,11 +170,22 @@ class NativeStack:
                 # three formats at each repeating two-layer edit.
                 self.pressure_limit = 6 if info["local_budget"] >= 6*1024**3 else 3
                 self.pressure = info["local"] >= info["local_budget"]*(.56 if self.pressure else .71)
+        # The UI has already checked the file signature for this frame.
+        # Keep the common continuous case out of the slot search.
+        if sources and not self.pressure and len(layers) == len(self.active) == 1:
+            x, s = layers[0], self.active[0]
+            if (s.key == sources[0] and 0 <= x.index-s.index <= 8
+                    and s.signal == x.signal and s.presenter and s.presenter.tile == x.tile):
+                s.read(x.media, x.index, fp16=bool(x.signal))
+                if s.presenter.source != s.frame.texture:
+                    if self.mixer:
+                        self.mixer.close()
+                        self.mixer = None
+                    self._configure(s, x)
+                return
         selected = []
-        # Reserve matching slots before evicting any old source. In particular
-        # a dissolve's incoming picture is often the next full-screen base.
-        for x in layers:
-            s = self._acquire(x, selected)
+        for i, x in enumerate(layers):
+            s = self._acquire(x, selected, key=sources[i] if sources else None)
             selected.append(s)
             if s.warmed:
                 if 0 <= x.index-s.index <= 8:
@@ -187,18 +210,21 @@ class NativeStack:
                 if s not in selected:
                     self._remove(s)
 
-    def render(self, layers, win, interval, *, present=True):
-        self.select(layers)
+    def render(self, layers, win, interval, *, present=True, sources=None):
+        self.select(layers, sources)
         p = self.active[0].presenter
         simple = len(layers) == 1 and layers[0].simple
         target = None
         if present:
             self.output.refresh()
-            if (simple and p.hdr and p.transfer in (16, 18)
+            if (simple and (p.target_format == RGBA or (p.hdr and p.transfer in (16, 18)))
                     and not self.output.display.floating and self.output.display.texture is self.output.back
                     and not win.scopes.isVisible() and not win.lumetri.isVisible()):
                 target = self.output.display.target
-                self.direct += 1
+                if p.hdr:
+                    self.direct += 1
+                else:
+                    self.direct_sdr += 1
         for i, (s, x) in enumerate(zip(self.active, layers)):
             s.presenter.convert(s.frame, x.curve, screen=target if i == 0 else None)
         if simple:
@@ -213,12 +239,12 @@ class NativeStack:
             self.frames += 1
         return view
 
-    def preroll(self, future):
+    def preroll(self, future, mix_signal=None):
         """Use the detached startup window for a bounded first decode."""
-        until = time.monotonic()+.65
+        until = time.monotonic()+.95
         for x in future:
             if self.pressure or len(self.slots) >= self.pressure_limit or time.monotonic() > until:
-                return
+                break
             s = None
             try:
                 s = self._acquire(x, self.slots, speculative=True)
@@ -231,6 +257,21 @@ class NativeStack:
                     self._remove(s)
                 self.warm_errors += 1
                 log.debug("Initial GPU decode unavailable", exc_info=True)
+
+        if mix_signal is not None and not self.pressure:
+            p = next((s.presenter for s in self.slots if s.presenter and not s.presenter.tile
+                      and s.signal == mix_signal), None)
+            if p:
+                try:
+                    # Prime the first layer pass on this device before Play.
+                    mixer = Mixer([p])
+                    try:
+                        mixer.scratch(1)
+                    finally:
+                        mixer.close()
+                except Exception:
+                    self.warm_errors += 1
+                    log.debug("Mixer warmup unavailable", exc_info=True)
 
     def lookahead(self, win, t):
         from .gpu_preview import _edges, scene
@@ -284,6 +325,12 @@ class NativeStack:
                               and 0 <= x.index-old.index <= 8), None)
                 if match is not None:
                     previous.remove(match)
+                elif (x.index == 0 and len(layers) == len(previous) == 1 and x.simple
+                      and previous[0].media.path == x.media.path and previous[0].signal == x.signal
+                      and not x.signal):
+                    # A clean SDR rewind needs only a keyframe flush. Avoid a
+                    # second 4K decoder and its surface array for that cut.
+                    continue
                 else:
                     self.upcoming.append(x)
             if self.upcoming:
@@ -298,4 +345,7 @@ class NativeStack:
         for s in self.slots:
             s.close()
         self.slots.clear()
+        for pool in self.mix_pools.values():
+            pool.close()
+        self.mix_pools.clear()
         self.device.close()

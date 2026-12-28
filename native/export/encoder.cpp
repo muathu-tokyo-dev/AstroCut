@@ -16,7 +16,7 @@ extern "C" {
     F(av_hwdevice_ctx_create_derived) F(av_hwframe_ctx_alloc) F(av_hwframe_ctx_init) \
     F(av_hwframe_ctx_create_derived) F(av_hwframe_get_buffer) F(av_hwframe_map) F(av_buffer_ref) F(av_buffer_unref) \
     F(av_frame_alloc) F(av_frame_free) F(av_frame_unref) F(av_opt_set)
-#define CODEC(F) F(avcodec_version) F(avcodec_find_decoder_by_name) F(avcodec_flush_buffers) \
+#define CODEC(F) F(avcodec_version) F(avcodec_get_hw_frames_parameters) F(avcodec_find_decoder_by_name) F(avcodec_flush_buffers) \
     F(avcodec_send_packet) F(avcodec_receive_frame) F(av_new_packet) F(avcodec_find_encoder_by_name) F(avcodec_alloc_context3) \
     F(avcodec_open2) F(avcodec_send_frame) F(avcodec_receive_packet) \
     F(av_packet_alloc) F(av_packet_unref) F(av_packet_free) F(avcodec_free_context)
@@ -291,6 +291,31 @@ EXPORT int astro_decoder(Session **out, Session *host, const char *name,
         dec->extradata_size = size;
     }
     return s->avcodec_open2(dec, impl, nullptr);
+}
+
+// Single-threaded preview owns only the current picture. It submits the
+// D3D copy before the next receive, which unreferences that picture. Let
+// libavcodec size its own DPB plus work surface, without the extra three
+// downstream queue surfaces that automatic device setup normally adds.
+// Export retains the default pool, including for delayed encoder input.
+static AVPixelFormat preview_surface(AVCodecContext *ctx, const AVPixelFormat *formats) {
+    AVPixelFormat fmt = choose_surface(ctx, formats);
+    if (fmt != AV_PIX_FMT_D3D11 || !ctx->hw_device_ctx || ctx->hw_frames_ctx) return fmt;
+    auto s = static_cast<Session *>(ctx->opaque);
+    AVBufferRef *frames = nullptr;
+    if (s && s->avcodec_get_hw_frames_parameters(ctx, ctx->hw_device_ctx, fmt, &frames) >= 0) {
+        if (s->av_hwframe_ctx_init(frames) >= 0)
+            ctx->hw_frames_ctx = frames;
+        else
+            s->av_buffer_unref(&frames);  // let the default allocator retry
+    }
+    return fmt;
+}
+
+// Called once after open and before submitting the first packet.
+EXPORT void astro_preview_pool(Session *s) {
+    s->codec_ctx->opaque = s;
+    s->codec_ctx->get_format = preview_surface;
 }
 
 EXPORT int astro_feed(Session *s, const uint8_t *data, int size, int64_t pts, int64_t dts) {

@@ -28,6 +28,8 @@ def libraries():
     lib = c.CDLL(str(Path(__file__).with_name("astro_export.dll")))
     lib.astro_device.argtypes = [P, P, P, P]
     lib.astro_decoder.argtypes = [P, P, S, S, I, I, I, I, I]
+    lib.astro_preview_pool.argtypes = [P]
+    lib.astro_preview_pool.restype = None
     lib.astro_feed.argtypes = [P, P, I, L, L]
     lib.astro_decode.argtypes = [P, P]
     lib.astro_flush.argtypes = [P]

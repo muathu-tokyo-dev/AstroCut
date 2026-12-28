@@ -2,6 +2,16 @@
 
 This file replaces PROJECT_STATUS. Read [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and the [current matrix](docs/feature-matrix.md) before proposing changes. Check Git first. Consult the [technical map](TECHNICAL_MAP.md) by module and the [test guide](TEST_GUIDE.md) before testing. Follow the astrocut-workflow and RTK skills. Retain logs and exit codes. Commit each approved completed part with accurate attribution, push, and report.
 
+## Windows 1.3.9 portable candidate
+
+Owner-approved GPU memory efficiency and frame pacing. Local Windows x64 portable folder and ZIP in Downloads. ZIP SHA-256 ce84427f80dadbea44aed8ec01494804fb85a34edc51571229524b633475245c. No public release.
+
+- Profiled the first graded PQ inset and title. Mixer setup and drawing glyphs accounted for 279 and 49 ms respectively in a source trace. Prepare them during initial preroll, share mixer scratch by working format, and use libavcodec's own frame requirements for the preview-only C++ pool. Direct SDR output and a clean SDR rewind avoid a copy and a redundant decoder. Start WASAPI initialization alongside stem preparation on compatible devices.
+- Same 961-clip 2160p30 synthetic timeline and muted WASAPI as 1.3.8, Intel Iris Xe, Windows SDR. On stable AC the packaged app submitted 53,999 of 54,000 frames in 1800.005 s. One missed deadline vs 14 previously. First composite gap 45.10 vs 207.69 ms. Gap p95 35.25 ms, p99 39.71 ms, worst 99.23 ms. Six decoders, 17 surfaces each vs 20. Sampled peak DXGI local 2781.1 vs 3032.5 MiB. Ready 2.159 s including a 554 ms endpoint open (4.07 ms caller time), first primed picture 29.63 ms, audio clock advancing 11.43 ms later. No sync correction. Absolute cursor offset p95 rose from 5 to 10 ms, max fell from 120 to 40 ms.
+- Also retained the 30-minute run that began on battery and switched to mains. 30 skips, seven gaps at least 100 ms, worst 254.19 ms, two audio corrections, peak 2849.4 MiB, audio start 271.78 ms. Both runs matched all 1800 pre-mute markers. Hidden DXGI submissions and cursor observations do not verify physical refresh, panel color or acoustic delay. A separate development trace had one 701 ms gap during scene evaluation. It did not recur in either EXE endurance test.
+- Three alternating 240-frame EXE pairs per 4K case on AC, 1.3.8 to 1.3.9 median steady fps. Single SDR 114.29 to 183.37, layered SDR 61.73 to 62.51, mixed PQ 45.27 to 44.49, PQ 112.73 to 112.11, HLG 114.74 to 111.02. Sampled end memory fell in all five cases. Do not generalize to other GPUs.
+- All 184 manual scripts passed with unchanged user settings. Additional timeline resume and WASAPI expiry checks passed. GPU playback, monitor and QSV export passed. The EXE opened the 961-clip project. A local portable test kit was checked on Iris Xe under concurrent CPU suite load (277 submitted, 23 skipped of 300). GTX 1660 Super, physical HDR and sustained low-memory hardware remain unverified.
+
 ## Windows 1.3.8 portable candidate
 
 Owner-approved Native GPU Playback and Color Switching. Windows x64 portable EXE and ZIP in Downloads. ZIP SHA-256 6548c806016cf70cb4184b8eef18745726ee40c6ddcb5cd8aa81d775fe4ad3bc. No public release.
