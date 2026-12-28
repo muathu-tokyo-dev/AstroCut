@@ -118,12 +118,13 @@ def counters(gpu):
     if not stack:
         return {"shared_device": False}
     return dict(shared_device=True, decoder_opens=stack.opens, evictions=stack.evictions,
+                decoder_rebinds=stack.rebinds, resizes=stack.resizes, power_changes=stack.power_changes,
                 warm_errors=stack.warm_errors, direct_hdr=stack.direct, direct_sdr=stack.direct_sdr,
                 decoder_slices=[s.presenter.slices for s in stack.slots if s.presenter],
                 output_changes=stack.output.switches, presents=stack.output.presents)
 
 
-def timed(pr, size, count, root, *, use_live=False):
+def timed(pr, size, count, root, *, use_live=False, adaptive=False):
     """Play against a wall clock with a real muted Qt output, never a microphone."""
     from PyQt6.QtCore import QCoreApplication, QUrl
     from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
@@ -132,6 +133,11 @@ def timed(pr, size, count, root, *, use_live=False):
     from .audio_sync import AudioSync
     from .livemix import LiveMix, supported, has_audio
     from .model import PlaybackIndex
+    from .panels.monitor_controls import AdaptivePlayback
+    quality = AdaptivePlayback()
+    quality.enabled = adaptive
+    initial_size = size
+    sizes = []
     fps = float(pr.clock.fps)
     live = LiveMix(str(root)) if use_live else None
     clock = AudioSync()
@@ -246,6 +252,12 @@ def timed(pr, size, count, root, *, use_live=False):
                     if target_s is not None:
                         live.seek(target_s)
                         corrections += 1
+                if adaptive:
+                    quality.sample(t-epoch, i, gpu=gpu.native, fps=fps, submission_ms=gpu.last_ms)
+                    target_size = gp.preview_size(*initial_size, "native", 1./(2**quality.level))
+                    if target_size != size:
+                        size = target_size
+                        sizes.append((i, size, quality.reason))
                 if len(pr.clips) >= 100 and gpu.native:
                     index = PlaybackIndex.for_frame(pr, index)
                     pr._frame_index = index
@@ -271,6 +283,8 @@ def timed(pr, size, count, root, *, use_live=False):
                         next_sample = (int(i/fps)+1)*fps
                         offsets.append(offset)
                     sample = dict(frame=i, mode=mode, presented=gpu.frames, dropped=dropped,
+                                  size=size, decoder_opens=gpu.native.opens if gpu.native else None,
+                                  pressure=gpu.native.pressure if gpu.native else False,
                                   gap_ms=gap, submit_ms=ms, player_minus_pts_ms=offset,
                                   prefetched=gpu.prefetched, local=memory.get("local"),
                                   budget=memory.get("local_budget"))
@@ -291,7 +305,7 @@ def timed(pr, size, count, root, *, use_live=False):
             raise ValueError("Audio length or video accounting mismatch")
         def stats(a):
             return np.percentile(a, [50, 95, 99, 100]).tolist()
-        return dict(adapter=gpu.adapter, size=size, audio_device=audio.device().description(),
+        return dict(adapter=gpu.adapter, size=initial_size, size_changes=sizes, audio_device=audio.device().description(),
                     **counters(gpu), audio_ms=final_audio, elapsed_s=now()-epoch,
                     endpoint_ms=1000*((prime.elapsed or 0.) if prime else endpoint_s),
                     prime_call_ms=1000*endpoint_s, corrections=corrections,
@@ -324,12 +338,11 @@ def run(args):
         count = int(frames)
         w, h = pr.width, pr.height
         limit = int(1800*pr.clock.fps) if paced else 1800
-        if (level not in ("native", "fit") or not 2 <= count <= min(limit, round(pr.duration()*pr.clock.fps))
+        if (level not in ("native", "fit", "qhd", "dci", "adaptive") or (level == "adaptive" and not paced) or not 2 <= count <= min(limit, round(pr.duration()*pr.clock.fps))
                 or not 2 <= w <= 4096 or not 2 <= h <= 4096 or w*h > 4096*2160):
             raise ValueError("Unsupported size or duration")
-        ratio = min(1., 960/max(w, h)) if level == "fit" else 1.
-        size = tuple(max(2, int(x*ratio)//2*2) for x in (w, h))
-        result = (timed(pr, size, count, root, use_live=args[-1] == "live")
+        size = gp.preview_size(w, h, level)
+        result = (timed(pr, size, count, root, use_live=args[-1] == "live", adaptive=level == "adaptive")
                   if paced else measure(pr, size, count))
     except Exception as exc:
         result = dict(error=str(exc))

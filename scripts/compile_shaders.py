@@ -12,6 +12,7 @@ def build(directory):
         ("export_p010", lambda: gpu_export.nv12_code(10)),
         ("display16", gpu_display.display_code),
         ("color16", gpu_color.color_code),
+        ("hlg_screen", gpu_color.hlg_screen_code),
         ("export_p01016", lambda: gpu_color.encode_code(16)),
         ("export_p01018", lambda: gpu_color.encode_code(18)),
         ("motion", gpu_motion.motion_code),

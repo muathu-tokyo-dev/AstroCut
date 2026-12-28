@@ -39,7 +39,16 @@ dlg = nsm.NewSequenceDialog(w, "Sequence 02", 1920, 1080, 30.0)
 tabs = [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())]
 check(tabs == ["Sequence Presets", "Settings", "Tracks"], f"tabs ({tabs})")
 groups = [dlg.tree.topLevelItem(i).text(0) for i in range(dlg.tree.topLevelItemCount())]
-check(groups == ["Broadcast", "HD 1080p", "Social", "UHD 4K HDR", "UHD 4K", "Legacy"], f"preset groups ({groups})")
+check(groups == ["Broadcast", "HD 1080p", "Social", "UHD 4K HDR", "UHD 4K", "Legacy", "2K"], f"preset groups ({groups})")
+two_k = dlg.tree.topLevelItem(groups.index("2K"))
+check(two_k.childCount() == 16, "2K preset count")
+for label, width, height in (("QHD 1440p", 2560, 1440), ("DCI 2K", 2048, 1080)):
+    for rate in (23.976, 24., 25., 29.97, 30., 50., 59.94, 60.):
+        name = f"{label} {rate:g}"
+        dlg.select_preset(name)
+        picked = dlg.values()
+        check((picked["width"], picked["height"], picked["rate"]) == (width, height, rate),
+              f"2K preset {name}")
 hd = dlg.tree.topLevelItem(1)
 check([hd.child(i).text(0) for i in range(hd.childCount())] ==
       ["HD 1080p 23.976", "HD 1080p 25", "HD 1080p 29.97", "HD 1080p 50", "HD 1080p 59.94"], "HD 1080p rates")

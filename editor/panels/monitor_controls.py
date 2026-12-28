@@ -1,5 +1,6 @@
 """Shared controls for the two preview monitors."""
 import math
+import time
 
 from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPolygonF
@@ -358,8 +359,12 @@ class AdaptivePlayback:
         self.reason = reason
         self.start = self.last = self.index = None
         self.busy = self.stable = self.skipped = 0
+        self.pressure = self.slow = self.observed = 0
+        self.hold_until = 0.
+        self.last_raise = None
+        self.recovery_windows = 5
 
-    def sample(self, now, index):
+    def sample(self, now, index, *, gpu=None, fps=0., submission_ms=0.):
         if not self.enabled:
             return
         if self.last is not None and (now < self.last or now-self.last > .5 or index < self.index):
@@ -370,21 +375,46 @@ class AdaptivePlayback:
         else:
             self.skipped += max(0, index-self.index-1)
         self.last, self.index = now, index
+        if gpu is not None:
+            if gpu.settle_until > time.monotonic():
+                self.hold_until = now+2.
+            self.observed += 1
+            self.slow += int(fps > 0 and submission_ms*fps > 900)
+            self.pressure += int(gpu.pressure)
         if now-self.start < 1.:
             return
         if index == self.first:
             self.reset(self.ceiling, "No frame progress")
             return
         self.first = index
-        self.busy = self.busy+1 if self.skipped >= 2 else 0
-        self.stable = self.stable+1 if self.skipped == 0 else 0
-        if self.busy >= 2:
+        pressured = self.observed >= 3 and self.pressure*2 >= self.observed
+        saturated = self.observed >= 3 and self.slow*3 >= self.observed
+        self.slow = self.pressure = self.observed = 0
+        self.busy = self.busy+1 if self.skipped >= 2 or saturated else 0
+        self.stable = self.stable+1 if not (self.skipped or saturated or pressured) else 0
+        if now < self.hold_until and not pressured:
+            self.busy = self.stable = 0
+        elif pressured or self.busy >= 2:
+            # A clean half-size preview cannot predict the cost at full size.
+            # Back off only when a recent recovery attempt promptly overloaded
+            # the same GPU again. A seek or a new playback resets the delay.
+            if gpu is not None and self.last_raise is not None and now-self.last_raise <= 3.5:
+                self.recovery_windows = min(40, self.recovery_windows*4)
+            else:
+                self.recovery_windows = 5
+            self.last_raise = None
             self.level = min(3, self.level+1)
-            self.reason = "Dropped frames for two seconds"
+            self.reason = ("GPU memory pressure" if pressured else
+                           "GPU submissions near deadline" if saturated else "Dropped frames for two seconds")
             self.busy = 0
-        elif self.stable >= 5:
+            if gpu is not None:
+                self.hold_until = now+2.
+        elif self.stable >= self.recovery_windows:
+            if self.level > self.ceiling:
+                self.last_raise = now
             self.level = max(self.ceiling, self.level-1)
-            self.reason = "Stable for five seconds"
+            self.reason = ("Stable for five seconds" if self.recovery_windows == 5 else
+                           f"Stable for {self.recovery_windows} seconds")
             self.stable = 0
         self.start, self.skipped = now, 0
 

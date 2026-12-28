@@ -118,7 +118,9 @@ def rows(renderer, build=None, tests=None, media=None, table=None, gpu=None, rec
         detail = f"{count} active decoder{suffix} · {len(gpu.parked)} parked · {gpu.prefetched} preloaded"
         native = getattr(gpu, "native", None)
         if native:
-            detail += f" · 1 shared device · {native.opens} opens · {native.evictions} evictions"
+            detail += (f" · 1 shared device · {native.opens} opens · {native.rebinds} source changes"
+                       f" · {native.evictions} evictions · {native.size[0]}×{native.size[1]}"
+                       f" · {native.local_ratio:.0%} of local budget · {native.power_changes} power changes")
         if gpu.adapter:
             detail = gpu.adapter + " · " + detail
         route = "reused" if gpu.reused else "primed" if gpu.primed else "cold"

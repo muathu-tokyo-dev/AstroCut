@@ -78,6 +78,9 @@ class MainWindow(QMainWindow):
         self.renderer = Renderer()
         self.gpu_preview = self._idle_gpu = self._gpu_recovery = None
         self.gpu_native = self.settings.value("gpu_native_preview", False, type=bool)
+        self.gpu_cap = self.settings.value("gpu_preview_cap", "native")
+        if self.gpu_cap not in ("native", "qhd", "dci"):
+            self.gpu_cap = "native"
         self._gpu_prime_timer = QTimer(self)
         self._gpu_prime_timer.setSingleShot(True)
         self._gpu_prime_timer.timeout.connect(self._prime_gpu)
@@ -1349,7 +1352,8 @@ class MainWindow(QMainWindow):
         s.changed.connect(self._on_changed)
         self._timeline_views = {}
         s.projectOpened.connect(self._timeline_views.clear)
-        s.sequenceLeaving.connect(self._capture_timeline)
+        self._tab_switch = False
+        s.sequenceLeaving.connect(self._leave_sequence)
         s.sequenceEntered.connect(self._restore_timeline)
         s.projectReset.connect(self._on_reset)
         for sig in (s.changed, s.structureChanged, s.projectReset):
@@ -1442,8 +1446,14 @@ class MainWindow(QMainWindow):
         self.timeline.close_waves()
         self.renderer.clear()
         self._resolve_gpu()
+        switched, self._tab_switch = self._tab_switch, False
         if self.gpu_preview_enabled and pr.clips and not self.s.offline:
-            self._prime_gpu(opening=True)
+            if switched:
+                # Wait until the destination playhead is restored and any
+                # rapid intervening tab changes have cancelled their timers.
+                self._gpu_prime_timer.start(80)
+            else:
+                self._prime_gpu(opening=True)
         token = self._pending_fit = object()
         if pr.clips and not self.sequence_panes.other:
             def fit():
@@ -1540,6 +1550,11 @@ class MainWindow(QMainWindow):
     def _tab_key(self, path):
         import hashlib
         return "sequenceTabs/" + hashlib.sha256(os.path.normcase(os.path.abspath(path)).encode()).hexdigest()
+
+    def _leave_sequence(self):
+        self._capture_timeline()
+        self._tab_switch = True
+        self._seeks.cancel()
 
     def _capture_timeline(self):
         c = self.timeline
@@ -3217,8 +3232,8 @@ class MainWindow(QMainWindow):
         pr = self.s.project
         limit = 960 if playing else 1280
         if playing and self.gpu_native and self.gpu_preview_enabled:
-            limit = min(4096, max(pr.width, pr.height), int((4096*2160/(pr.width*pr.height))**.5
-                                                          * max(pr.width, pr.height)))
+            from .gpu_preview import preview_size
+            return preview_size(pr.width, pr.height, self.gpu_cap, self.program.scale(True))
         sc = min(1.0, limit / max(pr.width, pr.height)) * self.program.scale(playing)
         return max(2, int(pr.width * sc) // 2 * 2), max(2, int(pr.height * sc) // 2 * 2)
 
@@ -3813,7 +3828,15 @@ class MainWindow(QMainWindow):
             self._prime_gpu(opening=True)
 
     def set_gpu_native(self, enabled):
+        self.set_gpu_cap("native" if enabled else "fit")
+
+    def set_gpu_cap(self, cap):
+        if cap not in ("fit", "qhd", "dci", "native"):
+            return
+        enabled = cap != "fit"
         self.stop()
+        self.gpu_cap = cap if enabled else "native"
+        self.settings.setValue("gpu_preview_cap", self.gpu_cap)
         self._drop_idle_gpu()
         self.gpu_native = bool(enabled)
         self.settings.setValue("gpu_native_preview", self.gpu_native)
@@ -3991,7 +4014,8 @@ class MainWindow(QMainWindow):
 
     def _schedule_frame(self, remaining):
         delay = max(1, min(50, math.ceil(remaining * 1000)))
-        if (self._frame_alarm is not None and 50 <= self.s.project.clock.fps <= 60.1
+        if (self._frame_alarm is not None and (50 <= self.s.project.clock.fps <= 60.1
+                or getattr(self.gpu_preview, "native", None) and 23 <= self.s.project.clock.fps <= 60.1)
                 and self._frame_alarm.start(min(.05, max(.0001, remaining)))):
             # The Windows wait callback can sit in the worker queue past
             # the deadline. Keep an independent Qt wake-up one ms behind.
@@ -4138,7 +4162,9 @@ class MainWindow(QMainWindow):
         if adaptive.enabled:
             previous = adaptive.level, adaptive.reason
             if self.shuttle == 1. and not self.trim.review:
-                adaptive.sample(self.clock.elapsed()/1000., int(t * pr.clock.fps + 1e-6))
+                adaptive.sample(self.clock.elapsed()/1000., int(t * pr.clock.fps + 1e-6),
+                                gpu=getattr(self.gpu_preview, "native", None), fps=pr.clock.fps,
+                                submission_ms=getattr(self.gpu_preview, "last_ms", 0.))
             else:
                 adaptive.reset(self.program.quality.currentIndex(), "Shuttle or loop")
             if previous != (adaptive.level, adaptive.reason):

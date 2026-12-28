@@ -647,6 +647,18 @@ def _keys(layers):
     return tuple((key, signal, x.tile) for key, x in zip(keys, layers)) if signal else keys
 
 
+def preview_size(w, h, cap, scale=1.):
+    """Fit inside the chosen landscape or portrait bounds without upscaling."""
+    if cap in ("qhd", "dci"):
+        long, short = (2560, 1440) if cap == "qhd" else (2048, 1080)
+        factor = min(1., long/max(w, h), short/min(w, h))
+    elif cap == "fit":
+        factor = min(1., 960/max(w, h))
+    else:
+        factor = min(1., 4096/max(w, h), (4096*2160/(w*h))**.5)
+    return tuple(max(2, int(n*factor*scale+1e-8)//2*2) for n in (w, h))
+
+
 def shared_preview(project):
     # Use the native export decoder ABI only on high-resolution sequences.
     return (os.name == "nt" and not os.getenv("ASTROCUT_CPU_RUNNER")
@@ -944,7 +956,9 @@ class ProgramGPU:
             # Only snapshot early edits at project start. Never warm a long
             # list on a seek or send the project itself to the worker.
             try:
-                seen = {x.media.path for x in layers}
+                def profile(x):
+                    return (x.media.vcodec, x.media.width, x.media.height, x.signal, bool(x.tile))
+                seen = {profile(x) for x in layers}
                 for edge in _edges(pr, t, t+15.1)[:5]:
                     if edge > t+6.1 and mix_signal is None:
                         break
@@ -957,11 +971,11 @@ class ProgramGPU:
                         # Both layers may restart at the same edit. Preload
                         # private copies even if the source is already active.
                         future.extend(x for x in upcoming if x.index <= 15)
-                        seen.update(x.media.path for x in upcoming)
+                        seen.update(profile(x) for x in upcoming)
                     else:
                         for x in upcoming:
-                            if x.media.path not in seen and x.index <= 15:
-                                seen.add(x.media.path)
+                            if profile(x) not in seen and x.index <= 15:
+                                seen.add(profile(x))
                                 future.append(x)
             except Exception:
                 log.debug("Initial GPU lookahead unavailable", exc_info=True)
@@ -1284,8 +1298,11 @@ class ProgramGPU:
         hwnd = int(self.widget.winId())
         key = (id(pr), hwnd, size, _keys(layers))
         if self.native or (not self.streams and shared_preview(pr)):
-            if self.native and self.key[:3] != key[:3]:
+            if self.native and self.key[:2] != key[:2]:
                 return False
+            if self.native and self.native.size != size:
+                self._close_scopes()
+                self.native.resize(size)
             if not self.native:
                 from .gpu_playback import NativeStack
                 self.native = NativeStack(size)

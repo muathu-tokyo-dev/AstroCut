@@ -77,6 +77,11 @@ PRESETS = [
         _p("SD PAL Widescreen 25", 720, 576, 25.0, "Standard definition PAL, 16:9, lower field first.",
            fields="Lower Field First"),
     ]),
+    ("2K", [
+        _p(f"{label} {rate:g}", w, h, rate, f"{w}x{h}, {rate:g} fps, progressive, square pixels.")
+        for label, w, h in (("QHD 1440p", 2560, 1440), ("DCI 2K", 2048, 1080))
+        for rate in (23.976, 24., 25., 29.97, 30., 50., 59.94, 60.)
+    ]),
 ]
 
 

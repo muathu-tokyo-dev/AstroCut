@@ -55,6 +55,32 @@ def tables(tone, grade):
 
 
 @lru_cache(maxsize=1)
+def hlg_screen_code():
+    """Plain P010 HLG on SDR. Keep the same BT.2100 transfer as FP16."""
+    from .gpu_d3d11 import compile_cs
+    return compile_cs(TRANSFER + b"""
+    Texture2D<float> Y : register(t0);
+    Texture2D<float2> UV : register(t1);
+    SamplerState linearClamp : register(s0);
+    RWTexture2D<float4> dst : register(u0);
+    cbuffer Frame : register(b0) {
+        float2 visible; float2 padded; uint matrixCode; uint flip; uint sourceTrc; uint targetTrc;
+    };
+    [numthreads(16,16,1)]
+    void main(uint3 id: SV_DispatchThreadID) {
+        uint w,h; dst.GetDimensions(w,h);
+        if(id.x>=w || id.y>=h) return;
+        float2 pos=(id.xy+.5)*visible/float2(w,h);
+        float y=(Y.SampleLevel(linearClamp,clamp(pos,.5,visible-.5)/padded,0)*(65535./256)-16)/219;
+        float2 uv=(UV.SampleLevel(linearClamp,clamp(pos,1.,visible-1.)/padded,0)*(65535./256)-128)/224;
+        float3 x=float3(y+2*(1-k2020.r)*uv.y,0,y+2*(1-k2020.b)*uv.x);
+        x.g=(y-dot(x,k2020))/k2020.g;
+        dst[id.xy]=float4(toSignal(fromSignal(x,18),0),1);
+    }
+    """, "hlg_screen")
+
+
+@lru_cache(maxsize=1)
 def color_code():
     from .gpu_d3d11 import compile_cs
     return compile_cs(TRANSFER + b"""

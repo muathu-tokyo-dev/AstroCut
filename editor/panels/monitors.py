@@ -1969,12 +1969,17 @@ class ProgramMonitor(QWidget):
                 item.setChecked(self.ctl.gpu_mode == mode)
                 item.setEnabled(not forced)
             menu.addSeparator()
-            native = menu.addAction("Use Sequence Resolution (up to 4K)")
-            native.setCheckable(True)
-            native.setChecked(self.ctl.gpu_native)
-            native.setToolTip("Apply Playback Resolution to the sequence instead of the 960 px preview. "
-                              "Full uses up to 4K. FP16 HDR follows Windows HDR during playback.")
-            native.triggered.connect(self.ctl.set_gpu_native)
+            limits = menu.addMenu("Preview Size")
+            current = self.ctl.gpu_cap if self.ctl.gpu_native else "fit"
+            for value, title in (("fit", "Lightweight (960 px)"),
+                                 ("qhd", "2K QHD (2560 × 1440)"),
+                                 ("dci", "DCI 2K (2048 × 1080)"),
+                                 ("native", "Use Sequence Resolution (up to 4K)")):
+                option = limits.addAction(title, lambda checked=False, cap=value: self.ctl.set_gpu_cap(cap))
+                option.setCheckable(True)
+                option.setChecked(value == current)
+                option.setToolTip("Fit inside this size without stretching. Choose Full for maximum detail. "
+                                  "Sequence and export sizes stay unchanged.")
             if forced:
                 menu.addAction("Set by ASTROCUT_GPU_PREVIEW").setEnabled(False)
             elif self.ctl.gpu_mode == "auto":

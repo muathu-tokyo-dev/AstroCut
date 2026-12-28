@@ -1,4 +1,5 @@
 """Bounded, latest-only video seeks. Only scalar media data crosses into the worker."""
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from threading import Event
@@ -7,6 +8,7 @@ import os
 
 from PyQt6.QtCore import QAbstractEventDispatcher, QObject, QTimer, Qt, pyqtSignal
 
+from . import frame_budget
 from .render import CvReader
 from .playback import hw_enabled
 
@@ -34,8 +36,14 @@ class Target:
 class _Slot:
     """One decoder per serial executor. Close only after its final operation."""
     reader = key = None
+    CACHE = 12
 
     def __init__(self):
+        # Preserve a small number of exact scrub images across file changes.
+        # Count them against the existing process-wide decoded-frame budget.
+        self.budget = frame_budget.shared
+        self.cache = OrderedDict()
+        self.owner = self.budget.register(self)
         self.extra = []
         self.grade = None
         self.grade_failed = False
@@ -54,12 +62,16 @@ class _Slot:
     def signature(target):
         return target.path, target.stamp, target.fps, target.width, target.avc, hw_enabled()
 
+    def recent(self, target):
+        index = int(target.seconds*target.fps+.0001)
+        return self.budget.get(self, (self.signature(target), index)) if index >= 0 else None
+
     def cached(self, target):
         # Called exclusively between completed work and idle retirement.
         # Never open a file or advance a decoder from the UI thread.
         r = self.reader
         if r is None or self.key != self.signature(target):
-            return None
+            return self.recent(target)
         index = int(target.seconds*r.fps + .0001)
         if index < 0:
             return None
@@ -71,6 +83,10 @@ class _Slot:
     def open(self, target):
         key = self.signature(target)
         if self.key != key:
+            r = self.reader
+            if (r is not None and r.last is not None and r.last_idx >= 0
+                    and r.fps == self.key[2] and r.last.nbytes <= 2 << 20):
+                self.budget.put(self, (self.key, r.last_idx), r.last)
             self._close_reader()
             self.reader = CvReader(target.path, target.fps, target.width, avc=target.avc)
             # The next drag target is unpredictable. Avoid converting 23 extra frames.
@@ -79,6 +95,9 @@ class _Slot:
         return self.reader
 
     def clear(self):
+        with self.budget.lock:
+            self.budget.release(self.owner)
+            self.cache.clear()
         if self.grade is not None:
             self.grade.close()
             self.grade = None
@@ -117,6 +136,11 @@ def decode(targets):
         slot = lanes[min(i, len(lanes)-1)]
         if slot and targets.cancelled.is_set():
             return {}
+        if slot and incoming is None and slot.key != slot.signature(target):
+            frame = slot.recent(target)
+            if frame is not None:
+                result[target.key] = frame
+                continue
         reader = slot.open(target) if slot else CvReader(target.path, target.fps, target.width, avc=target.avc)
         try:
             if slot and reader.avc:

@@ -536,7 +536,17 @@ class Presenter:
         if self.repeated:
             return
         self.converted_frame = None
-        self.set_shader(self.shader, None, 0)
+        shader = self.shader
+        if (direct and self.transfer == self.hdr == 18 and not flip and not self.tile
+                and curve == bytes(range(256))):
+            from .gpu_color import hlg_screen_code
+
+            def create():
+                code = hlg_screen_code()
+                return self._make(method(self.dev, 18, HR, P, c.c_size_t, P, P), code, len(code), None)
+
+            shader = getattr(self, "mix_pool", self.pool).get(self, "hlg_screen", create)
+        self.set_shader(shader, None, 0)
         self.set_params(0, 1, ref(self.params))
         if self.tile:
             self.set_params(1, 1, ref(self.tile_params))

@@ -50,7 +50,9 @@ def builtin_presets(fmt: str) -> list[tuple[str, dict]]:
                 ("YouTube 2160p 4K Ultra HD", (3840, 2160), ("vbr1", 40 * k, 40 * k)),
                 ("YouTube 720p HD", (1280, 720), ("vbr1", 8 * k, 8 * k)),
                 ("Vertical 1080×1920", (1080, 1920), ("vbr1", 16 * k, 16 * k)),
-                ("Square 1080×1080", (1080, 1080), ("vbr1", 12 * k, 12 * k))]
+                ("Square 1080×1080", (1080, 1080), ("vbr1", 12 * k, 12 * k)),
+                ("High Quality 2K QHD 1440p", (2560, 1440), ("vbr1", 28 * k, 34 * k)),
+                ("High Quality DCI 2K 2048×1080", (2048, 1080), ("vbr1", 22 * k, 28 * k))]
         return [(n, {"size": s, "fps": None, "rate": r, "profile": "Main" if hevc else "High", "abitrate": 320})
                 for n, s, r in rows]
     if fmt == "mov_prores":

@@ -236,7 +236,21 @@ try:
     print("Native decoder slices", [s.presenter.slices for s in gpu.native.slots if s.presenter])
     # Under memory pressure, release parked decoders and suspend warmup.
     from editor import gpu_playback as native
-    with patch.object(native, "residency", return_value={"local_budget": 100, "local": 80}):
+    # Change only output size. The D3D device, decoder and clock survive.
+    device = gpu.native.device
+    current = gpu.stream
+    for resized in ((512, 288), size):
+        assert gpu.display(win, resized), gpu.reason
+        assert gpu.native.device is device and gpu.stream is current
+        assert gpu.native.size == resized and gpu.native.output.width == resized[0]
+    assert gpu.native.resizes == 2
+    with patch.object(native, "power_source", side_effect=[0, 1]):
+        gpu.native.power = None
+        for n in (16, 24):
+            gpu.native.frames = n
+            assert gpu.display(win, size), gpu.reason
+        assert gpu.native.power_changes == 1 and gpu.native.settle_until > 0
+    with patch.object(native, "residency", return_value={"local_budget": 100, "local": 90}):
         gpu.native.frames = 90
         assert gpu.display(win, size), gpu.reason
         assert gpu.native.pressure and len(gpu.native.slots) == 1
@@ -244,6 +258,31 @@ try:
         gpu.native.frames = 180
         assert gpu.display(win, size), gpu.reason
         assert not gpu.native.pressure
+    # Switch two compatible files with visibly different pixels. Recheck
+    # the first picture after flush, and reject a mismatched configuration.
+    red = str(root/"red.mp4")
+    fu.run([fu.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=red:s=640x360:r=30:d=1",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", red], check=True)
+    media = fu.probe(red)
+    from editor.gpu_decode import Decoder
+    idle = Decoder(device, pr.media[base])
+    try:
+        idle.lib.astro_preview_pool(idle.ptr)
+        idle.read(pr.media[base], 3)
+        assert Decoder.switch_idle([idle], pr.media[paths[16]]) is None
+        assert Decoder.switch_idle([idle], media) is idle
+        assert idle.frame is None and idle.index == -1
+        idle.read(media, 0)
+        p = native.Presenter(idle.frame, None, *size)
+        try:
+            p.convert(idle.frame, gp.IDENTITY)
+            image = display.still_image(p, p.output_view)
+            pixel = image.pixelColor(20, 20)
+            assert pixel.red() > 240 and pixel.blue() < 10 and pixel.green() < 10
+        finally:
+            p.close()
+    finally:
+        idle.close()
 finally:
     gpu.stop()
     win.renderer.clear()

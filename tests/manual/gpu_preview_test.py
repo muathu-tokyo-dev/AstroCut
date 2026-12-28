@@ -405,6 +405,54 @@ with patch.object(w.program, "scale", return_value=1.):
     w.set_gpu_native(True)
     assert w._render_size(True) == (3840, 2160)
     assert w._render_size(False) == (1280, 720)
+    w.set_gpu_cap("qhd")
+    assert w._render_size(True) == (2560, 1440)
+    assert w._render_size(False) == (1280, 720)
+    assert (p.width, p.height) == (3840, 2160)
+    w.set_gpu_cap("dci")
+    assert w._render_size(True) == (1920, 1080)
+    from editor.gpu_preview import preview_size
+    assert preview_size(4096, 2160, "dci") == (2048, 1080)
+    assert preview_size(2160, 3840, "qhd") == (1440, 2560)
+    assert preview_size(1920, 1080, "qhd") == (1920, 1080)
+    assert preview_size(3840, 2160, "qhd", .5) == (1280, 720)
+    from editor.panels.new_sequence import PRESETS
+    from editor.export_settings import builtin_presets
+    both = {(2048, 1080), (2560, 1440)}
+    for rate in (24., 30., 60.):
+        assert both <= {(r["width"], r["height"]) for _, group in PRESETS for r in group if r["rate"] == rate}
+    for fmt in ("mp4_hevc", "mp4_h264"):
+        assert both <= {r["size"] for _, r in builtin_presets(fmt)}
+    from editor.panels.monitor_controls import AdaptivePlayback
+    from types import SimpleNamespace
+    policy = AdaptivePlayback()
+    policy.enabled = True
+    load = SimpleNamespace(pressure=True, settle_until=0.)
+    for n in range(31):
+        policy.sample(n/30, n, gpu=load, fps=30)
+    assert policy.level == 1
+    load.pressure = False
+    for n in range(31, 270):
+        policy.sample(n/30, n, gpu=load, fps=30)
+    assert policy.level == 0
+    policy.reset(0)
+    for n in range(61):
+        policy.sample(n/30, n, gpu=load, fps=30, submission_ms=32)
+    assert policy.level == 1
+    for n in range(61, 241):
+        policy.sample(n/30, n, gpu=load, fps=30)
+    assert policy.level == 0
+    for n in range(241, 301):
+        policy.sample(n/30, n, gpu=load, fps=30, submission_ms=32)
+    assert policy.level == 1 and policy.recovery_windows == 20
+    for n in range(301, 541):
+        policy.sample(n/30, n, gpu=load, fps=30)
+    assert policy.level == 1
+    for n in range(541, 961):
+        policy.sample(n/30, n, gpu=load, fps=30)
+    assert policy.level == 0
+    policy.reset(0)
+    assert policy.recovery_windows == 5 and policy.last_raise is None
     w.set_gpu_native(False)
     assert w._render_size(True) == (960, 540)
     w.gpu_preview_enabled = False

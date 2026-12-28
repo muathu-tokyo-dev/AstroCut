@@ -101,6 +101,51 @@ class Decoder:
             self.close()
             raise
 
+    @staticmethod
+    def _config(st):
+        cc = st.codec_context
+        extra = cc.extradata
+        if (cc.name not in ("h264", "hevc") or not extra or extra[0] != 1
+                or cc.codec_tag not in ("avc1", "hvc1", "hev1")
+                or st.start_time not in (None, 0) or not st.time_base or not st.average_rate
+                or (st.base_rate and st.average_rate != st.base_rate)
+                or st.sample_aspect_ratio not in (None, 1) or int(st.metadata.get("rotate", 0))):
+            return None
+        return (cc.name, cc.codec_tag, extra, cc.width, cc.height, st.time_base, st.average_rate,
+                cc.pix_fmt, cc.color_trc, cc.color_primaries, cc.colorspace, cc.color_range)
+
+    @classmethod
+    def switch_idle(cls, candidates, media):
+        """Reuse a flushed preview decoder for a matching MP4 configuration.
+
+        Never retarget an active layer or an export decoder. Timestamp and
+        decoded-signal checks remain in read(), including the first packet.
+        """
+        import av
+        if not candidates:
+            return None
+        incoming = av.open(media.path)
+        try:
+            st = incoming.streams.video[0]
+            config = cls._config(st)
+            if (not config or abs(float(st.average_rate)-media.fps) > .001
+                    or config[3:5] != (media.width, media.height)):
+                return None
+            for s in candidates:
+                if cls._config(s.stream) != config:
+                    continue
+                s.lib.astro_flush(s.ptr)
+                s.frame = s.packets = s._seeking = None
+                s.index = -1
+                if s.presenter:
+                    s.presenter.converted_frame = None
+                s.path, s.stream = media.path, st
+                s.container, incoming = incoming, s.container
+                s.warmed = False
+                return s
+        finally:
+            incoming.close()
+
     def read(self, media, index, *, fp16=False, packet_budget=None):
         """Return False only for incremental preroll. No graphics or window ownership."""
         if self.size != (media.width, media.height) or abs(float(self.rate)-media.fps) > .001:

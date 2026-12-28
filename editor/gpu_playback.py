@@ -4,6 +4,7 @@ The preroll worker may build an unattached stack. From the first attachment
 onwards only the UI thread uses the immediate context. Never decode into an
 active slot speculatively.
 """
+import ctypes as c
 import logging
 import time
 
@@ -14,6 +15,14 @@ from .gpu_decode import Decoder, Device
 from .gpu_display import hdr_enabled
 
 log = logging.getLogger(__name__)
+
+
+def power_source():
+    """Read AC state only. Leave all Windows power settings unchanged."""
+    status = (c.c_ubyte*12)()
+    if c.windll.kernel32.GetSystemPowerStatus(status) and status[0] in (0, 1):
+        return status[0]
+    return None
 
 
 class Output(Presenter):
@@ -86,7 +95,7 @@ class NativeStack:
         # One mixer runs at a time. Only its scratch outputs and constants
         # can be shared. Decoder pictures and their conversion targets stay private.
         self.mix_pools = {}
-        self.direct_sdr = 0
+        self.direct_sdr = self.rebinds = self.resizes = 0
         self.slots = []
         self.active = []
         self.output = self.mixer = self.pending = None
@@ -97,9 +106,37 @@ class NativeStack:
         self.opens = self.prefetched = self.evictions = self.direct = 0
         self.frames = self.warm_errors = 0
         self.pressure = False
+        self.local_ratio = 0.
+        self.power = None
+        self.power_changes = self.settle_until = 0
+        self.trim_due = 0
 
     def attach(self, hwnd):
         self.output = Output(self.device, hwnd, self.size)
+
+    def resize(self, size):
+        """Rebuild only size-dependent views, leaving demux and decode live."""
+        output = self.output
+        if self.mixer:
+            self.mixer.close()
+            self.mixer = None
+        for s in self.slots:
+            if s.presenter:
+                s.presenter.close()
+                s.presenter = None
+        for pool in self.mix_pools.values():
+            pool.close()
+        self.mix_pools.clear()
+        self.scan = self.planned = self.pending = None
+        self.upcoming.clear()
+        self.reserved.clear()
+        output.detach_window()
+        method(output.ctx, 111, None)()
+        self.size = size
+        output.width, output.height = size
+        output.hdr = 16 if output.floating else 0
+        output.attach(output.hwnd)
+        self.resizes += 1
 
     def _remove(self, s):
         self.slots.remove(s)
@@ -126,6 +163,19 @@ class NativeStack:
             return min(choices, key=score)
         if self.pressure and speculative:
             return
+        if speculative:
+            # Prefer an inactive decoder with ready conversion resources.
+            # Never replace a different upcoming layer at the same edit.
+            keep = {x.media.path for x in self.upcoming}
+            candidates = [s for s in free if s not in self.active and s.path != media.path
+                          and s.path not in keep and s.size == (media.width, media.height)]
+            candidates.sort(key=lambda s: not (s.presenter and s.signal == layer.signal
+                                               and s.presenter.tile == layer.tile))
+            reused = Decoder.switch_idle(candidates, media)
+            if reused:
+                reused.key = key
+                self.rebinds += 1
+                return reused
         # Active inputs still share the original two-UHD limit. Accommodate
         # simultaneous same-source jumps on both tracks when budget permits.
         limit = self.pressure_limit*4096*2160
@@ -162,14 +212,25 @@ class NativeStack:
                 p.mix_pool = self.mix_pools[p.target_format]
 
     def select(self, layers, sources=None):
-        if self.frames % 90 == 0:
+        if self.frames % 8 == 0:
+            source = power_source()
+            if source is not None:
+                if self.power is not None and self.power != source:
+                    self.power_changes += 1
+                    self.settle_until = time.monotonic()+1.5
+                self.power = source
+        if self.frames % 30 == 0:
             info = residency(self.device.gpu)
             if info.get("local_budget"):
                 # Two active UHD pictures can both restart while two other
                 # source formats are parked. A fifth slot alone thrashes all
                 # three formats at each repeating two-layer edit.
-                self.pressure_limit = 6 if info["local_budget"] >= 6*1024**3 else 3
-                self.pressure = info["local"] >= info["local_budget"]*(.56 if self.pressure else .71)
+                budget = info["local_budget"]
+                self.local_ratio = info["local"]/budget
+                self.pressure_limit = 6 if budget >= 6*1024**3 else 5 if budget >= 4*1024**3 else 3
+                self.pressure = self.local_ratio >= (.56 if self.pressure else .71)
+                if self.pressure:
+                    self.trim_due = self.frames
         # The UI has already checked the file signature for this frame.
         # Keep the common continuous case out of the slot search.
         if sources and not self.pressure and len(layers) == len(self.active) == 1:
@@ -205,10 +266,15 @@ class NativeStack:
             self.slots.remove(s)
             self.slots.append(s)
             self._configure(s, x)
-        if self.pressure:
+        if self.pressure and self.frames >= self.trim_due:
+            # Avoid closing several UHD decoder arrays on one deadline.
+            # Critical pressure still reclaims all idle arrays immediately.
             for s in self.slots[:]:
                 if s not in selected:
                     self._remove(s)
+                    if self.local_ratio < .88:
+                        self.trim_due = self.frames+30
+                        break
 
     def render(self, layers, win, interval, *, present=True, sources=None):
         self.select(layers, sources)
@@ -275,6 +341,8 @@ class NativeStack:
 
     def lookahead(self, win, t):
         from .gpu_preview import _edges, scene
+        if time.monotonic() < self.settle_until and not self.pending:
+            return
         if self.pressure:
             self.upcoming.clear()
             self.reserved.clear()
@@ -296,7 +364,8 @@ class NativeStack:
                 self.pending = None
                 return
             try:
-                if s.read(x.media, x.index, fp16=bool(x.signal), packet_budget=2):
+                packets = 1 if time.monotonic() < self.settle_until and at-t > .4 else 2
+                if s.read(x.media, x.index, fp16=bool(x.signal), packet_budget=packets):
                     self._configure(s, x)
                     s.presenter.convert(s.frame, x.curve)
                     self.pending = None

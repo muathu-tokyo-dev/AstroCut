@@ -40,14 +40,24 @@ try:
     from dataclasses import replace
     slot.open(replace(resized, stamp=(*resized.stamp, 0)))
     assert not other.cap.isOpened()
-    with patch.object(CvReader, "frame_at", return_value=None):
+    # The 320 px image for frame 121 was retained when the reader changed.
+    # A cache hit must preserve the current reader. A changed source stamp or
+    # a different frame must still require a successful read.
+    current = slot.reader
+    with patch.object(CvReader, "frame_at", return_value=None) as read:
+        assert np.array_equal(ms.decode(ms._Batch([target], slot))["v"], frames[121])
+        read.assert_not_called()
+        assert slot.reader is current
+        assert slot.recent(replace(target, stamp=(*target.stamp, 1))) is None
+        missing = replace(target, seconds=122/30)
         try:
-            ms.decode(ms._Batch([target], slot))
+            ms.decode(ms._Batch([missing], slot))
         except IOError:
             pass
         else:
             raise AssertionError("accepted missing frame")
-    assert slot.reader is None
+        read.assert_called_once_with(missing.seconds)
+    assert slot.reader is None and slot.recent(target) is None
 finally:
     slot.clear()
 from PyQt6.QtCore import QObject
