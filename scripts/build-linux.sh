@@ -10,7 +10,10 @@ mkdir -p "$root" dist
 export UV_PYTHON_INSTALL_DIR="$scratch/interpreters"
 uv python install 3.12 --no-bin
 exe="$(uv python find --managed-python 3.12)"
-cp -a "$(dirname "$(dirname "$exe")")" "$root/python"
+runtime="$(dirname "$(dirname "$(readlink -f "$exe")")")"
+test "$runtime" != /usr
+test -d "$runtime/lib/python3.12"
+cp -a "$runtime/." "$root/python"
 py="$root/python/bin/python3.12"
 site="$root/python/lib/python3.12/site-packages"
 sed 's/^opencv-python>/opencv-python-headless>/' requirements.txt > "$scratch/requirements.txt"
@@ -20,7 +23,7 @@ find "$root/editor" -type f \( -iname '*.dll' -o -name '*.pyc' \) -delete
 install -m 755 scripts/astrocut-linux.sh "$root/AstroCut"
 cp docs/linux.md "$root/README.md"
 "$py" -E -s -B -c 'from importlib.metadata import distributions; print("\n".join(sorted(f"{d.name}=={d.version}" for d in distributions())))' > "$root/packages.txt"
-tar -czf "dist/$name.tar.gz" -C "$scratch" "$name"
+tar -C "$scratch" -cf - "$name" | gzip -1 > "dist/$name.tar.gz"
 (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 testdir="$scratch/Linux smoke"
 mkdir -p "$testdir/out"
