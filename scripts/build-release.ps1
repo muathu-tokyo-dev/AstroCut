@@ -45,7 +45,8 @@ try {
         --add-data "$PWD/native/avc/COPYING.LGPLv2.1:native/avc" --add-data "$PWD/native/avc/LICENSE.mimalloc:native/avc" `
         --add-data "$FFmpegRoot/bin/ffmpeg.exe:ffmpeg/bin" --add-data "$FFmpegRoot/bin/ffprobe.exe:ffmpeg/bin" `
         --add-data "$FFmpegRoot/LICENSE:ffmpeg" --add-data "$FFmpegRoot/README.txt:ffmpeg" `
-        --add-data "${shaders}:editor/shaders" --collect-all av main.py
+        --add-data "${shaders}:editor/shaders" --collect-all av --collect-data faster_whisper `
+        --collect-binaries ctranslate2 --collect-binaries onnxruntime --copy-metadata faster-whisper main.py
     if ($LASTEXITCODE) { throw 'PyInstaller build failed' }
     $dist = if ($Folder) { Join-Path $Output $name } else { $Output }
     $exe = Join-Path $dist "$name.exe"

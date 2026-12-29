@@ -11,7 +11,7 @@ bash tests/manual/run_all.sh "$(mktemp -d)" frame_seek_test k1_test o3_test
 bash tests/manual/run_all.sh "$(mktemp -d)"
 ```
 
-The [runner](tests/manual/run_all.sh) uses the virtual environment's Python in unbuffered UTF-8 mode and creates sample.mp4 if absent (8 s, 1280×720 at 30 fps, testsrc2 and 330 Hz sine). The current suite contains 184 scripts (182 in 1.1.2) and can take over ten minutes. Keep the source unchanged until it finishes and inspect results before committing.
+The [runner](tests/manual/run_all.sh) uses the virtual environment's Python in unbuffered UTF-8 mode and creates sample.mp4 if absent (8 s, 1280×720 at 30 fps, testsrc2 and 330 Hz sine). The current suite contains 185 scripts (182 in 1.1.2) and can take over ten minutes. Keep the source unchanged until it finishes and inspect results before committing.
 
 - **Protect user settings.** The [CPU runner](tests/cpu_runner.py) checks that ASTROCUT_SETTINGS points inside the scratch directory (out/t.ini) before initializing settings. Git Bash must preserve the reg.exe /s argument. A failed registry read or missing header means REG_QUERY_FAILED. Two identical errors cannot prove isolation.
 - **Require a clean result.** Inspect each `out/run_<name>.log` and the summary. Require exit 0, the final `FAILS: 0` or `OK` marker, zero failed scripts and REG_SAME for HKCU\Software\AstroCut. Stop and investigate REG_CHANGED. A paintEvent exception can abort PyQt with 127 before any text appears. e2e.py uses exit status only. The runner supplies out as the second argument for home_test.py.
@@ -234,6 +234,7 @@ Names link to executable assertions and fixtures. Use the filename stem includin
 | [t5](tests/manual/t5_test.py) | Clip menu, 50% speed, reverse audio and video, blending, optical flow, holds, scaling, Remove Attributes, four gain modes, −12 dB, subsequences and scene detection |
 | [t7](tests/manual/t7_test.py) | Seek proxies for eligible timeline clips after 3 s idle, 960 px GOP 8, LRU, scrub-only use, original paused frames and shutdown |
 | [t6](tests/manual/t6_test.py) | HEVC hardware policy simulation, CPU frame parity, rate arguments, YUV/BGRA, file estimates and 25 fps 44.1 kHz 192 kbps export |
+| [vo_cleanup](tests/manual/vo_cleanup_test.py) | Track isolation, quiet speech protection, synthetic transcript decisions, pitch, PCM24 joins, preview controls, file protection, apply, save/reopen, undo/redo. Standard run needs no downloaded model. Optional scratch fixtures `speech.wav` (English small) and `vietnamese.wav` (Vietnamese medium) each repeat an island introduction twice, then state that a door opens at 7 and does not open at 8. Vietnamese adds the code 1234. Check the resulting words and one removed take using cached models. |
 | [h4](tests/manual/h4_test.py), [k6](tests/manual/k6_test.py), [k14](tests/manual/k14_test.py) | Fake voice-over, countdown, pre-roll, cancellation and multiple takes |
 | [m6](tests/manual/m6_test.py) | Text-based editing |
 | [o3](tests/manual/o3_test.py) | Razor, Ctrl+K, one-sided locks, history, Color Matte, overwrite, Linked Selection, Project menu, overlapping decode and workspace |

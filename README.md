@@ -29,3 +29,11 @@
 GPU Preview defaults to **Auto**. Choose **GPU Preview → Preview Size** for lightweight playback, QHD, DCI 2K or sequence resolution up to 4K. Open the Program Monitor wrench menu and choose **GPU Preview → Auto, On or Off**. Your choice is saved on this computer. **Hardware Decoding (GPU)** must be enabled. **Playback Diagnostics** shows the active device and any fallback.
 
 AstroCut remembers each sequence’s playhead, zoom, and scroll position on this computer. If playback stutters, try **1/2** preview resolution or proxies. Your export resolution stays the same.
+
+## Voice Over Cleanup (source build)
+
+Run [setup](docs/development.md) for this checkout. Right-click an unlocked audio track header, choose **Voice Over Cleanup…** and press **Auto Clean**. Use a dedicated stereo-sequence voice track before syncing to picture. No script is required. Only enabled, unmuted clips on this track are included. Render nested sources to a WAV first.
+
+Vietnamese and Whisper medium are selected initially. The first use downloads the chosen model. Recognition runs locally on CPU. Choose **Long pauses only** to skip recognition. The app looks for long quiet gaps, isolated hesitations, incomplete restarts and repeated takes. Ambiguous words and rapid stutters may remain. Deliberate repeats can be mistaken for retakes. Listen before applying.
+
+Double-click an edit to hear it in the original. Switch between **Original** and **Cleaned** to compare. **Export WAV** saves a new stereo 48 kHz, 24-bit file. **Apply** creates a WAV under `Voice Overs` beside the project (under `Music/AstroCut` for an unsaved project), mutes the source track and adds **VO Cleaned** at the first included clip. Keep the WAV with the project. Other tracks stay in place, so later narration can move ahead of video or captions. Undo restores the original mix.

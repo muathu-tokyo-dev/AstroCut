@@ -2933,7 +2933,9 @@ class TimelineCanvas(QWidget):
                 return
             m.addAction("Rename Track…", lambda: self._rename_track(tr))
             if tr.kind == "audio":
+                from .vo_cleanup_dialog import open_cleanup
                 m.addAction("Voice-over Record Settings…", self._vo_settings)
+                m.addAction("Voice Over Cleanup…", lambda: open_cleanup(self, tr.id)).setEnabled(not tr.locked)
                 sk = m.addMenu("Show Track Keyframes")
                 cur = self.s.auto_view.get(tr.id, "")
                 from .sound import FX_COMMANDS, TRACK_FX

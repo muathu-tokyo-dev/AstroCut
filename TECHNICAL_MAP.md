@@ -164,6 +164,10 @@ Register a video filter in effects.EFFECT_DEFS and PROCESS. Use premultiplied BG
 
 ## Audio and recording
 
+- Audio track header → `vo_cleanup_dialog.open_cleanup`. The modal dialog snapshots an unlocked track and runs `vo_cleanup.analyze` on a worker. The stereo mix bakes direct clip and track processing once at 48 kHz without the master or sends. `apply_track` carries bus routing forward and commits once. Generated WAVs survive undo for redo and reopening.
+- `vo_cleanup.plan` protects both channels with 10 ms RMS and peak measurements, Silero activity and word timing. Recheck uncovered speech or implausibly long ASR spans locally. Require exact normalized repetition or a restricted prefix, acoustic separation, word confidence and a second transcription. Keep competing takes when uncertain. Pitch continuity, pacing, clipping and confidence rank eligible duplicates. `write_wav` uses 8 ms complementary ramps at internal joins and bounded PCM24 writes. The 16 kHz recognition copy never supplies output samples.
+
+
 **Sample clock.** Use 48 kHz sample counts for trimming, padding and silence. _Graph.add keys include clip ID, in point and source duration because nested instances may share IDs. build_audio_mix_command assembles _lanes via concat and exact gaps. Open shared sources once and use asplit/atrim. anullsrc defines length. Above CMDLINE_MAX switch to amovie in a graph script with two levels of escaping. Use unique `audio_graph_<pid>_<counter>` names to avoid object ID reuse.
 
 - Mix clips before track rack, fader and pan. Master comes last with preview-only monitor_solo and optional export loudnorm. _dense_keys expands eased volume curves before SMALL_FRAMES expression evaluation. mix_keys stores sequence time and additive dB values linearly interpolated by mix_curve_gain. Apply before export atrim and after master gain in LiveMix. Remove from stem_project. MIX_MIN_DB and below means silence. MIX_ID shares timeline automation selection, drag and deletion.

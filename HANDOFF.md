@@ -2,6 +2,10 @@
 
 This file replaces PROJECT_STATUS. Read [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and the [current matrix](docs/feature-matrix.md) before proposing changes. Check Git first. Consult the [technical map](TECHNICAL_MAP.md) by module and the [test guide](TEST_GUIDE.md) before testing. Follow the astrocut-workflow and RTK skills. Retain logs and exit codes. Commit each approved completed part with accurate attribution, push, and report.
 
+## Voice Over Cleanup · source after 57efaa8
+
+Right-click an unlocked audio track header and choose Voice Over Cleanup. Vietnamese and Whisper medium are the defaults. Models run locally on CPU. A first use may need network access. Long pauses only bypasses ASR. Apply writes a persistent WAV, mutes the original and adds VO Cleaned in one history step. Later speech can shift against video. See [usage and limits](README.md#voice-over-cleanup-source-build) and [test coverage](TEST_GUIDE.md). All 185 scripts passed with REG_SAME. Packaged offscreen verification exercised the Timeline menu, Apply and undo/redo on synthesized Vietnamese. No real microphone or listening test was performed. This change is outside the published 1.4.0 downloads.
+
 ## Windows 1.4.0 release
 
 Owner-approved [private GitHub release](docs/releases/1.4.0.md) for Windows x64. Application revision 0403b31. Portable ZIP SHA-256 3c37002426656c28091c62eeb7f948c3d5a2a7d63e545db2d713518f068e4fe6. Single EXE SHA-256 6b13b187132860ee20e56c3b38f84a9cb4180fe763529cde64add20cc424beeb. With only Windows directories on PATH, the single EXE opened Unicode project paths, submitted 900/900 UHD frames with muted WASAPI and encoded a QHD sample via QSV. All 240 exported frames decoded successfully.
