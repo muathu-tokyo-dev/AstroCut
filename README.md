@@ -9,13 +9,13 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.4.0/AstroCut-1.4.0-Portable.zip">Windows x64 portable ZIP · 338 MB</a></strong>
-  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.4.0/AstroCut-1.4.0-Windows-x64.exe">Single EXE · 320 MB</a>
-  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.4.0">What's new in 1.4.0</a>
+  <strong><a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.5.0/AstroCut-1.5.0-Portable.zip">Windows x64 portable ZIP · 385 MB</a></strong>
+  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.5.0/AstroCut-1.5.0-Windows-x64.exe">Single EXE · 373 MB</a>
+  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.5.0">What's new in 1.5.0</a>
   · <a href="docs/README.md">Documentation</a>
 </p>
 
-**Extract the portable ZIP and run the EXE inside.** Keep the `_internal` folder next to the EXE. You can also run the single EXE, which unpacks at startup. Both builds include Python, FFmpeg and FFprobe. See the [release notes](docs/releases/1.4.0.md) for checks and known limits.
+**Extract the portable ZIP and run the EXE inside.** Keep the `_internal` folder next to the EXE. You can also run the single EXE, which unpacks at startup. Both builds include Python, FFmpeg and FFprobe. See the [release notes](docs/releases/1.5.0.md) for checks and known limits.
 
 ![The Solar Ridge project in AstroCut with Glow controls, the Program Monitor, and a multitrack timeline](docs/editor.png)
 
@@ -30,9 +30,9 @@ GPU Preview defaults to **Auto**. Choose **GPU Preview → Preview Size** for li
 
 AstroCut remembers each sequence’s playhead, zoom, and scroll position on this computer. If playback stutters, try **1/2** preview resolution or proxies. Your export resolution stays the same.
 
-## Voice Over Cleanup (source build)
+## Voice Over Cleanup
 
-Run [setup](docs/development.md) for this checkout. Right-click an unlocked audio track header, choose **Voice Over Cleanup…** and press **Auto Clean**. Use a dedicated stereo-sequence voice track before syncing to picture. No script is required. Only enabled, unmuted clips on this track are included. Render nested sources to a WAV first.
+Right-click an unlocked audio track header, choose **Voice Over Cleanup…** and press **Auto Clean**. Use a dedicated stereo-sequence voice track before syncing to picture. No script is required. Only enabled, unmuted clips on this track are included. Render nested sources to a WAV first.
 
 Vietnamese and Whisper medium are selected initially. The first use downloads the chosen model. Recognition runs locally on CPU. Choose **Long pauses only** to skip recognition. The app looks for long quiet gaps, isolated hesitations, incomplete restarts and repeated takes. Ambiguous words and rapid stutters may remain. Deliberate repeats can be mistaken for retakes. Listen before applying.
 

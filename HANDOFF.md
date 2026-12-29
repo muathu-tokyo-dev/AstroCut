@@ -2,9 +2,13 @@
 
 This file replaces PROJECT_STATUS. Read [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and the [current matrix](docs/feature-matrix.md) before proposing changes. Check Git first. Consult the [technical map](TECHNICAL_MAP.md) by module and the [test guide](TEST_GUIDE.md) before testing. Follow the astrocut-workflow and RTK skills. Retain logs and exit codes. Commit each approved completed part with accurate attribution, push, and report.
 
+## Windows 1.5.0 · Voice Over Cleanup
+
+[Private Windows x64 release](docs/releases/1.5.0.md) on top of 9a3ceb3. Portable ZIP SHA-256 37c0897bdd6cc5c8786d0fdc038c250985786ec9059055fe6e5b9b722e095075. Single EXE SHA-256 34dacd98ba852fcf0f146322df56ecd7b78bc9bcbc1dfb32d64e5465e6585273. Four focused scripts passed with REG_SAME. A separate offscreen launcher using the packaged modules processed the synthetic Vietnamese sample offline via the audio track menu, matched the reference WAV, saved the project and completed undo/redo. Both release builds exported this project with Intel QSV. Each decoded to 447 H.264 frames with AAC. Muting the original retains the longer sequence duration.
+
 ## Voice Over Cleanup · source after 57efaa8
 
-Right-click an unlocked audio track header and choose Voice Over Cleanup. Vietnamese and Whisper medium are the defaults. Models run locally on CPU. A first use may need network access. Long pauses only bypasses ASR. Apply writes a persistent WAV, mutes the original and adds VO Cleaned in one history step. Later speech can shift against video. See [usage and limits](README.md#voice-over-cleanup-source-build) and [test coverage](TEST_GUIDE.md). All 185 scripts passed with REG_SAME. Packaged offscreen verification exercised the Timeline menu, Apply and undo/redo on synthesized Vietnamese. No real microphone or listening test was performed. This change is outside the published 1.4.0 downloads.
+Right-click an unlocked audio track header and choose Voice Over Cleanup. Vietnamese and Whisper medium are the defaults. Models run locally on CPU. A first use may need network access. Long pauses only bypasses ASR. Apply writes a persistent WAV, mutes the original and adds VO Cleaned in one history step. Later speech can shift against video. See [usage and limits](README.md#voice-over-cleanup) and [test coverage](TEST_GUIDE.md). All 185 scripts passed with REG_SAME. Packaged offscreen verification exercised the Timeline menu, Apply and undo/redo on synthesized Vietnamese. No real microphone or listening test was performed. This change is outside the published 1.4.0 downloads.
 
 ## Windows 1.4.0 release
 

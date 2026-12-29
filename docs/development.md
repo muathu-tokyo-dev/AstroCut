@@ -40,12 +40,12 @@ The script installs PyInstaller in a temporary directory, produces a single EXE 
 Download the EXE and its `.sha256` file from the same [release](https://github.com/muathu-tokyo-dev/AstroCut/releases). In PowerShell, run the following in the download folder. A matching checksum returns `True`.
 
 ```powershell
-$file = "AstroCut-1.3.0-Windows-x64.exe"
+$file = "AstroCut-1.5.0-Windows-x64.exe"
 $expected = ((Get-Content "$file.sha256" -Raw) -split '\s+')[0]
 (Get-FileHash $file -Algorithm SHA256).Hash -eq $expected
 ```
 
-The Windows package runs FFmpeg and FFprobe as separate programs. Release 1.3.0 includes the [GPLv3 license](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.3.0/FFmpeg-GPLv3.txt), [build configuration](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.3.0/FFmpeg-9.1-build.txt), and [FFmpeg source archive](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.3.0/FFmpeg-9.1-source.tar.gz).
+The Windows package runs FFmpeg and FFprobe as separate programs. Release 1.5.0 includes the [GPLv3 license](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.5.0/FFmpeg-GPLv3.txt), [build configuration](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.5.0/FFmpeg-9.1-build.txt), and [FFmpeg source archive](https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.5.0/FFmpeg-9.1-source.tar.gz).
 
 ## Testing and contributions
 
