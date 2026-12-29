@@ -5,17 +5,20 @@
 <h1 align="center"><img src="assets/icon.png" width="40" height="40" alt=""> AstroCut</h1>
 
 <p align="center">
-  Turn gameplay, streams, and long recordings into highlights on Windows.
+  Turn gameplay, streams, and long recordings into highlights on Windows and Linux.
 </p>
 
 <p align="center">
   <strong><a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.5.0/AstroCut-1.5.0-Portable.zip">Windows x64 portable ZIP · 385 MB</a></strong>
   · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.5.0/AstroCut-1.5.0-Windows-x64.exe">Single EXE · 373 MB</a>
+  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.5.0/AstroCut-1.5.0-Linux-x86_64.tar.gz">Linux x86-64 · 350 MB</a>
   · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.5.0">What's new in 1.5.0</a>
   · <a href="docs/README.md">Documentation</a>
 </p>
 
-**Extract the portable ZIP and run the EXE inside.** Keep the `_internal` folder next to the EXE. You can also run the single EXE, which unpacks at startup. Both builds include Python, FFmpeg and FFprobe. See the [release notes](docs/releases/1.5.0.md) for checks and known limits.
+**Linux** · Follow the [Ubuntu 24.04 instructions](docs/linux.md), extract the entire archive and run `./AstroCut`. The Linux package includes Python and uses system FFmpeg and FFprobe.
+
+**Windows** · Extract the portable ZIP and run the EXE inside. Keep the `_internal` folder next to the EXE. You can also run the single EXE, which unpacks at startup. Both builds include Python, FFmpeg and FFprobe. See the [release notes](docs/releases/1.5.0.md) for checks and known limits.
 
 ![The Solar Ridge project in AstroCut with Glow controls, the Program Monitor, and a multitrack timeline](docs/editor.png)
 

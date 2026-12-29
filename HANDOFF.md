@@ -2,6 +2,10 @@
 
 This file replaces PROJECT_STATUS. Read [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and the [current matrix](docs/feature-matrix.md) before proposing changes. Check Git first. Consult the [technical map](TECHNICAL_MAP.md) by module and the [test guide](TEST_GUIDE.md) before testing. Follow the astrocut-workflow and RTK skills. Retain logs and exit codes. Commit each approved completed part with accurate attribution, push, and report.
 
+## Linux 1.5.0 · Ubuntu 24.04 x86-64
+
+The existing private v1.5.0 release now includes a Linux archive and checksum. The original tag stays on e1e0395. Packaging revision dfddbb7. SHA-256 a1b10331d87cc5c58ee2e38f02b07a4d77603dc81ba71d155c45bd17d0bf8964. [Build and tests](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/52552156922) ran from an extracted archive. [Upload verification](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/52553266258) matched both asset digests. See [Linux setup](docs/linux.md). Real devices, other distributions and the default medium model on Linux remain unverified.
+
 ## Windows 1.5.0 · Voice Over Cleanup
 
 [Private Windows x64 release](docs/releases/1.5.0.md) on top of 9a3ceb3. Portable ZIP SHA-256 37c0897bdd6cc5c8786d0fdc038c250985786ec9059055fe6e5b9b722e095075. Single EXE SHA-256 34dacd98ba852fcf0f146322df56ecd7b78bc9bcbc1dfb32d64e5465e6585273. Four focused scripts passed with REG_SAME. A separate offscreen launcher using the packaged modules processed the synthetic Vietnamese sample offline via the audio track menu, matched the reference WAV, saved the project and completed undo/redo. Both release builds exported this project with Intel QSV. Each decoded to 447 H.264 frames with AAC. Muting the original retains the longer sequence duration.

@@ -2,6 +2,10 @@
 
 [Development setup](docs/development.md) · [Handoff](HANDOFF.md) · [Technical map](TECHNICAL_MAP.md) · [Measured results](docs/feature-matrix.md)
 
+## Linux archive
+
+The Linux desktop workflow runs `bash scripts/build-linux.sh` on Ubuntu 24.04 x86-64 with uv, FFmpeg, Xvfb and eSpeak NG. Use a fresh checkout. The job checks the extracted archive for external symlinks and uses an isolated INI. It exercises vo_cleanup_test and e2e with the CPU runner, verifies a 90-frame H.264 export with AAC, then uses [linux_desktop.py](tests/linux_desktop.py) for Home, project reopen, VO dialog, voice detection and a Vietnamese transcription smoke test with Whisper tiny. It also starts the actual launcher. These are separate checks from the Windows suite. No physical microphone is opened.
+
 ## Run safely
 
 From Git Bash at the repository root, run one of these commands with a fresh scratch directory per run.
