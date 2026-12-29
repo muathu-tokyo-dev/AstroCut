@@ -1,5 +1,7 @@
 # AstroCut technical map
 
+Linux hardware video uses [linux_gpu.py](editor/linux_gpu.py) for per-codec FFmpeg probes, device selection and scale filters. MainWindow starts probes off the UI thread. Renderer assigns a device to each eligible source stream. StreamReader keeps the existing BGR interface and retries a failing configuration on CPU. The export dialog lists tested encoders per codec. FFmpeg applies the existing output filters before VA-API upload, while ExportJob owns publication and retry. See [Linux setup](docs/linux.md).
+
 [Documentation](docs/README.md) · [Architecture](docs/architecture-map.md) · [Regression guide](TEST_GUIDE.md) · [Performance evidence](docs/feature-matrix.md) · [Current handoff](HANDOFF.md)
 
 Paths below start in `editor/` unless stated otherwise. P numbers identify historical changes and their regression tests. Use the current implementation for defaults that changed after those checkpoints.

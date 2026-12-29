@@ -2,6 +2,12 @@
 
 [Development setup](docs/development.md) · [Handoff](HANDOFF.md) · [Technical map](TECHNICAL_MAP.md) · [Measured results](docs/feature-matrix.md)
 
+## Linux hardware video checks
+
+The Linux workflow runs [linux_gpu.py](tests/linux_gpu.py) against the extracted app after e2e. It compares 30 CPU frames with hardware disabled and with a deliberately invalid VA-API device, checks that the failed device stays disabled for the stream and verifies Auto recovery to a 30-frame H.264 file with AAC. Explicit failures must leave no published file. The dialog test simulates distinct H.264 and HEVC capabilities. A runner with hardware additionally checks H.264 playback against the CPU pictures and exports with each detected encoder.
+
+For real-device acceptance, record the driver, FFmpeg version and GPU. Use the same project, viewport and resolution for both runs. Compare time to first frame, dropped frames and elapsed export time with hardware off and on. Verify Playback Diagnostics during playback, check the chosen encoder, then inspect cuts, color, motion and audio sync. Test a second export after changing codec. Record failures and fallback separately from successful hardware runs.
+
 ## Linux archive
 
 The Linux desktop workflow runs `bash scripts/build-linux.sh` on Ubuntu 24.04 x86-64 with uv, FFmpeg, Xvfb and eSpeak NG. Use a fresh checkout. The job checks the extracted archive for external symlinks and uses an isolated INI. It exercises vo_cleanup_test and e2e with the CPU runner, verifies a 90-frame H.264 export with AAC, then uses [linux_desktop.py](tests/linux_desktop.py) for Home, project reopen, VO dialog, voice detection and a Vietnamese transcription smoke test with Whisper tiny. It also starts the actual launcher. These are separate checks from the Windows suite. No physical microphone is opened.

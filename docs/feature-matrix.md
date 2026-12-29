@@ -2,6 +2,10 @@
 
 Read [AGENTS.md](../AGENTS.md) and [HANDOFF.md](../HANDOFF.md) first. The P-180 inventory at `29768a6a2819fbbfc9b88ee9e96643cc48bdaffa` covers 28 fixed groups. Additional rows isolate variants, limits and unknowns. Count each group once. **Results apply only to the listed actions and conditions.** Whole panels and other combinations require separate evidence.
 
+## Linux hardware video evidence
+
+[Ubuntu 24.04 build 007d4bd](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/52555682727) verified software recovery after a failed VA-API request. All 30 preview frames matched CPU output. Auto retried with libx264 and produced 30 frames with AAC. Explicit VA-API failed without publishing a file. Codec-specific selector coverage used simulated encoder availability. The runner reported no usable devices. Physical VA-API, NVDEC/CUDA, NVENC and QSV throughput, stability and image quality remain **UNVERIFIED** on Linux.
+
 ## Method
 
 The [15.4 announcement](https://community.adobe.com/questions-729/welcome-to-premiere-pro-15-4-1381017) and [July 20 caption announcement](https://blog.adobe.com/en/publish/2021/07/20/speech-to-text-available-now-in-premiere-pro) establish the July 2021 cutoff. The [Adobe Press 2021 textbook](https://www.pearson.com/en-us/subject-catalog/p/adobe-premiere-pro-classroom-in-a-book-2021-release/P200000007387) and [contents](https://www.pearson.de/media/muster/toc/toc_9780137280759.pdf) cover the workspace, media, editing and management (1–6, 8, 17), transitions (7), motion, sound, effects, color and text (9–15), and export (16). See also [proxies](https://blog.adobe.com/en/publish/2016/06/24/taking-advantage-of-new-proxy-workflows-in-premiere-pro-cc), [Windows H.264 playback](https://blog.adobe.com/en/publish/2020/07/21/july-2020-adobe-video-audio-performance-report) and [Auto Reframe](https://blog.adobe.com/en/publish/2019/11/04/faster-smarter-more-creative). No side-by-side Premiere session took place. Thresholds, shortcuts and layouts are AstroCut acceptance criteria.
