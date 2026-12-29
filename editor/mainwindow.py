@@ -73,6 +73,11 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.settings = recent.settings()
+        if fu.LINUX and not os.getenv("ASTROCUT_CPU_RUNNER"):
+            from . import linux_gpu, playback
+            if playback.hw_enabled():
+                linux_gpu.warmup()
+            threading.Thread(target=fu.available_encoders, daemon=True).start()
         self.s = Session()
         self.assets = Assets()
         self.renderer = Renderer()

@@ -213,6 +213,9 @@ def hw_enabled() -> bool:
 def set_hw_enabled(on: bool):
     from .recent import settings
     settings().setValue("hw_decode", bool(on))
+    if on and fu.LINUX:
+        from . import linux_gpu
+        linux_gpu.warmup()
 
 
 def prefer_gpu_avc():
@@ -222,7 +225,11 @@ def prefer_gpu_avc():
     if os.getenv("ASTROCUT_HW_DECODE") is not None:
         return True
     from .recent import settings
-    return settings().value("prefer_gpu_avc", False, type=bool)
+    if fu.LINUX:
+        from . import linux_gpu
+        if not linux_gpu.avc_ready():
+            return False
+    return settings().value("prefer_gpu_avc", fu.LINUX, type=bool)
 
 
 def hw_args() -> list[str]:
@@ -233,7 +240,9 @@ def hw_args() -> list[str]:
         return ["-hwaccel", "d3d11va"]
     if os.uname().sysname == "Darwin":
         return ["-hwaccel", "videotoolbox"]
-    return ["-hwaccel", "auto"]
+    # Explicit Linux paths are selected per preview stream. Keep export
+    # decode deterministic when the hardware encoder is retried on CPU.
+    return [] if fu.LINUX else ["-hwaccel", "auto"]
 
 
 HW_SEEK_CODECS = ("hevc", "hvc1", "hev1", "av01", "av1", "vp09", "vp90")    # FOURCCs the GPU seeks faster
@@ -308,6 +317,7 @@ class StreamReader:
         self.gen = 0                            # bumped at every (re)start: old threads stop
         self.native = None
         self.prefer_cpu = False
+        self.device = None
         self.proc = None
         self.eof = False
         self.delivered = False                  # the running decoder has produced a frame
@@ -419,6 +429,10 @@ class StreamReader:
         self.failure = ""
         self.identity = source_key(self.path)
         hw = [] if self.prefer_cpu else hw_args()
+        gpu_filter = None
+        if fu.LINUX and self.device and not self.prefer_cpu and hw_enabled() and not (self.w % 2 or self.h % 2):
+            from . import linux_gpu
+            hw, gpu_filter = linux_gpu.preview_args(self.device, self.w, self.h)
         self.config = self.identity, self.w, self.h, self.fps, tuple(hw), fu.FFMPEG
         if self.disabled == self.config:
             hw = []
@@ -427,13 +441,15 @@ class StreamReader:
         self.hw = bool(hw)
         # Leave CPU time for painting and the sequential reader during a cold seek.
         threads = []
-        if hw and os.name == "nt":
-            # D3D11VA returns frames to the CPU for scaling and BGR conversion.
+        if hw and (os.name == "nt" or fu.LINUX):
+            # Hardware frames still need CPU conversion to BGR.
             # Avoid a full filter thread pool for each simultaneous layer.
             threads = ["-filter_threads", "2"]
         elif self.limit_threads and not hw:
             threads = ["-threads", "4", "-filter_threads", "2"]
         video_filter = f"scale={self.w}:{self.h}:flags=bilinear"
+        if hw and gpu_filter:
+            video_filter = gpu_filter
         cadence = []
         if self.stride > 1:
             # Drop before scaling and the raw pipe. Preserve original indices below.
@@ -517,6 +533,9 @@ class StreamReader:
         deadline = self.used + max(0., wait)
         for _ in range(2):
             frame = self._take(t, deadline)
+            if (fu.LINUX and self.hw and self.missing and not self.delivered
+                    and time.monotonic() - self.started_at > 5):
+                self.failure = "Hardware decoder startup timeout"
             if not self.failure or not self.missing:
                 return frame
             if self.native is not None:

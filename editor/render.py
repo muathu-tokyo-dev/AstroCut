@@ -1476,6 +1476,10 @@ class Renderer:
             s.stride = self.shuttle_stride
             s.prefer_cpu = bool(os.name == "nt" and m and m.vcodec == "h264"
                                 and not playback.prefer_gpu_avc())
+            if fu.LINUX and m and path == clip.path:
+                from . import linux_gpu
+                s.device = linux_gpu.route(m)
+                s.prefer_cpu = m.vcodec == "h264" and not playback.prefer_gpu_avc()
             s.limit_threads = bool(m and 50 <= s.fps <= 60.1 and w*h <= 1920*1080
                                    and m.vcodec == "h264" and path == clip.path)
             s.duration = m.duration if m and m.native_fps in (0, m.fps) else 0.

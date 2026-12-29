@@ -196,7 +196,7 @@ class ExportJob(QThread):
                 if (st.get("bit_depth") != 10 or fmt != "mp4_hevc" or not st.get("hw")
                         or (st.get("rate") and st["rate"][0] == "vbr2")):
                     raise ValueError("Main10 requires single-pass hardware HEVC.")
-            if video and st.get("hw") and not os.getenv("ASTROCUT_CPU_RUNNER"):
+            if video and st.get("hw") and not fu.LINUX and not os.getenv("ASTROCUT_CPU_RUNNER"):
                 from .. import gpu_export
                 self._direct = gpu_export.request(st, pr)
                 if (audio and self._direct and not st.get("use_proxies")
@@ -348,7 +348,7 @@ class ExportJob(QThread):
                 if tc:
                     cmd[-1:-1] = ["-timecode", tc]
             err_path = os.path.join(work, f"encoder_log{k}.txt")
-            if not p and st.get("hw") and not os.getenv("ASTROCUT_CPU_RUNNER"):
+            if not p and st.get("hw") and not fu.LINUX and not os.getenv("ASTROCUT_CPU_RUNNER"):
                 from .. import gpu_export
                 if self._direct:
                     row = self.attempts[-1]

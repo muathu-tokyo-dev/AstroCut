@@ -873,11 +873,7 @@ class ExportDialog(QDialog):
         v.addWidget(s)
         s = Section("Encoding Settings")
         self.hw = QComboBox()
-        encs = [e for e in fu.available_encoders() if e.startswith("h264_")]
-        self.hw.addItem("Auto", encs[0] if encs else "")
-        for encoder in encs:
-            self.hw.addItem("Hardware Encoding (" + encoder.split("_")[-1].upper() + ")", "exact:"+encoder)
-        self.hw.addItem("Software Encoding", "")
+        self._fill_encoders("h264")
         self.hw.setToolTip("Auto may retry a failed hardware encode once using software.")
         s.form.addRow("Performance:", self.hw)
         self.gpu_export = QComboBox()
@@ -1137,7 +1133,7 @@ class ExportDialog(QDialog):
         if hw and mode == "vbr2":
             mode = "vbr1"
         review = video and self.use_proxies.isChecked()
-        mode_gpu = self.gpu_export.currentData()
+        mode_gpu = "off" if fu.LINUX else self.gpu_export.currentData()
         st = {"gpu_export": mode_gpu == "on" and bool(hw) and video, "gpu_mode": mode_gpu,
               "use_proxies": review, "encoder_mode": "auto" if auto else "explicit",
               "preview_file": self.preview_file if not review and self.use_previews.isChecked() and self.use_previews.isEnabled() else "",
@@ -1276,7 +1272,8 @@ class ExportDialog(QDialog):
                         if vals.get("encoder_mode") == "auto":
                             i = 0
                         elif vals[key]:
-                            i = combo.findData("exact:"+str(vals[key]).replace("hevc_", "h264_"))
+                            name = str(vals[key])
+                            i = combo.findData("exact:" + (name if fu.LINUX else name.replace("hevc_", "h264_")))
                             if i < 0:
                                 combo.addItem("Hardware Encoding (Unavailable)", "exact:"+str(vals[key]))
                                 i = combo.count()-1
@@ -1413,12 +1410,29 @@ class ExportDialog(QDialog):
         self._enable()
         self._update()
 
+    def _fill_encoders(self, codec):
+        current = self.hw.currentText()
+        encs = [e for e in fu.available_encoders() if e.startswith(codec + "_")]
+        blocked = self.hw.blockSignals(True)
+        try:
+            self.hw.clear()
+            self.hw.addItem("Auto", encs[0] if encs else "")
+            for encoder in encs:
+                self.hw.addItem("Hardware Encoding (" + encoder.split("_")[-1].upper() + ")", "exact:"+encoder)
+            self.hw.addItem("Software Encoding", "")
+            if current:
+                self.hw.setCurrentText(current)
+        finally:
+            self.hw.blockSignals(blocked)
+
     def _format_changed(self, *_):
         fmt = self.fmt.currentData()
         ext = fu.FORMATS[fmt][1]
         self.out_path = os.path.splitext(self.out_path)[0] + ext
         self._loading = True
         try:
+            if fu.LINUX:
+                self._fill_encoders("hevc" if fmt == "mp4_hevc" else "h264")
             self.profile.clear()
             for n in (["Main"] if fmt == "mp4_hevc" else es.H264_PROFILES):
                 self.profile.addItem(n)
@@ -1486,7 +1500,9 @@ class ExportDialog(QDialog):
         self.level.setEnabled(not self.level_match.isChecked())
         hwsel = bool(self.hw.currentData())
         self.gpu_export.setEnabled(br and hwsel and self.video.isChecked())
-        self.enc_section.form.setRowVisible(self.gpu_depth, fmt == "mp4_hevc")
+        if fu.LINUX:
+            self.enc_section.form.setRowVisible(self.gpu_export, False)
+        self.enc_section.form.setRowVisible(self.gpu_depth, fmt == "mp4_hevc" and not fu.LINUX)
         self.gpu_depth.setEnabled(self.video.isChecked() and hwsel and self.gpu_export.currentData() != "off")
         if fmt == "mp4_hevc" and self.gpu_depth.currentData() != 8:
             self.profile.setEnabled(False)

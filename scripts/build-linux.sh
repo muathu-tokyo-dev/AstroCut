@@ -50,6 +50,7 @@ video="$testdir/Thư mục thử tiếng Việt/xuất thử.mp4"
 ffmpeg -v error -xerror -i "$video" -f null -
 test "$(ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 "$video")" = 90
 test "$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 "$video")" = aac
+"$py" -E -s -B tests/linux_gpu.py "$app" "$testdir"
 espeak-ng -v vi -w "$testdir/voice.wav" "Hôm nay chúng ta cùng đi khám phá một hòn đảo."
 "$py" -E -s -B tests/linux_desktop.py "$app" "$testdir"
 TMPDIR="$scratch" QT_QPA_PLATFORM=xcb xvfb-run -a -e /dev/stderr "$py" -E -s -B tests/linux_desktop.py "$app" "$testdir"

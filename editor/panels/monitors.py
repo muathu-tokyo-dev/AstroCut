@@ -1946,7 +1946,7 @@ class ProgramMonitor(QWidget):
         a.setCheckable(True)
         a.setChecked(playback.hw_enabled())
         a.setToolTip("Allow hardware decoding and GPU Preview. Software decoding remains available.")
-        if os.name == "nt":
+        if os.name == "nt" or os.sys.platform.startswith("linux"):
             def prefer_avc(on):
                 from ..recent import settings
                 settings().setValue("prefer_gpu_avc", on)
@@ -1960,6 +1960,7 @@ class ProgramMonitor(QWidget):
             a.setEnabled(playback.hw_enabled() and os.getenv("ASTROCUT_HW_DECODE") is None)
             a.setToolTip("Request GPU decoding for H.264 as well. Software remains available on failure.")
 
+        if os.name == "nt":
             menu = m.addMenu("GPU Preview")
             menu.setEnabled(playback.hw_enabled() and not os.getenv("ASTROCUT_CPU_RUNNER"))
             forced = os.getenv("ASTROCUT_GPU_PREVIEW") in ("0", "1")

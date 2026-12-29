@@ -7,6 +7,8 @@ import json
 import os
 import re
 import shutil
+import sys
+import threading
 import subprocess
 from fractions import Fraction
 from pathlib import Path
@@ -916,7 +918,18 @@ _ENCODERS: list[str] | None = None
 HW_ENCODERS = ("h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_amf", "hevc_amf")
 
 
+LINUX = sys.platform.startswith("linux")
+if LINUX:
+    HW_ENCODERS = ("h264_nvenc", "hevc_nvenc", "h264_vaapi", "hevc_vaapi", "h264_qsv", "hevc_qsv")
+_encoder_lock = threading.Lock()
+
+
 def available_encoders() -> list[str]:
+    with _encoder_lock:
+        return _probe_encoders()
+
+
+def _probe_encoders() -> list[str]:
     """Hardware encoders that really work on this computer. FFmpeg lists NVENC / QSV / AMF whenever it was
     built with them, even without that GPU (they then fail on the first frame), so each one encodes a
     small test frame (in parallel, once per run)."""
@@ -924,14 +937,18 @@ def available_encoders() -> list[str]:
     if _ENCODERS is not None:
         return list(_ENCODERS)
     try:
-        txt = run([FFMPEG, "-hide_banner", "-encoders"]).stdout.decode("utf-8", "ignore")
+        txt = run([FFMPEG, "-hide_banner", "-encoders"], timeout=5).stdout.decode("utf-8", "ignore")
     except Exception:
         txt = ""
     listed = [e for e in HW_ENCODERS if re.search(rf"\b{e}\b", txt)]
 
     def works(enc):
-        r = run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=256x256:r=30:d=0.2",
-                 "-frames:v", "3", "-pix_fmt", "yuv420p", "-c:v", enc, "-f", "null", "-"], timeout=20)
+        source = ["-f", "lavfi", "-i", "color=c=gray:s=256x256:r=30:d=0.2", "-frames:v", "3"]
+        if enc.endswith("_vaapi"):
+            from . import linux_gpu
+            return linux_gpu.encoder_works(enc, source)
+        r = run([FFMPEG, "-v", "error", *source, "-pix_fmt", "yuv420p", "-c:v", enc,
+                 "-f", "null", "-"], timeout=5 if LINUX else 20)
         return r.returncode == 0
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=max(1, len(listed))) as ex:
@@ -958,6 +975,8 @@ def rate_arg(r: float) -> str:
 def hw_quality_args(enc: str, crf: int) -> list[str]:
     """Constant-quality settings for a hardware encoder that match libx264's CRF roughly (measured with
     QSV: global_quality crf + 1 gives the size and SSIM of x264 medium at that CRF)."""
+    if enc.endswith("_vaapi"):
+        return ["-qp", str(crf)]
     if enc.endswith("_qsv"):
         return ["-global_quality", str(crf + 1), "-look_ahead", "0"]
     if enc.endswith("_nvenc"):
@@ -1052,6 +1071,14 @@ def encode_command(fmt: str, W: int, H: int, fps: float, out: str, wav: str, crf
         gw = min(W, 640)
         chain = ",".join(vf + [f"fps=15,scale={gw}:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse"])
         return base + ["-vf", chain, "-an", *meta, out]
+    pixels = ["-pix_fmt", "yuv420p"]
+    if hw and hw.endswith("_vaapi"):
+        from . import linux_gpu
+        if not LINUX or fmt not in ("mp4_h264", "mp4_hevc") or o.get("pass"):
+            raise ValueError("VA-API requires single-pass H.264 or HEVC on Linux")
+        base[1:1] = ["-vaapi_device", linux_gpu.encoder_device(hw)]
+        vf.append(linux_gpu.UPLOAD)
+        pixels = []
     filt = ["-vf", ",".join(vf)] if vf else []
     two = o.get("pass")
     if two and two[0] == 1:
@@ -1099,5 +1126,5 @@ def encode_command(fmt: str, W: int, H: int, fps: float, out: str, wav: str, crf
     # A range-trimmed mix can end inside the final scheduled frame. Let both
     # finite inputs reach EOF, otherwise -shortest may drop that picture.
     bounded = fmt == "mp4_h264" and o.get("bounded_mix")
-    return (base + filt + v + ["-pix_fmt", "yuv420p", *a, *meta, "-movflags", "+faststart"]
+    return (base + filt + v + pixels + [*a, *meta, "-movflags", "+faststart"]
             + (["-shortest"] if wav and not bounded else []) + [out])

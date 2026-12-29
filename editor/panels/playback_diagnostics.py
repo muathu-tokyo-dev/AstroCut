@@ -73,6 +73,11 @@ def rows(renderer, build=None, tests=None, media=None, table=None, gpu=None, rec
     if streams and renderer.streaming:
         observed = "Unconfirmed" if any(s.hw for s in streams) else "FFmpeg CPU"
         detail = "Hardware requested, decoder not verified" if observed == "Unconfirmed" else "Software stream"
+        active = [s.device[0].upper() for s in streams if getattr(s, "device", None)
+                  and s.hw and s.delivered and not s.failure]
+        if active:
+            observed = ", ".join(sorted(set(active))) if len(active) == len(streams) else "Mixed"
+            detail = "Hardware decode and scale: " + ", ".join(sorted(set(active)))
         if any(getattr(s, "native", None) is not None for s in streams):
             observed = "PyAV CPU" if all(getattr(s, "native", None) is not None for s in streams) else "Mixed"
             detail = "Continuing from paused AVC reader. Other streams may use FFmpeg."
