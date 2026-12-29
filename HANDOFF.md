@@ -2,6 +2,10 @@
 
 This file replaces PROJECT_STATUS. Read [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and the [current matrix](docs/feature-matrix.md) before proposing changes. Check Git first. Consult the [technical map](TECHNICAL_MAP.md) by module and the [test guide](TEST_GUIDE.md) before testing. Follow the astrocut-workflow and RTK skills. Retain logs and exit codes. Commit each approved completed part with accurate attribution, push, and report.
 
+## Linux GPU preview and export
+
+[Build 13c32a4](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/52556251528) packages the changes from 007d4bd with [setup instructions](docs/linux.md). The existing release remains unchanged. Preview probes hardware decode and scaling by codec. Export tests hardware encoders independently. Effects and composition stay on CPU. Ubuntu 24.04 passed the extracted archive tests including VA-API failure recovery. Windows run_all passed all 185 scripts with REG_SAME (linuxgpu-win1). Physical Linux GPU speed, image quality and driver stability remain unverified. See [test guide](TEST_GUIDE.md).
+
 ## Linux 1.5.0 · Ubuntu 24.04 x86-64
 
 The existing private v1.5.0 release now includes a Linux archive and checksum. The original tag stays on e1e0395. Packaging revision dfddbb7. SHA-256 a1b10331d87cc5c58ee2e38f02b07a4d77603dc81ba71d155c45bd17d0bf8964. [Build and tests](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/52552156922) ran from an extracted archive. [Upload verification](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/52553266258) matched both asset digests. See [Linux setup](docs/linux.md). Real devices, other distributions and the default medium model on Linux remain unverified.
