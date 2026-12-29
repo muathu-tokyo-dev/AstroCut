@@ -1,0 +1,38 @@
+name: Attach verified Linux archive to private AstroCut 1.5.0
+on:
+  push:
+    branches: [publish/linux-18157172522]
+permissions: {}
+jobs:
+  attach:
+    if: github.event.created && github.run_attempt == 1 && github.repository == 'muathu-tokyo-dev/AstroCut'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Verify pinned archive, add only two new Linux files and compare digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: muathu-tokyo-dev/AstroCut
+        run: |
+          set -euo pipefail
+          test "$(gh repo view "$GH_REPO" --json visibility --jq .visibility)" = PRIVATE
+          test "$(gh api repos/$GH_REPO/commits/v1.5.0 --jq .sha)" = e1e0395816f8b0af8949dcb4a8cced225362ba42
+          gh api repos/$GH_REPO/actions/runs/52552156922 | jq -e '.conclusion=="success" and .head_sha=="dfddbb739360c772948ec5d1b8fbf484f063e1e6"'
+          gh api repos/$GH_REPO/actions/artifacts/18157172522/zip > package.zip
+          echo 'fd41978afb73fd9817487cc2081e9f81cdcbb9f1202fb800777a70d7cfa890eb  package.zip' | sha256sum -c -
+          pkg=AstroCut-1.5.0-Linux-x86_64.tar.gz
+          unzip -q package.zip "$pkg" "$pkg.sha256"
+          test "$(sha256sum "$pkg")" = "$(cat "$pkg.sha256")"
+          tar -tzf "$pkg" > files.txt
+          grep -Fx AstroCut-1.5.0-Linux-x86_64/AstroCut files.txt
+          grep -Fx AstroCut-1.5.0-Linux-x86_64/editor/vo_cleanup.py files.txt
+          grep -Fx AstroCut-1.5.0-Linux-x86_64/python/bin/python3.12 files.txt
+          gh release upload v1.5.0 "$pkg" "$pkg.sha256"
+          for f in "$pkg" "$pkg.sha256"; do
+            hash=$(sha256sum "$f" | cut -d' ' -f1)
+            echo "$f $hash"
+            gh release view v1.5.0 --json assets | jq -e --arg f "$f" --arg sha "sha256:$hash" '.assets[] | select(.name==$f) | .state=="uploaded" and .digest==$sha'
+          done
