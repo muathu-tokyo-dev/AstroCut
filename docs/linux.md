@@ -6,7 +6,7 @@ Install the dependencies on Ubuntu 24.04.
 
 ```bash
 sudo apt update
-sudo apt install ffmpeg libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-render-util0 libgl1 libegl1 libopengl0 libpulse0 libasound2t64 libglib2.0-0t64
+sudo apt install ffmpeg libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-render-util0 libgl1 libegl1 libopengl0 libpulse0 libasound2t64 libglib2.0-0t64 libpipewire-0.3-0t64
 ```
 
 Download the Linux archive and its checksum from the private release. Run these commands in your download directory.

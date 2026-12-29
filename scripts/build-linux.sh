@@ -26,6 +26,15 @@ testdir="$scratch/Linux smoke"
 mkdir -p "$testdir/out"
 tar -xzf "dist/$name.tar.gz" -C "$testdir"
 app="$testdir/$name"
+du -sh "$app" dist/*.tar.gz
+python3 - "$app" <<'PY'
+import sys
+from pathlib import Path
+root = Path(sys.argv[1]).resolve()
+for path in root.rglob("*"):
+    if path.is_symlink() and (path.readlink().is_absolute() or not path.resolve().is_relative_to(root)):
+        raise RuntimeError(f"External link in archive: {path} -> {path.readlink()}")
+PY
 py="$app/python/bin/python3.12"
 export ASTROCUT_SETTINGS="$testdir/out/test.ini" ASTROCUT_HW_DECODE=0 ASTROCUT_SEEK_PROXY=0
 export QT_QPA_PLATFORM=offscreen QT_QPA_FONTDIR=/usr/share/fonts
@@ -40,6 +49,6 @@ test "$(ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=
 test "$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 "$video")" = aac
 espeak-ng -v vi -w "$testdir/voice.wav" "Hôm nay chúng ta cùng đi khám phá một hòn đảo."
 "$py" -E -s -B tests/linux_desktop.py "$app" "$testdir"
-QT_QPA_PLATFORM=xcb xvfb-run -a "$py" -E -s -B tests/linux_desktop.py "$app" "$testdir"
+TMPDIR="$scratch" QT_QPA_PLATFORM=xcb xvfb-run -a -e /dev/stderr "$py" -E -s -B tests/linux_desktop.py "$app" "$testdir"
 timeout 12s "$app/AstroCut" "$testdir/out/VO.hcproj" || test "$?" = 124
 echo 'Linux archive verified'
