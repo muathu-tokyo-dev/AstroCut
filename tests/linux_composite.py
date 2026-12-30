@@ -59,6 +59,12 @@ for blend in gl.BLENDS:
     assert np.all(result[:, :, 3] == 255)
 top.blend = "normal"
 top.effects.append(effects.new_effect("gaussian_blur", "blur"))
+for axis in ("both", "h", "v"):
+    top.effects[-1]["params"].update(blurriness=6., dimensions=axis, repeat_edges=axis == "h")
+    delta = cv2.absdiff(picture("0", False), picture("1", True))
+    print("Blur", axis, delta.max(), delta.mean(), flush=True)
+    assert delta.max() <= 5 and delta.mean() < 1.5
+top.effects[-1]["params"]["blurriness"] = 500.
 assert np.array_equal(picture("0", False), picture("1", False))
 top.effects.pop()
 picture("auto", False)

@@ -53,6 +53,13 @@ void main() {
         pixel = vec4(a,1);
         return;
     }
+    if ((flags & 16) != 0) {
+        if ((flags & 1) != 0) uv.x = 1.0-uv.x;
+        if ((flags & 2) != 0) uv.y = 1.0-uv.y;
+        vec4 filtered = texture(src, uv);
+        pixel = vec4(a*(1.0-opacity*filtered.a)+filtered.rgb*opacity,1);
+        return;
+    }
     vec3 b = mode == -1 ? grade(a) : layer(uv);
     if (mode == 1) b *= a;
     if (mode == 2) b = a+b-a*b;
@@ -62,6 +69,28 @@ void main() {
     if (mode == 6) b = a+b-2.0*a*b;
     vec3 result = mode == 7 ? a+b*opacity : mix(a,b,opacity);
     pixel = vec4(floor(clamp(result,0.0,1.0)*255.0+.5)/255.0,1);
+}
+"""
+
+
+BLUR = FRAG.split("vec3 tap(")[0] + """
+uniform ivec2 axis;
+uniform int radius;
+uniform float weights[19];
+uniform bool repeatEdge, firstPass;
+vec4 sampleAt(ivec2 p) {
+    ivec2 sz = textureSize(src,0);
+    ivec2 q = clamp(p,ivec2(0),sz-1);
+    if (!repeatEdge && any(notEqual(p,q))) return vec4(0);
+    vec4 v = texelFetch(src,q,0);
+    return firstPass ? vec4(grade(v.rgb),1) : v;
+}
+void main() {
+    ivec2 pos = ivec2(gl_FragCoord.xy);
+    vec4 sum = sampleAt(pos)*weights[0];
+    for (int i=1; i<=radius; ++i)
+        sum += (sampleAt(pos-axis*i)+sampleAt(pos+axis*i))*weights[i];
+    pixel = sum;
 }
 """
 
@@ -80,22 +109,55 @@ class Pipeline:
         self.curve = ctx.texture((256, 1), 3)
         self.targets = []
         self.sources = {}
+        self.scratch = []
+        self.blur = ctx.program(vertex_shader=VERT, fragment_shader=BLUR)
+        self.blur["src"].value = 0
+        self.blur["curve"].value = 2
+        self.quad = ctx.vertex_array(self.blur, [])
+
+    def gaussian(self, dims, kernel, flags):
+        if not self.scratch or self.scratch[0][0].size != dims:
+            for tex, fb in self.scratch:
+                fb.release()
+                tex.release()
+            self.scratch = []
+            for _ in range(2):
+                tex = self.ctx.texture(dims, 4, dtype="f2")
+                tex.repeat_x = tex.repeat_y = False
+                self.scratch.append((tex, self.ctx.framebuffer([tex])))
+        weights, direction, repeat = kernel
+        self.blur["repeatEdge"].value = repeat
+        self.blur["flags"].value = flags
+        self.blur["weights"].value = weights + [0.]*(19-len(weights))
+        self.blur["radius"].value = len(weights)-1
+        axes = [(1, 0), (0, 1)]
+        if direction != "both":
+            axes = [axes[int(direction == "v")]]
+        for index, axis in enumerate(axes):
+            tex, target = self.scratch[index]
+            target.use()
+            self.blur["axis"].value = axis
+            self.blur["firstPass"].value = index == 0
+            self.quad.render(vertices=3)
+            tex.use(0)
 
     def draw(self, data, size, layers, offset):
         ctx = self.ctx
         if not self.targets or self.targets[0][0].size != size:
-            for tex, fb in self.targets:
-                fb.release()
-                tex.release()
+            old = self.targets
             self.targets = []
             for _ in range(2):
                 tex = ctx.texture(size, 4)
                 self.targets.append((tex, ctx.framebuffer([tex])))
+            self.targets[0][1].use()
+            for tex, fb in old:
+                fb.release()
+                tex.release()
         needed = {tuple(row[0]) for row in layers}
         for key in self.sources.keys() - needed:
             self.sources.pop(key).release()
         self.targets[0][1].clear(0, 0, 0, 1)
-        for i, (dims, rect, mode, opacity, flags) in enumerate(layers):
+        for i, (dims, rect, mode, opacity, flags, kernel) in enumerate(layers):
             dims = tuple(dims)
             if dims not in self.sources:
                 tex = ctx.texture(dims, 3)
@@ -111,6 +173,9 @@ class Pipeline:
             src.use(0)
             self.targets[i % 2][0].use(1)
             self.curve.use(2)
+            if kernel:
+                self.gaussian(dims, kernel, flags)
+                flags |= 16
             fb = self.targets[(i+1) % 2][1]
             fb.use()
             self.program["rect"].value = rect
@@ -119,8 +184,9 @@ class Pipeline:
             self.program["flags"].value = flags
             self.vao.render(vertices=3)
         fb.read_into(data, components=4, alignment=1)
-        if ctx.error != "GL_NO_ERROR":
-            raise RuntimeError("OpenGL draw failed")
+        error = ctx.error
+        if error != "GL_NO_ERROR":
+            raise RuntimeError(f"OpenGL draw failed: {error}")
 
 
 if __name__ == "__main__":
@@ -128,7 +194,7 @@ if __name__ == "__main__":
     buf = memoryview(mmap.mmap(int(sys.argv[1]), 0))
     # Finish lazy driver compilation before the preview watchdog starts.
     probe = memoryview(bytearray(4096))
-    pipe.draw(probe, (8, 8), [((8, 8), (0, 0, 8, 8), 0, 1., 8)], 0)
+    pipe.draw(probe, (8, 8), [((8, 8), (0, 0, 8, 8), 0, 1., 8, ([.5, .25], "both", True))], 0)
     print(json.dumps(pipe.name), flush=True)
     for line in sys.stdin:
         n = int(line)

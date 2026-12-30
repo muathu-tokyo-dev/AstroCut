@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 
+import cv2
 import numpy as np
 from PyQt6.QtCore import QRectF
 from PyQt6.QtGui import QPolygonF
@@ -35,7 +36,13 @@ def curves(clip, tk, opacity):
             return None
         ramp = color.apply_lumetri(ramp, clip.lumetri)
         flags |= 8
-    for effect in effects.active(clip):
+    stack = effects.active(clip)
+    blur = None
+    if stack and stack[-1]["type"] == "gaussian_blur" and clip.kind != "adjust" and clip.blend == "normal":
+        if stack[-1].get("mask"):
+            return None
+        blur = effects.resolved_params(clip, stack.pop(), tk)
+    for effect in stack:
         kind = effect["type"]
         if effect.get("mask"):
             return None
@@ -48,7 +55,7 @@ def curves(clip, tk, opacity):
             flags |= 8
         else:
             return None
-    return ramp[:, :, :3].tobytes(), flags
+    return ramp[:, :, :3].tobytes(), flags, blur
 
 
 def plan(renderer, project, layers, t, w, h):
@@ -64,10 +71,10 @@ def plan(renderer, project, layers, t, w, h):
         fx = curves(clip, tk, opacity)
         if fx is None:
             return None
-        table, flags = fx
+        table, flags, blur = fx
         if clip.kind == "adjust":
             if flags:
-                rows.append(((1, 1), (0, 0, w, h), -1, opacity, flags))
+                rows.append(((1, 1), (0, 0, w, h), -1, opacity, flags, None))
                 payload.append(table)
             continue
         media = project.media.get(clip.path)
@@ -94,10 +101,19 @@ def plan(renderer, project, layers, t, w, h):
         if (fit <= 0 or any(abs(v-round(v)) > .0001 for v in rect)
                 or (not rows and sw > w and renderer._plain_full(project, clip, mods, t))):
             return None
-        rows.append(((sw, sh), rect, BLENDS.index(clip.blend), opacity, flags))
+        kernel = None
+        if blur:
+            sigma = blur["blurriness"] * h / (2 * max(1, project.height) * min(w/sw, h/sh))
+            if sigma > 6 or sw*sh > 4096*2160:
+                return None
+            if sigma >= .3:
+                radius = (round(sigma*6+1) | 1) // 2
+                weights = cv2.getGaussianKernel(2*radius+1, sigma)[radius:, 0].tolist()
+                kernel = (weights, blur["dimensions"], bool(blur["repeat_edges"]))
+        rows.append(((sw, sh), rect, BLENDS.index(clip.blend), opacity, flags, kernel))
         payload.extend((memoryview(np.ascontiguousarray(frame)).cast("B"), table))
         boxes[clip.id] = QPolygonF(QRectF(*rect))
-    if not rows or (len(rows) == 1 and not rows[0][-1]):
+    if not rows or (len(rows) == 1 and not any(rows[0][4:])):
         return None
     return rows, payload, boxes
 
