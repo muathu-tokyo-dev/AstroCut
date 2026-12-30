@@ -1350,6 +1350,9 @@ class Renderer:
         if self.egl:
             from . import linux_composite
             linux_composite.release(self)
+        self.egl_cost.clear()
+        self.egl_trial = self.egl_compare = None
+        self.egl_failed = ""
         self.stop_streams()
         for r in self.readers.values():
             r.close()
@@ -2173,6 +2176,8 @@ class Renderer:
                     canvas._plain_source = weakref.ref(raw)
                     canvas._plain_key = canvas.cacheKey()
                     self._preview_frames.remember(raw, canvas)
+                if self.egl_compare:
+                    linux_composite.compare(self, arr)
                 return canvas, arr
             layers = layers[1:]
         else:

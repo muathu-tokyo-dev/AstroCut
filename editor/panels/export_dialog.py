@@ -1502,9 +1502,7 @@ class ExportDialog(QDialog):
         self.profile.setEnabled(not self.profile_match.isChecked())
         self.level.setEnabled(not self.level_match.isChecked())
         hwsel = bool(self.hw.currentData())
-        self.gpu_export.setEnabled(br and hwsel and self.video.isChecked())
-        if fu.LINUX:
-            self.gpu_export.setEnabled(vid and self.video.isChecked())
+        self.gpu_export.setEnabled((vid if fu.LINUX else br and hwsel) and self.video.isChecked())
         self.enc_section.form.setRowVisible(self.gpu_depth, fmt == "mp4_hevc" and not fu.LINUX)
         self.gpu_depth.setEnabled(self.video.isChecked() and hwsel and self.gpu_export.currentData() != "off")
         if fmt == "mp4_hevc" and self.gpu_depth.currentData() != 8:

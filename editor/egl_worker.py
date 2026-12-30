@@ -67,7 +67,8 @@ void main() {
     if (mode == 4) b = max(a,b);
     if (mode == 5) b = abs(a-b);
     if (mode == 6) b = a+b-2.0*a*b;
-    vec3 result = mode == 7 ? a+b*opacity : mix(a,b,opacity);
+    if (mode == 7) b = min(a+b,vec3(1));
+    vec3 result = mix(a,b,opacity);
     pixel = vec4(floor(clamp(result,0.0,1.0)*255.0+.5)/255.0,1);
 }
 """

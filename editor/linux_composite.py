@@ -226,7 +226,6 @@ def render(renderer, project, layers, t, arr):
 
 
 def compare(renderer, arr):
-    import cv2
     key, gpu_time, reference, start = renderer.egl_compare
     renderer.egl_compare = None
     cpu_time = time.perf_counter() - start
