@@ -2,6 +2,10 @@
 
 Read [AGENTS.md](../AGENTS.md) and [HANDOFF.md](../HANDOFF.md) first. The P-180 inventory at `29768a6a2819fbbfc9b88ee9e96643cc48bdaffa` covers 28 fixed groups. Additional rows isolate variants, limits and unknowns. Count each group once. **Results apply only to the listed actions and conditions.** Whole panels and other combinations require separate evidence.
 
+## Linux effects and compositing evidence
+
+[Ubuntu 24.04 archive a83e80c](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/52646992746) ran GLSL on Mesa llvmpipe. The 640 x 360 three-layer fixture differed from CPU raster by at most 2 byte levels across eight tested blend modes and the scaled overlay, and at most 1 across horizontal, vertical and two-axis blur. An oversized blur used raster. Killing the EGL worker reproduced CPU output. The OpenGL and libx264 job completed and decoded. One Auto trial measured 7.34 ms for software GL including transfers and 8.65 ms for raster. This is a functional comparison on a synthetic fixture. Physical Linux GPU performance, sustained playback, other layer combinations and driver recovery remain **UNVERIFIED**.
+
 ## Linux hardware video evidence
 
 [Ubuntu 24.04 build 007d4bd](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/52555682727) verified software recovery after a failed VA-API request. All 30 preview frames matched CPU output. Auto retried with libx264 and produced 30 frames with AAC. Explicit VA-API failed without publishing a file. Codec-specific selector coverage used simulated encoder availability. The runner reported no usable devices. Physical VA-API, NVDEC/CUDA, NVENC and QSV throughput, stability and image quality remain **UNVERIFIED** on Linux.

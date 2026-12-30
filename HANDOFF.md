@@ -2,6 +2,12 @@
 
 This file replaces PROJECT_STATUS. Read [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and the [current matrix](docs/feature-matrix.md) before proposing changes. Check Git first. Consult the [technical map](TECHNICAL_MAP.md) by module and the [test guide](TEST_GUIDE.md) before testing. Follow the astrocut-workflow and RTK skills. Retain logs and exit codes. Commit each approved completed part with accurate attribution, push, and report.
 
+## Linux effects and compositing
+
+[Build a83e80c](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/52646992746) includes the isolated EGL compositor for Program and Export. See [Linux controls and limits](docs/linux.md). The Ubuntu archive checks passed with real shaders on Mesa llvmpipe. Physical Linux device speed and stability still require verification. Existing release assets remain unchanged.
+
+The Windows software suite (egl-win1) passed 184 of 185 scripts with REG_SAME. g1_test recorded 1525 ms for Undo/Redo against 1500 ms. Separate checks on the same machine measured 1548.5 ms for 49d3b5a and 1622.7 ms for a83e80c (egl-check-before and egl-check-after). Both missed the limit. The timing issue remains open. No thresholds were changed.
+
 ## Linux GPU preview and export
 
 [Build 13c32a4](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/52556251528) packages the changes from 007d4bd with [setup instructions](docs/linux.md). The existing release remains unchanged. Preview probes hardware decode and scaling by codec. Export tests hardware encoders independently. Effects and composition stay on CPU. Ubuntu 24.04 passed the extracted archive tests including VA-API failure recovery. Windows run_all passed all 185 scripts with REG_SAME (linuxgpu-win1). Physical Linux GPU speed, image quality and driver stability remain unverified. See [test guide](TEST_GUIDE.md).
