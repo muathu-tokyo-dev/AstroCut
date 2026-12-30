@@ -1960,6 +1960,13 @@ class ProgramMonitor(QWidget):
             a.setEnabled(playback.hw_enabled() and os.getenv("ASTROCUT_HW_DECODE") is None)
             a.setToolTip("Request GPU decoding for H.264 as well. Software remains available on failure.")
 
+        if os.sys.platform.startswith("linux"):
+            menu = m.addMenu("GPU Preview")
+            for mode, label in (("auto", "Auto (recommended)"), ("on", "On"), ("off", "Off")):
+                item = menu.addAction(label, lambda checked=False, value=mode: self.ctl.set_gpu_mode(value))
+                item.setCheckable(True)
+                item.setChecked(self.ctl.gpu_mode == mode)
+                item.setEnabled(os.getenv("ASTROCUT_GPU_PREVIEW") not in ("0", "1"))
         if os.name == "nt":
             menu = m.addMenu("GPU Preview")
             menu.setEnabled(playback.hw_enabled() and not os.getenv("ASTROCUT_CPU_RUNNER"))

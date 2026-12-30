@@ -300,6 +300,8 @@ class ExportJob(QThread):
             return ""
         def summary(r):
             detail = " · D3D11" if r.get("pipeline") == "D3D11" else ""
+            if r.get("pipeline") == "OpenGL":
+                detail = " · OpenGL"
             if r.get("gpu_fallback"):
                 detail = " · Standard rendering (" + r["gpu_fallback"] + ")"
             return (f"{r['backend']} ({r['status']}, {r['seconds']:.2f}s, "
@@ -383,6 +385,8 @@ class ExportJob(QThread):
             proc = fu.popen_in(cmd, max(16 << 20, W * H * 4 * 3), stderr=errf, stdout=subprocess.DEVNULL,
                                cwd=work)
             rend = Renderer(export=True)
+            if fu.LINUX:
+                rend.egl_mode = st.get("gpu_mode", "auto")
             rend.review_paths = self.review_paths
             rend.export_layers = layers
             t_start = time.time()
@@ -393,6 +397,10 @@ class ExportJob(QThread):
                     if self.cancelled:
                         raise InterruptedError()
                     arr = plan.picture(rend, t0)
+                    if fu.LINUX and rend.stats.get("egl"):
+                        self.attempts[-1]["pipeline"] = "OpenGL"
+                    if fu.LINUX and rend.egl_failed:
+                        self.attempts[-1]["gpu_fallback"] = rend.egl_failed
                     if w > 1e-3:
                         first = np.array(arr)
                         arr = es.frame_blend(first, plan.picture(rend, t1), w)

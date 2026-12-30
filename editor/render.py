@@ -1316,6 +1316,10 @@ class Renderer:
         self.lumetri_images: OrderedDict = OrderedDict()
         self.boxes: dict[str, QPolygonF] = {}
         self._nests: dict = {}      # nest clip id -> (its nested dict, Project built from it)
+        self.egl = self.egl_trial = self.egl_compare = None
+        self.egl_failed = ""
+        self.egl_mode = "auto"
+        self.egl_cost = {}
         self._depth = 0
         self.seek_frames = {}  # GUI-only, valid for a single non-nested preview render
         self._frame_readers: dict = {}   # clip id -> decoder for the frame being rendered
@@ -1343,6 +1347,9 @@ class Renderer:
         self.stream_misses = 0
 
     def clear(self):
+        if self.egl:
+            from . import linux_composite
+            linux_composite.release(self)
         self.stop_streams()
         for r in self.readers.values():
             r.close()
@@ -2138,6 +2145,12 @@ class Renderer:
         else:
             canvas = QImage(W, H, QImage.Format.Format_RGB32)
         arr = image_view(canvas)
+        self.egl_compare = None
+        if fu.LINUX and not self._depth and not transparent and not matte_layers:
+            from . import linux_composite
+            if linux_composite.render(self, project, layers, t, arr):
+                self._frame_readers = saved
+                return canvas, arr
         # the usual case, one video filling the frame at the bottom: OpenCV resizes it straight into the
         # canvas (no black fill, no QPainter scaling: ~2.5 ms less a 1080p frame)
         blit = (not transparent and layers and self._plain_full(project, layers[0][0], layers[0][1], t)
@@ -2255,6 +2268,8 @@ class Renderer:
         finally:
             self._frame_readers = saved
         p.end()
+        if self.egl_compare:
+            linux_composite.compare(self, arr)
         return canvas, arr
 
     def _isolated(self,project,c,t,tk,W,H,opacity,mods):

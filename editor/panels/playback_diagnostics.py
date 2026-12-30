@@ -116,6 +116,10 @@ def rows(renderer, build=None, tests=None, media=None, table=None, gpu=None, rec
     if encoder not in (*fu.HW_ENCODERS, "libx264", "libx265", "prores_ks"):
         encoder, when = "Unknown", ""
     image = ("Image Processing", "Software", "CPU", "OpenCV and Qt raster")
+    if getattr(renderer, "stats", {}).get("egl"):
+        image = ("Image Processing", "GPU Preview", "OpenGL", renderer.stats["egl"])
+    elif getattr(renderer, "egl_failed", ""):
+        image = ("Image Processing", "Software", "CPU", renderer.egl_failed)
     if gpu is not None and gpu.frames and not gpu.reason:
         observed = "D3D11VA"
         count = len(gpu.streams)

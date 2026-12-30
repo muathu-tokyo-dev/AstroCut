@@ -71,7 +71,7 @@ with patch.object(fu, "_ENCODERS", ["hevc_vaapi", "h264_nvenc"]):
     dlg = ExportDialog(project, str(scratch), "GPU")
     for fmt, expected in (("mp4_hevc", "hevc_vaapi"), ("mp4_h264", "h264_nvenc")):
         dlg.fmt.setCurrentIndex(dlg.fmt.findData(fmt))
-        assert dlg.collect()["hw"] == expected and dlg.collect()["gpu_mode"] == "off"
+        assert dlg.collect()["hw"] == expected and dlg.collect()["gpu_mode"] == dlg.gpu_export.currentData()
     dlg.hw.setCurrentText("Software Encoding")
     assert not dlg.collect()["hw"]
     dlg.close()

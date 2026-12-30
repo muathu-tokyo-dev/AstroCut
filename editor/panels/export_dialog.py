@@ -882,6 +882,9 @@ class ExportDialog(QDialog):
         self.gpu_export.setToolTip(
             "Auto uses direct GPU rendering on compatible Intel QSV jobs. "
             "On also attempts NVENC and AMF. Incompatible 8-bit jobs restart with standard rendering.")
+        if fu.LINUX:
+            self.gpu_export.setToolTip("OpenGL effects and compositing, independent of encoding. "
+                                       "Auto compares rendering times. Unsupported scenes use the CPU.")
         s.form.addRow("GPU Rendering:", self.gpu_export)
         self.gpu_depth = QComboBox()
         for label, code in (("8-bit SDR", 8), ("Main10 SDR", 10), ("Main10 HDR PQ", 16), ("Main10 HLG", 18)):
@@ -1133,7 +1136,7 @@ class ExportDialog(QDialog):
         if hw and mode == "vbr2":
             mode = "vbr1"
         review = video and self.use_proxies.isChecked()
-        mode_gpu = "off" if fu.LINUX else self.gpu_export.currentData()
+        mode_gpu = self.gpu_export.currentData()
         st = {"gpu_export": mode_gpu == "on" and bool(hw) and video, "gpu_mode": mode_gpu,
               "use_proxies": review, "encoder_mode": "auto" if auto else "explicit",
               "preview_file": self.preview_file if not review and self.use_previews.isChecked() and self.use_previews.isEnabled() else "",
@@ -1501,7 +1504,7 @@ class ExportDialog(QDialog):
         hwsel = bool(self.hw.currentData())
         self.gpu_export.setEnabled(br and hwsel and self.video.isChecked())
         if fu.LINUX:
-            self.enc_section.form.setRowVisible(self.gpu_export, False)
+            self.gpu_export.setEnabled(vid and self.video.isChecked())
         self.enc_section.form.setRowVisible(self.gpu_depth, fmt == "mp4_hevc" and not fu.LINUX)
         self.gpu_depth.setEnabled(self.video.isChecked() and hwsel and self.gpu_export.currentData() != "off")
         if fmt == "mp4_hevc" and self.gpu_depth.currentData() != 8:
@@ -1770,7 +1773,7 @@ class ExportDialog(QDialog):
                 enc = ", Hardware Encoding" if st["hw"] else ", Software Encoding"
                 if st.get("encoder_mode") == "auto":
                     enc += " (Auto)"
-                if st.get("hw") and st.get("gpu_mode") != "off":
+                if (fu.LINUX or st.get("hw")) and st.get("gpu_mode") != "off":
                     enc += ", GPU Rendering " + self.gpu_export.currentText()
                 if st.get("bit_depth") == 10:
                     enc += ", " + self.gpu_depth.currentText()

@@ -17,7 +17,7 @@ cp -a "$runtime/." "$root/python"
 py="$root/python/bin/python3.12"
 site="$root/python/lib/python3.12/site-packages"
 sed 's/^opencv-python>/opencv-python-headless>/' requirements.txt > "$scratch/requirements.txt"
-uv pip install --python "$py" --target "$site" --link-mode copy --only-binary :all: -r "$scratch/requirements.txt"
+uv pip install --python "$py" --target "$site" --link-mode copy --only-binary :all: -r "$scratch/requirements.txt" "moderngl>=5.12,<6"
 cp -R assets editor main.py "$root/"
 find "$root/editor" -type f \( -iname '*.dll' -o -name '*.pyc' \) -delete
 install -m 755 scripts/astrocut-linux.sh "$root/AstroCut"
@@ -51,6 +51,7 @@ ffmpeg -v error -xerror -i "$video" -f null -
 test "$(ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 "$video")" = 90
 test "$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 "$video")" = aac
 "$py" -E -s -B tests/linux_gpu.py "$app" "$testdir"
+LIBGL_ALWAYS_SOFTWARE=1 ASTROCUT_TEST_SOFTWARE_GL=1 "$py" -E -s -B tests/linux_composite.py "$app" "$testdir"
 espeak-ng -v vi -w "$testdir/voice.wav" "Hôm nay chúng ta cùng đi khám phá một hòn đảo."
 "$py" -E -s -B tests/linux_desktop.py "$app" "$testdir"
 TMPDIR="$scratch" QT_QPA_PLATFORM=xcb xvfb-run -a -e /dev/stderr "$py" -E -s -B tests/linux_desktop.py "$app" "$testdir"
