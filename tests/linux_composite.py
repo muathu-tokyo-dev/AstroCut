@@ -67,6 +67,24 @@ for axis in ("both", "h", "v"):
 top.effects[-1]["params"]["blurriness"] = 500.
 assert np.array_equal(picture("0", False), picture("1", False))
 top.effects.pop()
+for effect in ("levels", "posterize", "solarize", "exposure", "vertical_flip", "black_white"):
+    top.effects.append(effects.new_effect(effect, "more"))
+    delta = cv2.absdiff(picture("0", False), picture("1", True))
+    print("Effect", effect, delta.max(), delta.mean(), flush=True)
+    assert delta.max() <= 5 and delta.mean() < 1.5
+    top.effects.pop()
+original = rend.seek_frames[base.id]
+rend.seek_frames[base.id] = cv2.resize(original, (1280, 720))
+saved = base.effects, base.lumetri
+base.effects, base.lumetri = [], {}
+top.scale = .5
+top.pos_x = .25
+delta = cv2.absdiff(picture("0", False), picture("1", True))
+print("Scaled overlay", delta.max(), delta.mean(), flush=True)
+assert delta.max() <= 5 and delta.mean() < 1.5
+base.effects, base.lumetri = saved
+rend.seek_frames[base.id] = original
+top.scale, top.pos_x = 1., .5
 picture("auto", False)
 picture("auto", False)
 print("Auto comparison", rend.stats)

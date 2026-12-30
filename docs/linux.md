@@ -6,7 +6,7 @@ Install the dependencies on Ubuntu 24.04.
 
 ```bash
 sudo apt update
-sudo apt install ffmpeg libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-render-util0 libgl1 libegl1 libopengl0 libpulse0 libasound2t64 libglib2.0-0t64 libpipewire-0.3-0t64
+sudo apt install ffmpeg libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-render-util0 libgl1 libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0 libpulse0 libasound2t64 libglib2.0-0t64 libpipewire-0.3-0t64
 ```
 
 Download the Linux archive and its checksum from the private release. Run these commands in your download directory.
@@ -28,6 +28,16 @@ Use the Linux GPU build from the **Linux desktop** workflow. The original 1.5.0 
 - **Program Monitor → Hardware Decoding (GPU)** enables hardware playback. Keep **Prefer GPU for H.264 Playback** checked for AVC. On startup AstroCut tests H.264, HEVC, VP9 and AV1 separately. It tries accessible VA-API render nodes first, then NVIDIA CUDA device 0. Decoding and scaling happen on the device before frames return to the CPU. Open **Playback Diagnostics** during playback to see the active path. A stream that fails or takes over five seconds to start switches to software.
 - **Export → Encoding Settings → Performance → Auto** selects a working encoder for H.264 or HEVC. FFmpeg tests NVENC, VA-API and QSV before offering them. If the selected encoder fails during an automatic 8-bit export, AstroCut retries once from the beginning in software. Explicit hardware selections report errors. Choose **Software Encoding** to bypass hardware encoding.
 - Install the video drivers for your GPU and use an FFmpeg build with the corresponding decoder, scaling filter and encoder. For Intel or AMD, check access to `/dev/dri/renderD*` and test with `vainfo`. NVIDIA requires NVDEC, CUDA scaling and NVENC for both paths. Restart AstroCut after a driver change.
-- The accelerated preview path targets ordinary SDR video with even preview dimensions. Proxies, paused seeks and unsupported media can use other readers. Export composition and effects run on the CPU. Direct D3D11 rendering and Main10 HDR export remain Windows features.
+- The accelerated preview path targets ordinary SDR video with even preview dimensions. Proxies, paused seeks and unsupported media can use other readers. Direct D3D11 rendering and Main10 HDR export remain Windows features.
+
+### Effects and compositing
+
+Choose **Program Monitor → GPU Preview** or **Export → Encoding Settings → GPU Rendering**. These settings are independent of video decoding and encoding. The archive bundles ModernGL. Install a working EGL driver with OpenGL 3.3 or newer. The normal application rejects software GL renderers.
+
+- **Auto** warms up the shader for eligible scenes of at least 640 × 360 pixels. A second trial compares elapsed rendering time and pixels with CPU output using the same decoded frames. It keeps OpenGL if faster and the largest channel difference is at most 4 out of 255. The trial includes upload and readback. Results are cached per renderer and layer combination.
+- **On** requests OpenGL even for smaller or slower scenes. **Off** selects the CPU renderer. Playback Diagnostics shows OpenGL under Image Processing when active. The export summary identifies jobs that used OpenGL.
+- Supported inputs include up to eight fitted, opaque SDR video or still layers and adjustment layers. Supported operations include opacity, integer-aligned positioning and scaling, horizontal and vertical flips, basic Lumetri tone controls, curves, exposure, gamma, levels, brightness/contrast, invert, solarize, posterize and final black and white. Blend modes include Normal, Multiply, Screen, Darken, Lighten, Difference, Exclusion and Add.
+- A final Gaussian Blur on a normal video or still layer supports horizontal, vertical and both axes, with or without repeated edges, up to six source pixels of sigma. Larger blurs, masks, alpha sources, rotations, text, nested sequences, advanced color settings and unsupported effect combinations use the existing CPU renderer. Plain video backgrounds retain CPU area filtering before upload when reduced.
+- The graphics worker runs in a separate process. If startup or rendering fails, AstroCut redraws on the CPU and stops using that worker. The current path uploads decoded pixels and reads back one finished picture per frame.
 
 Settings use the Qt user configuration. The launcher puts recovery data under `$XDG_DATA_HOME/AstroCut` (default `~/.local/share/AstroCut`) and working files under `$XDG_CACHE_HOME/AstroCut/tmp` (default `~/.cache/AstroCut/tmp`). Keep generated WAVs and the original recordings with your project.

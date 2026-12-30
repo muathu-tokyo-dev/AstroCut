@@ -2,6 +2,8 @@
 
 Linux hardware video uses [linux_gpu.py](editor/linux_gpu.py) for per-codec FFmpeg probes, device selection and scale filters. MainWindow starts probes off the UI thread. Renderer assigns a device to each eligible source stream. StreamReader keeps the existing BGR interface and retries a failing configuration on CPU. The export dialog lists tested encoders per codec. FFmpeg applies the existing output filters before VA-API upload, while ExportJob owns publication and retry. See [Linux setup](docs/linux.md).
 
+[linux_composite.py](editor/linux_composite.py) selects eligible layers after prefetch in Renderer._render_raster. It prepares byte curves from the existing effect processors and sends frames via a bounded anonymous memory file. [egl_worker.py](editor/egl_worker.py) owns a standalone OpenGL context, two alternating output textures and reusable blur targets. The worker applies per-source effects before filtering and blends in timeline order. Only a completed output replaces the raster canvas. Both Program and Export use this entry point.
+
 [Documentation](docs/README.md) · [Architecture](docs/architecture-map.md) · [Regression guide](TEST_GUIDE.md) · [Performance evidence](docs/feature-matrix.md) · [Current handoff](HANDOFF.md)
 
 Paths below start in `editor/` unless stated otherwise. P numbers identify historical changes and their regression tests. Use the current implementation for defaults that changed after those checkpoints.

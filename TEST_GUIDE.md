@@ -2,6 +2,10 @@
 
 [Development setup](docs/development.md) · [Handoff](HANDOFF.md) · [Technical map](TECHNICAL_MAP.md) · [Measured results](docs/feature-matrix.md)
 
+## Linux OpenGL compositor
+
+[linux_composite.py](tests/linux_composite.py) runs from the extracted archive on Ubuntu with Mesa llvmpipe explicitly enabled for that test process. It checks eight blend modes against Qt, adjustment layers, tone effects, Gaussian Blur, rejected settings, the Auto timing comparison, worker termination and an H.264 export decoded with FFmpeg. Run the archive build with a physical EGL device and omit the test-only software overrides to assess device quality. Software GL timing is unsuitable for hardware speed claims.
+
 ## Linux hardware video checks
 
 The Linux workflow runs [linux_gpu.py](tests/linux_gpu.py) against the extracted app after e2e. It compares 30 CPU frames with hardware disabled and with a deliberately invalid VA-API device, checks that the failed device stays disabled for the stream and verifies Auto recovery to a 30-frame H.264 file with AAC. Explicit failures must leave no published file. The dialog test simulates distinct H.264 and HEVC capabilities. A runner with hardware additionally checks H.264 playback against the CPU pictures and exports with each detected encoder.

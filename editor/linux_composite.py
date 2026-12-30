@@ -98,9 +98,14 @@ def plan(renderer, project, layers, t, w, h):
         y = clip.value("pos_y", tk)*h - clip.value("anchor_y", tk)*rh
         rect = (x, y, rw, rh)
         # Preserve antialiased boundaries, and the area filter used by plain blits.
-        if (fit <= 0 or any(abs(v-round(v)) > .0001 for v in rect)
-                or (not rows and sw > w and renderer._plain_full(project, clip, mods, t))):
+        if fit <= 0 or any(abs(v-round(v)) > .0001 for v in rect):
             return None
+        if not rows and sw > w and renderer._plain_full(project, clip, mods, t):
+            if flags or blur:
+                return None
+            frame = cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA)
+            sw, sh = w, h
+            rect = (0, 0, w, h)
         kernel = None
         if blur:
             sigma = blur["blurriness"] * h / (2 * max(1, project.height) * min(w/sw, h/sh))
@@ -135,11 +140,16 @@ class Worker:
         self.started = time.monotonic()
 
     def response(self, timeout):
-        if not select.select([self.proc.stdout], [], [], timeout)[0]:
-            raise TimeoutError("EGL timeout")
-        line = self.proc.stdout.readline(1024)
-        if not line.endswith(b"\n"):
-            raise RuntimeError("EGL worker stopped")
+        deadline = time.monotonic() + timeout
+        line = b""
+        while not line.endswith(b"\n"):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([self.proc.stdout], [], [], remaining)[0]:
+                raise TimeoutError("EGL timeout")
+            part = os.read(self.proc.stdout.fileno(), 1024)
+            if not part or len(line) + len(part) > 1024:
+                raise RuntimeError("EGL worker stopped")
+            line += part
         return line.strip()
 
     def draw(self, arr, rows, payload, export):
