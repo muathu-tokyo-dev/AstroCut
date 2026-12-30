@@ -111,7 +111,8 @@ class Worker:
             script = Path(__file__).with_name("egl_worker.py")
             self.proc = subprocess.Popen([sys.executable, "-E", "-s", "-B", str(script), str(fd)],
                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.DEVNULL, pass_fds=(fd,), bufsize=0)
+                                         stderr=None if os.getenv("ASTROCUT_TEST_SOFTWARE_GL") else subprocess.DEVNULL,
+                                         pass_fds=(fd,), bufsize=0)
         finally:
             os.close(fd)
         self.name = None
@@ -137,7 +138,8 @@ class Worker:
         for chunk in payload:
             self.buf.write(chunk)
         self.proc.stdin.write(f"{len(header)}\n".encode())
-        if self.response(4 if export else .35) != b"OK":
+        timeout = 4 if export or os.getenv("ASTROCUT_TEST_SOFTWARE_GL") else .35
+        if self.response(timeout) != b"OK":
             raise RuntimeError("EGL readback failed")
         arr[:] = np.ndarray(arr.shape, dtype=np.uint8, buffer=self.buf)
         return True

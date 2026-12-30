@@ -39,7 +39,7 @@ rend.seek_frames = {c.id: rng.integers(0, 256, (360, 640, 3), dtype=np.uint8) fo
 
 def picture(mode, expected):
     os.environ["ASTROCUT_GPU_PREVIEW"] = mode
-    for _ in range(100):
+    for _ in range(200):
         image, arr = rend.render(pr, .1, 640, 360)
         if expected and not rend.stats.get("egl") and not rend.egl_failed:
             time.sleep(.02)

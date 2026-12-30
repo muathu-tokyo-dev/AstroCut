@@ -126,6 +126,9 @@ class Pipeline:
 if __name__ == "__main__":
     pipe = Pipeline()
     buf = memoryview(mmap.mmap(int(sys.argv[1]), 0))
+    # Finish lazy driver compilation before the preview watchdog starts.
+    probe = memoryview(bytearray(4096))
+    pipe.draw(probe, (8, 8), [((8, 8), (0, 0, 8, 8), 0, 1., 8)], 0)
     print(json.dumps(pipe.name), flush=True)
     for line in sys.stdin:
         n = int(line)
