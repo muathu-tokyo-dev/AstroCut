@@ -2,6 +2,10 @@
 
 This file replaces PROJECT_STATUS. Read [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and the [current matrix](docs/feature-matrix.md) before proposing changes. Check Git first. Consult the [technical map](TECHNICAL_MAP.md) by module and the [test guide](TEST_GUIDE.md) before testing. Follow the astrocut-workflow and RTK skills. Retain logs and exit codes. Commit each approved completed part with accurate attribution, push, and report.
 
+## Offline Setup and Linux fonts
+
+The Windows Setup wraps the verified portable ZIP. [Development](docs/development.md) explains the new build defaults. The 1.5.0 test installed and verified 625 files in a Unicode folder. The setup-150/regression suite passed 185 scripts with REG_SAME including g1_test at 506.7 ms. Earlier timing variance is recorded below. [Linux build 3506f30](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/53071343174) passed Ubuntu 24.04 checks and started Home with working glyphs under Xvfb on Debian 13 and Fedora 43. Release files have not been replaced.
+
 ## Linux effects and compositing
 
 [Build a83e80c](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/52646992746) includes the isolated EGL compositor for Program and Export. See [Linux controls and limits](docs/linux.md). The Ubuntu archive checks passed with real shaders on Mesa llvmpipe. Physical Linux device speed and stability still require verification. Existing release assets remain unchanged.

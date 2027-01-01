@@ -16,7 +16,9 @@
   · <a href="docs/README.md">Documentation</a>
 </p>
 
-**Linux** · Follow the [Ubuntu 24.04 instructions](docs/linux.md), extract the entire archive and run `./AstroCut`. The Linux package includes Python and uses system FFmpeg and FFprobe.
+**New Windows Setup builds** · Run the file ending in `-Setup-x64.exe`. Choose a parent directory with Browse or enter a new destination folder. Check the space estimate and choose Install or Cancel. Setup includes the application and requires no additional download. Launch from the installed folder or desktop shortcut. To remove the app, delete that folder and shortcut after closing it. Keep projects and recordings outside the installation folder. The original 1.5.0 single EXE linked above does not contain this wizard.
+
+**Linux** · Follow the [Linux instructions](docs/linux.md), extract the entire archive and run `./AstroCut`. The Linux package includes Python and uses system FFmpeg and FFprobe.
 
 **Windows** · Extract the portable ZIP and run the EXE inside. Keep the `_internal` folder next to the EXE. You can also run the single EXE, which unpacks at startup. Both builds include Python, FFmpeg and FFprobe. See the [release notes](docs/releases/1.5.0.md) for checks and known limits.
 

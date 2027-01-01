@@ -2,6 +2,10 @@
 
 Read [AGENTS.md](../AGENTS.md) and [HANDOFF.md](../HANDOFF.md) first. The P-180 inventory at `29768a6a2819fbbfc9b88ee9e96643cc48bdaffa` covers 28 fixed groups. Additional rows isolate variants, limits and unknowns. Count each group once. **Results apply only to the listed actions and conditions.** Whole panels and other combinations require separate evidence.
 
+## Setup and Linux text
+
+The offline Windows Setup test used the verified 1.5.0 portable ZIP. It checked form dismissal, space threshold boundaries, rejection of existing paths, interrupted extraction and SHA-256 equality of 625 files under a Vietnamese path. The [Linux archive check](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/53071343174) passed Qt Home and glyph checks with system font discovery disabled on Ubuntu 24.04, Debian 13 and Fedora 43 under Xvfb. It covers the test strings, not every script or desktop environment.
+
 ## Linux effects and compositing evidence
 
 [Ubuntu 24.04 archive a83e80c](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/52646992746) ran GLSL on Mesa llvmpipe. The 640 x 360 three-layer fixture differed from CPU raster by at most 2 byte levels across eight tested blend modes and the scaled overlay, and at most 1 across horizontal, vertical and two-axis blur. An oversized blur used raster. Killing the EGL worker reproduced CPU output. The OpenGL and libx264 job completed and decoded. One Auto trial measured 7.34 ms for software GL including transfers and 8.65 ms for raster. This is a functional comparison on a synthetic fixture. Physical Linux GPU performance, sustained playback, other layer combinations and driver recovery remain **UNVERIFIED**.

@@ -1,11 +1,13 @@
 # Run from a checkout with setup.bat completed. Build tools stay outside the app environment.
 param([string]$Output = (Join-Path $env:TEMP ("AstroCut-" + [guid]::NewGuid())),
       [string]$FFmpegRoot,
-      [switch]$Folder)
+      [switch]$Folder,
+      [switch]$Single)
 $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot '..')
 $oldPath = $env:PYTHONPATH
 try {
+    if ($Folder -and $Single) { throw 'Choose either -Folder or -Single' }
     $python = (Resolve-Path '.venv/Scripts/python.exe').Path
     if ((& $python -c "import platform; print(platform.machine())") -ne "AMD64") { throw "Use x64 Python" }
     $version = & $python -c "from editor import __version__; print(__version__)"
@@ -38,7 +40,7 @@ try {
     & $python -m scripts.compile_shaders $shaders
     if ($LASTEXITCODE) { throw 'Compute shader compilation failed' }
     $name = "AstroCut-$version-Windows-x64"
-    $layout = if ($Folder) { '--onedir' } else { '--onefile' }
+    $layout = if ($Single) { '--onefile' } else { '--onedir' }
     & $python -m PyInstaller $layout --windowed --noupx --name $name --icon "$PWD/assets/icon.ico" `
         --specpath $Output --workpath "$Output/work" --distpath $Output `
         --add-data "$PWD/assets:assets" --add-binary "$PWD/editor/astro_*.dll:editor" `
@@ -48,11 +50,21 @@ try {
         --add-data "${shaders}:editor/shaders" --collect-all av --collect-data faster_whisper `
         --collect-binaries ctranslate2 --collect-binaries onnxruntime --copy-metadata faster-whisper main.py
     if ($LASTEXITCODE) { throw 'PyInstaller build failed' }
-    $dist = if ($Folder) { Join-Path $Output $name } else { $Output }
+    $dist = if ($Single) { $Output } else { Join-Path $Output $name }
     $exe = Join-Path $dist "$name.exe"
     $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $name.exe" | Set-Content -Encoding ascii -LiteralPath "$exe.sha256"
-    Write-Output $exe
+    if ($Folder -or $Single) {
+        Write-Output $exe
+    } else {
+        $zip = Join-Path $Output "AstroCut-$version-Portable.zip"
+        & $python -c "import pathlib,shutil,sys; p=pathlib.Path(sys.argv[1]); shutil.make_archive(sys.argv[2][:-4],'zip',root_dir=p.parent,base_dir=p.name)" $dist $zip
+        if ($LASTEXITCODE) { throw 'Portable ZIP creation failed' }
+        $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$zipHash  $(Split-Path -Leaf $zip)" | Set-Content -Encoding ascii -LiteralPath "$zip.sha256"
+        Write-Output $zip
+        & "$PSScriptRoot\build-setup.ps1" -Version $version -Zip $zip
+    }
 } finally {
     $env:PYTHONPATH = $oldPath
     Pop-Location

@@ -2,6 +2,14 @@
 
 [Development setup](docs/development.md) · [Handoff](HANDOFF.md) · [Technical map](TECHNICAL_MAP.md) · [Measured results](docs/feature-matrix.md)
 
+## Windows offline Setup
+
+Run `powershell.exe -NoProfile -File tests/windows_setup.ps1 -Exe C:\Build\AstroCut-1.5.0-Setup-x64.exe -Scratch C:\Tests\NewFolder` with an unused scratch folder. The test loads the compiled form without showing it, closes before installation, checks invalid and existing destinations, exercises both sides of the space threshold, interrupts extraction and installs into a Unicode directory. It hashes all installed files against the embedded ZIP and rejects a second installation over the first. It leaves this test installation in scratch. Desktop shortcut and live launch are separate interactive checks.
+
+## Linux font coverage
+
+[linux_fonts.py](tests/linux_fonts.py) disables system font discovery and checks the Home window and Qt glyph runs for Vietnamese, Latin, common symbols, Japanese, Chinese and Korean. The Linux workflow runs it offscreen and under Xvfb on Ubuntu, then tests the same extracted archive in distro containers using [test-linux-distro.sh](scripts/test-linux-distro.sh).
+
 ## Linux OpenGL compositor
 
 [linux_composite.py](tests/linux_composite.py) runs from the extracted archive on Ubuntu with Mesa llvmpipe explicitly enabled for that test process. It checks eight blend modes against Qt, adjustment layers, tone effects, Gaussian Blur, rejected settings, the Auto timing comparison, worker termination and an H.264 export decoded with FFmpeg. Run the archive build with a physical EGL device and omit the test-only software overrides to assess device quality. Software GL timing is unsuitable for hardware speed claims.
