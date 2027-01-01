@@ -1,7 +1,12 @@
 # Wrap the verified portable ZIP, preserving the standalone and portable outputs.
-param([Parameter(Mandatory)][string]$Zip, [Parameter(Mandatory)][string]$Version)
+param([Parameter(Mandatory)][string]$Zip, [Parameter(Mandatory)][string]$Version,
+      [switch]$SignInstaller)
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numeric release version' }
+if ($SignInstaller) {
+    . "$PSScriptRoot\windows-signing.ps1"
+    $signing = Get-AstroCutSigningOptions
+}
 $Zip = (Resolve-Path -LiteralPath $Zip).Path
 $dir = Split-Path -Parent $Zip
 $hash = (Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash
@@ -22,6 +27,7 @@ Set-Content -LiteralPath $cfg -Encoding ascii -Value $source
     /reference:System.IO.Compression.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
     /reference:Microsoft.CSharp.dll "$PSScriptRoot\Setup.cs" $cfg
 if ($LASTEXITCODE) { throw 'Setup compilation failed' }
+if ($SignInstaller) { Invoke-AstroCutSignature -File $exe -Options $signing }
 $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 "$digest  $(Split-Path -Leaf $exe)" | Set-Content -LiteralPath "$exe.sha256" -Encoding ascii
 Write-Output $exe

@@ -2,6 +2,10 @@
 
 This file replaces PROJECT_STATUS. Read [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and the [current matrix](docs/feature-matrix.md) before proposing changes. Check Git first. Consult the [technical map](TECHNICAL_MAP.md) by module and the [test guide](TEST_GUIDE.md) before testing. Follow the astrocut-workflow and RTK skills. Retain logs and exit codes. Commit each approved completed part with accurate attribution, push, and report.
 
+## Windows signing
+
+The v1.6.0 Setup and app are unsigned. The portable payload audit found 117 valid signatures and 109 unsigned EXE, DLL or PYD files. No matching Code Integrity event was found on the build PC with Smart App Control off. See [signed builds](docs/development.md) and [preflight tests](TEST_GUIDE.md). A trusted publisher identity, vendor dependency review and a test on an enforcing machine are still needed. The release has not been replaced.
+
 ## Offline Setup and Linux fonts
 
 The Windows Setup wraps the verified portable ZIP. [Development](docs/development.md) explains the new build defaults. The 1.5.0 test installed and verified 625 files in a Unicode folder. The setup-150/regression suite passed 185 scripts with REG_SAME including g1_test at 506.7 ms. Earlier timing variance is recorded below. [Linux build 3506f30](https://github.com/muathu-tokyo-dev/AstroCut/actions/runs/53071343174) passed Ubuntu 24.04 checks and started Home with working glyphs under Xvfb on Debian 13 and Fedora 43. Release files have not been replaced.

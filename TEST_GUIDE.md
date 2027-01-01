@@ -2,6 +2,10 @@
 
 [Development setup](docs/development.md) · [Handoff](HANDOFF.md) · [Technical map](TECHNICAL_MAP.md) · [Measured results](docs/feature-matrix.md)
 
+## Windows signing
+
+Run `./tests/windows_signing.ps1 -ReleaseFolder 'C:\Build\AstroCut-1.6.0-Windows-x64'` in PowerShell on an extracted portable folder. It checks rejection of missing or conflicting configuration and a missing certificate, then counts the Authenticode report entries. No private key or signing service is used. A real provider test requires a signed build, timestamp and publisher verification for the installer, extracted EXE and native modules, plus a downloaded installation test on a machine with enforcement enabled.
+
 ## Windows offline Setup
 
 Run `powershell.exe -NoProfile -File tests/windows_setup.ps1 -Exe C:\Build\AstroCut-1.5.0-Setup-x64.exe -Scratch C:\Tests\NewFolder` with an unused scratch folder. The test loads the compiled form without showing it, closes before installation, checks invalid and existing destinations, exercises both sides of the space threshold, interrupts extraction and installs into a Unicode directory. It hashes all installed files against the embedded ZIP and rejects a second installation over the first. It leaves this test installation in scratch. Desktop shortcut and live launch are separate interactive checks.

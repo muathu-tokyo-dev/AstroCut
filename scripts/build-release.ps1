@@ -2,12 +2,18 @@
 param([string]$Output = (Join-Path $env:TEMP ("AstroCut-" + [guid]::NewGuid())),
       [string]$FFmpegRoot,
       [switch]$Folder,
-      [switch]$Single)
+      [switch]$Single,
+      [switch]$Signed)
 $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot '..')
 $oldPath = $env:PYTHONPATH
 try {
     if ($Folder -and $Single) { throw 'Choose either -Folder or -Single' }
+    if ($Signed) {
+        if ($Single) { throw 'Use signed folder or Setup builds so native modules can be signed before packaging.' }
+        . "$PSScriptRoot\windows-signing.ps1"
+        $signing = Get-AstroCutSigningOptions
+    }
     $python = (Resolve-Path '.venv/Scripts/python.exe').Path
     if ((& $python -c "import platform; print(platform.machine())") -ne "AMD64") { throw "Use x64 Python" }
     $version = & $python -c "from editor import __version__; print(__version__)"
@@ -52,6 +58,13 @@ try {
     if ($LASTEXITCODE) { throw 'PyInstaller build failed' }
     $dist = if ($Single) { $Output } else { Join-Path $Output $name }
     $exe = Join-Path $dist "$name.exe"
+    if ($Signed) {
+        foreach ($module in 'astro_avc','astro_color','astro_core','astro_export','astro_matte') {
+            Invoke-AstroCutSignature -File (Join-Path $dist "_internal/editor/$module.dll") -Options $signing
+        }
+        Invoke-AstroCutSignature -File $exe -Options $signing
+        Export-AstroCutSignatureReport -Folder $dist -Report (Join-Path $Output 'windows-signatures.csv')
+    }
     $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $name.exe" | Set-Content -Encoding ascii -LiteralPath "$exe.sha256"
     if ($Folder -or $Single) {
@@ -63,7 +76,7 @@ try {
         $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
         "$zipHash  $(Split-Path -Leaf $zip)" | Set-Content -Encoding ascii -LiteralPath "$zip.sha256"
         Write-Output $zip
-        & "$PSScriptRoot\build-setup.ps1" -Version $version -Zip $zip
+        & "$PSScriptRoot\build-setup.ps1" -Version $version -Zip $zip -SignInstaller:$Signed
     }
 } finally {
     $env:PYTHONPATH = $oldPath
