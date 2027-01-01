@@ -17,12 +17,12 @@ sudo dnf install ffmpeg-free xcb-util-cursor libxkbcommon-x11 xcb-util-wm xcb-ut
 
 Available codecs vary by distribution and FFmpeg build. Check `ffmpeg -encoders` for the formats you need. The Fedora and Debian checks cover desktop startup and text rendering. They do not certify encoding or hardware acceleration.
 
-Use the font-enabled Linux archive and matching checksum from the private Linux desktop build. The original release archive predates bundled fonts. Run these commands in your download directory.
+Download the Linux archive and matching checksum from the private [1.6.0 release](https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.6.0). Run these commands in your download directory.
 
 ```bash
-sha256sum -c AstroCut-1.5.0-Linux-x86_64.tar.gz.sha256
-tar -xzf AstroCut-1.5.0-Linux-x86_64.tar.gz
-./AstroCut-1.5.0-Linux-x86_64/AstroCut
+sha256sum -c AstroCut-1.6.0-Linux-x86_64.tar.gz.sha256
+tar -xzf AstroCut-1.6.0-Linux-x86_64.tar.gz
+./AstroCut-1.6.0-Linux-x86_64/AstroCut
 ```
 
 Keep the folder together. Run the new launcher from a fresh extraction. The launcher locates bundled DejaVu and Noto Sans CJK fonts in `assets/fonts`. Qt also registers these fonts in the application, including substitutions for Segoe UI and Consolas. This does not change the system font configuration. The font licenses are next to the fonts. Run as a regular desktop user. To open a project, pass a .hcproj path to the launcher. For a Windows project, copy your media and relink paths on Linux. Work on a copy to preserve the original links.
@@ -31,7 +31,7 @@ Right-click the header of an unlocked audio track and choose **Voice Over Cleanu
 
 ## GPU preview and export
 
-Use the Linux GPU build from the **Linux desktop** workflow. The original 1.5.0 release archive predates this feature. Extract the new build in a separate directory.
+Use the 1.6.0 build or later. Extract each build into a separate directory.
 
 - **Program Monitor → Hardware Decoding (GPU)** enables hardware playback. Keep **Prefer GPU for H.264 Playback** checked for AVC. On startup AstroCut tests H.264, HEVC, VP9 and AV1 separately. It tries accessible VA-API render nodes first, then NVIDIA CUDA device 0. Decoding and scaling happen on the device before frames return to the CPU. Open **Playback Diagnostics** during playback to see the active path. A stream that fails or takes over five seconds to start switches to software.
 - **Export → Encoding Settings → Performance → Auto** selects a working encoder for H.264 or HEVC. FFmpeg tests NVENC, VA-API and QSV before offering them. If the selected encoder fails during an automatic 8-bit export, AstroCut retries once from the beginning in software. Explicit hardware selections report errors. Choose **Software Encoding** to bypass hardware encoding.

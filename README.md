@@ -9,18 +9,18 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.5.0/AstroCut-1.5.0-Portable.zip">Windows x64 portable ZIP · 385 MB</a></strong>
-  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.5.0/AstroCut-1.5.0-Windows-x64.exe">Single EXE · 373 MB</a>
-  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.5.0/AstroCut-1.5.0-Linux-x86_64.tar.gz">Linux x86-64 · 350 MB</a>
-  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.5.0">What's new in 1.5.0</a>
+  <strong><a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.6.0/AstroCut-1.6.0-Setup-x64.exe">Windows Setup EXE</a></strong>
+  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.6.0/AstroCut-1.6.0-Portable.zip">Windows portable ZIP</a>
+  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/download/v1.6.0/AstroCut-1.6.0-Linux-x86_64.tar.gz">Linux x86-64</a>
+  · <a href="https://github.com/muathu-tokyo-dev/AstroCut/releases/tag/v1.6.0">What's new in 1.6.0</a>
   · <a href="docs/README.md">Documentation</a>
 </p>
 
-**New Windows Setup builds** · Run the file ending in `-Setup-x64.exe`. Choose a parent directory with Browse or enter a new destination folder. Check the space estimate and choose Install or Cancel. Setup includes the application and requires no additional download. Launch from the installed folder or desktop shortcut. To remove the app, delete that folder and shortcut after closing it. Keep projects and recordings outside the installation folder. The original 1.5.0 single EXE linked above does not contain this wizard.
+**New Windows Setup builds** · Run the file ending in `-Setup-x64.exe`. Choose a parent directory with Browse or enter a new destination folder. Check the space estimate and choose Install or Cancel. Setup includes the application and requires no additional download. Launch from the installed folder or desktop shortcut. To remove the app, delete that folder and shortcut after closing it. Keep projects and recordings outside the installation folder.
 
 **Linux** · Follow the [Linux instructions](docs/linux.md), extract the entire archive and run `./AstroCut`. The Linux package includes Python and uses system FFmpeg and FFprobe.
 
-**Windows** · Extract the portable ZIP and run the EXE inside. Keep the `_internal` folder next to the EXE. You can also run the single EXE, which unpacks at startup. Both builds include Python, FFmpeg and FFprobe. See the [release notes](docs/releases/1.5.0.md) for checks and known limits.
+**Windows** · Extract the portable ZIP and run the EXE inside. Keep the `_internal` folder next to the EXE. Both builds include Python, FFmpeg and FFprobe. See the [release notes](docs/releases/1.6.0.md) for checks and known limits.
 
 ![The Solar Ridge project in AstroCut with Glow controls, the Program Monitor, and a multitrack timeline](docs/editor.png)
 

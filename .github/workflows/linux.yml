@@ -1,6 +1,11 @@
 name: Linux desktop
 on:
   workflow_dispatch:
+    inputs:
+      attach_draft:
+        description: Attach the tested archive to the matching private release draft
+        type: boolean
+        default: false
   push:
     branches: [linux/1.5.0]
 permissions:
@@ -36,3 +41,29 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+  attach:
+    needs: linux
+    if: inputs.attach_draft && github.ref == 'refs/heads/main' && github.repository == 'muathu-tokyo-dev/AstroCut'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AstroCut-Linux-x86_64
+      - name: Attach verified Linux files to the matching draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: muathu-tokyo-dev/AstroCut
+        run: |
+          set -euo pipefail
+          files=(AstroCut-*-Linux-x86_64.tar.gz)
+          test "${#files[@]}" = 1
+          file="${files[0]}"
+          [[ "$file" =~ ^AstroCut-([0-9]+\.[0-9]+\.[0-9]+)-Linux-x86_64\.tar\.gz$ ]]
+          tag="v${BASH_REMATCH[1]}"
+          test "$(gh repo view "$GH_REPO" --json isPrivate --jq .isPrivate)" = true
+          gh release view "$tag" --json isDraft,targetCommitish | jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha'
+          test "$(cat "$file.sha256")" = "$(sha256sum "$file")"
+          sha256sum "$file" "$file.sha256"
+          gh release upload "$tag" "$file" "$file.sha256"
