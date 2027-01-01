@@ -16,12 +16,17 @@ jobs:
       - name: Install Linux desktop and test dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-render-util0 libgl1 libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0 libpulse0 libasound2t64 libglib2.0-0t64 xvfb xauth x11-xkb-utils espeak-ng libpipewire-0.3-0t64
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-dejavu-mono fonts-noto-cjk ffmpeg libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-render-util0 libgl1 libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0 libpulse0 libasound2t64 libglib2.0-0t64 xvfb xauth x11-xkb-utils espeak-ng libpipewire-0.3-0t64
           python3 -m venv "$RUNNER_TEMP/build"
           "$RUNNER_TEMP/build/bin/pip" install uv
           echo "$RUNNER_TEMP/build/bin" >> "$GITHUB_PATH"
       - name: Package and test
         run: bash scripts/build-linux.sh
+      - name: Test same archive on Debian and Fedora
+        run: |
+          for image in debian:13 fedora:43; do
+            docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/tests:/tests:ro" -v "$PWD/scripts:/scripts:ro" "$image" bash /scripts/test-linux-distro.sh
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: AstroCut-Linux-x86_64

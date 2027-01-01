@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import tempfile
+import sys
+from pathlib import Path
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF
@@ -37,7 +39,21 @@ UI_SIZE = 12
 PLAYHEAD = "#3f97f6"
 TIMELINE_BG = "#1d1d1d"
 TRACK_HEAD = "#262626"
-UI_FONT = "Segoe UI"
+LINUX = sys.platform.startswith("linux")
+UI_FONT = "DejaVu Sans" if LINUX else "Segoe UI"
+MONO_FONT = "DejaVu Sans Mono" if LINUX else "Consolas"
+
+
+def _linux_fonts():
+    from PyQt6.QtGui import QFontDatabase
+    root = Path(__file__).resolve().parent.parent / "assets" / "fonts"
+    for file in sorted(root.glob("*.tt[fc]")):
+        if QFontDatabase.addApplicationFont(str(file)) < 0:
+            print(f"Cannot load font {file.name}", file=sys.stderr)
+    for family in ("Segoe UI", "Arial", "Tahoma"):
+        QFont.insertSubstitution(family, UI_FONT)
+    QFont.insertSubstitution("Consolas", MONO_FONT)
+    QFont.insertSubstitution("Times New Roman", "DejaVu Serif")
 
 OFFLINE_RED = "#b3261e"     # Media Offline: Project items, timeline clips, monitor frame
 
@@ -306,9 +322,9 @@ QDialog {{ background: {PANEL}; }}
 #SectionHeader:hover {{ background: {HOVER}; }}
 #SectionTitle {{ color: {TEXT_BRIGHT}; font-weight: 600; background: transparent; }}
 #SubHeader {{ background: #2b2b2b; color: {TEXT_BRIGHT}; padding: 4px 8px; font-weight: 600; }}
-#Timecode {{ color: {ACCENT_2}; font-family: 'Consolas'; font-size: 18px; font-weight: 700; background: transparent; }}
+#Timecode {{ color: {ACCENT_2}; font-family: '{MONO_FONT}'; font-size: 18px; font-weight: 700; background: transparent; }}
 #TimecodeSmall {{ color: {ACCENT_2}; font-size: 12px; font-weight: 700; background: transparent; }}
-#Duration {{ color: #e4e4e4; font-family: 'Consolas'; font-size: 14px; font-weight: 400; background: transparent; }}
+#Duration {{ color: #e4e4e4; font-family: '{MONO_FONT}'; font-size: 14px; font-weight: 400; background: transparent; }}
 #Value {{ color: {ACCENT_2}; background: transparent; }}
 #Dim {{ color: {TEXT_DIM}; background: transparent; }}
 
@@ -330,6 +346,9 @@ QListView#Recent {{ background: {PANEL}; border: none; outline: none; }}
 
 
 def apply_theme(app):
+    if LINUX and not app.property("astrocutFonts"):
+        _linux_fonts()
+        app.setProperty("astrocutFonts", True)
     app.setStyle("Fusion")
     pal = QPalette()
     for role, col in [

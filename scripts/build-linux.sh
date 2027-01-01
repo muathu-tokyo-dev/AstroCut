@@ -19,6 +19,13 @@ site="$root/python/lib/python3.12/site-packages"
 sed 's/^opencv-python>/opencv-python-headless>/' requirements.txt > "$scratch/requirements.txt"
 uv pip install --python "$py" --target "$site" --link-mode copy --only-binary :all: -r "$scratch/requirements.txt" "moderngl>=5.12,<6"
 cp -R assets editor main.py "$root/"
+fonts="$root/assets/fonts"
+mkdir -p "$fonts"
+cp /usr/share/fonts/truetype/dejavu/DejaVu{Sans,SansMono,Serif}{,-Bold}.ttf "$fonts/"
+cp /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc "$fonts/"
+for pkg in fonts-dejavu-core fonts-noto-cjk; do
+    cp "/usr/share/doc/$pkg/copyright" "$fonts/$pkg-LICENSE.txt"
+done
 find "$root/editor" -type f \( -iname '*.dll' -o -name '*.pyc' \) -delete
 install -m 755 scripts/astrocut-linux.sh "$root/AstroCut"
 cp docs/linux.md "$root/README.md"
@@ -44,6 +51,8 @@ export QT_QPA_PLATFORM=offscreen QT_QPA_FONTDIR=/usr/share/fonts
 export XDG_CACHE_HOME="$testdir/cache" XDG_DATA_HOME="$testdir/data"
 export TMPDIR="$testdir/temp" LOCALAPPDATA="$XDG_DATA_HOME"
 mkdir -p "$TMPDIR"
+"$py" -E -s -B tests/linux_fonts.py "$app"
+TMPDIR="$scratch" QT_QPA_PLATFORM=xcb xvfb-run -a "$py" -E -s -B tests/linux_fonts.py "$app"
 "$py" -E -s -B tests/cpu_runner.py tests/manual/vo_cleanup_test.py "$app" "$testdir"
 "$py" -E -s -B tests/cpu_runner.py tests/manual/e2e.py "$app" "$testdir"
 video="$testdir/Thư mục thử tiếng Việt/xuất thử.mp4"

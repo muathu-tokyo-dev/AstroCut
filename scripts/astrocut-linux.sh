@@ -7,6 +7,7 @@ for tool in ffmpeg ffprobe; do
     exit 1
   fi
 done
+export QT_QPA_FONTDIR="$root/assets/fonts"
 export LOCALAPPDATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 export TMPDIR="${XDG_CACHE_HOME:-$HOME/.cache}/AstroCut/tmp"
 mkdir -p -m 700 "$TMPDIR" "$LOCALAPPDATA/AstroCut"
