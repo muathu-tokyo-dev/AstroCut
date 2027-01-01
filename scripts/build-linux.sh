@@ -23,7 +23,7 @@ fonts="$root/assets/fonts"
 mkdir -p "$fonts"
 cp /usr/share/fonts/truetype/dejavu/DejaVu{Sans,SansMono,Serif}{,-Bold}.ttf "$fonts/"
 cp /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc "$fonts/"
-for pkg in fonts-dejavu-core fonts-noto-cjk; do
+for pkg in fonts-dejavu-core fonts-dejavu-mono fonts-noto-cjk; do
     cp "/usr/share/doc/$pkg/copyright" "$fonts/$pkg-LICENSE.txt"
 done
 find "$root/editor" -type f \( -iname '*.dll' -o -name '*.pyc' \) -delete
